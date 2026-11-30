@@ -71,6 +71,10 @@ import {
   MessageParts,
   RunningLine,
 } from "@/components/chat/message-part"
+import {
+  getResourceToolNames,
+  ResourceToolNamesContext,
+} from "@/components/chat/resource-tool-display"
 import { SlackSyncButton } from "@/components/chat/slack-sync-button"
 import {
   buildTranscriptOutline,
@@ -491,10 +495,13 @@ export function ChatSessionPane({
     sharedByType || teammateSent || Boolean(channelSync?.enabled)
   const { preset: agentPreset } = useAgentPreset(
     workspaceId,
-    chat && "agent_preset_id" in chat ? chat.agent_preset_id : null,
-    { enabled: showMessageAuthors }
+    chat && "agent_preset_id" in chat ? chat.agent_preset_id : null
   )
   const agentName = agentPreset?.name ?? "Agent"
+  const resourceToolNames = useMemo(
+    () => getResourceToolNames(agentPreset),
+    [agentPreset]
+  )
   // Name the missing scope only where it is why a shared session is read-only.
   let readonlyDescription =
     cannotExecuteAgents && showMessageAuthors
@@ -1831,7 +1838,9 @@ export function ChatSessionPane({
     <ChatVerbosityContext.Provider value={verbosity}>
       <SubagentStreamContext.Provider value={subagentStreamContext}>
         <ApprovalComposerContext.Provider value={approvalComposerContext}>
-          {conversationView}
+          <ResourceToolNamesContext.Provider value={resourceToolNames}>
+            {conversationView}
+          </ResourceToolNamesContext.Provider>
         </ApprovalComposerContext.Provider>
       </SubagentStreamContext.Provider>
     </ChatVerbosityContext.Provider>

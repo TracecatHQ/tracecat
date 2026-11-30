@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -13,8 +12,8 @@ from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
 from tracecat.agent.common.types import MCPToolDefinition
-from tracecat.agent.mcp.action_errors import action_tool_errors
-from tracecat.agent.mcp.executor import build_role_from_claims, execute_granted_action
+from tracecat.agent.mcp.authorized_action import run_authorized_action
+from tracecat.agent.mcp.executor import build_role_from_claims
 from tracecat.agent.mcp.utils import (
     action_name_to_mcp_tool_name,
     sanitize_tool_description,
@@ -174,6 +173,7 @@ async def execute_resource_tool(
             workspace_id=str(claims.workspace_id),
         )
         raise ToolError(f"Tool '{tool_name}' not authorized")
+    # Loading the resource reads workspace rows, so the role must be set first.
     ctx_role.set(build_role_from_claims(claims))
     try:
         action = granted_operation(grant).action
@@ -188,11 +188,10 @@ async def execute_resource_tool(
             code=e.code,
         )
         raise ToolError(str(e)) from None
-    registry_lock = claims.registry_lock
-    if registry_lock is None or action not in registry_lock.actions:
-        raise ToolError(f"Tool '{tool_name}' not bound in registry lock")
-    with action_tool_errors(action, claims):
-        result = await execute_granted_action(
-            action, action_args, claims, registry_lock, tool_call_id=tool_call_id
-        )
-        return json.dumps(result, default=str)
+    return await run_authorized_action(
+        action,
+        action_args,
+        claims,
+        tool_name=tool_name,
+        tool_call_id=tool_call_id,
+    )

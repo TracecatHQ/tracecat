@@ -32,7 +32,7 @@ from tracecat.agent.resources.types import (
 
 _MCP_TOOL_NAME_MAX = 64
 _ID_HASH_CHARS = 8
-_LABEL_RE = re.compile(rf"(?P<slug>[a-z0-9_]+)_[0-9a-f]{{{_ID_HASH_CHARS}}}")
+_LABEL_RE = re.compile(rf"[a-z0-9_]+_(?P<id_hash>[0-9a-f]{{{_ID_HASH_CHARS}}})")
 
 
 def granted_operation(grant: ResourceToolGrant) -> ResourceOperation:
@@ -84,20 +84,21 @@ def resource_tool_names(
 
 
 @dataclass(frozen=True, slots=True)
-class ResourceToolNameParts:
-    """A generated tool name split into its parts."""
+class ResourceToolKey:
+    """What a generated tool name identifies, minus the resource's name slug.
+
+    Stays the same when the resource is renamed, so stored rules keep matching.
+    """
 
     kind: ResourceKind
-    label: str
+    id_hash: str
     operation: str
-    slug: str
-    """The label without its ID hash suffix."""
 
 
-def parse_resource_tool_name(name: str) -> ResourceToolNameParts | None:
-    """Split a canonical resource tool name, or None for any other tool.
+def resource_tool_key(name: str) -> ResourceToolKey | None:
+    """Rename-safe key of a canonical resource tool name, or None for any other tool.
 
-    Display only: calls are authorized by their grant, never by the name.
+    Matching only: calls are authorized by their grant, never by the name.
     """
     match name.split("."):
         case [namespace, kind, label, operation] if (
@@ -106,11 +107,8 @@ def parse_resource_tool_name(name: str) -> ResourceToolNameParts | None:
             and RESOURCE_KINDS[ResourceKind(kind)].operation(operation) is not None
             and (match := _LABEL_RE.fullmatch(label))
         ):
-            return ResourceToolNameParts(
-                kind=ResourceKind(kind),
-                label=label,
-                operation=operation,
-                slug=match["slug"],
+            return ResourceToolKey(
+                kind=ResourceKind(kind), id_hash=match["id_hash"], operation=operation
             )
         case _:
             return None
@@ -133,14 +131,23 @@ def resource_tool_approvals(
 ) -> dict[str, bool]:
     """Approval rules for resource tools.
 
-    A tool's own rule wins, then its action's rule, then the action's registry
-    default (``approval_defaults`` lists actions that require approval).
+    A tool's own rule wins, then a rule stored under an older name of the same
+    tool (the resource was renamed), then its action's rule, then the action's
+    registry default (``approval_defaults`` lists actions that require approval).
+    If several older names disagree, approval is required.
     """
+    renamed: dict[ResourceToolKey, bool] = {}
+    for stored_name, required in approvals.items():
+        if key := resource_tool_key(stored_name):
+            renamed[key] = renamed.get(key, False) or required
     rules: dict[str, bool] = {}
     for name, grant in grants.items():
         action = granted_operation(grant).action
+        key = resource_tool_key(name)
         if name in approvals:
             rules[name] = approvals[name]
+        elif key is not None and key in renamed:
+            rules[name] = renamed[key]
         elif action in approvals:
             rules[name] = approvals[action]
         elif action in approval_defaults:

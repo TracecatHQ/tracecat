@@ -1,15 +1,19 @@
 import { isMap } from "yaml"
-import type { ResourceAccess } from "@/client"
+import { $SkillResources, type ResourceAccess } from "@/client"
 import {
   readFrontmatterMetadataEntry,
   writeFrontmatterMetadataEntry,
 } from "@/lib/skill-tools"
 
-// Keep in sync with MAX_SKILL_RESOURCES in tracecat/agent/skill/types.py.
-export const MAX_SKILL_RESOURCES = 16
+/** Per-kind cap, from the backend's `SkillResources` model. */
+export const MAX_SKILL_RESOURCES = $SkillResources.properties.cases.maxItems
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const HYPHENATED_UUID =
+  "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+/** The case ID forms the backend's `uuid.UUID` field parses. */
+const UUID_RE = new RegExp(
+  `^(?:[0-9a-fA-F]{32}|(?:urn:uuid:)?${HYPHENATED_UUID}|\\{${HYPHENATED_UUID}\\})$`
+)
 
 /** Resources a skill declares in `metadata.resources`. */
 export type SkillResourceDeclarations = {
@@ -34,11 +38,27 @@ function parseAccess(value: unknown): ResourceAccess | null {
   return value === "read" || value === "write" ? value : null
 }
 
+/** The canonical lowercase hyphenated form of a case ID the backend accepts. */
+function canonicalUuid(value: string): string | null {
+  if (!UUID_RE.test(value)) return null
+  const hex = value
+    .replace(/^urn:uuid:/, "")
+    .replace(/[{}-]/g, "")
+    .toLowerCase()
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-")
+}
+
 /** Parse one entry list, or null if any entry breaks the backend model. */
 function parseEntries<K extends "name" | "id">(
   raw: unknown,
   key: K,
-  isValid: (value: string) => boolean
+  normalize: (value: string) => string | null
 ): Array<Record<K, string> & { access: ResourceAccess }> | null {
   if (raw === undefined || raw === null) return []
   if (!Array.isArray(raw) || raw.length > MAX_SKILL_RESOURCES) return null
@@ -47,10 +67,10 @@ function parseEntries<K extends "name" | "id">(
     if (!isRecord(entry)) return null
     if (Object.keys(entry).some((field) => field !== key && field !== "access"))
       return null
-    const value = entry[key]
+    const field = entry[key]
+    const value = typeof field === "string" ? normalize(field) : null
     const access = parseAccess(entry.access)
-    if (typeof value !== "string" || !isValid(value) || access === null)
-      return null
+    if (value === null || access === null) return null
     entries.push({ [key]: value, access } as Record<K, string> & {
       access: ResourceAccess
     })
@@ -75,12 +95,10 @@ export function readSkillFrontmatterResources(
   ) {
     return { valid: false, message: INVALID }
   }
-  const tables = parseEntries(
-    raw.tables,
-    "name",
-    (name) => name.length > 0 && name.length <= 255
+  const tables = parseEntries(raw.tables, "name", (name) =>
+    name.length > 0 && name.length <= 255 ? name : null
   )
-  const cases = parseEntries(raw.cases, "id", (id) => UUID_RE.test(id))
+  const cases = parseEntries(raw.cases, "id", canonicalUuid)
   if (!tables || !cases) return { valid: false, message: INVALID }
   return { valid: true, resources: { tables, cases } }
 }

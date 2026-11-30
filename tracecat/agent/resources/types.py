@@ -50,17 +50,6 @@ class ResourceToolGrant(BaseModel):
     operation: str
 
 
-class ResourceToolLabel(BaseModel):
-    """How the chat names a generated resource tool. Display only."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: ResourceKind
-    operation: str
-    display_name: str
-    """The resource's name, e.g. a table name or ``CASE-0042``; never free text."""
-
-
 def merge_resource_bindings(
     *groups: list[ResourceBinding] | None,
 ) -> list[ResourceBinding]:

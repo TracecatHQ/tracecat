@@ -11,6 +11,24 @@ import {
 
 jest.mock("@/components/agents/resource-binding-controls", () => ({
   ...jest.requireActual("@/components/agents/resource-binding-controls"),
+  ResourceAccessSelect: ({
+    value,
+    label,
+    onChange,
+  }: {
+    value: string
+    label: string
+    onChange: (access: string) => void
+  }) => (
+    <select
+      aria-label={`Access to ${label}`}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      <option value="read">Read</option>
+      <option value="write">Read and write</option>
+    </select>
+  ),
   RESOURCE_KIND_UI: {
     table: {
       title: "Tables",
@@ -57,7 +75,6 @@ const SAVED: AgentPresetResourceBindingRead[] = [
     resource_id: TABLE_ID,
     access: "write",
     name: "alerts",
-    tool_names: TOOLS.map((t) => t.name),
     tools: TOOLS,
   },
 ]
@@ -68,7 +85,6 @@ const FROM_SKILL: AgentPresetSkillResourceBindingRead[] = [
     resource_id: SKILL_TABLE_ID,
     access: "read",
     name: "assets",
-    tool_names: ["resource.table.assets_5e6f7a8b.search_rows"],
     tools: [
       {
         name: "resource.table.assets_5e6f7a8b.search_rows",
@@ -147,6 +163,53 @@ describe("AgentPresetResourcesPanel approvals", () => {
     ])
   })
 
+  it("keeps a rule saved under the table's old name", () => {
+    const oldUpdate = "resource.table.old_alerts_1a2b3c4d.update_row"
+    const onChange = renderPanel([{ tool: oldUpdate, allow: true }])
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show tools for alerts" })
+    )
+
+    expect(approval(TOOLS[3].name)).toHaveAttribute("aria-pressed", "true")
+    // A same-hash rule for another operation does not leak.
+    expect(approval(TOOLS[0].name)).toHaveAttribute("aria-pressed", "false")
+
+    fireEvent.click(approval(TOOLS[3].name))
+    expect(onChange).toHaveBeenCalledWith([
+      { tool: TOOLS[3].name, allow: false },
+    ])
+  })
+
+  it("drops a removed table's rules, under any name", () => {
+    const onChange = renderPanel([
+      { tool: "core.table.search_rows", allow: true },
+      { tool: TOOLS[0].name, allow: true },
+      { tool: "resource.table.old_alerts_1a2b3c4d.insert_row", allow: false },
+    ])
+    fireEvent.click(screen.getByRole("button", { name: "Remove alerts" }))
+
+    expect(onChange).toHaveBeenCalledWith([
+      { tool: "core.table.search_rows", allow: true },
+    ])
+  })
+
+  it("drops write tool rules when access drops to read", () => {
+    const onChange = renderPanel([
+      { tool: TOOLS[0].name, allow: true },
+      { tool: TOOLS[2].name, allow: false },
+    ])
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Access to alerts" }),
+      {
+        target: { value: "read" },
+      }
+    )
+
+    expect(onChange).toHaveBeenCalledWith([
+      { tool: TOOLS[0].name, allow: true },
+    ])
+  })
+
   it("lists skill resources read-only inside their kind group", () => {
     const onChange = renderPanel([])
     expect(screen.queryByText("From skills")).toBeNull()
@@ -177,7 +240,6 @@ describe("AgentPresetResourcesPanel approvals", () => {
         ...FROM_SKILL[0],
         resource_id: TABLE_ID,
         name: "alerts",
-        tool_names: [TOOLS[0].name],
         tools: [TOOLS[0]],
       },
     ])

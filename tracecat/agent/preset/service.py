@@ -733,9 +733,6 @@ class AgentPresetService(BaseWorkspaceService):
                 params.skills,
                 binding_specs=binding_specs,
             )
-            await self.resources.require_skill_resources(
-                [spec.skill_version_id for spec in binding_specs]
-            )
         if params.tool_tunnels:
             preset.tool_tunnels = await self._validated_tool_tunnels(
                 params.tool_tunnels,
@@ -745,7 +742,11 @@ class AgentPresetService(BaseWorkspaceService):
                     )
                 ),
             )
-        await self.publish_preset_head(preset, resource_bindings=resource_bindings)
+        await self.publish_preset_head(
+            preset,
+            resource_bindings=resource_bindings,
+            require_skill_resources=self._skills_changed([], binding_specs),
+        )
         await self.session.commit()
         await self.session.refresh(preset)
         return preset
@@ -1000,6 +1001,7 @@ class AgentPresetService(BaseWorkspaceService):
                 preset.agents = agents
                 execution_changed = True
 
+        skills_changed = False
         if requested_skills is not None and current_specs != publish_specs:
             await self._replace_head_skill_bindings(
                 preset.id,
@@ -1007,12 +1009,7 @@ class AgentPresetService(BaseWorkspaceService):
                 binding_specs=publish_specs,
             )
             execution_changed = True
-            if {spec.skill_id for spec in current_specs} != {
-                spec.skill_id for spec in publish_specs
-            }:
-                await self.resources.require_skill_resources(
-                    [spec.skill_version_id for spec in publish_specs]
-                )
+            skills_changed = self._skills_changed(current_specs, publish_specs)
         effective_catalog_id = None
         if "catalog_id" in set_fields:
             effective_catalog_id = set_fields["catalog_id"]
@@ -1079,6 +1076,7 @@ class AgentPresetService(BaseWorkspaceService):
                 preset_locked=True,
                 binding_specs=publish_specs,
                 resource_bindings=resource_bindings,
+                require_skill_resources=skills_changed,
             )
         await self.session.commit()
         await self.session.refresh(preset)
@@ -2757,13 +2755,9 @@ class AgentPresetService(BaseWorkspaceService):
         await self.library.validated_bindings(version.library_skills)
         await self._lock_preset_update_dependencies(preset.id, version.agents)
         restored_agents = await self._resolve_restored_agents_config(preset, version)
-        if {spec.skill_id for spec in restored_bindings} != {
-            spec.skill_id
-            for spec in await self._get_head_skill_binding_specs(preset.id)
-        }:
-            await self.resources.require_skill_resources(
-                [spec.skill_version_id for spec in restored_bindings]
-            )
+        skills_changed = self._skills_changed(
+            await self._get_head_skill_binding_specs(preset.id), restored_bindings
+        )
         self._sync_preset_head_from_version(
             preset,
             version,
@@ -2777,6 +2771,7 @@ class AgentPresetService(BaseWorkspaceService):
             preset,
             preset_locked=True,
             resource_bindings=await self.resources.for_version(version.id),
+            require_skill_resources=skills_changed,
         )
         await self.session.commit()
         await self.session.refresh(preset)
@@ -3028,11 +3023,13 @@ class AgentPresetService(BaseWorkspaceService):
         preset_locked: bool = False,
         binding_specs: Sequence[SkillBindingSpec] | None = None,
         resource_bindings: Sequence[ResourceBinding] | None = None,
+        require_skill_resources: bool = False,
     ) -> AgentPresetVersion:
         """Publish the current head without committing the caller's transaction.
 
         ``resource_bindings`` replaces the bound tables and cases; when omitted
-        the new version keeps the current version's.
+        the new version keeps the current version's. ``require_skill_resources``
+        rejects skills whose declared tables or cases are missing.
         """
 
         version = await self._create_version_from_preset(
@@ -3040,6 +3037,7 @@ class AgentPresetService(BaseWorkspaceService):
             preset_locked=preset_locked,
             binding_specs=binding_specs,
             resource_bindings=resource_bindings,
+            require_skill_resources=require_skill_resources,
         )
         preset.current_version_id = version.id
         self.session.add(preset)
@@ -3108,6 +3106,13 @@ class AgentPresetService(BaseWorkspaceService):
         )
         return version_bindings == sorted(binding_specs)
 
+    @staticmethod
+    def _skills_changed(
+        before: Sequence[SkillBindingSpec], after: Sequence[SkillBindingSpec]
+    ) -> bool:
+        """Whether attached skills changed, so their declared resources must exist."""
+        return {spec.skill_id for spec in before} != {spec.skill_id for spec in after}
+
     async def _create_version_from_preset(
         self,
         preset: AgentPreset,
@@ -3115,6 +3120,7 @@ class AgentPresetService(BaseWorkspaceService):
         preset_locked: bool = False,
         binding_specs: Sequence[SkillBindingSpec] | None = None,
         resource_bindings: Sequence[ResourceBinding] | None = None,
+        require_skill_resources: bool = False,
     ) -> AgentPresetVersion:
         """Create and flush a new immutable version from the preset head."""
         if not preset_locked:
@@ -3150,6 +3156,7 @@ class AgentPresetService(BaseWorkspaceService):
                 resource_bindings,
                 [binding.skill_version_id for binding in resolved_binding_specs],
                 model_provider=preset.model_provider,
+                require_skill_resources=require_skill_resources,
             ),
         )
         preset.enable_internet_access = (

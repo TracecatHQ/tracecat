@@ -75,7 +75,7 @@ it("keeps tools hidden while a quoted description is incomplete", () => {
 })
 
 it.each([
-  'metadata:\n  resources: {"cases":[{"id":"c1","access":"read"}]}\nname: example',
+  'metadata:\n  resources: {"cases":[{"id":"00000000-0000-4000-8000-000000000001","access":"read"}]}\nname: example',
   "metadata:\n  tools: [core.old]\n  resources:\n    tables:\n      - name: alerts\n        access: read\nname: example",
   "name: example\nmetadata:\n  resources:\n    tables: [{name: alerts, access: read}]\n  revision: 0123\n",
 ])("hides picker-owned resources alongside tools: %s", (source) => {
@@ -86,4 +86,21 @@ it.each([
   expect(visible).toContain("name: example")
   expect(parseDocument(visible).errors).toEqual([])
   expect(state.doc.toString()).toBe(source)
+})
+
+it.each([
+  'name: example\nmetadata:\n  resources: {"cases":[{"id":"c1"}]}\n',
+  "name: example\nmetadata:\n  resources:\n    views: []\n  tools: [core.old]\n",
+])("leaves invalid resources visible to fix in YAML: %s", (source) => {
+  const visible = visibleSource(editor(source))
+  expect(visible).toContain("resources")
+  expect(visible).not.toContain("core.old")
+  expect(parseDocument(visible).errors).toEqual([])
+})
+
+it("leaves invalid tools visible to fix in YAML", () => {
+  const visible = visibleSource(
+    editor("name: example\nmetadata:\n  tools: [core.old, 42]\n")
+  )
+  expect(visible).toContain("tools: [core.old, 42]")
 })

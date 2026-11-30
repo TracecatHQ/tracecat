@@ -59,6 +59,20 @@ describe("skill frontmatter resources", () => {
     ).toBe(false)
   })
 
+  it.each([
+    "000000000000400080000000000000AA",
+    "{00000000-0000-4000-8000-0000000000AA}",
+    "urn:uuid:00000000-0000-4000-8000-0000000000aa",
+  ])("accepts case IDs the backend parses, canonicalized: %s", (id) => {
+    const state = readSkillFrontmatterResources(
+      `metadata:\n  resources:\n    cases:\n      - id: "${id}"\n`
+    )
+    expect(state).toEqual({
+      valid: true,
+      resources: { tables: [], cases: [{ id: CASE_ID, access: "read" }] },
+    })
+  })
+
   it("creates metadata.resources and keeps unrelated YAML", () => {
     const next = updateSkillFrontmatterResources(
       "name: triage # keep\nmetadata:\n  tools: []\n",

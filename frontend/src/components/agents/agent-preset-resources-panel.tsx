@@ -25,6 +25,7 @@ import {
   ResourceAccessSelect,
 } from "@/components/agents/resource-binding-controls"
 import { Button } from "@/components/ui/button"
+import { resourceToolKey } from "@/lib/resource-tool-names"
 import { cn } from "@/lib/utils"
 
 export type ResourceBindingFormValue = {
@@ -41,29 +42,56 @@ export type ToolApprovalRule = { tool: string; allow: boolean }
 const NO_SAVED: AgentPresetResourceBindingRead[] = []
 const NO_SKILL_BINDINGS: AgentPresetSkillResourceBindingRead[] = []
 
+/** Whether a rule is for this tool under an older name (the resource was renamed). */
+function isRenamedRule(rule: ToolApprovalRule, toolName: string): boolean {
+  const key = resourceToolKey(toolName)
+  return (
+    key !== null && rule.tool !== toolName && resourceToolKey(rule.tool) === key
+  )
+}
+
 /**
- * Whether a resource tool needs approval: its own rule, else its action's
- * rule, else the action's registry default.
+ * Whether a resource tool needs approval: its own rule, else a rule under an
+ * older name of the same tool (any that asks wins), else its action's rule,
+ * else the action's registry default. Mirrors the backend.
  */
 export function resourceToolAsks(
   rules: ToolApprovalRule[],
   tool: AgentPresetResourceToolRead
 ): boolean {
+  const own = rules.find((rule) => rule.tool === tool.name)
+  if (own) return own.allow
+  const renamed = rules.filter((rule) => isRenamedRule(rule, tool.name))
+  if (renamed.length > 0) return renamed.some((rule) => rule.allow)
   return (
-    rules.find((rule) => rule.tool === tool.name)?.allow ??
     rules.find((rule) => rule.tool === tool.action)?.allow ??
     tool.requires_approval
   )
 }
 
+/** Sets a tool's rule and drops rules left under its older names. */
 function setRule(
   rules: ToolApprovalRule[],
   tool: string,
   allow: boolean
 ): ToolApprovalRule[] {
-  const position = rules.findIndex((rule) => rule.tool === tool)
-  if (position < 0) return [...rules, { tool, allow }]
-  return rules.map((rule, i) => (i === position ? { tool, allow } : rule))
+  const kept = rules.filter((rule) => !isRenamedRule(rule, tool))
+  const position = kept.findIndex((rule) => rule.tool === tool)
+  if (position < 0) return [...kept, { tool, allow }]
+  return kept.map((rule, i) => (i === position ? { tool, allow } : rule))
+}
+
+/** Drops the rules of tools a binding no longer generates, under any name. */
+export function dropToolRules(
+  rules: ToolApprovalRule[],
+  tools: AgentPresetResourceToolRead[]
+): ToolApprovalRule[] {
+  const names = new Set(tools.map((tool) => tool.name))
+  const keys = new Set(tools.map((tool) => resourceToolKey(tool.name)))
+  keys.delete(null)
+  return rules.filter(
+    (rule) => !names.has(rule.tool) && !keys.has(resourceToolKey(rule.tool))
+  )
 }
 
 /** Expandable rail row whose drop-down lists the resource's tools. */
@@ -242,26 +270,69 @@ export function AgentPresetResourcesPanel({
   const boundIds = new Set(value.map((binding) => binding.resourceId))
   const viaSkill = groupSkillBindings(skillBindings)
 
-  function setAccess(resourceId: string, access: ResourceAccess) {
-    onChange(
-      value.map((binding) =>
-        binding.resourceId === resourceId ? { ...binding, access } : binding
-      )
+  /** Tools of a saved binding that `access` drops, minus ones a skill still gives. */
+  function orphanedTools(
+    binding: ResourceBindingFormValue,
+    access: ResourceAccess | null
+  ): AgentPresetResourceToolRead[] {
+    const saved = findSaved(binding)
+    const fromSkills = new Set(
+      viaSkill
+        .get(skillKey(binding.kind, binding.resourceId))
+        ?.tools.map((tool) => tool.name)
+    )
+    return (saved?.tools ?? []).filter(
+      (tool) =>
+        !fromSkills.has(tool.name) &&
+        (access === null || (access === "read" && tool.access === "write"))
     )
   }
 
-  function remove(resourceId: string) {
-    onChange(value.filter((binding) => binding.resourceId !== resourceId))
+  function dropOrphanedRules(
+    binding: ResourceBindingFormValue,
+    access: ResourceAccess | null
+  ) {
+    const orphaned = orphanedTools(binding, access)
+    if (orphaned.length === 0) return
+    const next = dropToolRules(toolApprovals, orphaned)
+    if (next.length !== toolApprovals.length) onToolApprovalsChange(next)
+  }
+
+  function setAccess(
+    binding: ResourceBindingFormValue,
+    access: ResourceAccess
+  ) {
+    onChange(
+      value.map((candidate) =>
+        candidate.resourceId === binding.resourceId
+          ? { ...candidate, access }
+          : candidate
+      )
+    )
+    dropOrphanedRules(binding, access)
+  }
+
+  function remove(binding: ResourceBindingFormValue) {
+    onChange(
+      value.filter((candidate) => candidate.resourceId !== binding.resourceId)
+    )
+    dropOrphanedRules(binding, null)
+  }
+
+  function findSaved(
+    binding: ResourceBindingFormValue
+  ): AgentPresetResourceBindingRead | undefined {
+    return savedBindings.find(
+      (candidate) =>
+        candidate.kind === binding.kind &&
+        candidate.resource_id === binding.resourceId
+    )
   }
 
   function renderRow(binding: ResourceBindingFormValue) {
     const label = binding.name || binding.resourceId
     const skills = viaSkill.get(skillKey(binding.kind, binding.resourceId))
-    const saved = savedBindings.find(
-      (candidate) =>
-        candidate.kind === binding.kind &&
-        candidate.resource_id === binding.resourceId
-    )
+    const saved = findSaved(binding)
     // Tool names come only from the server, so unsaved tools cannot be listed.
     const tools = mergeTools(
       (saved?.tools ?? []).filter(
@@ -290,14 +361,14 @@ export function AgentPresetResourcesPanel({
           value={binding.access}
           label={label}
           disabled={isSaving}
-          onChange={(access) => setAccess(binding.resourceId, access)}
+          onChange={(access) => setAccess(binding, access)}
         />
         <Button
           type="button"
           variant="ghost"
           size="icon"
           className={RAIL_REMOVE_BUTTON}
-          onClick={() => remove(binding.resourceId)}
+          onClick={() => remove(binding)}
           disabled={isSaving}
           aria-label={`Remove ${label}`}
         >

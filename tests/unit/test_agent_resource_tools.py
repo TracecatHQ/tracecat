@@ -10,14 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.agent.activities import BuildToolDefsResult
 from tracecat_ee.agent.workflows.durable import _approved_internal_tool_name
 
-from tracecat.agent.adapter.vercel import (
-    UIMessage,
-    attach_resource_tool_labels,
-    ui_tool_names,
-)
 from tracecat.agent.common.types import MCPToolDefinition
 from tracecat.agent.resources import tools
-from tracecat.agent.resources.labels import resource_tool_labels
 from tracecat.agent.resources.names import granted_operation, resource_tool_approvals
 from tracecat.agent.resources.spec import ResourceToolError, ResourceToolErrorCode
 from tracecat.agent.resources.tools import (
@@ -31,7 +25,6 @@ from tracecat.agent.resources.types import (
     ResourceBinding,
     ResourceKind,
     ResourceToolGrant,
-    ResourceToolLabel,
     merge_resource_bindings,
 )
 from tracecat.agent.tokens import MCPTokenClaims
@@ -409,96 +402,38 @@ def test_bindings_never_become_allowed_actions() -> None:
 
 
 @pytest.mark.anyio
-async def test_chat_labels_resource_tools_with_their_build_time_names(
-    session: AsyncSession,
-    tables: TablesService,
-    svc_admin_role: Role,
-    svc_workspace: Workspace,
+async def test_approval_rules_survive_a_table_rename(
+    tables: TablesService, svc_workspace: Workspace
 ) -> None:
-    short = await _alerts(tables, name="alerts_q4")
-    # Long enough that the tool name truncates it.
-    long = await _alerts(tables, name="security_alerts_triage_for_q4_2026")
-    case = await CasesService(session=session, role=svc_admin_role).create_case(
-        CaseCreate(
-            summary="Sensitive case summary",
-            description="Sensitive description",
-            status=CaseStatus.NEW,
-            priority=CasePriority.MEDIUM,
-            severity=CaseSeverity.LOW,
-        )
+    alerts = await _alerts(tables, name="alerts_q4")
+    binding = _table_binding(alerts, ResourceAccess.WRITE)
+    before = await build_resource_tools([binding], workspace_id=svc_workspace.id)
+    old_insert = next(
+        name for name, g in before.grants.items() if g.operation == "insert_row"
     )
-    build = await build_resource_tools(
-        [
-            _table_binding(short, ResourceAccess.READ),
-            _table_binding(long, ResourceAccess.READ),
-            ResourceBinding(
-                kind=ResourceKind.CASE, resource_id=case.id, access=ResourceAccess.WRITE
-            ),
-        ],
-        workspace_id=svc_workspace.id,
+    old_search = next(
+        name for name, g in before.grants.items() if g.operation == "search_rows"
     )
-    display_names = {
-        short.id: "alerts_q4",
-        long.id: "security_alerts_triage_for_q4_2026",
-        case.id: f"CASE-{case.case_number:04d}",
-    }
-    comment_tool = next(
-        name for name, grant in build.grants.items() if grant.operation == "add_comment"
-    )
-    message = UIMessage(
-        id="m1",
-        role="assistant",
-        parts=[
-            *(
-                {
-                    "type": f"tool-{name}",
-                    "toolCallId": f"call-{i}",
-                    "state": "output-available",
-                    "input": {},
-                    "output": "[]",
-                }
-                for i, name in enumerate(build.grants)
-            ),
-            {
-                "type": "tool-core.cases.get_case",
-                "toolCallId": "generic",
-                "state": "input-available",
-                "input": {},
-            },
-            {
-                "type": "data-approval-request",
-                "data": [{"tool_call_id": "a1", "tool_name": comment_tool}],
-            },
-        ],
-    )
-    names = ui_tool_names([message]) | {"resource.table.gone_deadbeef.search_rows"}
+    approvals = {old_insert: True, old_search: False}
 
-    labels = await resource_tool_labels(session, svc_workspace.id, names)
-    attach_resource_tool_labels([message], labels)
-
-    assert labels == {
-        name: ResourceToolLabel(
-            kind=grant.kind,
-            operation=grant.operation,
-            display_name=display_names[grant.resource_id],
-        )
-        for name, grant in build.grants.items()
-    }
-    parts: list[dict[str, Any]] = message.model_dump(mode="json")["parts"]
-    first_tool = parts[0]["type"].removeprefix("tool-")
-    assert parts[0]["callProviderMetadata"]["tracecat"]["resource"] == labels[
-        first_tool
-    ].model_dump(mode="json")
-    assert "callProviderMetadata" not in parts[len(build.grants)]
-    assert parts[-1]["data"][0]["resource"] == labels[comment_tool].model_dump(
-        mode="json"
+    await tables.update_table(alerts, TableUpdate(name="alerts_q5"))
+    after = await build_resource_tools([binding], workspace_id=svc_workspace.id)
+    assert old_insert not in after.grants
+    new_insert = next(
+        name for name, g in after.grants.items() if g.operation == "insert_row"
     )
-    assert "Sensitive" not in message.model_dump_json()
+    new_search = next(
+        name for name, g in after.grants.items() if g.operation == "search_rows"
+    )
 
-    # A renamed table no longer generates the old name, so it gets no label.
-    await tables.update_table(short, TableUpdate(name="alerts_q5"))
-    renamed = await resource_tool_labels(session, svc_workspace.id, names)
-    assert {label.display_name for label in renamed.values()} == {
-        "security_alerts_triage_for_q4_2026",
-        f"CASE-{case.case_number:04d}",
-    }
+    rules = resource_tool_approvals(
+        after.grants, approvals, approval_defaults={"core.table.search_rows"}
+    )
+    assert rules[new_insert] is True
+    assert rules[new_search] is False
+
+    # A rule under the current name wins over one under an older name.
+    rules = resource_tool_approvals(
+        after.grants, {**approvals, new_insert: False}, approval_defaults=()
+    )
+    assert rules[new_insert] is False

@@ -16,13 +16,6 @@ import { invalidateCaseCommentQueries } from "@/lib/cases/comment-queries"
 import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
 import type { QueryClient } from "@/lib/query"
 
-/** How the backend names a generated resource tool for display. */
-export type ResourceToolLabel = {
-  kind: string
-  operation: string
-  display_name: string
-}
-
 export type ApprovalCard = {
   tool_call_id: string
   tool_name: string
@@ -30,8 +23,6 @@ export type ApprovalCard = {
   status?: ApprovalStatus
   decision?: ApprovalRead["decision"]
   reason?: string | null
-  /** Set on reloaded approvals for tools generated from a bound resource. */
-  resource?: ResourceToolLabel
 }
 
 type PersistedApprovalDecision = NonNullable<ApprovalRead["decision"]>

@@ -41,8 +41,7 @@ from tracecat.agent.common.types import (
     is_http_mcp_server,
     is_stdio_mcp_server,
 )
-from tracecat.agent.mcp.action_errors import action_tool_errors
-from tracecat.agent.mcp.executor import execute_action
+from tracecat.agent.mcp.authorized_action import run_authorized_action
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     InternalToolError,
@@ -94,7 +93,6 @@ from tracecat.integrations.mcp_validation import (
 )
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
-from tracecat.registry.lock.service import RegistryLockService
 
 _TOKEN_TOOL_CACHE_MAX_SIZE = 256
 _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 45.0
@@ -871,31 +869,14 @@ async def _execute_registry_action(
         raise ToolError(f"Tool '{normalized_action_name}' not authorized")
 
     _set_role_context(claims)
-
-    with action_tool_errors(normalized_action_name, claims):
-        registry_lock = claims.registry_lock
-        if registry_lock is None:
-            # Signed tokens cannot be mutated after issue. Tokens minted before
-            # this claim existed get a one-action lock as a rollout fallback.
-            async with RegistryLockService.with_session() as lock_service:
-                registry_lock = await lock_service.resolve_lock_with_bindings(
-                    {normalized_action_name}
-                )
-        elif normalized_action_name not in registry_lock.actions:
-            # New tokens carry the compile-time scope lock. If that lock does
-            # not bind the requested action, fail closed instead of re-resolving.
-            raise ToolError(
-                f"Tool '{normalized_action_name}' not bound in registry lock"
-            )
-
-        result = await execute_action(
-            normalized_action_name,
-            args,
-            claims,
-            registry_lock,
-            tool_call_id=tool_call_id,
-        )
-        return json.dumps(result, default=str)
+    return await run_authorized_action(
+        normalized_action_name,
+        args,
+        claims,
+        tool_name=normalized_action_name,
+        tool_call_id=tool_call_id,
+        tunnel=claims.tool_tunnels.get(normalized_action_name),
+    )
 
 
 async def _execute_user_mcp(

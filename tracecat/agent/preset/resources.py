@@ -124,7 +124,6 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 name=RESOURCE_KINDS[binding.kind].name(
                     found[(binding.kind, binding.resource_id)]
                 ),
-                tool_names=list(operations),
                 tools=[
                     AgentPresetResourceToolRead(
                         name=name,
@@ -234,36 +233,29 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 missing[kind] = unresolved
         return bindings, missing
 
-    async def require_skill_resources(
-        self, skill_version_ids: Sequence[uuid.UUID]
-    ) -> None:
-        """Check every table and case the skills declare exists.
-
-        Raises:
-            TracecatValidationError: If a declared table or case is missing.
-        """
-        _, missing = await self.skill_bindings(skill_version_ids)
-        if missing:
-            raise TracecatValidationError(
-                f"Attached skills use tables or cases that do not exist: {missing}",
-                detail={"code": "skill_resources_unavailable", "missing": missing},
-            )
-
     async def effective(
         self,
         bindings: Sequence[ResourceBinding],
         skill_version_ids: Sequence[uuid.UUID],
         *,
         model_provider: str,
+        require_skill_resources: bool = False,
     ) -> list[ResourceBinding]:
         """Merge preset and skill bindings and check the Bedrock cap.
 
-        Missing skill resources are dropped with a warning.
+        Missing skill resources are dropped with a warning, or rejected with
+        ``require_skill_resources`` (set when the skills just changed).
 
         Raises:
-            TracecatValidationError: If the Bedrock cap is exceeded.
+            TracecatValidationError: If the Bedrock cap is exceeded, or a
+                required skill resource is missing.
         """
         skill_bindings, missing = await self.skill_bindings(skill_version_ids)
+        if missing and require_skill_resources:
+            raise TracecatValidationError(
+                f"Attached skills use tables or cases that do not exist: {missing}",
+                detail={"code": "skill_resources_unavailable", "missing": missing},
+            )
         if missing:
             # Matches deleted directly-bound resources, which cascade away.
             logger.warning(

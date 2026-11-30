@@ -5098,7 +5098,6 @@ async def test_preset_read_lists_resource_tools_with_registry_approval_defaults(
 
     read = await service.build_preset_read(preset)
     [bound] = read.resource_bindings
-    assert [tool.name for tool in bound.tools] == bound.tool_names
     assert [
         (tool.operation, tool.access, tool.requires_approval) for tool in bound.tools
     ] == [

@@ -1,12 +1,50 @@
 "use client"
 
 import { CopyIcon } from "lucide-react"
-import type { ReactNode } from "react"
+import { createContext, type ReactNode, useContext } from "react"
+import type { AgentPresetRead } from "@/client"
 import type { ToolVerbs } from "@/components/ai-elements/tool"
 import { getIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
-import type { ResourceToolLabel } from "@/lib/chat"
+import { parseResourceToolName } from "@/lib/resource-tool-names"
 import { copyToClipboard } from "@/lib/utils"
+
+/** Resource name by generated tool name, read from the chat's preset. */
+export type ResourceToolNames = ReadonlyMap<string, string>
+
+const EMPTY_RESOURCE_TOOL_NAMES: ResourceToolNames = new Map()
+
+/**
+ * Names the chat's bound resources. Surfaces without a preset leave it empty
+ * and fall back to the slug in the tool name.
+ */
+export const ResourceToolNamesContext = createContext<ResourceToolNames>(
+  EMPTY_RESOURCE_TOOL_NAMES
+)
+
+/** Resource names for tool lines in the current chat. */
+export function useResourceToolNames(): ResourceToolNames {
+  return useContext(ResourceToolNamesContext)
+}
+
+/** Maps each tool a preset's resources generate to its resource's name. */
+export function getResourceToolNames(
+  preset:
+    | Pick<AgentPresetRead, "resource_bindings" | "skill_resource_bindings">
+    | null
+    | undefined
+): ResourceToolNames {
+  const names = new Map<string, string>()
+  for (const binding of [
+    ...(preset?.resource_bindings ?? []),
+    ...(preset?.skill_resource_bindings ?? []),
+  ]) {
+    for (const tool of binding.tools ?? []) {
+      names.set(tool.name, binding.name)
+    }
+  }
+  return names
+}
 
 /** How a resource tool call reads in the chat. */
 export type ResourceToolDisplay = {
@@ -27,9 +65,6 @@ type ResourceOperation = {
   detail?: (input: Record<string, unknown>) => string | null
 }
 
-/** `resource.<kind>.<slug>_<8 hex of the resource ID>.<operation>` */
-const RESOURCE_TOOL_NAME =
-  /^resource\.([a-z]+)\.([a-z0-9_]+)_[0-9a-f]{8}\.([a-z_]+)$/
 const CASE_SLUG = /^case_(\d+)$/
 
 const RESOURCE_KIND_ICONS: Record<string, string> = {
@@ -96,37 +131,21 @@ const RESOURCE_OPERATIONS: Record<string, Record<string, ResourceOperation>> = {
   },
 }
 
-/** The resource label in a tool part's `tracecat` call metadata, if any. */
-export function getResourceToolLabel(
-  metadata: unknown
-): ResourceToolLabel | undefined {
-  const resource = asRecord(asRecord(metadata)?.tracecat)?.resource
-  const label = asRecord(resource)
-  if (
-    typeof label?.kind === "string" &&
-    typeof label.operation === "string" &&
-    typeof label.display_name === "string"
-  ) {
-    return label as ResourceToolLabel
-  }
-  return undefined
-}
-
 /**
  * How a generated resource tool reads, or null for any other tool. Names the
- * resource by its backend label, else by the slug in the tool name.
+ * resource from `names`, else by the slug in the tool name.
  */
 export function getResourceToolDisplay(
   toolName: string,
   input: unknown,
-  label: ResourceToolLabel | undefined,
+  names: ResourceToolNames,
   iconProps?: { className?: string }
 ): ResourceToolDisplay | null {
-  const match = RESOURCE_TOOL_NAME.exec(toolName)
-  if (!match) {
+  const parts = parseResourceToolName(toolName)
+  if (!parts) {
     return null
   }
-  const [, kind, slug, operationName] = match
+  const { kind, slug, operation: operationName } = parts
   const operations = Object.hasOwn(RESOURCE_OPERATIONS, kind)
     ? RESOURCE_OPERATIONS[kind]
     : undefined
@@ -138,9 +157,7 @@ export function getResourceToolDisplay(
     return null
   }
   const name =
-    label?.kind === kind && label.operation === operationName
-      ? (getNonEmptyString(label.display_name) ?? getNameFromSlug(kind, slug))
-      : getNameFromSlug(kind, slug)
+    getNonEmptyString(names.get(toolName)) ?? getNameFromSlug(kind, slug)
   const record = asRecord(parseInput(input))
   const title = `${name}${(record && operation.detail?.(record)) ?? ""}`
   const action = lowerFirst(operation.action)

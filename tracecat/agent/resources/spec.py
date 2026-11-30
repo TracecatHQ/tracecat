@@ -9,7 +9,11 @@ code stay unchanged. Adding a kind touches:
 - a field on ``SkillResources`` if skills can declare it,
 - a migration adding the ``agent_preset_version_resource`` FK column and
   extending its ``one_resource`` CHECK,
-- the frontend kind config in ``agent-preset-resources-panel.tsx``.
+- the frontend picker and icon in ``RESOURCE_KIND_UI``
+  (``resource-binding-controls.tsx``),
+- the chat verbs and icon in ``resource-tool-display.tsx``,
+- the skill editor in ``skill-resources.ts`` and ``skill-resources-panel.tsx``
+  if skills can declare it.
 """
 
 from __future__ import annotations
@@ -110,18 +114,6 @@ class ResourceKindSpec[R](ABC):
     @abstractmethod
     def name(self, resource: R) -> str:
         """Name shown in the UI and used for tool names."""
-
-    @abstractmethod
-    async def names_for_slugs(
-        self,
-        session: AsyncSession,
-        workspace_id: WorkspaceID,
-        slugs: Collection[str],
-    ) -> dict[uuid.UUID, str]:
-        """Names by ID of resources whose tool-name slug may be in ``slugs``.
-
-        A superset is fine: callers keep only exact tool-name matches.
-        """
 
     def describe(self, resource: R) -> str:
         """Sentence naming the resource for tool descriptions."""

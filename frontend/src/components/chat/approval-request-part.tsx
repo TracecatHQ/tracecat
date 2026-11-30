@@ -20,20 +20,16 @@ import {
   useState,
 } from "react"
 import type { ApprovalDecision } from "@/client"
-import {
-  Tool,
-  ToolContent,
-  ToolHeader,
-  ToolInput,
-  type ToolState,
-} from "@/components/ai-elements/tool"
+import type { ToolState } from "@/components/ai-elements/tool"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
-  getResourceToolDisplay,
-  ResourceToolName,
-} from "@/components/chat/resource-tool-display"
+  ApprovalToolLine,
+  ApprovalToolName,
+  getApprovalTool,
+  getWaitingToolState,
+} from "@/components/chat/approval-tool-line"
+import { useResourceToolNames } from "@/components/chat/resource-tool-display"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
-import { getIcon } from "@/components/icons"
 import { JsonViewWithControls } from "@/components/json-viewer"
 import { Button } from "@/components/ui/button"
 import {
@@ -48,9 +44,7 @@ import {
   isToolApprovedDecision,
   isToolDeniedDecision,
 } from "@/lib/chat"
-import { cn, copyToClipboard, reconstructActionType } from "@/lib/utils"
-
-const TOOL_ICON_PROPS = { className: "size-5 p-[3px]" } as const
+import { cn, copyToClipboard } from "@/lib/utils"
 
 type DecisionState = {
   action: ApprovalDecision["action"] | undefined
@@ -133,6 +127,7 @@ export function ApprovalRequestPart({
   const cannotExecuteAgents = useScopeCheck("agent:execute") === false
   const onSubmit = cannotExecuteAgents ? undefined : onSubmitProp
   const composerContext = useContext(ApprovalComposerContext)
+  const resourceToolNames = useResourceToolNames()
   const sectionRef = useRef<HTMLElement>(null)
   const [decisions, setDecisions] = useState<Record<string, DecisionState>>({})
   const [submittedDecisions, setSubmittedDecisions] = useState<
@@ -354,7 +349,7 @@ export function ApprovalRequestPart({
 
   const isComposer = variant === "composer"
   const lone = pending.length === 1 ? pending[0] : undefined
-  const loneTool = lone ? getApprovalTool(lone) : undefined
+  const loneTool = lone ? getApprovalTool(lone, resourceToolNames) : undefined
   const loneDecision = lone ? decisions[lone.tool_call_id] : undefined
   const loneEditing = loneDecision?.action === "override"
   const decisionsLocked = disabled || !canSubmit
@@ -402,7 +397,7 @@ export function ApprovalRequestPart({
       <ul className="divide-y divide-border/60">
         {pending.map((approval) => {
           const toolCallId = approval.tool_call_id
-          const tool = getApprovalTool(approval)
+          const tool = getApprovalTool(approval, resourceToolNames)
           const decision = decisions[toolCallId]
           const isEditing = decision?.action === "override"
           const approved = decision?.action === "approve" || isEditing
@@ -417,16 +412,10 @@ export function ApprovalRequestPart({
                 <div className="flex items-center gap-2.5">
                   <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-2 text-left">
                     <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-                    {tool.icon}
-                    <span
-                      title={tool.actionId}
-                      className={cn(
-                        "shrink-0 text-[12.5px] font-medium",
-                        !tool.resource && "font-mono"
-                      )}
-                    >
-                      {tool.name}
-                    </span>
+                    <ApprovalToolName
+                      tool={tool}
+                      className="shrink-0 text-[12.5px] font-medium"
+                    />
                     <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
                       {summarizeArgs(approval.args)}
                     </span>
@@ -596,16 +585,12 @@ export function ApprovalRequestPart({
         {lone ? (
           <>
             <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
-              {loneTool?.icon}
-              <span
-                title={loneTool?.actionId}
-                className={cn(
-                  "truncate text-xs",
-                  !loneTool?.resource && "font-mono"
-                )}
-              >
-                {loneTool?.name}
-              </span>
+              {loneTool && (
+                <ApprovalToolName
+                  tool={loneTool}
+                  className="truncate text-xs"
+                />
+              )}
             </div>
             <p className="mt-2 text-sm font-medium">Allow this tool call?</p>
             <div className="mt-2 max-h-48 overflow-auto">
@@ -655,32 +640,23 @@ export function ApprovalRequestPart({
         .filter((approval) => !pending.includes(approval))
         .map((approval) => {
           const toolCallId = approval.tool_call_id
-          const tool = getApprovalTool(approval)
+          const tool = getApprovalTool(approval, resourceToolNames)
           return (
             <div key={toolCallId} data-testid={`approval-card-${toolCallId}`}>
-              <Tool>
-                <ToolHeader
-                  title={tool.resource?.title ?? tool.actionId}
-                  verbs={tool.resource?.verbs}
-                  state={getApprovalToolState(
-                    submittedDecisions[toolCallId],
-                    sendingIds.has(toolCallId)
-                  )}
-                  icon={tool.icon}
-                />
-                <ToolContent>
-                  {tool.resource ? (
-                    <ResourceToolName toolName={tool.actionId} />
-                  ) : null}
-                  <ToolInput input={approval.args} />
-                </ToolContent>
-              </Tool>
+              <ApprovalToolLine
+                tool={tool}
+                args={approval.args}
+                state={getApprovalToolState(
+                  submittedDecisions[toolCallId],
+                  sendingIds.has(toolCallId)
+                )}
+              />
             </div>
           )
         })}
       {waitingInComposer &&
         pending.map((approval) => {
-          const tool = getApprovalTool(approval)
+          const tool = getApprovalTool(approval, resourceToolNames)
           const sent = composerContext.sentIds.has(approval.tool_call_id)
           const denied = composerContext.deniedIds.has(approval.tool_call_id)
           return (
@@ -692,26 +668,11 @@ export function ApprovalRequestPart({
                   : `approval-waiting-${approval.tool_call_id}`
               }
             >
-              <Tool>
-                <ToolHeader
-                  title={tool.resource?.title ?? tool.actionId}
-                  verbs={tool.resource?.verbs}
-                  state={
-                    denied
-                      ? "output-denied"
-                      : sent
-                        ? "input-available"
-                        : "approval-requested"
-                  }
-                  icon={tool.icon}
-                />
-                <ToolContent>
-                  {tool.resource ? (
-                    <ResourceToolName toolName={tool.actionId} />
-                  ) : null}
-                  <ToolInput input={approval.args} />
-                </ToolContent>
-              </Tool>
+              <ApprovalToolLine
+                tool={tool}
+                args={approval.args}
+                state={getWaitingToolState(sent, denied)}
+              />
             </div>
           )
         })}
@@ -724,16 +685,12 @@ export function ApprovalRequestPart({
         >
           <header className="flex items-center justify-between gap-3 border-b px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
-              {loneTool?.icon}
-              <span
-                title={loneTool?.actionId}
-                className={cn(
-                  "truncate text-[13px] font-medium",
-                  !loneTool?.resource && "font-mono"
-                )}
-              >
-                {loneTool?.name}
-              </span>
+              {loneTool && (
+                <ApprovalToolName
+                  tool={loneTool}
+                  className="truncate text-[13px] font-medium"
+                />
+              )}
             </div>
             <ApprovalStatus>Needs your approval</ApprovalStatus>
           </header>
@@ -940,23 +897,6 @@ function summarizeArgs(args: unknown): string {
     return `${key}: ${typeof item === "string" ? item : JSON.stringify(item)}`
   })
   return parts.length ? parts.join(", ") : "No arguments"
-}
-
-/** How an approval names its tool; resource tools read as their call. */
-function getApprovalTool(approval: ApprovalCard) {
-  const actionId = reconstructActionType(approval.tool_name)
-  const resource = getResourceToolDisplay(
-    actionId,
-    approval.args,
-    approval.resource,
-    TOOL_ICON_PROPS
-  )
-  return {
-    actionId,
-    resource,
-    icon: resource?.icon ?? getIcon(actionId, TOOL_ICON_PROPS),
-    name: resource?.label ?? actionId,
-  }
 }
 
 /** The tool line state for a call, from its decision and whether it is sending. */

@@ -10,8 +10,16 @@ import {
   type YAMLMap,
 } from "yaml"
 
-// Metadata keys the skill editor's pickers own.
-const PICKER_KEYS = new Set(["tools", "resources"])
+import { readSkillFrontmatterResources } from "@/lib/skill-resources"
+import { readSkillFrontmatterTools } from "@/lib/skill-tools"
+
+/** Picker-owned metadata keys the pickers can read; invalid ones stay visible to fix. */
+function pickerKeys(source: string): Set<string> {
+  const keys = new Set<string>()
+  if (readSkillFrontmatterTools(source).valid) keys.add("tools")
+  if (readSkillFrontmatterResources(source).valid) keys.add("resources")
+  return keys
+}
 
 function isPickerKey(pair: Pair, keys: Set<string>): boolean {
   return isScalar(pair.key) && keys.has(String(pair.key.value))
@@ -52,14 +60,15 @@ function hiddenPickerKeys(source: string): DecorationSet {
   if (!isMap(root)) return Decoration.none
   const metadata = document.get("metadata", true)
   if (!isMap(metadata)) return Decoration.none
-  const owned = metadata.items.filter((pair) => isPickerKey(pair, PICKER_KEYS))
+  const readable = pickerKeys(source)
+  const owned = metadata.items.filter((pair) => isPickerKey(pair, readable))
   if (owned.length === 0) return Decoration.none
 
   // Metadata holding only picker keys hides as one block.
   const [mapping, keys] =
     owned.length === metadata.items.length
       ? [root, new Set(["metadata"])]
-      : [metadata, PICKER_KEYS]
+      : [metadata, readable]
   const ranges = mapping.items.flatMap((pair, index) => {
     if (!isPickerKey(pair, keys)) return []
     const range = hiddenRange(source, mapping, index)

@@ -32,7 +32,6 @@ from tracecat.agent.backends.types import (
 )
 from tracecat.agent.channel_notifier import list_channel_destinations
 from tracecat.agent.control.schemas import AgentControlReceipt, AgentControlRequest
-from tracecat.agent.resources.labels import resource_tool_labels
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.channel_sync import (
     ChannelThreadUnavailable,
@@ -691,12 +690,6 @@ async def get_session_vercel(
         )
         messages = await svc.list_messages(session_id, with_authors=True)
         ui_messages = vercel.convert_chat_messages_to_ui(messages)
-        vercel.attach_resource_tool_labels(
-            ui_messages,
-            await resource_tool_labels(
-                session, agent_session.workspace_id, vercel.ui_tool_names(ui_messages)
-            ),
-        )
         return AgentSessionReadVercel(
             **session_read.model_dump(),
             messages=ui_messages,

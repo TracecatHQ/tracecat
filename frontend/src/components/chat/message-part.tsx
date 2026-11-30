@@ -41,8 +41,9 @@ import { ApprovalRequestPart } from "@/components/chat/approval-request-part"
 import { AgentReplyText } from "@/components/chat/artifact-mention"
 import {
   getResourceToolDisplay,
-  getResourceToolLabel,
   ResourceToolName,
+  type ResourceToolNames,
+  useResourceToolNames,
 } from "@/components/chat/resource-tool-display"
 import { SmoothResponse } from "@/components/chat/smooth-response"
 import { UserBubble } from "@/components/chat/user-bubble"
@@ -76,7 +77,6 @@ import {
   isInterruptArtifactError,
   isUserPrompt,
   type MessageActor,
-  type ResourceToolLabel,
   type ToolDenial,
   USER_MESSAGE_DATA_PART_TYPE,
 } from "@/lib/chat"
@@ -180,6 +180,7 @@ export function MessagePart({
   own = false,
 }: MessagePartProps) {
   const { expandSteps } = useChatVerbosityPolicy()
+  const resourceToolNames = useResourceToolNames()
   // Steps remount on a level change, since defaultOpen applies only on mount.
   const stepKey = `${id}-${partIdx}-${expandSteps ? "open" : "folded"}`
 
@@ -319,11 +320,7 @@ export function MessagePart({
         />
       )
     }
-    const display = getToolDisplay(
-      toolName,
-      part.input,
-      getResourceToolLabel(part.callProviderMetadata)
-    )
+    const display = getToolDisplay(toolName, part.input, resourceToolNames)
     const visibleErrorText =
       typeof errorText === "string" ? errorText : undefined
     let content: ReactNode
@@ -879,12 +876,12 @@ type ToolDisplay = {
 function getToolDisplay(
   toolName: string,
   input: unknown,
-  resourceLabel?: ResourceToolLabel
+  resourceToolNames: ResourceToolNames
 ): ToolDisplay {
   const resourceTool = getResourceToolDisplay(
     toolName,
     input,
-    resourceLabel,
+    resourceToolNames,
     TOOL_ICON_PROPS
   )
   if (resourceTool) {
@@ -1012,8 +1009,6 @@ export const MemoizedMessagePart = memo(MessagePart, (prev, next) => {
       prevPart.input === nextPart.input &&
       prevPart.output === nextPart.output &&
       getToolDenial(prevPart)?.reason === getToolDenial(nextPart)?.reason &&
-      getResourceToolLabel(prevPart.callProviderMetadata)?.display_name ===
-        getResourceToolLabel(nextPart.callProviderMetadata)?.display_name &&
       ("errorText" in prevPart
         ? (prevPart as { errorText?: string }).errorText
         : undefined) ===
