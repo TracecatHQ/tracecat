@@ -320,9 +320,13 @@ class AgentBackendRead(BaseModel):
     name: str
 
 
-class RetitleBrokenSessionsStatusRead(BaseModel):
-    """Status and progress counters for the workspace chat retitle background job."""
+class RetitleJobRead(BaseModel):
+    """Resource representation of a workspace chat retitle background job."""
 
+    id: str | None = Field(
+        default=None,
+        description="Run identifier for the background retitle job, or null when idle",
+    )
     status: Literal["idle", "running", "completed", "failed"] = Field(
         default="idle",
         description="Current lifecycle state of the background retitle job",

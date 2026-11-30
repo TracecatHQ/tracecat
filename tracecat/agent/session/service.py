@@ -1892,9 +1892,11 @@ class AgentSessionService(BaseWorkspaceService):
         )
 
     def _is_workspace_admin(self) -> bool:
-        """Return whether the caller holds ``workspace:update`` (org or workspace admin)."""
-        return self.role.scopes is not None and has_scope(
-            self.role.scopes, "workspace:update"
+        """Return whether the caller holds both ``workspace:update`` and ``agent:execute``."""
+        return (
+            self.role.scopes is not None
+            and has_scope(self.role.scopes, "workspace:update")
+            and has_scope(self.role.scopes, "agent:execute")
         )
 
     def _can_edit_builder_sessions(self) -> bool:

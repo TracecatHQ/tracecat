@@ -35394,8 +35394,21 @@ export const $ResultMessage = {
   title: "ResultMessage",
 } as const
 
-export const $RetitleBrokenSessionsStatusRead = {
+export const $RetitleJobRead = {
   properties: {
+    id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description:
+        "Run identifier for the background retitle job, or null when idle",
+    },
     status: {
       type: "string",
       enum: ["idle", "running", "completed", "failed"],
@@ -35436,9 +35449,9 @@ export const $RetitleBrokenSessionsStatusRead = {
     },
   },
   type: "object",
-  title: "RetitleBrokenSessionsStatusRead",
+  title: "RetitleJobRead",
   description:
-    "Status and progress counters for the workspace chat retitle background job.",
+    "Resource representation of a workspace chat retitle background job.",
 } as const
 
 export const $Role = {

@@ -4,17 +4,16 @@ import { RetitleBrokenChatsButton } from "@/components/chat/retitle-broken-chats
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
-let scopes = new Set<string>(["workspace:update"])
+let scopes = new Set<string>(["workspace:update", "agent:execute"])
 
 const mockGetStatus = jest.fn()
 const mockStartJob = jest.fn()
 const mockToast = jest.fn()
 
 jest.mock("@/client", () => ({
-  agentSessionsGetRetitleBrokenSessions: (...args: unknown[]) =>
+  agentSessionsGetCurrentRetitleJob: (...args: unknown[]) =>
     mockGetStatus(...args),
-  agentSessionsStartRetitleBrokenSessions: (...args: unknown[]) =>
-    mockStartJob(...args),
+  agentSessionsCreateRetitleJob: (...args: unknown[]) => mockStartJob(...args),
 }))
 
 jest.mock("@/components/auth/scope-guard", () => ({
@@ -42,11 +41,25 @@ function createWrapper(queryClient: QueryClient) {
 describe("RetitleBrokenChatsButton", () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    scopes = new Set(["workspace:update"])
+    scopes = new Set(["workspace:update", "agent:execute"])
   })
 
-  it("hides when workspace:update scope is missing", () => {
+  it("hides when workspace:update or agent:execute scope is missing", () => {
     scopes = new Set(["agent:execute", "agent:read"])
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    const { container } = render(<RetitleBrokenChatsButton />, {
+      wrapper: createWrapper(queryClient),
+    })
+
+    expect(container).toBeEmptyDOMElement()
+    expect(mockGetStatus).not.toHaveBeenCalled()
+  })
+
+  it("hides for settings-only credentials without agent:execute", () => {
+    scopes = new Set(["workspace:update"])
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })

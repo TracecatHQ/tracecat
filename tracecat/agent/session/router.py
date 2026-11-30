@@ -41,8 +41,8 @@ from tracecat.agent.session.channel_sync import (
 )
 from tracecat.agent.session.retitle_workflow import (
     RetitleBrokenSessionsProgress,
-    get_retitle_broken_sessions_status,
-    start_retitle_broken_sessions_job,
+    get_retitle_job_status,
+    start_retitle_job,
 )
 from tracecat.agent.session.schemas import (
     AgentBackendRead,
@@ -59,7 +59,7 @@ from tracecat.agent.session.schemas import (
     AgentSessionReadVercel,
     AgentSessionReadWithMessages,
     AgentSessionUpdate,
-    RetitleBrokenSessionsStatusRead,
+    RetitleJobRead,
 )
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import (
@@ -239,10 +239,11 @@ async def list_agent_backends(
     ]
 
 
-def _to_retitle_status_read(
+def _to_retitle_job_read(
     progress: RetitleBrokenSessionsProgress,
-) -> RetitleBrokenSessionsStatusRead:
-    return RetitleBrokenSessionsStatusRead(
+) -> RetitleJobRead:
+    return RetitleJobRead(
+        id=progress.id,
         status=progress.status,
         total=progress.total,
         processed=progress.processed,
@@ -252,22 +253,22 @@ def _to_retitle_status_read(
     )
 
 
-@router.get("/retitle-broken")
-@require_scope("workspace:update")
-async def get_retitle_broken_sessions(
+@router.get("/retitle-jobs/current")
+@require_scope("workspace:update", "agent:read")
+async def get_current_retitle_job(
     role: WorkspaceActorRouteRole,
-) -> RetitleBrokenSessionsStatusRead:
-    """Return live or last completed progress for the workspace retitle job."""
+) -> RetitleJobRead:
+    """Return the active or most recent chat retitle job for the workspace."""
     if role.workspace_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Workspace context is required.",
         )
     try:
-        progress = await get_retitle_broken_sessions_status(role.workspace_id)
+        progress = await get_retitle_job_status(role.workspace_id)
     except RPCError as exc:
         logger.warning(
-            "Failed to query retitle broken sessions job status",
+            "Failed to query current retitle job status",
             workspace_id=str(role.workspace_id),
             error=str(exc),
         )
@@ -275,23 +276,65 @@ async def get_retitle_broken_sessions(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Background job service is temporarily unavailable.",
         ) from exc
-    return _to_retitle_status_read(progress)
+    if progress is None:
+        return RetitleJobRead(status="idle")
+    return _to_retitle_job_read(progress)
+
+
+@router.get(
+    "/retitle-jobs/{job_id}",
+    responses={
+        404: {"description": "Retitle job not found in this workspace"},
+        503: {"description": "Background job service is temporarily unavailable"},
+    },
+)
+@require_scope("workspace:update", "agent:read")
+async def get_retitle_job(
+    job_id: uuid.UUID,
+    role: WorkspaceActorRouteRole,
+) -> RetitleJobRead:
+    """Return status and progress for a specific chat retitle job."""
+    if role.workspace_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace context is required.",
+        )
+    try:
+        progress = await get_retitle_job_status(role.workspace_id, job_id=str(job_id))
+    except RPCError as exc:
+        logger.warning(
+            "Failed to query retitle job status",
+            workspace_id=str(role.workspace_id),
+            job_id=str(job_id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Background job service is temporarily unavailable.",
+        ) from exc
+    if progress is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Retitle job not found.",
+        )
+    return _to_retitle_job_read(progress)
 
 
 @router.post(
-    "/retitle-broken",
+    "/retitle-jobs",
     status_code=status.HTTP_202_ACCEPTED,
     responses={
         400: {"description": "No default model configured for this organization"},
         503: {"description": "Background job service is temporarily unavailable"},
     },
 )
-@require_scope("workspace:update")
-async def start_retitle_broken_sessions(
+@require_scope("workspace:update", "agent:execute")
+async def create_retitle_job(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-) -> RetitleBrokenSessionsStatusRead:
-    """Start (or attach to) the background job that renames broken chat titles."""
+    response: Response,
+) -> RetitleJobRead:
+    """Create (or attach to) a workspace background job that renames broken chat titles."""
     model_selection = await AgentManagementService(
         session, role
     ).get_default_model_selection()
@@ -302,10 +345,10 @@ async def start_retitle_broken_sessions(
         )
 
     try:
-        progress = await start_retitle_broken_sessions_job(role)
+        progress = await start_retitle_job(role)
     except RPCError as exc:
         logger.warning(
-            "Failed to start retitle broken sessions job",
+            "Failed to create retitle job",
             workspace_id=str(role.workspace_id),
             error=str(exc),
         )
@@ -313,7 +356,11 @@ async def start_retitle_broken_sessions(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Background job service is temporarily unavailable.",
         ) from exc
-    return _to_retitle_status_read(progress)
+    if progress.id is not None and role.workspace_id is not None:
+        response.headers["Location"] = (
+            f"/workspaces/{role.workspace_id}/agent/sessions/retitle-jobs/{progress.id}"
+        )
+    return _to_retitle_job_read(progress)
 
 
 @router.post(

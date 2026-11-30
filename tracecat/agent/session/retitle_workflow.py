@@ -67,6 +67,7 @@ class RetitleSingleSessionResult(BaseModel):
 class RetitleBrokenSessionsProgress(BaseModel):
     """Live or terminal progress snapshot for a workspace retitle job."""
 
+    id: str | None = Field(default=None)
     status: Literal["idle", "running", "completed", "failed"] = Field(default="running")
     total: int = Field(default=0)
     processed: int = Field(default=0)
@@ -162,42 +163,59 @@ class RetitleBrokenSessionsWorkflow:
         return self._progress
 
 
-async def get_retitle_broken_sessions_status(
+async def get_retitle_job_status(
     workspace_id: uuid.UUID,
-) -> RetitleBrokenSessionsProgress:
-    """Read the live or last completed retitle job status for a workspace."""
+    *,
+    job_id: str | None = None,
+) -> RetitleBrokenSessionsProgress | None:
+    """Read live or terminal status for the current or specified workspace retitle job.
+
+    When ``job_id`` is omitted, returns ``status="idle"`` if no job has run yet.
+    When ``job_id`` is provided and no matching run exists, returns ``None``.
+    """
     client = await get_temporal_client()
-    handle = client.get_workflow_handle(retitle_workflow_id(workspace_id))
+    handle = client.get_workflow_handle(
+        retitle_workflow_id(workspace_id),
+        run_id=job_id,
+    )
     try:
         desc = await handle.describe(rpc_timeout=_RPC_TIMEOUT)
     except RPCError as exc:
         if exc.status == RPCStatusCode.NOT_FOUND:
+            if job_id is not None:
+                return None
             return RetitleBrokenSessionsProgress(status="idle")
         raise
 
+    resolved_id = desc.run_id or job_id
+
     if desc.status == WorkflowExecutionStatus.RUNNING:
-        return await handle.query(
+        progress = await handle.query(
             RetitleBrokenSessionsWorkflow.get_progress,
             rpc_timeout=_RPC_TIMEOUT,
         )
+        return progress.model_copy(update={"id": resolved_id})
 
     if desc.status == WorkflowExecutionStatus.COMPLETED:
         result = await handle.result(rpc_timeout=_RPC_TIMEOUT)
-        if isinstance(result, RetitleBrokenSessionsProgress):
-            return result
-        return RetitleBrokenSessionsProgress.model_validate(result)
+        progress = (
+            result
+            if isinstance(result, RetitleBrokenSessionsProgress)
+            else RetitleBrokenSessionsProgress.model_validate(result)
+        )
+        return progress.model_copy(update={"id": resolved_id})
 
     try:
         progress = await handle.query(
             RetitleBrokenSessionsWorkflow.get_progress,
             rpc_timeout=_RPC_TIMEOUT,
         )
-        return progress.model_copy(update={"status": "failed"})
+        return progress.model_copy(update={"id": resolved_id, "status": "failed"})
     except RPCError:
-        return RetitleBrokenSessionsProgress(status="failed")
+        return RetitleBrokenSessionsProgress(id=resolved_id, status="failed")
 
 
-async def start_retitle_broken_sessions_job(
+async def start_retitle_job(
     role: Role,
 ) -> RetitleBrokenSessionsProgress:
     """Start (or attach to an already-running) workspace retitle background job."""
@@ -222,4 +240,7 @@ async def start_retitle_broken_sessions_job(
             workspace_id=str(role.workspace_id),
             workflow_id=wf_id,
         )
-    return await get_retitle_broken_sessions_status(role.workspace_id)
+    progress = await get_retitle_job_status(role.workspace_id)
+    if progress is None:
+        return RetitleBrokenSessionsProgress(status="running")
+    return progress

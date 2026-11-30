@@ -25,9 +25,9 @@ from tracecat.agent.session.retitle_workflow import (
     RetitleBrokenSessionsProgress,
     RetitleBrokenSessionsWorkflow,
     RetitleSingleSessionResult,
-    get_retitle_broken_sessions_status,
+    get_retitle_job_status,
     retitle_workflow_id,
-    start_retitle_broken_sessions_job,
+    start_retitle_job,
 )
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
@@ -151,6 +151,35 @@ async def test_retitle_broken_session_renames_teammates_session_for_admin() -> N
     assert outcome == "renamed"
     db_session.execute.assert_awaited_once()
     db_session.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_retitle_broken_session_skips_settings_only_credentials() -> None:
+    role = _make_role(scopes=frozenset({"workspace:update"}))
+    svc, db_session = _make_service(role)
+    session_id = uuid.uuid4()
+
+    with (
+        patch.object(
+            svc,
+            "get_session",
+            AsyncMock(
+                return_value=_make_session(
+                    session_id=session_id, title="Chat 3", created_by=uuid.uuid4()
+                )
+            ),
+        ),
+        patch.object(
+            svc,
+            "extract_title_prompt_for_session",
+            AsyncMock(return_value="Should not be called"),
+        ) as extract_mock,
+    ):
+        outcome = await svc.retitle_broken_session(session_id, expected_title="Chat 3")
+
+    assert outcome == "skipped"
+    extract_mock.assert_not_awaited()
+    db_session.execute.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -498,23 +527,53 @@ async def test_get_status_returns_idle_when_workflow_not_found() -> None:
         "tracecat.agent.session.retitle_workflow.get_temporal_client",
         AsyncMock(return_value=client),
     ):
-        progress = await get_retitle_broken_sessions_status(workspace_id)
+        progress = await get_retitle_job_status(workspace_id)
 
+    assert progress is not None
     assert progress.status == "idle"
+    assert progress.id is None
     client.get_workflow_handle.assert_called_once_with(
-        retitle_workflow_id(workspace_id)
+        retitle_workflow_id(workspace_id),
+        run_id=None,
+    )
+
+
+@pytest.mark.anyio
+async def test_get_status_returns_none_for_missing_job_id() -> None:
+    workspace_id = uuid.uuid4()
+    job_id = str(uuid.uuid4())
+    handle = MagicMock()
+    handle.describe = AsyncMock(
+        side_effect=RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
+    )
+    client = MagicMock()
+    client.get_workflow_handle.return_value = handle
+
+    with patch(
+        "tracecat.agent.session.retitle_workflow.get_temporal_client",
+        AsyncMock(return_value=client),
+    ):
+        progress = await get_retitle_job_status(workspace_id, job_id=job_id)
+
+    assert progress is None
+    client.get_workflow_handle.assert_called_once_with(
+        retitle_workflow_id(workspace_id),
+        run_id=job_id,
     )
 
 
 @pytest.mark.anyio
 async def test_get_status_queries_running_workflow() -> None:
     workspace_id = uuid.uuid4()
+    run_id = str(uuid.uuid4())
     expected = RetitleBrokenSessionsProgress(
         status="running", total=10, processed=4, renamed=3, skipped=1, failed=0
     )
     handle = MagicMock()
     handle.describe = AsyncMock(
-        return_value=SimpleNamespace(status=WorkflowExecutionStatus.RUNNING)
+        return_value=SimpleNamespace(
+            status=WorkflowExecutionStatus.RUNNING, run_id=run_id
+        )
     )
     handle.query = AsyncMock(return_value=expected)
     client = MagicMock()
@@ -524,9 +583,9 @@ async def test_get_status_queries_running_workflow() -> None:
         "tracecat.agent.session.retitle_workflow.get_temporal_client",
         AsyncMock(return_value=client),
     ):
-        progress = await get_retitle_broken_sessions_status(workspace_id)
+        progress = await get_retitle_job_status(workspace_id)
 
-    assert progress == expected
+    assert progress == expected.model_copy(update={"id": run_id})
     handle.query.assert_awaited_once()
 
 
@@ -534,10 +593,13 @@ async def test_get_status_queries_running_workflow() -> None:
 async def test_start_job_starts_workflow_and_returns_running() -> None:
     role = _make_role()
     assert role.workspace_id is not None
+    run_id = str(uuid.uuid4())
     expected = RetitleBrokenSessionsProgress(status="running")
     handle = MagicMock()
     handle.describe = AsyncMock(
-        return_value=SimpleNamespace(status=WorkflowExecutionStatus.RUNNING)
+        return_value=SimpleNamespace(
+            status=WorkflowExecutionStatus.RUNNING, run_id=run_id
+        )
     )
     handle.query = AsyncMock(return_value=expected)
     client = MagicMock()
@@ -548,7 +610,8 @@ async def test_start_job_starts_workflow_and_returns_running() -> None:
         "tracecat.agent.session.retitle_workflow.get_temporal_client",
         AsyncMock(return_value=client),
     ):
-        progress = await start_retitle_broken_sessions_job(role)
+        progress = await start_retitle_job(role)
 
     assert progress.status == "running"
+    assert progress.id == run_id
     client.start_workflow.assert_awaited_once()

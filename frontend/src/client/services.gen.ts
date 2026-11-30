@@ -287,14 +287,18 @@ import type {
   AgentSessionsCancelSessionResponse,
   AgentSessionsControlSessionData,
   AgentSessionsControlSessionResponse,
+  AgentSessionsCreateRetitleJobData,
+  AgentSessionsCreateRetitleJobResponse,
   AgentSessionsCreateSessionData,
   AgentSessionsCreateSessionResponse,
   AgentSessionsDeleteSessionData,
   AgentSessionsDeleteSessionResponse,
   AgentSessionsForkSessionData,
   AgentSessionsForkSessionResponse,
-  AgentSessionsGetRetitleBrokenSessionsData,
-  AgentSessionsGetRetitleBrokenSessionsResponse,
+  AgentSessionsGetCurrentRetitleJobData,
+  AgentSessionsGetCurrentRetitleJobResponse,
+  AgentSessionsGetRetitleJobData,
+  AgentSessionsGetRetitleJobResponse,
   AgentSessionsGetSessionChannelSyncData,
   AgentSessionsGetSessionChannelSyncResponse,
   AgentSessionsGetSessionData,
@@ -313,8 +317,6 @@ import type {
   AgentSessionsRemoveSessionArtifactResponse,
   AgentSessionsSendMessageData,
   AgentSessionsSendMessageResponse,
-  AgentSessionsStartRetitleBrokenSessionsData,
-  AgentSessionsStartRetitleBrokenSessionsResponse,
   AgentSessionsStreamSessionEventsData,
   AgentSessionsStreamSessionEventsResponse,
   AgentSessionsStreamSessionFeedData,
@@ -9597,19 +9599,19 @@ export const agentSessionsListAgentBackends = (
 }
 
 /**
- * Get Retitle Broken Sessions
- * Return live or last completed progress for the workspace retitle job.
+ * Get Current Retitle Job
+ * Return the active or most recent chat retitle job for the workspace.
  * @param data The data for the request.
  * @param data.workspaceId
- * @returns RetitleBrokenSessionsStatusRead Successful Response
+ * @returns RetitleJobRead Successful Response
  * @throws ApiError
  */
-export const agentSessionsGetRetitleBrokenSessions = (
-  data: AgentSessionsGetRetitleBrokenSessionsData
-): CancelablePromise<AgentSessionsGetRetitleBrokenSessionsResponse> => {
+export const agentSessionsGetCurrentRetitleJob = (
+  data: AgentSessionsGetCurrentRetitleJobData
+): CancelablePromise<AgentSessionsGetCurrentRetitleJobResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/retitle-broken",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/current",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -9620,19 +9622,46 @@ export const agentSessionsGetRetitleBrokenSessions = (
 }
 
 /**
- * Start Retitle Broken Sessions
- * Start (or attach to) the background job that renames broken chat titles.
+ * Get Retitle Job
+ * Return status and progress for a specific chat retitle job.
  * @param data The data for the request.
+ * @param data.jobId
  * @param data.workspaceId
- * @returns RetitleBrokenSessionsStatusRead Successful Response
+ * @returns RetitleJobRead Successful Response
  * @throws ApiError
  */
-export const agentSessionsStartRetitleBrokenSessions = (
-  data: AgentSessionsStartRetitleBrokenSessionsData
-): CancelablePromise<AgentSessionsStartRetitleBrokenSessionsResponse> => {
+export const agentSessionsGetRetitleJob = (
+  data: AgentSessionsGetRetitleJobData
+): CancelablePromise<AgentSessionsGetRetitleJobResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/{job_id}",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "Retitle job not found in this workspace",
+      422: "Validation Error",
+      503: "Background job service is temporarily unavailable",
+    },
+  })
+}
+
+/**
+ * Create Retitle Job
+ * Create (or attach to) a workspace background job that renames broken chat titles.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns RetitleJobRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsCreateRetitleJob = (
+  data: AgentSessionsCreateRetitleJobData
+): CancelablePromise<AgentSessionsCreateRetitleJobResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/agent/sessions/retitle-broken",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs",
     path: {
       workspace_id: data.workspaceId,
     },

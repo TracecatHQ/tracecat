@@ -3,9 +3,9 @@
 import { Loader2, Sparkles } from "lucide-react"
 import { useEffect, useRef } from "react"
 import {
-  agentSessionsGetRetitleBrokenSessions,
-  agentSessionsStartRetitleBrokenSessions,
-  type RetitleBrokenSessionsStatusRead,
+  agentSessionsCreateRetitleJob,
+  agentSessionsGetCurrentRetitleJob,
+  type RetitleJobRead,
 } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { Button } from "@/components/ui/button"
@@ -33,7 +33,7 @@ function getErrorDetail(error: unknown): string {
   return "Failed to start chat rename job."
 }
 
-function getRunningLabel(status: RetitleBrokenSessionsStatusRead): string {
+function getRunningLabel(status: RetitleJobRead): string {
   const total = status.total ?? 0
   const renamed = status.renamed ?? 0
   if (total === 0) {
@@ -42,7 +42,7 @@ function getRunningLabel(status: RetitleBrokenSessionsStatusRead): string {
   return `${renamed} / ${total} renamed`
 }
 
-function getRunningTooltip(status: RetitleBrokenSessionsStatusRead): string {
+function getRunningTooltip(status: RetitleJobRead): string {
   const total = status.total ?? 0
   const processed = status.processed ?? 0
   const renamed = status.renamed ?? 0
@@ -61,9 +61,7 @@ function getRunningTooltip(status: RetitleBrokenSessionsStatusRead): string {
   return parts.join(" · ")
 }
 
-function getCompletionDescription(
-  status: RetitleBrokenSessionsStatusRead
-): string {
+function getCompletionDescription(status: RetitleJobRead): string {
   const total = status.total ?? 0
   const renamed = status.renamed ?? 0
   const skipped = status.skipped ?? 0
@@ -89,23 +87,25 @@ function getCompletionDescription(
 export function RetitleBrokenChatsButton() {
   const workspaceId = useWorkspaceId()
   const queryClient = useQueryClient()
-  const isWorkspaceAdmin = useScopeCheck("workspace:update")
+  const hasWorkspaceUpdate = useScopeCheck("workspace:update")
+  const hasAgentExecute = useScopeCheck("agent:execute")
+  const canRetitleChats = hasWorkspaceUpdate && hasAgentExecute
   const wasRunningRef = useRef(false)
   const lastRenamedRef = useRef(0)
 
-  const queryKey = ["retitle-broken-sessions", workspaceId] as const
+  const queryKey = ["retitle-jobs", "current", workspaceId] as const
 
   const statusQuery = useQuery({
     queryKey,
-    queryFn: () => agentSessionsGetRetitleBrokenSessions({ workspaceId }),
-    enabled: Boolean(workspaceId) && isWorkspaceAdmin,
+    queryFn: () => agentSessionsGetCurrentRetitleJob({ workspaceId }),
+    enabled: Boolean(workspaceId) && canRetitleChats,
     refetchInterval: (query) =>
       query.state.data?.status === "running" ? RETITLE_POLL_INTERVAL_MS : false,
     refetchOnWindowFocus: false,
   })
 
   const startMutation = useMutation({
-    mutationFn: () => agentSessionsStartRetitleBrokenSessions({ workspaceId }),
+    mutationFn: () => agentSessionsCreateRetitleJob({ workspaceId }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKey, data)
       if (data.status === "running") {
@@ -182,7 +182,7 @@ export function RetitleBrokenChatsButton() {
     }
   }, [jobStatus, queryClient, workspaceId])
 
-  if (!isWorkspaceAdmin) {
+  if (!canRetitleChats) {
     return null
   }
 

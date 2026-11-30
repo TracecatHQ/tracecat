@@ -10965,9 +10965,13 @@ export type ResultMessage = {
 }
 
 /**
- * Status and progress counters for the workspace chat retitle background job.
+ * Resource representation of a workspace chat retitle background job.
  */
-export type RetitleBrokenSessionsStatusRead = {
+export type RetitleJobRead = {
+  /**
+   * Run identifier for the background retitle job, or null when idle
+   */
+  id?: string | null
   /**
    * Current lifecycle state of the background retitle job
    */
@@ -19151,19 +19155,24 @@ export type AgentSessionsListAgentBackendsData = {
 
 export type AgentSessionsListAgentBackendsResponse = Array<AgentBackendRead>
 
-export type AgentSessionsGetRetitleBrokenSessionsData = {
+export type AgentSessionsGetCurrentRetitleJobData = {
   workspaceId: string
 }
 
-export type AgentSessionsGetRetitleBrokenSessionsResponse =
-  RetitleBrokenSessionsStatusRead
+export type AgentSessionsGetCurrentRetitleJobResponse = RetitleJobRead
 
-export type AgentSessionsStartRetitleBrokenSessionsData = {
+export type AgentSessionsGetRetitleJobData = {
+  jobId: string
   workspaceId: string
 }
 
-export type AgentSessionsStartRetitleBrokenSessionsResponse =
-  RetitleBrokenSessionsStatusRead
+export type AgentSessionsGetRetitleJobResponse = RetitleJobRead
+
+export type AgentSessionsCreateRetitleJobData = {
+  workspaceId: string
+}
+
+export type AgentSessionsCreateRetitleJobResponse = RetitleJobRead
 
 export type AgentSessionsCreateSessionData = {
   requestBody: AgentSessionCreate
@@ -27184,27 +27193,52 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/agent/sessions/retitle-broken": {
+  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/current": {
     get: {
-      req: AgentSessionsGetRetitleBrokenSessionsData
+      req: AgentSessionsGetCurrentRetitleJobData
       res: {
         /**
          * Successful Response
          */
-        200: RetitleBrokenSessionsStatusRead
+        200: RetitleJobRead
         /**
          * Validation Error
          */
         422: HTTPValidationError
       }
     }
-    post: {
-      req: AgentSessionsStartRetitleBrokenSessionsData
+  }
+  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/{job_id}": {
+    get: {
+      req: AgentSessionsGetRetitleJobData
       res: {
         /**
          * Successful Response
          */
-        202: RetitleBrokenSessionsStatusRead
+        200: RetitleJobRead
+        /**
+         * Retitle job not found in this workspace
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Background job service is temporarily unavailable
+         */
+        503: unknown
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs": {
+    post: {
+      req: AgentSessionsCreateRetitleJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: RetitleJobRead
         /**
          * No default model configured for this organization
          */
