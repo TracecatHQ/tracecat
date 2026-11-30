@@ -27,7 +27,6 @@ import {
 } from "@/client"
 import { retryHandler, type TracecatApiError } from "@/lib/errors"
 import {
-  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -94,8 +93,10 @@ export function useTriggers(
     getNextPageParam: (page) =>
       page.has_more ? (page.next_cursor ?? undefined) : undefined,
     enabled: enabled && Boolean(workspaceId),
-    // Keep the rows (and the tab counts) while another filter loads.
-    placeholderData: keepPreviousData,
+    // Keep the rows (and the tab counts) while another filter loads, but
+    // never another workspace's: the page stays mounted across a switch.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === workspaceId ? previous : undefined,
     retry: retryHandler,
     meta: { suppressErrorToast: true },
   })

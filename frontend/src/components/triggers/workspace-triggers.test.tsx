@@ -74,8 +74,9 @@ jest.mock("@/hooks/use-entitlements", () => ({
     isLoading: false,
   }),
 }))
+let workspaceId = "workspace-1"
 jest.mock("@/providers/workspace-id", () => ({
-  useWorkspaceId: () => "workspace-1",
+  useWorkspaceId: () => workspaceId,
 }))
 let searchParams = new URLSearchParams()
 const replace = jest.fn()
@@ -233,6 +234,7 @@ function renderWithClient(ui: ReactNode) {
 beforeEach(() => {
   jest.clearAllMocks()
   searchParams = new URLSearchParams()
+  workspaceId = "workspace-1"
   entitled = true
   entitlementsFailed = false
   presets = []
@@ -423,6 +425,38 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
       "/workspaces/workspace-1/triggers?kind=schedule",
       { scroll: false }
     )
+  })
+
+  it("never shows another workspace's rows while the new one loads", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /New uploads/ })
+    ).toBeInTheDocument()
+
+    jest
+      .mocked(triggersListTriggers)
+      // Never settles: the new workspace's list stays loading.
+      .mockImplementationOnce(
+        () =>
+          new Promise(() => {}) as unknown as ReturnType<
+            typeof triggersListTriggers
+          >
+      )
+    workspaceId = "workspace-2"
+    rerender(<WorkspaceTriggers />)
+
+    await waitFor(() =>
+      expect(triggersListTriggers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ workspaceId: "workspace-2" })
+      )
+    )
+    expect(screen.queryByRole("link", { name: /New uploads/ })).toBeNull()
+    expect(screen.queryByRole("tab")).toBeNull()
   })
 
   it("hides the tab row with fewer than two kinds", async () => {
