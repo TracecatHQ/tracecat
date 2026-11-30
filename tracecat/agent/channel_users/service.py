@@ -44,10 +44,6 @@ from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.authz.service import query_effective_scopes
-from tracecat.db.engine import (
-    get_async_session_bypass_rls_context_manager,
-    get_async_session_tenant_context_manager,
-)
 from tracecat.db.models import (
     AgentChannelBot,
     AgentChannelUser,
@@ -293,23 +289,18 @@ async def _ensure_unused(jti: str) -> None:
         raise ChannelLinkInvalid("This link was already used")
 
 
-async def _claim_once(jti: str, exp: int) -> None:
-    """Mark a link token or sign-in state used until it expires."""
-    ttl = max(1, exp - int(datetime.now(UTC).timestamp()))
-    redis = await get_redis_client()
-    if not await redis.set_if_not_exists(_used_key(jti), "1", expire_seconds=ttl):
-        raise ChannelLinkInvalid("This link was already used")
-
-
 @asynccontextmanager
 async def _claimed_once(sign_in: ChannelLinkSignIn) -> AsyncIterator[None]:
     """Hold the sign-in's single use; a failure or cancellation frees it for a retry."""
-    await _claim_once(sign_in.jti, sign_in.exp)
+    ttl = max(1, sign_in.exp - int(datetime.now(UTC).timestamp()))
+    redis = await get_redis_client()
+    key = _used_key(sign_in.jti)
+    if not await redis.set_if_not_exists(key, "1", expire_seconds=ttl):
+        raise ChannelLinkInvalid("This link was already used")
     try:
         yield
     except BaseException:
-        redis = await get_redis_client()
-        await redis.delete(_used_key(sign_in.jti))
+        await redis.delete(key)
         raise
 
 
@@ -411,84 +402,91 @@ def _active_org_bots(organization_id: OrganizationID) -> ColumnElement[bool]:
 
 
 async def settings_sign_in_bot(
-    organization_id: OrganizationID,
-) -> AgentChannelBot | None:
+    bots_session: AsyncSession, *, organization_id: OrganizationID
+) -> AgentChannelBot:
     """The active bot whose app signs in from Settings; a platform app first, since it
-    signs in any tenant."""
-    # Bots are workspace rows; the org filter is explicit.
-    async with get_async_session_bypass_rls_context_manager() as session:
-        return await session.scalar(
-            select(AgentChannelBot)
-            .where(_active_org_bots(organization_id))
-            .order_by(
-                (AgentChannelBot.app_owner == ChannelBotAppOwner.PLATFORM).desc(),
-                AgentChannelBot.created_at.desc(),
-            )
-            .limit(1)
+    signs in any tenant. `bots_session` bypasses RLS to read every workspace's bots.
+
+    Raises:
+        TracecatValidationError: If the org has no active bot to sign in through.
+    """
+    bot = await bots_session.scalar(
+        select(AgentChannelBot)
+        .where(_active_org_bots(organization_id))
+        .order_by(
+            (AgentChannelBot.app_owner == ChannelBotAppOwner.PLATFORM).desc(),
+            AgentChannelBot.created_at.desc(),
         )
+        .limit(1)
+    )
+    if bot is None:
+        raise TracecatValidationError(
+            "Add a Slack bot to a workspace before linking a Slack account"
+        )
+    return bot
 
 
 async def start_settings_sign_in(
-    *, organization_id: OrganizationID, user_id: uuid.UUID
+    session: AsyncSession,
+    *,
+    organization_id: OrganizationID,
+    bot: AgentChannelBot,
+    user_id: uuid.UUID,
 ) -> str:
     """Return a provider sign-in URL for linking from Settings, with no link token.
 
     Raises:
-        TracecatValidationError: If the org has no active bot to sign in through.
         ChannelLinkInvalid: If the user is not a member.
     """
-    if (bot := await settings_sign_in_bot(organization_id)) is None:
-        raise TracecatValidationError(
-            "Add a Slack bot to a workspace before linking a Slack account"
-        )
-    async with get_async_session_tenant_context_manager(
-        workspace_id=bot.workspace_id
-    ) as session:
-        await _ensure_channels_member(
-            session, organization_id=organization_id, user_id=user_id
-        )
-        return await require_channel_bot_admin().provider_sign_in_url(
-            session,
-            _bot_service_role(organization_id, bot.workspace_id),
-            bot.id,
-            state=mint_sign_in_state(
-                ChannelLinkSignIn(
-                    organization_id=organization_id,
-                    workspace_id=bot.workspace_id,
-                    bot_id=bot.id,
-                    user_id=user_id,
-                )
-            ),
-            redirect_uri=channel_link_callback_url(),
-        )
+    await _ensure_channels_member(
+        session, organization_id=organization_id, user_id=user_id
+    )
+    return await require_channel_bot_admin().provider_sign_in_url(
+        session,
+        _bot_service_role(organization_id, bot.workspace_id),
+        bot.id,
+        state=mint_sign_in_state(
+            ChannelLinkSignIn(
+                organization_id=organization_id,
+                workspace_id=bot.workspace_id,
+                bot_id=bot.id,
+                user_id=user_id,
+            )
+        ),
+        redirect_uri=channel_link_callback_url(),
+    )
 
 
 async def _has_active_bot(
-    organization_id: OrganizationID, identity: ChannelIdentity
+    bots_session: AsyncSession,
+    organization_id: OrganizationID,
+    identity: ChannelIdentity,
 ) -> bool:
-    async with get_async_session_bypass_rls_context_manager() as bots_session:
-        return bool(
-            await bots_session.scalar(
-                select(
-                    exists().where(
-                        _active_org_bots(organization_id),
-                        AgentChannelBot.provider == identity.provider,
-                        AgentChannelBot.provider_tenant_id
-                        == identity.provider_tenant_id,
-                    )
+    return bool(
+        await bots_session.scalar(
+            select(
+                exists().where(
+                    _active_org_bots(organization_id),
+                    AgentChannelBot.provider == identity.provider,
+                    AgentChannelBot.provider_tenant_id == identity.provider_tenant_id,
                 )
             )
         )
+    )
 
 
 async def complete_channel_link(
     session: AsyncSession,
     *,
+    bots_session: AsyncSession,
     sign_in: ChannelLinkSignIn,
     code: str,
     user_id: uuid.UUID,
 ) -> None:
     """Link the provider user who signed in to `user_id`, replacing any earlier link.
+
+    `session` is the bot's workspace; `bots_session` bypasses RLS to check the
+    signed-in tenant against every workspace's bots.
 
     Raises:
         ChannelLinkInvalid: If another user started the sign-in, the user left the
@@ -515,7 +513,9 @@ async def complete_channel_link(
     # Nothing pins the provider user, so the state is claimed before the code exchange.
     async with _claimed_once(sign_in):
         signed_in = await _verify_sign_in(session, sign_in, code=code)
-        if not await _has_active_bot(sign_in.organization_id, signed_in.identity):
+        if not await _has_active_bot(
+            bots_session, sign_in.organization_id, signed_in.identity
+        ):
             raise ChannelLinkInvalid(
                 "Your organization has no active bot in that provider tenant",
                 error=ChannelLinkError.NO_BOT,

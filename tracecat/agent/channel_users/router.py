@@ -21,6 +21,7 @@ from tracecat.agent.channel_users.schemas import (
 from tracecat.agent.channel_users.service import (
     complete_channel_link,
     list_channel_users,
+    settings_sign_in_bot,
     start_provider_sign_in,
     start_settings_sign_in,
     unlink_channel_user,
@@ -37,8 +38,11 @@ from tracecat.auth.dependencies import OrgUserRole
 from tracecat.auth.ip_allowlist_enforcement import enforce_org_ip_allowlist
 from tracecat.auth.users import current_active_user
 from tracecat.authz.controls import require_scope
-from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.engine import get_async_session_tenant_context_manager
+from tracecat.db.dependencies import AsyncDBSession, AsyncDBSessionBypass
+from tracecat.db.engine import (
+    get_async_session_bypass_rls_context_manager,
+    get_async_session_tenant_context_manager,
+)
 from tracecat.db.models import User
 from tracecat.exceptions import EntitlementRequired, TracecatValidationError
 from tracecat.logger import logger
@@ -113,11 +117,18 @@ async def _link_signed_in_user(
             )
         except HTTPException:
             return ChannelLinkError.BLOCKED_NETWORK
-        async with get_async_session_tenant_context_manager(
-            workspace_id=sign_in.workspace_id
-        ) as session:
+        async with (
+            get_async_session_tenant_context_manager(
+                workspace_id=sign_in.workspace_id
+            ) as session,
+            get_async_session_bypass_rls_context_manager() as bots_session,
+        ):
             await complete_channel_link(
-                session, sign_in=sign_in, code=code, user_id=user.id
+                session,
+                bots_session=bots_session,
+                sign_in=sign_in,
+                code=code,
+                user_id=user.id,
             )
     except ChannelLinkInvalid as exc:
         return exc.error
@@ -174,14 +185,25 @@ async def start_channel_link_sign_in(
 
 
 @router.post("/me/sign-in", response_model=ChannelLinkSignInRead)
-async def start_my_channel_link_sign_in(*, role: OrgUserRole) -> ChannelLinkSignInRead:
+async def start_my_channel_link_sign_in(
+    *, role: OrgUserRole, bots_session: AsyncDBSessionBypass
+) -> ChannelLinkSignInRead:
     """Start a provider sign-in from Settings that links the caller, with no link token."""
     if role.organization_id is None or role.user_id is None:
         raise _not_found()
     try:
-        sign_in_url = await start_settings_sign_in(
-            organization_id=role.organization_id, user_id=role.user_id
+        bot = await settings_sign_in_bot(
+            bots_session, organization_id=role.organization_id
         )
+        async with get_async_session_tenant_context_manager(
+            workspace_id=bot.workspace_id
+        ) as session:
+            sign_in_url = await start_settings_sign_in(
+                session,
+                organization_id=role.organization_id,
+                bot=bot,
+                user_id=role.user_id,
+            )
     except TracecatValidationError as exc:
         raise _bad_request(exc) from exc
     return ChannelLinkSignInRead(sign_in_url=sign_in_url)

@@ -56,7 +56,7 @@ from tracecat.auth.dependencies import OrgUserRole
 from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org, seed_system_scopes
-from tracecat.db.engine import get_async_session
+from tracecat.db.engine import get_async_session, get_async_session_bypass_rls
 from tracecat.db.models import (
     AgentChannelBot,
     AgentChannelUser,
@@ -66,7 +66,11 @@ from tracecat.db.models import (
     Tier,
     User,
 )
-from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
+from tracecat.exceptions import (
+    EntitlementRequired,
+    ScopeDeniedError,
+    TracecatValidationError,
+)
 from tracecat.redis.client import RedisClient
 from tracecat.tiers.enums import Entitlement
 
@@ -344,7 +348,9 @@ async def test_challenge_links_once_and_replaces_an_earlier_link(
     )
     sign_in = read_sign_in_state(_sign_in(org, "U6", user))
 
-    await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+    await complete_channel_link(
+        session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+    )
     actor = await resolve_channel_actor(
         session, organization_id=org.organization_id, identity=_identity("U6")
     )
@@ -354,7 +360,9 @@ async def test_challenge_links_once_and_replaces_an_earlier_link(
     )
     assert link is not None and link.provider_email == "signed-in@example.com"
     with pytest.raises(ChannelLinkInvalid, match="already used"):
-        await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+        await complete_channel_link(
+            session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+        )
     # A used link never reaches the provider again.
     with pytest.raises(ChannelLinkInvalid, match="already used"):
         await start_provider_sign_in(
@@ -381,7 +389,7 @@ async def test_challenge_refusals_write_nothing(
 
     with pytest.raises(ChannelLinkInvalid):
         await complete_channel_link(
-            session, sign_in=sign_in, code="c", user_id=confirming
+            session, bots_session=session, sign_in=sign_in, code="c", user_id=confirming
         )
     assert await session.scalar(select(AgentChannelUser.id)) is None
 
@@ -398,9 +406,13 @@ async def test_a_wrong_account_sign_in_leaves_the_link_usable(
     sign_in = read_sign_in_state(_sign_in(org, "U11", user))
 
     with pytest.raises(ChannelLinkInvalid, match="different provider user"):
-        await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+        await complete_channel_link(
+            session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+        )
     admin.identity = ChannelIdentity(PROVIDER, TENANT, "U11")
-    await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+    await complete_channel_link(
+        session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+    )
 
     actor = await resolve_channel_actor(
         session, organization_id=org.organization_id, identity=_identity("U11")
@@ -425,9 +437,13 @@ async def test_a_failed_link_write_leaves_the_link_usable(
 
     monkeypatch.setattr(channel_users_service, "_upsert_link", failing_upsert)
     with pytest.raises(RuntimeError):
-        await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+        await complete_channel_link(
+            session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+        )
     monkeypatch.setattr(channel_users_service, "_upsert_link", upsert_link)
-    await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+    await complete_channel_link(
+        session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+    )
 
     actor = await resolve_channel_actor(
         session, organization_id=org.organization_id, identity=_identity("U12")
@@ -443,7 +459,9 @@ async def test_challenge_needs_the_channels_preview(
     sign_in = read_sign_in_state(_sign_in(org, "U8", user))
 
     with pytest.raises(EntitlementRequired):
-        await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+        await complete_channel_link(
+            session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+        )
     assert await session.scalar(select(AgentChannelUser.id)) is None
 
 
@@ -670,6 +688,7 @@ async def _admin_client(
         {
             get_args(OrgUserRole)[1].dependency: lambda: role,
             get_async_session: lambda: session,
+            get_async_session_bypass_rls: lambda: session,
         }
     )
     async with httpx.AsyncClient(
@@ -736,19 +755,6 @@ async def _bot(
     return bot
 
 
-def _bots_read_in(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The test session's rows are uncommitted, so the bot lookups read through it.
-    @asynccontextmanager
-    async def _same_session() -> AsyncIterator[AsyncSession]:
-        yield session
-
-    monkeypatch.setattr(
-        channel_users_service,
-        "get_async_session_bypass_rls_context_manager",
-        _same_session,
-    )
-
-
 def _settings_sign_in(org: _Org, user: User, bot_id: uuid.UUID) -> str:
     return mint_sign_in_state(
         ChannelLinkSignIn(
@@ -761,25 +767,24 @@ def _settings_sign_in(org: _Org, user: User, bot_id: uuid.UUID) -> str:
 
 
 async def test_settings_sign_in_prefers_an_active_platform_bot(
-    session: AsyncSession, org: _Org, monkeypatch: pytest.MonkeyPatch
+    session: AsyncSession, org: _Org
 ) -> None:
-    _bots_read_in(session, monkeypatch)
-    assert await settings_sign_in_bot(org.organization_id) is None
+    organization_id = org.organization_id
     await _bot(session, org, status="paused")
     await _bot(session, org, tenant=None)
-    assert await settings_sign_in_bot(org.organization_id) is None
+    with pytest.raises(TracecatValidationError, match="Add a Slack bot"):
+        await settings_sign_in_bot(session, organization_id=organization_id)
 
     platform = await _bot(session, org, app_owner="platform", tenant="T-platform")
     await _bot(session, org)
-    chosen = await settings_sign_in_bot(org.organization_id)
-    assert chosen is not None and chosen.id == platform.id
+    chosen = await settings_sign_in_bot(session, organization_id=organization_id)
+    assert chosen.id == platform.id
 
 
 async def test_settings_sign_in_links_only_a_tenant_with_an_active_bot(
     session: AsyncSession, org: _Org, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _entitle(session, org.organization_id, monkeypatch)
-    _bots_read_in(session, monkeypatch)
     bot = await _bot(session, org)
     await _bot(session, org, tenant="T-paused", status="paused")
     user = await _user(session, org)
@@ -793,13 +798,19 @@ async def test_settings_sign_in_links_only_a_tenant_with_an_active_bot(
         admin.identity = ChannelIdentity(PROVIDER, tenant, "U20")
         with pytest.raises(ChannelLinkInvalid) as exc_info:
             await complete_channel_link(
-                session, sign_in=sign_in, code="c", user_id=user.id
+                session,
+                bots_session=session,
+                sign_in=sign_in,
+                code="c",
+                user_id=user.id,
             )
         assert exc_info.value.error == ChannelLinkError.NO_BOT
     assert await session.scalar(select(AgentChannelUser.id)) is None
 
     admin.identity = _identity("U20")
-    await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+    await complete_channel_link(
+        session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+    )
     actor = await resolve_channel_actor(
         session, organization_id=org.organization_id, identity=_identity("U20")
     )
@@ -810,7 +821,6 @@ async def test_a_settings_sign_in_state_links_once(
     session: AsyncSession, org: _Org, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _entitle(session, org.organization_id, monkeypatch)
-    _bots_read_in(session, monkeypatch)
     bot = await _bot(session, org)
     user = await _user(session, org)
     admin = _SignedInAs(_identity("U22"))
@@ -818,12 +828,16 @@ async def test_a_settings_sign_in_state_links_once(
         channel_users_service, "require_channel_bot_admin", lambda: admin
     )
     sign_in = read_sign_in_state(_settings_sign_in(org, user, bot.id))
-    await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+    await complete_channel_link(
+        session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+    )
 
     # A replayed state is refused, even for another provider user.
     admin.identity = _identity("U23")
     with pytest.raises(ChannelLinkInvalid, match="already used"):
-        await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
+        await complete_channel_link(
+            session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+        )
     actor = await resolve_channel_actor(
         session, organization_id=org.organization_id, identity=_identity("U23")
     )
@@ -848,7 +862,6 @@ async def test_settings_sign_in_refusals_write_nothing(
     await _entitle(
         session, org.organization_id, monkeypatch, entitled=refusal != "unentitled"
     )
-    _bots_read_in(session, monkeypatch)
     bot = await _bot(session, org)
     user = await _user(session, org, member=refusal != "non_member")
     admin = _SignedInAs(_identity("U21"))
@@ -861,12 +874,20 @@ async def test_settings_sign_in_refusals_write_nothing(
     if error is None:
         with pytest.raises(EntitlementRequired):
             await complete_channel_link(
-                session, sign_in=sign_in, code="c", user_id=confirming
+                session,
+                bots_session=session,
+                sign_in=sign_in,
+                code="c",
+                user_id=confirming,
             )
     else:
         with pytest.raises(ChannelLinkInvalid) as exc_info:
             await complete_channel_link(
-                session, sign_in=sign_in, code="c", user_id=confirming
+                session,
+                bots_session=session,
+                sign_in=sign_in,
+                code="c",
+                user_id=confirming,
             )
         assert exc_info.value.error == error
     assert await session.scalar(select(AgentChannelUser.id)) is None
@@ -923,7 +944,7 @@ async def test_my_link_routes_need_the_channels_preview(
     async def _never(*_args, **_kwargs) -> None:
         raise AssertionError("started a sign-in without the entitlement")
 
-    monkeypatch.setattr(channel_users_service, "settings_sign_in_bot", _never)
+    monkeypatch.setattr(channel_users_router, "settings_sign_in_bot", _never)
     async with _admin_client(session, org, frozenset()) as client:
         sign_in = await client.post("/agent/channel-users/me/sign-in")
         unlink = await client.delete(f"/agent/channel-users/me/{uuid.uuid4()}")
@@ -937,7 +958,6 @@ async def test_settings_sign_in_without_a_bot_is_refused(
     session: AsyncSession, org: _Org, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _entitle(session, org.organization_id, monkeypatch)
-    _bots_read_in(session, monkeypatch)
     async with _admin_client(session, org, frozenset()) as client:
         response = await client.post("/agent/channel-users/me/sign-in")
 
