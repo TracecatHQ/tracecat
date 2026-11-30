@@ -32,6 +32,7 @@ from tracecat.agent.channel_users.tokens import (
     ChannelLinkSignIn,
     read_link_token,
     read_sign_in_state,
+    started_from_settings,
 )
 from tracecat.auth.credentials import OptionalUserDep
 from tracecat.auth.dependencies import OrgUserRole
@@ -156,6 +157,8 @@ async def handle_channel_link_callback(
     try:
         sign_in = read_sign_in_state(state or "")
     except ChannelLinkInvalid as exc:
+        if started_from_settings(state or ""):
+            return _settings_page(exc.error)
         return _link_page(None, exc.error)
     outcome = await _link_signed_in_user(
         sign_in, user=user, code=code, provider_error=error

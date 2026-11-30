@@ -189,6 +189,22 @@ def mint_sign_in_state(sign_in: ChannelLinkSignIn) -> str:
     )
 
 
+def started_from_settings(state: str) -> bool:
+    """Whether a correctly signed sign-in state, even an expired one, came from Settings."""
+    try:
+        payload = jwt.decode(
+            state,
+            get_service_key(),
+            algorithms=["HS256"],
+            audience=_SIGN_IN_STATE_AUDIENCE,
+            issuer=_ISSUER,
+            options={"verify_exp": False},
+        )
+    except PyJWTError:
+        return False
+    return payload.get("link_token") is None
+
+
 def read_sign_in_state(state: str) -> ChannelLinkSignIn:
     """Verify a sign-in state and any link token inside it.
 

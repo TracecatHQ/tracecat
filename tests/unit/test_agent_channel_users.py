@@ -929,10 +929,9 @@ async def test_callback_returns_a_settings_sign_in_to_settings(
     expired = await callback(
         user=user, state=_settings_sign_in(org, user, uuid.uuid4()), code="c"
     )
-    # An unreadable state names no flow, so it lands on the link page's error.
     assert _redirect_query(expired) == (
-        "/channel-links/invalid",
-        {"result": ["error"], "error": ["invalid"]},
+        "/workspaces",
+        {"settings": ["linked-accounts"], "result": ["error"], "error": ["invalid"]},
     )
 
 
