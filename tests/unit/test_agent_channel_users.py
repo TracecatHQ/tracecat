@@ -658,7 +658,7 @@ async def test_link_routes_enforce_the_org_ip_allowlist(
     )
     assert _redirect_query(blocked)[1]["error"] == ["blocked_network"]
     with pytest.raises(HTTPException) as exc_info:
-        await channel_users_router.start_channel_link_sign_in(
+        await channel_users_router.start_channel_link_token_sign_in(
             user=user, token=_link_token(read_sign_in_state(state))
         )
     assert exc_info.value.status_code == 403

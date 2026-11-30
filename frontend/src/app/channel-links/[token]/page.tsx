@@ -6,7 +6,7 @@ import Link from "next/link"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import TracecatIcon from "public/icon.png"
 import { Suspense, useEffect, useRef } from "react"
-import { agentChannelUsersStartChannelLinkSignIn } from "@/client"
+import { agentChannelUsersStartChannelLinkTokenSignIn } from "@/client"
 import {
   ChannelProviderIcon,
   channelProviderName,
@@ -164,7 +164,7 @@ function ChannelLinkContent() {
   const signInStarted = useRef(false)
   const signIn = useMutation<{ sign_in_url: string }, TracecatApiError>({
     mutationFn: async () =>
-      await agentChannelUsersStartChannelLinkSignIn({ token }),
+      await agentChannelUsersStartChannelLinkTokenSignIn({ token }),
     onSuccess: ({ sign_in_url }) => window.location.assign(sign_in_url),
   })
   const { mutate: startSignIn } = signIn

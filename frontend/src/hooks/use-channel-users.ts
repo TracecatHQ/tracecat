@@ -3,7 +3,7 @@
 import {
   type AgentChannelUserRead,
   agentChannelUsersListMyChannelUsers,
-  agentChannelUsersStartMyChannelLinkSignIn,
+  agentChannelUsersStartChannelLinkSignIn,
   agentChannelUsersUnlinkMyChannelUser,
   type ChannelLinkSignInRead,
 } from "@/client"
@@ -53,7 +53,7 @@ export function useMyChannelUsers() {
     ChannelLinkSignInRead,
     TracecatApiError
   >({
-    mutationFn: async () => await agentChannelUsersStartMyChannelLinkSignIn(),
+    mutationFn: async () => await agentChannelUsersStartChannelLinkSignIn(),
     onSuccess: ({ sign_in_url }) => window.location.assign(sign_in_url),
     onError: (error) => {
       toast({

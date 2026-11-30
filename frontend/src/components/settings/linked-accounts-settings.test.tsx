@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import {
   agentChannelUsersListMyChannelUsers,
-  agentChannelUsersStartMyChannelLinkSignIn,
+  agentChannelUsersStartChannelLinkSignIn,
   agentChannelUsersUnlinkMyChannelUser,
 } from "@/client"
 import { LinkedAccountsSettings } from "@/components/settings/linked-accounts-settings"
@@ -18,7 +18,7 @@ jest.mock("@/client", () => ({
   ...jest.requireActual("@/client"),
   agentChannelUsersListMyChannelUsers: jest.fn(),
   agentChannelUsersUnlinkMyChannelUser: jest.fn(async () => undefined),
-  agentChannelUsersStartMyChannelLinkSignIn: jest.fn(),
+  agentChannelUsersStartChannelLinkSignIn: jest.fn(),
 }))
 
 const mockHasEntitlement = jest.fn(() => true)
@@ -32,7 +32,7 @@ jest.mock("@/components/ui/use-toast", () => ({
 
 const listLinks = jest.mocked(agentChannelUsersListMyChannelUsers)
 const unlinkLink = jest.mocked(agentChannelUsersUnlinkMyChannelUser)
-const startSignIn = jest.mocked(agentChannelUsersStartMyChannelLinkSignIn)
+const startSignIn = jest.mocked(agentChannelUsersStartChannelLinkSignIn)
 
 const LINK = {
   id: "link-1",

@@ -172,7 +172,7 @@ async def handle_channel_link_callback(
 
 
 @link_router.post("/{token}/sign-in", response_model=ChannelLinkSignInRead)
-async def start_channel_link_sign_in(
+async def start_channel_link_token_sign_in(
     *, user: CurrentUser, token: str
 ) -> ChannelLinkSignInRead:
     """Start the provider sign-in that proves the sender is this user."""
@@ -191,7 +191,7 @@ async def start_channel_link_sign_in(
 
 
 @router.post("/me/sign-in", response_model=ChannelLinkSignInRead)
-async def start_my_channel_link_sign_in(
+async def start_channel_link_sign_in(
     *, role: OrgUserRole, bots_session: AsyncDBSessionBypass
 ) -> ChannelLinkSignInRead:
     """Start a provider sign-in from Settings that links the caller, with no link token."""

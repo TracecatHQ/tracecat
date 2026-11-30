@@ -205,9 +205,9 @@ import type {
   AgentChannelUsersListMyChannelUsersResponse,
   AgentChannelUsersListOrganizationChannelUsersData,
   AgentChannelUsersListOrganizationChannelUsersResponse,
-  AgentChannelUsersStartChannelLinkSignInData,
   AgentChannelUsersStartChannelLinkSignInResponse,
-  AgentChannelUsersStartMyChannelLinkSignInResponse,
+  AgentChannelUsersStartChannelLinkTokenSignInData,
+  AgentChannelUsersStartChannelLinkTokenSignInResponse,
   AgentChannelUsersUnlinkMyChannelUserData,
   AgentChannelUsersUnlinkMyChannelUserResponse,
   AgentChannelUsersUnlinkOrganizationChannelUserData,
@@ -4190,16 +4190,16 @@ export const agentChannelBotsListBotRoutableChannels = (
 }
 
 /**
- * Start Channel Link Sign In
+ * Start Channel Link Token Sign In
  * Start the provider sign-in that proves the sender is this user.
  * @param data The data for the request.
  * @param data.token
  * @returns ChannelLinkSignInRead Successful Response
  * @throws ApiError
  */
-export const agentChannelUsersStartChannelLinkSignIn = (
-  data: AgentChannelUsersStartChannelLinkSignInData
-): CancelablePromise<AgentChannelUsersStartChannelLinkSignInResponse> => {
+export const agentChannelUsersStartChannelLinkTokenSignIn = (
+  data: AgentChannelUsersStartChannelLinkTokenSignInData
+): CancelablePromise<AgentChannelUsersStartChannelLinkTokenSignInResponse> => {
   return __request(OpenAPI, {
     method: "POST",
     url: "/agent/channel-links/{token}/sign-in",
@@ -4213,13 +4213,13 @@ export const agentChannelUsersStartChannelLinkSignIn = (
 }
 
 /**
- * Start My Channel Link Sign In
+ * Start Channel Link Sign In
  * Start a provider sign-in from Settings that links the caller, with no link token.
  * @returns ChannelLinkSignInRead Successful Response
  * @throws ApiError
  */
-export const agentChannelUsersStartMyChannelLinkSignIn =
-  (): CancelablePromise<AgentChannelUsersStartMyChannelLinkSignInResponse> => {
+export const agentChannelUsersStartChannelLinkSignIn =
+  (): CancelablePromise<AgentChannelUsersStartChannelLinkSignInResponse> => {
     return __request(OpenAPI, {
       method: "POST",
       url: "/agent/channel-users/me/sign-in",

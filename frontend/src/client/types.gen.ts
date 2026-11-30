@@ -17556,14 +17556,14 @@ export type AgentChannelBotsListBotRoutableChannelsData = {
 export type AgentChannelBotsListBotRoutableChannelsResponse =
   CursorPaginatedResponse_ChannelBotChannel_
 
-export type AgentChannelUsersStartChannelLinkSignInData = {
+export type AgentChannelUsersStartChannelLinkTokenSignInData = {
   token: string
 }
 
-export type AgentChannelUsersStartChannelLinkSignInResponse =
+export type AgentChannelUsersStartChannelLinkTokenSignInResponse =
   ChannelLinkSignInRead
 
-export type AgentChannelUsersStartMyChannelLinkSignInResponse =
+export type AgentChannelUsersStartChannelLinkSignInResponse =
   ChannelLinkSignInRead
 
 export type AgentChannelUsersListMyChannelUsersData = {
@@ -24197,7 +24197,7 @@ export type $OpenApiTs = {
   }
   "/agent/channel-links/{token}/sign-in": {
     post: {
-      req: AgentChannelUsersStartChannelLinkSignInData
+      req: AgentChannelUsersStartChannelLinkTokenSignInData
       res: {
         /**
          * Successful Response
