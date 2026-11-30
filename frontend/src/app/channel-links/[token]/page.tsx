@@ -23,7 +23,10 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { useAuth } from "@/hooks/use-auth"
-import { LINK_FAILURES, type LinkFailure } from "@/lib/channel-link-failures"
+import {
+  channelLinkFailure,
+  type LinkFailure,
+} from "@/lib/channel-link-failures"
 import { getApiErrorDetail, type TracecatApiError } from "@/lib/errors"
 import { useMutation } from "@/lib/query"
 import { cn } from "@/lib/utils"
@@ -34,9 +37,7 @@ function linkFailure(
   apiError: Error | null
 ): LinkFailure | null {
   if (result === "error") {
-    return Object.hasOwn(LINK_FAILURES, errorCode)
-      ? LINK_FAILURES[errorCode]
-      : LINK_FAILURES.invalid
+    return channelLinkFailure(errorCode)
   }
   if (apiError) {
     return {

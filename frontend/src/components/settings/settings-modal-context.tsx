@@ -8,10 +8,6 @@ import {
   useRef,
   useState,
 } from "react"
-import {
-  type ChannelLinkResult,
-  toastChannelLinkResult,
-} from "@/hooks/use-channel-users"
 
 const SETTINGS_SECTIONS = [
   "profile",
@@ -76,49 +72,32 @@ export function useSettingsModal() {
   return ctx
 }
 
-interface SettingsDeepLink {
-  section: SettingsSection
-  linkResult?: ChannelLinkResult
-}
-
-function readSettingsDeepLink(): SettingsDeepLink | null {
-  const params = new URLSearchParams(window.location.search)
-  const section = params.get("settings")
-  if (!isSettingsSection(section)) return null
-  const result = section === "linked-accounts" ? params.get("result") : null
-  if (result === "linked") return { section, linkResult: { result } }
-  if (result === "error") {
-    return { section, linkResult: { result, error: params.get("error") ?? "" } }
-  }
-  return { section }
+function readSettingsSection(): SettingsSection | null {
+  const section = new URLSearchParams(window.location.search).get("settings")
+  return isSettingsSection(section) ? section : null
 }
 
 /**
- * Open Settings from `?settings=<section>` once `signedIn`, toasting a Slack sign-in's
- * result. Captured on mount, before any landing redirect drops it.
+ * Open Settings from `?settings=<section>` once `signedIn`. Captured on mount,
+ * before any landing redirect drops it.
  */
 export function useSettingsDeepLink(signedIn: boolean) {
   const { setOpen, setActiveSection } = useSettingsModal()
-  const pending = useRef<SettingsDeepLink | null>(null)
+  const pending = useRef<SettingsSection | null>(null)
 
   useEffect(() => {
-    pending.current = readSettingsDeepLink()
+    pending.current = readSettingsSection()
   }, [])
 
   useEffect(() => {
-    if (!signedIn || !pending.current) return
-    const { section, linkResult } = pending.current
+    const section = pending.current
+    if (!signedIn || !section) return
     pending.current = null
     // Strip only once signed in, so a sign-in redirect's return URL keeps it.
     const url = new URL(window.location.href)
     url.searchParams.delete("settings")
-    if (linkResult) {
-      url.searchParams.delete("result")
-      url.searchParams.delete("error")
-    }
     window.history.replaceState(window.history.state, "", url.toString())
     setActiveSection(section)
     setOpen(true)
-    if (linkResult) toastChannelLinkResult(linkResult)
   }, [signedIn, setOpen, setActiveSection])
 }

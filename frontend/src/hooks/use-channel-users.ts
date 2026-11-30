@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import {
   type AgentChannelUserRead,
   agentChannelUsersListMyChannelUsers,
@@ -8,7 +9,11 @@ import {
   type ChannelLinkSignInRead,
 } from "@/client"
 import { toast } from "@/components/ui/use-toast"
-import { linkFailureMessage } from "@/lib/channel-link-failures"
+import {
+  type ChannelLinkErrorCode,
+  channelLinkFailure,
+  isChannelLinkErrorCode,
+} from "@/lib/channel-link-failures"
 import { getApiErrorDetail, type TracecatApiError } from "@/lib/errors"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 
@@ -75,19 +80,38 @@ export function useMyChannelUsers() {
   }
 }
 
-/** The outcome of a Slack sign-in started from Settings, from its return deep link. */
+/** The outcome of a Slack sign-in started from Settings, from its return URL. */
 export type ChannelLinkResult =
   | { result: "linked" }
-  | { result: "error"; error: string }
+  | { result: "error"; error: ChannelLinkErrorCode }
 
-export function toastChannelLinkResult(linkResult: ChannelLinkResult) {
-  if (linkResult.result === "linked") {
-    toast({ title: "Slack account linked" })
-    return
-  }
-  toast({
-    title: "Couldn't link your Slack account",
-    description: linkFailureMessage(linkResult.error),
-    variant: "destructive",
-  })
+function readChannelLinkResult(
+  params: URLSearchParams
+): ChannelLinkResult | null {
+  const result = params.get("result")
+  if (result === "linked") return { result }
+  if (result !== "error") return null
+  const error = params.get("error") ?? ""
+  return { result, error: isChannelLinkErrorCode(error) ? error : "invalid" }
+}
+
+/** Toast a Settings sign-in's result from the URL once, then drop it from the URL. */
+export function useChannelLinkResultToast() {
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const linkResult = readChannelLinkResult(url.searchParams)
+    if (!linkResult) return
+    url.searchParams.delete("result")
+    url.searchParams.delete("error")
+    window.history.replaceState(window.history.state, "", url.toString())
+    if (linkResult.result === "linked") {
+      toast({ title: "Slack account linked" })
+      return
+    }
+    toast({
+      title: "Couldn't link your Slack account",
+      description: channelLinkFailure(linkResult.error).message,
+      variant: "destructive",
+    })
+  }, [])
 }

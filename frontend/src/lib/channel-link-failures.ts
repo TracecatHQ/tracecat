@@ -2,7 +2,7 @@ export type LinkFailure = { message: string; retryable: boolean }
 
 // The callback redirects with a code, never text, so the page shows only this copy.
 // A link is spent only by a matching sign-in, so retryable failures can reuse it.
-export const LINK_FAILURES: Record<string, LinkFailure> = {
+export const LINK_FAILURES = {
   invalid: {
     message: "This link is invalid, expired, or already used.",
     retryable: false,
@@ -39,12 +39,20 @@ export const LINK_FAILURES: Record<string, LinkFailure> = {
       "Your organization's IP allowlist does not include this network. Try again from an allowed network.",
     retryable: true,
   },
+} satisfies Record<string, LinkFailure>
+
+/** An error code the callback redirects with. */
+export type ChannelLinkErrorCode = keyof typeof LINK_FAILURES
+
+export function isChannelLinkErrorCode(
+  code: string
+): code is ChannelLinkErrorCode {
+  return Object.hasOwn(LINK_FAILURES, code)
 }
 
 /** The fixed copy for a callback error code; unknown codes read as invalid. */
-export function linkFailureMessage(code: string): string {
-  const failure = Object.hasOwn(LINK_FAILURES, code)
+export function channelLinkFailure(code: string): LinkFailure {
+  return isChannelLinkErrorCode(code)
     ? LINK_FAILURES[code]
     : LINK_FAILURES.invalid
-  return failure.message
 }

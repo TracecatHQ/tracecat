@@ -18,10 +18,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { useMyChannelUsers } from "@/hooks/use-channel-users"
+import {
+  useChannelLinkResultToast,
+  useMyChannelUsers,
+} from "@/hooks/use-channel-users"
 import { useEntitlements } from "@/hooks/use-entitlements"
 
 export function LinkedAccountsSettings() {
+  useChannelLinkResultToast()
   const {
     links,
     isLoading,
