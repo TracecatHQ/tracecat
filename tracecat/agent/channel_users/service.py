@@ -435,12 +435,8 @@ async def start_settings_sign_in(
 ) -> str:
     """Return a provider sign-in URL for linking from Settings, with no link token.
 
-    Raises:
-        ChannelLinkInvalid: If the user is not a member.
+    The caller's org role and the router's entitlement check vouch for the user.
     """
-    await _ensure_channels_member(
-        session, organization_id=organization_id, user_id=user_id
-    )
     return await require_channel_bot_admin().provider_sign_in_url(
         session,
         _bot_service_role(organization_id, bot.workspace_id),
