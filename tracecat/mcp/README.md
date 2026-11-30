@@ -159,8 +159,12 @@ a `webhook` trigger needs `workflow:read` (its `url` holds the webhook secret, a
 in `get_webhook`), and a `case_trigger` trigger needs `workflow:read` too (as in
 `get_case_trigger`). Forms are not triggers and `list_triggers` does not list
 them; `list_forms` does. `list_triggers` also filters by `status` and by
-`search` (part of the name, any case), and returns `counts`: the workspace's
-listable triggers per kind, ignoring every filter.
+`search` (part of the name, any case), sorts by `order_by` (`created_at`,
+the default, newest first; `name`, any case; `kind`; `status`) in direction
+`sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
+ties stay newest first, and a cursor only continues its
+own sort), and returns `counts`: the workspace's listable triggers per kind,
+ignoring every filter.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
@@ -182,7 +186,7 @@ conditions remain the ownership controls.
 - `get_event_source(workspace_id, source_id)`
 - `create_event_source(workspace_id, name, config, status="offline")`
 - `update_event_source(workspace_id, source_id, name=None, config=None, status=None)`
-- `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, limit=..., cursor=None)`
+- `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, order_by="created_at", sort=None, limit=..., cursor=None)`
 - `get_trigger(workspace_id, trigger_id)`
 - `create_trigger(workspace_id, name, config, status=None)`
 - `update_trigger(workspace_id, trigger_id, name=None, config=None, status=None)`
@@ -286,7 +290,7 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 
 - `list_case_views(workspace_id, limit=..., cursor=None, pinned=False, include_builtins=True)` lists the built-in views separately from a page of saved views
 - `search_cases(workspace_id, view_id=...)` runs a saved or built-in view. The view supplies the matching criteria: a `filters` tree narrows it further, and any other matching argument (such as `status` or `tags`) is rejected. Paging and result options still apply, and `order_by`/`sort` override the view's saved order
-- `create_case_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a case search as a view
+- `create_case_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None, layout=None)` saves a case search as a view; `layout` is `"minimal"` (grouped by status) or `"columns"` (a flat table with column headers)
 - `update_case_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a view you can edit
 - `pin_case_view(workspace_id, view_id, position=None)` and `unpin_case_view(workspace_id, view_id)` change your own sidebar. Saved and built-in views can both be pinned, and share one pin order
 

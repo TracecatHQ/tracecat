@@ -145,6 +145,7 @@ from tracecat.cases.dropdowns.service import (
 from tracecat.cases.enums import (
     CaseEventType,
     CaseFieldKind,
+    CaseListLayout,
     CasePriority,
     CaseSeverity,
     CaseStatus,
@@ -346,7 +347,9 @@ from tracecat.triggers.schemas import (
     TriggerBindingUpdate,
     TriggerConfig,
     TriggerCreate,
+    TriggerOrderBy,
     TriggerRead,
+    TriggerSortDirection,
     TriggerUpdate,
 )
 from tracecat.triggers.service import TriggersService, read_event_source
@@ -7119,10 +7122,12 @@ async def list_triggers(
     agent_preset_id: uuid.UUID | None = None,
     status: Literal["online", "offline"] | None = None,
     search: Annotated[str, Field(max_length=TRIGGER_SEARCH_MAX_LENGTH)] | None = None,
+    order_by: TriggerOrderBy = "created_at",
+    sort: TriggerSortDirection | None = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPTriggerListResponse:
-    """List triggers newest first, each with its config and bindings.
+    """List triggers with their config and bindings, newest first by default.
 
     A trigger is a rule over events; its bindings start a Workflow or an Agent
     for each matching event. Kind `object_storage` fires once per object
@@ -7146,8 +7151,13 @@ async def list_triggers(
         agent_preset_id: Only triggers bound to this agent preset.
         status: Only `"online"` or only `"offline"` triggers.
         search: Only triggers whose name contains this text, ignoring case.
+        order_by: Sort by `"created_at"` (default), `"name"` (ignoring case),
+            `"kind"` or `"status"`. Ties keep newest first.
+        sort: `"asc"` or `"desc"`. Default: `"desc"` for `created_at`,
+            `"asc"` otherwise.
         limit: Maximum number of triggers to return.
-        cursor: `next_cursor` from a previous page.
+        cursor: `next_cursor` from a previous page, with the same filters and
+            sort; a cursor from another sort is refused.
 
     Returns JSON with `items` (id, kind, name, status, config, bindings with
     target_type, target_id and target_name) and the cursor fields. An
@@ -7173,6 +7183,8 @@ async def list_triggers(
             agent_preset_id=agent_preset_id,
             status=TriggerStatus(status) if status else None,
             search=search,
+            order_by=order_by,
+            sort=sort,
         )
     return MCPTriggerListResponse(
         items=page.items,
@@ -8071,6 +8083,7 @@ async def create_case_view(
     order_by: CaseSearchOrder | None = None,
     sort: CaseViewSort | None = None,
     columns: list[str] | None = None,
+    layout: CaseListLayout | None = None,
 ) -> CaseViewRead:
     """Save a case search as a named view, to run with search_cases(view_id=...).
 
@@ -8086,6 +8099,8 @@ async def create_case_view(
         order_by: The saved sort field, such as "created_at" or "priority".
         sort: The saved sort direction.
         columns: Column IDs the cases page shows for this view.
+        layout: "minimal" (rows grouped by status) or "columns" (a flat table
+            with column headers). Omit to use each viewer's own layout.
 
     Returns the saved view, including its ``id``.
     """
@@ -8100,6 +8115,7 @@ async def create_case_view(
                 "order_by": order_by,
                 "sort": sort,
                 "columns": columns,
+                "layout": layout,
             }
         )
         async with CaseViewsService.with_session(role=role) as svc:
@@ -8120,9 +8136,9 @@ async def update_case_view(
         workspace_id: The workspace ID.
         view_id: The saved view's ID. Built-in views cannot be changed.
         changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, and columns. query replaces
-            the whole saved query. order_by, sort, and columns accept null to
-            clear them. Sharing with the workspace requires case:update.
+            "workspace"), query, order_by, sort, columns, and layout
+            ("minimal" or "columns"). query replaces the whole saved query.
+            order_by, sort, columns, and layout accept null to clear them. Sharing with the workspace requires case:update.
 
     Returns the updated view.
     """

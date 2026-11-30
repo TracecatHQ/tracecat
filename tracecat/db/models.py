@@ -1977,6 +1977,14 @@ class Webhook(WorkspaceModel):
         nullable=False,
         server_default=text("false"),
     )
+    awaitable: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+        server_default=text("true"),
+        doc="Wait mode. On: the webhook starts its own workflow only, and"
+        " /wait and /draft work. Off: it may start any number of targets.",
+    )
     trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
 
     workflow: Mapped[Workflow] = relationship(back_populates="webhook")
@@ -2078,7 +2086,9 @@ class CaseTrigger(WorkspaceModel):
     workflow_id: Mapped[uuid.UUID] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="CASCADE"),
-        nullable=False,
+        # Every row has one today. NULL is reserved for a case trigger with
+        # no workflow of its own; Postgres lets the unique key hold many.
+        nullable=True,
         unique=True,
     )
     trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
@@ -2439,9 +2449,11 @@ class EventOutbox(Base):
     with its ``attempts`` and ``last_error`` for inspection. The readiness
     filter ``next_attempt_at <= now()`` skips such rows by itself.
 
-    Every event arrives through a source, so duplicates are caught per source
-    by ``(source_id, occurrence_key)``. ``kind`` is the trigger kind the event
-    is for.
+    An event arrives either through a source (``source_id``; object storage)
+    or for one trigger (``trigger_id``; reserved for webhooks, which have no
+    source). A check requires exactly one of the two. Duplicates from a
+    source are caught per source by ``(source_id, occurrence_key)``. ``kind``
+    is the trigger kind the event is for.
     """
 
     __tablename__ = "event_outbox"
@@ -2451,11 +2463,26 @@ class EventOutbox(Base):
             ["event_source.id", "event_source.workspace_id"],
             ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "num_nonnulls(source_id, trigger_id) = 1",
+            name="source_or_trigger",
+        ),
         # A redelivered message hits this and is not queued twice. Per source,
         # because two sources (in one workspace or two) may see the same object.
         UniqueConstraint("source_id", "occurrence_key"),
         # Each workspace's ready rows, oldest first.
         Index("ix_event_outbox_dispatch", "workspace_id", "next_attempt_at", "id"),
+        # Deleting a trigger finds its rows.
+        Index(
+            "ix_event_outbox_trigger_id",
+            "trigger_id",
+            postgresql_where=text("trigger_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -2463,7 +2490,8 @@ class EventOutbox(Base):
         UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
     )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    source_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
     occurrence_key: Mapped[str] = mapped_column(
         String(64),
         nullable=False,
@@ -3223,6 +3251,11 @@ class CaseView(WorkspaceModel):
     order_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     sort: Mapped[str | None] = mapped_column(String(4), nullable=True)
     columns: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    layout: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="A ``CaseListLayout`` value, or null to use the viewer's own layout.",
+    )
 
 
 class CaseViewPin(WorkspaceModel):

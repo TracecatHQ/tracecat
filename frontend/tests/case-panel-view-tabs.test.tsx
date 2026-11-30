@@ -193,7 +193,7 @@ describe("CasePanelView tabs", () => {
     )
   })
 
-  it.each(["tasks", "sub-cases"])(
+  it.each(["comments", "tasks", "sub-cases"])(
     "opens a ?tab=%s deep link without case_addons",
     (panel) => {
       mockEntitlements([])
@@ -208,7 +208,7 @@ describe("CasePanelView tabs", () => {
     mockEntitlements([])
     renderView()
 
-    fireEvent.keyDown(document.body, { key: "2" })
+    fireEvent.keyDown(document.body, { key: "3" })
 
     expect(mockReplace).toHaveBeenCalledWith(
       "/workspaces/ws-1/cases/case-1?tab=tasks",

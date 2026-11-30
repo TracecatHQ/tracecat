@@ -484,6 +484,13 @@ class LockedTriggerCount(Schema):
 TRIGGER_SEARCH_MAX_LENGTH = 255
 """The longest name search a trigger list takes: a trigger name's own cap."""
 
+# Plain aliases, not ``type`` statements: FastAPI reads them as query types.
+TriggerOrderBy = Literal["created_at", "name", "kind", "status"]
+"""What a trigger list sorts by. ``name`` ignores case; ``kind`` and
+``status`` sort by their stored value."""
+
+TriggerSortDirection = Literal["asc", "desc"]
+
 
 class TriggerKindCount(Schema):
     """How many triggers of one kind the workspace has that a list can show."""

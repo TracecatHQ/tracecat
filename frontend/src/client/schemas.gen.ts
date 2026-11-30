@@ -12450,6 +12450,13 @@ itself is gone. \`\`is_index\`\` is not populated here; read the table directly
 when unique-index state matters.`,
 } as const
 
+export const $CaseListLayout = {
+  type: "string",
+  enum: ["minimal", "columns"],
+  title: "CaseListLayout",
+  description: "How the cases page lays out the case list.",
+} as const
+
 export const $CaseParentRead = {
   properties: {
     id: {
@@ -14800,6 +14807,16 @@ export const $CaseViewCreate = {
         },
       ],
     },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   additionalProperties: false,
   type: "object",
@@ -14875,6 +14892,18 @@ export const $CaseViewDetail = {
         },
       ],
       title: "Columns",
+    },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The view's case list layout, or null to use the viewer's own.",
     },
     can_edit: {
       type: "boolean",
@@ -15081,6 +15110,18 @@ export const $CaseViewRead = {
       ],
       title: "Columns",
     },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The view's case list layout, or null to use the viewer's own.",
+    },
     can_edit: {
       type: "boolean",
       title: "Can Edit",
@@ -15222,13 +15263,24 @@ export const $CaseViewUpdate = {
         },
       ],
     },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   additionalProperties: false,
   type: "object",
   title: "CaseViewUpdate",
   description: `Change a saved view. Omitted fields stay as they are.
 
-\`\`order_by\`\`, \`\`sort\`\`, and \`\`columns\`\` accept \`\`null\`\` to clear them.`,
+\`\`order_by\`\`, \`\`sort\`\`, \`\`columns\`\`, and \`\`layout\`\` accept \`\`null\`\` to
+clear them.`,
 } as const
 
 export const $CaseViewVisibility = {
@@ -20825,6 +20877,13 @@ export const $EffectiveEntitlements = {
         "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
       default: false,
     },
+    trigger_targets: {
+      type: "boolean",
+      title: "Trigger targets",
+      description:
+        "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
+      default: false,
+    },
     custom_branding: {
       type: "boolean",
       title: "Custom branding",
@@ -21013,6 +21072,7 @@ export const $Entitlement = {
     "agent_runtime_workflows",
     "agent_channels_preview",
     "object_triggers",
+    "trigger_targets",
     "custom_branding",
   ],
   title: "Entitlement",
@@ -21116,6 +21176,12 @@ export const $EntitlementsDict = {
       title: "Object triggers",
       description:
         "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
+    },
+    trigger_targets: {
+      type: "boolean",
+      title: "Trigger targets",
+      description:
+        "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
     },
     custom_branding: {
       type: "boolean",
@@ -53478,6 +53544,16 @@ export const $WorkspaceSettingsRead = {
       ],
       title: "Close Sub Cases With Parent",
     },
+    default_case_layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     effective_allowed_attachment_extensions: {
       items: {
         type: "string",
@@ -53614,6 +53690,18 @@ export const $WorkspaceSettingsUpdate = {
       title: "Close Sub Cases With Parent",
       description:
         "Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.",
+    },
+    default_case_layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
     },
   },
   type: "object",

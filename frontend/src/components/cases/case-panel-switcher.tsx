@@ -13,18 +13,15 @@ import {
   casePanelPanelId,
   casePanelTabId,
 } from "@/components/cases/case-panels"
+import { CaseTaskPreviewList } from "@/components/cases/case-task-preview-list"
 import { CaseTaskProgressRing } from "@/components/cases/case-task-progress-ring"
-import {
-  CaseTaskStatusIcon,
-  sortCaseTasksByUrgency,
-} from "@/components/cases/case-task-status"
+import { sortCaseTasksByUrgency } from "@/components/cases/case-task-status"
 import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
 import { Kbd } from "@/components/ui/kbd"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { parseShortcutKeys } from "@/lib/tiptap-utils"
 import { cn } from "@/lib/utils"
 
@@ -68,14 +65,13 @@ export interface CasePanelSwitcherProps {
  * The case panel switcher: a row or column of icon tabs, one per panel.
  *
  * Hand-rolled tablist rather than Radix `Tabs`: the tabpanel lives ~200 lines
- * away in `case-panel-view.tsx`, and Radix would drag the title, tags, and
- * comments into one `<Tabs>` root while activating on every arrow press.
+ * away in `case-panel-view.tsx`, and Radix would drag the title and tags into
+ * one `<Tabs>` root while activating on every arrow press.
  * Roving tabindex with manual activation — arrows move focus without
  * selecting, Enter/Space activate. Icon-only at every width by design, and no
- * overflow scroll: compact's eight buttons total 206px (8×24 + 7×2), which fits
- * even the embedded panel's 280px floor, while the route band's 312px (8×32 +
- * 7×8) sits in a row that spans the full panel width. Knows nothing of
- * routing, queries, or entitlements — the view resolves those and passes
+ * overflow scroll: a horizontal row wraps onto a second line when the embedded
+ * panel is narrower than its nine buttons, so no tab is ever clipped. Knows
+ * nothing of routing, queries, or entitlements — the view resolves those and passes
  * results in; every panel always gets a button, and an entitlement-locked
  * press is the view's `onPanelChange` to intercept.
  */
@@ -136,7 +132,7 @@ export function CasePanelSwitcher({
       aria-orientation={orientation}
       className={cn(
         "flex items-center",
-        vertical && "flex-col",
+        vertical ? "flex-col" : "flex-wrap",
         compact ? "gap-0.5" : "gap-2",
         className
       )}
@@ -206,30 +202,7 @@ function CasePanelTabButton({
       // the default w-64 — fixed, so a long title truncates instead of
       // stretching the card to the panel's width.
       <HoverCardContent side={hoverCardSide} align="start" className="w-64 p-1">
-        {/* Two caps, one height: max-h-56 on the root clips the card, and the
-            same cap on Radix's viewport is what actually makes it scroll — a
-            percentage height (`size-full`) against the root's auto height
-            resolves to auto, so without it the overflow is simply cut off.
-            The inner override neutralizes Radix's `display: table` sizing div,
-            whose intrinsic sizing would let a nowrap title inflate the card
-            past w-64 instead of truncating. */}
-        <ScrollArea
-          hideScrollbar
-          className="max-h-56 [&_[data-radix-scroll-area-viewport]]:max-h-56 [&_[data-radix-scroll-area-viewport]>div]:!block [&_[data-radix-scroll-area-viewport]>div]:!w-full [&_[data-radix-scroll-area-viewport]>div]:!min-w-0 [&_[data-radix-scroll-area-viewport]>div]:!max-w-full"
-        >
-          {sortCaseTasksByUrgency(tasks).map((task) => (
-            <div
-              key={task.id}
-              className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1"
-            >
-              <CaseTaskStatusIcon
-                status={task.status}
-                className="size-3.5 shrink-0"
-              />
-              <span className="truncate text-xs">{task.title}</span>
-            </div>
-          ))}
-        </ScrollArea>
+        <CaseTaskPreviewList items={sortCaseTasksByUrgency(tasks)} />
       </HoverCardContent>
     )
   } else {
