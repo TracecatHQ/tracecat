@@ -1063,7 +1063,11 @@ class TriggersService(BaseWorkspaceService):
                     # already in the session are refreshed, not reused.
                     rows = await self.session.execute(
                         select(TableTrigger, Table)
-                        .join(Table, Table.id == TableTrigger.table_id)
+                        .join(
+                            Table,
+                            (Table.id == TableTrigger.table_id)
+                            & (Table.workspace_id == TableTrigger.workspace_id),
+                        )
                         .where(
                             TableTrigger.workspace_id == self.workspace_id,
                             TableTrigger.trigger_id.in_(trigger_ids),
@@ -1086,7 +1090,9 @@ class TriggersService(BaseWorkspaceService):
 
         Raises:
             EntitlementRequired: If the plan lacks the trigger kind's feature.
-            ScopeDeniedError: If the caller may not run the target.
+            ScopeDeniedError: If the caller may not run the target, or may
+                not read what the trigger's events carry (its kind's read
+                scope, such as ``table:read``).
             TriggerError: ``not_found`` if the trigger or target is not in the
                 workspace, ``conflict`` if the trigger already has that target,
                 ``invalid`` for a ``schedule``, ``webhook`` or ``case_trigger``
@@ -1096,6 +1102,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         trigger = await self._get_trigger_row(trigger_id)
         await self._check_bindings_editable(trigger)
+        _check_can_receive(self.role, TriggerKind(trigger.kind))
         binding = TriggerBinding(
             workspace_id=self.workspace_id,
             trigger_id=trigger.id,
@@ -1137,8 +1144,8 @@ class TriggersService(BaseWorkspaceService):
         """Take a binding online or offline, or change an agent's instruction.
 
         Taking a binding offline needs only ``trigger:update``. Turning it on
-        or changing what the agent is told needs the right to run the target,
-        as creating it does.
+        or changing what the agent is told needs the right to run the target
+        and to read the trigger's events, as creating it does.
 
         Raises:
             ScopeDeniedError: If the update needs the right to run the target
@@ -1150,9 +1157,11 @@ class TriggersService(BaseWorkspaceService):
         """
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
-        await self._check_bindings_editable(await self._get_trigger_row(trigger_id))
+        trigger = await self._get_trigger_row(trigger_id)
+        await self._check_bindings_editable(trigger)
         if params.status == TriggerStatus.ONLINE or params.instruction is not None:
             _check_can_run(self.role, TriggerTargetType(binding.target_type))
+            _check_can_receive(self.role, TriggerKind(trigger.kind))
         if params.status is not None:
             binding.status = params.status.value
         if params.instruction is not None:
@@ -1544,6 +1553,15 @@ def _check_can_run(role: Role, target_type: TriggerTargetType) -> None:
     """Binding a target means every matching event runs it, so a caller who
     makes a binding live needs the right to run its target."""
     check_scopes(role, EXECUTE_SCOPE_BY_TARGET[target_type])
+
+
+def _check_can_receive(role: Role, kind: TriggerKind) -> None:
+    """A live binding hands every event to its target, where the caller can
+    read it, so it needs the scope that reads the kind's events and settings
+    (``_READ_SCOPE_BY_KIND``): ``table:read`` for the rows a ``table``
+    trigger delivers."""
+    if (scope := _READ_SCOPE_BY_KIND.get(kind)) is not None:
+        check_scopes(role, scope)
 
 
 def _has_binding(target: ColumnElement[bool]) -> ColumnElement[bool]:

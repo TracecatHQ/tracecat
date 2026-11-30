@@ -168,7 +168,8 @@ listable triggers per kind, ignoring every filter.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
-`workflow:execute` or `agent:execute` for that target: creating a binding,
+`workflow:execute` or `agent:execute` for that target (and `table:read` for a
+`table` trigger's binding, since each row reaches the target): creating a binding,
 turning a binding, trigger or source online, changing an agent binding's
 instruction, or changing what an online trigger or source matches. Switching
 things off and renaming need only `trigger:update`, except for kinds written

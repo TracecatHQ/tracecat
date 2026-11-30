@@ -2515,7 +2515,6 @@ class EventOutbox(Base):
     )
     trigger_ids: Mapped[list[uuid.UUID]] = mapped_column(
         ARRAY(UUID),
-        default=list,
         server_default=text("'{}'::uuid[]"),
         nullable=False,
         doc="The triggers the event matched when it was written, for kinds"

@@ -43,6 +43,7 @@ from tracecat.triggers.schemas import (
     TableTriggerConfig,
     TableTriggerConfigRead,
     TriggerBindingCreate,
+    TriggerBindingUpdate,
     TriggerCreate,
     TriggerUpdate,
     WorkflowBindingTarget,
@@ -119,6 +120,10 @@ def _read(config: object) -> TableTriggerConfigRead:
 
 
 HIGH = {"field": "severity", "op": "eq", "value": "high"}
+# Every admin scope but the table ones (``table:update`` implies ``table:read``).
+_WITHOUT_TABLE_SCOPES = frozenset(
+    scope for scope in ADMIN_SCOPES if not scope.startswith("table:")
+)
 
 
 async def _stored(session: AsyncSession, trigger_id: uuid.UUID) -> TableTrigger:
@@ -350,9 +355,7 @@ async def test_reading_a_table_trigger_needs_table_read(
     )
     no_tables = TriggersService(
         session,
-        svc_role.model_copy(
-            update={"scopes": frozenset(ADMIN_SCOPES) - {"table:read"}}
-        ),
+        svc_role.model_copy(update={"scopes": _WITHOUT_TABLE_SCOPES}),
     )
 
     page = await no_tables.list_triggers(PageParams())
@@ -500,3 +503,43 @@ async def test_deleting_a_table_trigger_removes_its_settings(
     )
     # The table stays.
     assert await session.scalar(select(Table.id).where(Table.id == table.id))
+
+
+async def test_a_live_binding_needs_table_read(
+    service: TriggersService,
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    table: Table,
+) -> None:
+    """A binding hands each row to its target, where the caller can read it."""
+    workflow = Workflow(workspace_id=svc_workspace.id, title="On alert", description="")
+    session.add(workflow)
+    await session.commit()
+    created = await service.create_trigger(
+        TriggerCreate(name="x", config=_config(table))
+    )
+    target = WorkflowBindingTarget(
+        type=TriggerTargetType.WORKFLOW, workflow_id=WorkflowUUID.new(workflow.id)
+    )
+    binding = await service.create_binding(
+        created.id,
+        TriggerBindingCreate(target=target, status=TriggerStatus.OFFLINE),
+    )
+    # May run workflows and edit triggers, may not read tables.
+    no_tables = TriggersService(
+        session,
+        svc_role.model_copy(update={"scopes": _WITHOUT_TABLE_SCOPES}),
+    )
+
+    with pytest.raises(ScopeDeniedError):
+        await no_tables.create_binding(created.id, TriggerBindingCreate(target=target))
+    with pytest.raises(ScopeDeniedError):
+        await no_tables.update_binding(
+            created.id, binding.id, TriggerBindingUpdate(status=TriggerStatus.ONLINE)
+        )
+    # Switching a binding off stays open.
+    off = await no_tables.update_binding(
+        created.id, binding.id, TriggerBindingUpdate(status=TriggerStatus.OFFLINE)
+    )
+    assert off.status == TriggerStatus.OFFLINE.value

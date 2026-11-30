@@ -805,6 +805,7 @@ def test_every_kind_names_its_entitlement() -> None:
         TriggerKind.SCHEDULE: None,
         TriggerKind.WEBHOOK: None,
         TriggerKind.CASE_TRIGGER: Entitlement.CASE_ADDONS,
+        TriggerKind.TABLE: Entitlement.TABLE_TRIGGERS,
     }
 
 

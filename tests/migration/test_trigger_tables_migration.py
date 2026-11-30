@@ -12,7 +12,19 @@ from typing import Any
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, create_engine, delete, func, select, text
+from sqlalchemy import (
+    Engine,
+    column,
+    create_engine,
+    delete,
+    func,
+    insert,
+    select,
+    table,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -21,7 +33,6 @@ from tests.database import TEST_DB_CONFIG
 from tracecat.db.models import (
     AgentPreset,
     Base,
-    EventOutbox,
     EventSource,
     ObjectStorageTrigger,
     Organization,
@@ -202,14 +213,42 @@ def _settings(trigger: Trigger, source_id: uuid.UUID) -> ObjectStorageTrigger:
     )
 
 
-def _event(ws: uuid.UUID, source_id: uuid.UUID, key: str) -> EventOutbox:
-    return EventOutbox(
-        kind="object_storage",
-        workspace_id=ws,
-        source_id=source_id,
-        occurrence_key=key,
-        payload={},
-    )
+# ``event_outbox`` as this revision created it. The model also maps columns a
+# later revision added (9ee742b54399), which the ORM would insert and select
+# here, so these tests write and read outbox rows with Core.
+_OUTBOX = table(
+    "event_outbox",
+    column("id"),
+    column("workspace_id"),
+    column("kind"),
+    column("source_id"),
+    column("occurrence_key"),
+    column("payload", JSONB),
+    column("next_attempt_at"),
+    column("attempts"),
+)
+
+
+def _event(ws: uuid.UUID, source_id: uuid.UUID, key: str) -> dict[str, Any]:
+    """An outbox row to insert; ``_add`` sets its ``id``."""
+    return {
+        "kind": "object_storage",
+        "workspace_id": ws,
+        "source_id": source_id,
+        "occurrence_key": key,
+        "payload": {},
+    }
+
+
+def _write(db: Session, row: Base | dict[str, Any]) -> None:
+    if isinstance(row, dict):
+        values = {k: v for k, v in row.items() if k != "id"}
+        row["id"] = db.execute(
+            insert(_OUTBOX).values(**values).returning(_OUTBOX.c.id)
+        ).scalar_one()
+    else:
+        db.add(row)
+        db.flush()
 
 
 def _violated(exc: pytest.ExceptionInfo[IntegrityError]) -> str | None:
@@ -218,18 +257,17 @@ def _violated(exc: pytest.ExceptionInfo[IntegrityError]) -> str | None:
     return getattr(diag, "constraint_name", None)
 
 
-def _refused(engine: Engine, row: Base, constraint: str) -> None:
+def _refused(engine: Engine, row: Base | dict[str, Any], constraint: str) -> None:
     with pytest.raises(IntegrityError) as exc, Session(engine) as db, db.begin():
-        db.add(row)
+        _write(db, row)
     assert _violated(exc) == constraint
 
 
-def _add(engine: Engine, *rows: Base) -> None:
+def _add(engine: Engine, *rows: Base | dict[str, Any]) -> None:
     """Insert rows in order, one flush each, so parents land first."""
     with Session(engine, expire_on_commit=False) as db, db.begin():
         for row in rows:
-            db.add(row)
-            db.flush()
+            _write(db, row)
 
 
 def test_upgrade_matches_the_models_and_downgrades(db_url: str, engine: Engine) -> None:
@@ -421,7 +459,7 @@ def test_outbox_rows_are_unique_per_source_and_default_ready(engine: Engine) -> 
     first, second = _event(ws, source.id, key), _event(other_ws, other_source.id, key)
     # Another workspace subscribed to the same feed gets its own row.
     _add(engine, source, other_source, first, second)
-    assert second.id > first.id
+    assert second["id"] > first["id"]
 
     _refused(
         engine,
@@ -430,16 +468,24 @@ def test_outbox_rows_are_unique_per_source_and_default_ready(engine: Engine) -> 
     )
 
     with Session(engine) as db, db.begin():
-        row = db.get_one(EventOutbox, first.id)
-        assert row.next_attempt_at is not None
-        assert row.attempts == 0
+        next_attempt_at, attempts = db.execute(
+            select(_OUTBOX.c.next_attempt_at, _OUTBOX.c.attempts).where(
+                _OUTBOX.c.id == first["id"]
+            )
+        ).one()
+        assert next_attempt_at is not None
+        assert attempts == 0
         # A stopped row is never ready again.
-        row.next_attempt_at = None
+        db.execute(
+            update(_OUTBOX)
+            .where(_OUTBOX.c.id == first["id"])
+            .values(next_attempt_at=None)
+        )
     with Session(engine) as db:
         ready = db.scalars(
-            select(EventOutbox.id).where(
-                EventOutbox.workspace_id == ws,
-                EventOutbox.next_attempt_at <= func.now(),
+            select(_OUTBOX.c.id).where(
+                _OUTBOX.c.workspace_id == ws,
+                _OUTBOX.c.next_attempt_at <= func.now(),
             )
         ).all()
     assert ready == []
@@ -448,7 +494,9 @@ def test_outbox_rows_are_unique_per_source_and_default_ready(engine: Engine) -> 
     with Session(engine) as db, db.begin():
         db.execute(delete(EventSource).where(EventSource.id == other_source.id))
     with Session(engine) as db:
-        assert db.get(EventOutbox, second.id) is None
+        assert (
+            db.scalar(select(_OUTBOX.c.id).where(_OUTBOX.c.id == second["id"])) is None
+        )
 
 
 def test_one_source_per_sns_topic_per_workspace(engine: Engine) -> None:

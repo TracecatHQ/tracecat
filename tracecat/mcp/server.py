@@ -3599,7 +3599,7 @@ success, error
 ## Workflow Execution
 
 ### Trigger Type
-manual, scheduled, webhook, case, form, object_storage
+manual, scheduled, webhook, case, form, object_storage, table
 
 ### Execution Type
 draft, published
@@ -7483,7 +7483,8 @@ async def create_trigger_binding(
     event is added to the first message as data. Needs `agent:execute`.
     A trigger can be bound to the same target only once. A `schedule`,
     `webhook` or `case_trigger` trigger's one target is its own workflow; it
-    takes no other.
+    takes no other. A `table` trigger's binding also needs `table:read`, since
+    each row reaches the target.
 
     Args:
         workspace_id: The workspace ID.
@@ -7516,7 +7517,8 @@ async def update_trigger_binding(
 
     There is no delete tool: take a binding offline instead. Turning a binding
     online or changing its instruction needs `workflow:execute` or
-    `agent:execute` for its target, as creating it does. The target
+    `agent:execute` for its target, as creating it does, and `table:read` for
+    a `table` trigger. The target
     cannot change; add a new binding for another target. A `schedule`,
     `webhook` or `case_trigger` trigger's binding cannot change: take the
     trigger offline instead.

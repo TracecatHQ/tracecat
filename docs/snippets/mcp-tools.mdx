@@ -320,13 +320,13 @@
 <ResponseField name="create_trigger_binding" type="tool">
   Bind a trigger to a Workflow or an Agent, so each event starts it.
 
-  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `schedule`, `webhook` or `case_trigger` trigger's one target is its own workflow; it takes no other.
+  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `schedule`, `webhook` or `case_trigger` trigger's one target is its own workflow; it takes no other. A `table` trigger's binding also needs `table:read`, since each row reaches the target.
 </ResponseField>
 
 <ResponseField name="update_trigger_binding" type="tool">
   Take a binding online or offline, or change an agent binding's instruction.
 
-  There is no delete tool: take a binding offline instead. Turning a binding online or changing its instruction needs `workflow:execute` or `agent:execute` for its target, as creating it does. The target cannot change; add a new binding for another target. A `schedule`, `webhook` or `case_trigger` trigger's binding cannot change: take the trigger offline instead.
+  There is no delete tool: take a binding offline instead. Turning a binding online or changing its instruction needs `workflow:execute` or `agent:execute` for its target, as creating it does, and `table:read` for a `table` trigger. The target cannot change; add a new binding for another target. A `schedule`, `webhook` or `case_trigger` trigger's binding cannot change: take the trigger offline instead.
 </ResponseField>
 
 <ResponseField name="list_workflow_tags" type="tool">

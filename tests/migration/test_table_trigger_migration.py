@@ -145,6 +145,11 @@ def _seed(engine: Engine) -> dict[str, uuid.UUID]:
     return ids
 
 
+def _cleanup(engine: Engine, ids: dict[str, uuid.UUID]) -> None:
+    _run(engine, "DELETE FROM workspace WHERE id = :ws", ws=ids["ws"])
+    _run(engine, "DELETE FROM organization WHERE id = :org", org=ids["org"])
+
+
 def test_upgrade_matches_the_models_and_keeps_old_writes_working(
     engine: Engine,
 ) -> None:
@@ -162,7 +167,7 @@ def test_upgrade_matches_the_models_and_keeps_old_writes_working(
         " ORDER BY kind",
         ws=ids["ws"],
     ) == [("object_storage", []), ("table", [ids["trigger"]])]
-    _run(engine, "DELETE FROM organization WHERE id = :org", org=ids["org"])
+    _cleanup(engine, ids)
 
 
 def test_deleting_a_table_deletes_its_triggers_and_bindings(engine: Engine) -> None:
@@ -181,7 +186,7 @@ def test_deleting_a_table_deletes_its_triggers_and_bindings(engine: Engine) -> N
         )
         == []
     )
-    _run(engine, "DELETE FROM organization WHERE id = :org", org=ids["org"])
+    _cleanup(engine, ids)
 
 
 def test_downgrade_removes_table_triggers_and_sourceless_events(
@@ -211,4 +216,4 @@ def test_downgrade_removes_table_triggers_and_sourceless_events(
 
     _alembic(db_url, "upgrade", MIGRATION_REVISION)
     assert _model_drift(engine) == []
-    _run(engine, "DELETE FROM organization WHERE id = :org", org=ids["org"])
+    _cleanup(engine, ids)
