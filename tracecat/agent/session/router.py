@@ -253,7 +253,7 @@ def _to_retitle_status_read(
 
 
 @router.get("/retitle-broken")
-@require_scope("agent:read")
+@require_scope("workspace:update")
 async def get_retitle_broken_sessions(
     role: WorkspaceActorRouteRole,
 ) -> RetitleBrokenSessionsStatusRead:
@@ -264,7 +264,7 @@ async def get_retitle_broken_sessions(
             detail="Workspace context is required.",
         )
     try:
-        progress = await get_retitle_broken_sessions_status(role)
+        progress = await get_retitle_broken_sessions_status(role.workspace_id)
     except RPCError as exc:
         logger.warning(
             "Failed to query retitle broken sessions job status",
@@ -286,7 +286,7 @@ async def get_retitle_broken_sessions(
         503: {"description": "Background job service is temporarily unavailable"},
     },
 )
-@require_scope("agent:execute")
+@require_scope("workspace:update")
 async def start_retitle_broken_sessions(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,

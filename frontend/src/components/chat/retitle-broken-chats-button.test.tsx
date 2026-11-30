@@ -4,7 +4,7 @@ import { RetitleBrokenChatsButton } from "@/components/chat/retitle-broken-chats
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
-let scopes = new Set<string>(["agent:execute"])
+let scopes = new Set<string>(["workspace:update"])
 
 const mockGetStatus = jest.fn()
 const mockStartJob = jest.fn()
@@ -42,11 +42,11 @@ function createWrapper(queryClient: QueryClient) {
 describe("RetitleBrokenChatsButton", () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    scopes = new Set(["agent:execute"])
+    scopes = new Set(["workspace:update"])
   })
 
-  it("hides when agent:execute scope is missing", () => {
-    scopes = new Set(["agent:read"])
+  it("hides when workspace:update scope is missing", () => {
+    scopes = new Set(["agent:execute", "agent:read"])
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })

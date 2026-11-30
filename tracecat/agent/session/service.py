@@ -1891,6 +1891,12 @@ class AgentSessionService(BaseWorkspaceService):
             reason="compare_and_set_guard_failed",
         )
 
+    def _is_workspace_admin(self) -> bool:
+        """Return whether the caller holds ``workspace:update`` (org or workspace admin)."""
+        return self.role.scopes is not None and has_scope(
+            self.role.scopes, "workspace:update"
+        )
+
     def _can_edit_builder_sessions(self) -> bool:
         """Return whether the caller holds ``agent:update`` to edit builder chats."""
         return self.role.scopes is not None and has_scope(
@@ -1898,8 +1904,8 @@ class AgentSessionService(BaseWorkspaceService):
         )
 
     async def _can_retitle_session(self, agent_session: AgentSession) -> bool:
-        """Enforce the same ownership, builder-scope, and entitlement checks as manual rename."""
-        if not is_session_owner(self.role, agent_session.created_by):
+        """Enforce workspace-admin permission, builder scope, and entitlement checks."""
+        if not self._is_workspace_admin():
             return False
         if (
             agent_session.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER.value
@@ -1915,13 +1921,17 @@ class AgentSessionService(BaseWorkspaceService):
         *,
         limit: int = 500,
     ) -> list[tuple[uuid.UUID, str]]:
-        """Return ``(session_id, title)`` pairs for caller-owned sessions with broken titles.
+        """Return ``(session_id, title)`` pairs for all workspace sessions with broken titles.
 
-        Skips teammates' sessions, spawned child sessions, internal
+        Requires org or workspace admin (``workspace:update``) and includes
+        teammates' chats. Skips spawned child sessions, internal
         workflow/approval sessions, builder sessions when the caller lacks
         ``agent:update``, workspace-chat sessions when unentitled, and sessions
         with no persisted history rows.
         """
+        if not self._is_workspace_admin():
+            return []
+
         excluded_entity_types = [
             AgentSessionEntity.WORKFLOW.value,
             AgentSessionEntity.APPROVAL.value,
@@ -1937,20 +1947,14 @@ class AgentSessionService(BaseWorkspaceService):
                 AgentSessionHistory.workspace_id == self.workspace_id,
             )
         )
-        filters = [
-            AgentSession.workspace_id == self.workspace_id,
-            AgentSession.spawned_by_session_id.is_(None),
-            AgentSession.entity_type.notin_(excluded_entity_types),
-            has_history,
-        ]
-        if self.role.type == "service_account":
-            filters.append(AgentSession.created_by.is_(None))
-        elif self.role.user_id is not None:
-            filters.append(AgentSession.created_by == self.role.user_id)
-
         stmt = (
             select(AgentSession.id, AgentSession.title)
-            .where(*filters)
+            .where(
+                AgentSession.workspace_id == self.workspace_id,
+                AgentSession.spawned_by_session_id.is_(None),
+                AgentSession.entity_type.notin_(excluded_entity_types),
+                has_history,
+            )
             .order_by(AgentSession.created_at.desc())
         )
         result = await self.session.execute(stmt)

@@ -41,7 +41,11 @@ def _make_role(*, scopes: frozenset[str] | None = None) -> Role:
         service_id="tracecat-api",
         organization_id=uuid.uuid4(),
         workspace_id=uuid.uuid4(),
-        scopes=scopes or frozenset({"agent:execute", "agent:read"}),
+        scopes=(
+            frozenset({"workspace:update", "agent:execute", "agent:read"})
+            if scopes is None
+            else scopes
+        ),
     )
 
 
@@ -110,8 +114,48 @@ async def test_retitle_broken_session_renames_when_title_matches() -> None:
 
 
 @pytest.mark.anyio
-async def test_retitle_broken_session_skips_teammates_session() -> None:
+async def test_retitle_broken_session_renames_teammates_session_for_admin() -> None:
     role = _make_role()
+    svc, db_session = _make_service(role)
+    session_id = uuid.uuid4()
+    update_result = MagicMock()
+    update_result.scalar_one_or_none.return_value = session_id
+    db_session.execute = AsyncMock(return_value=update_result)
+
+    with (
+        patch(
+            "tracecat.agent.session.service.is_workspace_chat_entitled",
+            AsyncMock(return_value=True),
+        ),
+        patch.object(
+            svc,
+            "get_session",
+            AsyncMock(
+                return_value=_make_session(
+                    session_id=session_id, title="Chat 3", created_by=uuid.uuid4()
+                )
+            ),
+        ),
+        patch.object(
+            svc,
+            "extract_title_prompt_for_session",
+            AsyncMock(return_value="Investigate anomalous S3 bucket policy changes"),
+        ),
+        patch(
+            "tracecat.agent.session.service.generate_session_title",
+            AsyncMock(return_value="Anomalous S3 Policy Investigation"),
+        ),
+    ):
+        outcome = await svc.retitle_broken_session(session_id, expected_title="Chat 3")
+
+    assert outcome == "renamed"
+    db_session.execute.assert_awaited_once()
+    db_session.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_retitle_broken_session_skips_when_caller_not_admin() -> None:
+    role = _make_role(scopes=frozenset({"agent:execute", "agent:read"}))
     svc, db_session = _make_service(role)
     session_id = uuid.uuid4()
 
@@ -121,7 +165,7 @@ async def test_retitle_broken_session_skips_teammates_session() -> None:
             "get_session",
             AsyncMock(
                 return_value=_make_session(
-                    session_id=session_id, title="Chat 3", created_by=uuid.uuid4()
+                    session_id=session_id, title="Chat 3", created_by=role.user_id
                 )
             ),
         ),
@@ -140,7 +184,9 @@ async def test_retitle_broken_session_skips_teammates_session() -> None:
 
 @pytest.mark.anyio
 async def test_retitle_broken_session_skips_builder_chat_without_update_scope() -> None:
-    role = _make_role(scopes=frozenset({"agent:execute", "agent:read"}))
+    role = _make_role(
+        scopes=frozenset({"workspace:update", "agent:execute", "agent:read"})
+    )
     svc, db_session = _make_service(role)
     session_id = uuid.uuid4()
 
@@ -440,7 +486,7 @@ async def test_workflow_completes_immediately_when_no_candidates() -> None:
 
 @pytest.mark.anyio
 async def test_get_status_returns_idle_when_workflow_not_found() -> None:
-    role = _make_role()
+    workspace_id = uuid.uuid4()
     handle = MagicMock()
     handle.describe = AsyncMock(
         side_effect=RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
@@ -452,15 +498,17 @@ async def test_get_status_returns_idle_when_workflow_not_found() -> None:
         "tracecat.agent.session.retitle_workflow.get_temporal_client",
         AsyncMock(return_value=client),
     ):
-        progress = await get_retitle_broken_sessions_status(role)
+        progress = await get_retitle_broken_sessions_status(workspace_id)
 
     assert progress.status == "idle"
-    client.get_workflow_handle.assert_called_once_with(retitle_workflow_id(role))
+    client.get_workflow_handle.assert_called_once_with(
+        retitle_workflow_id(workspace_id)
+    )
 
 
 @pytest.mark.anyio
 async def test_get_status_queries_running_workflow() -> None:
-    role = _make_role()
+    workspace_id = uuid.uuid4()
     expected = RetitleBrokenSessionsProgress(
         status="running", total=10, processed=4, renamed=3, skipped=1, failed=0
     )
@@ -476,7 +524,7 @@ async def test_get_status_queries_running_workflow() -> None:
         "tracecat.agent.session.retitle_workflow.get_temporal_client",
         AsyncMock(return_value=client),
     ):
-        progress = await get_retitle_broken_sessions_status(role)
+        progress = await get_retitle_broken_sessions_status(workspace_id)
 
     assert progress == expected
     handle.query.assert_awaited_once()

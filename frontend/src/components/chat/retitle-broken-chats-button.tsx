@@ -89,7 +89,7 @@ function getCompletionDescription(
 export function RetitleBrokenChatsButton() {
   const workspaceId = useWorkspaceId()
   const queryClient = useQueryClient()
-  const canExecute = useScopeCheck("agent:execute")
+  const isWorkspaceAdmin = useScopeCheck("workspace:update")
   const wasRunningRef = useRef(false)
   const lastRenamedRef = useRef(0)
 
@@ -98,7 +98,7 @@ export function RetitleBrokenChatsButton() {
   const statusQuery = useQuery({
     queryKey,
     queryFn: () => agentSessionsGetRetitleBrokenSessions({ workspaceId }),
-    enabled: Boolean(workspaceId) && canExecute,
+    enabled: Boolean(workspaceId) && isWorkspaceAdmin,
     refetchInterval: (query) =>
       query.state.data?.status === "running" ? RETITLE_POLL_INTERVAL_MS : false,
     refetchOnWindowFocus: false,
@@ -182,7 +182,7 @@ export function RetitleBrokenChatsButton() {
     }
   }, [jobStatus, queryClient, workspaceId])
 
-  if (!canExecute) {
+  if (!isWorkspaceAdmin) {
     return null
   }
 
