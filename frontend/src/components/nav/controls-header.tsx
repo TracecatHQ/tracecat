@@ -2734,6 +2734,10 @@ function getPageConfig(
 
     return {
       title: "Tables",
+      documentTitle: folderDocumentTitle(
+        "Tables",
+        searchParams?.get("path") ?? null
+      ),
       actions: <TablesActions />,
     }
   }
