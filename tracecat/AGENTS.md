@@ -105,6 +105,14 @@ Common role types:
 - Enforce pagination limits consistently in both request validation and route
   declarations.
 - Cursor ordering must be deterministic and stable across pages.
+- Model new endpoints as RESTful noun resources rather than RPC-style verbs.
+  For asynchronous or background operations, expose the job itself as a noun
+  resource (Stripe style): `POST /<resource>/<noun>-jobs` returning
+  `202 Accepted` with the job `id` and `Location` header (reusing an active
+  run idempotently when appropriate), `GET /<resource>/<noun>-jobs/{job_id}`
+  to poll a specific run (returning `404` when not found), and
+  `GET /<resource>/<noun>-jobs/current` when the UI needs reload-safe
+  reattachment to a singleton workspace job.
 
 ## Testing
 
