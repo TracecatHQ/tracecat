@@ -101,16 +101,24 @@ function KindTabIcon({ tab, className }: { tab: KindTab; className: string }) {
   return <Icon className={className} />
 }
 
-/** The tab row's entries: All, then each kind the workspace has. */
+/**
+ * The tab row's entries: each kind the workspace has. `formCount` is null
+ * when the forms couldn't be read: then the Form tab stays only if it is the
+ * one asked for, so it can show the error, and has no count.
+ */
 function visibleKindTabs(
   counts: TriggerKindCount[],
-  formCount: number
-): { tab: KindTab; count: number }[] {
+  formCount: number | null,
+  requested: KindTab | null
+): { tab: KindTab; count?: number }[] {
   const byKind = new Map(counts.map(({ kind, count }) => [kind, count]))
-  return KIND_TABS.map((tab) => ({
-    tab,
-    count: tab === "form" ? formCount : (byKind.get(tab) ?? 0),
-  })).filter(({ count }) => count > 0)
+  return KIND_TABS.flatMap((tab): { tab: KindTab; count?: number }[] => {
+    if (tab === "form" && formCount === null) {
+      return requested === "form" ? [{ tab }] : []
+    }
+    const count = tab === "form" ? (formCount ?? 0) : (byKind.get(tab) ?? 0)
+    return count > 0 ? [{ tab, count }] : []
+  })
 }
 
 /** The forms a filter row keeps; forms are filtered here, not by the API. */
@@ -196,7 +204,11 @@ export function WorkspaceTriggers() {
   const targetOptions = useTargetOptions(workspaceId)
 
   // Counts ignore the filters, so tabs never come and go while filtering.
-  const kindTabs = visibleKindTabs(counts ?? [], forms.forms.length)
+  const kindTabs = visibleKindTabs(
+    counts ?? [],
+    forms.error ? null : forms.forms.length,
+    requested
+  )
   const showTabs = kindTabs.length >= 2
   const countsKnown = counts !== undefined && !forms.isLoading
   const requestedShown =
@@ -472,7 +484,8 @@ function KindTab({
 }: {
   value: ListTab
   label: string
-  count: number
+  /** Left out when unknown. */
+  count?: number
   icon?: React.ReactNode
 }) {
   return (
@@ -483,9 +496,11 @@ function KindTab({
     >
       {icon}
       {label}
-      <span className="text-[10px] font-normal text-muted-foreground">
-        {count}
-      </span>
+      {count !== undefined ? (
+        <span className="text-[10px] font-normal text-muted-foreground">
+          {count}
+        </span>
+      ) : null}
     </TabsTrigger>
   )
 }

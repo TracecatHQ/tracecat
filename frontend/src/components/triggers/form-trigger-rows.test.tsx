@@ -259,6 +259,27 @@ describe("Forms in the Triggers tab", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull()
   })
 
+  it("keeps a Form deep link when forms fail to load, and shows the error", async () => {
+    searchParams = new URLSearchParams("kind=form")
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE],
+      has_more: false,
+      counts: [{ kind: "schedule", count: 1 }],
+    })
+    jest
+      .mocked(formsListForms)
+      .mockRejectedValue(Object.assign(new Error("Down"), { status: 500 }))
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("Couldn't load forms.")).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Form" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(screen.queryByRole("link", { name: /Nightly report/ })).toBeNull()
+  })
+
   it("lists a form below a case trigger", async () => {
     jest
       .mocked(triggersListTriggers)
