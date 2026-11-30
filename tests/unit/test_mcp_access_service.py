@@ -378,3 +378,35 @@ async def test_only_admins_revoke_other_users_tokens(session: AsyncSession) -> N
     await session.refresh(token)
     assert token.revoked_at is not None
     assert token.revoked_by == alice.id
+
+
+@pytest.mark.usefixtures("record_in_test_session")
+async def test_oauth_client_with_recent_connection_is_not_inactive(
+    session: AsyncSession,
+) -> None:
+    organization, workspace = await _create_org_workspace(session)
+    alice = await _create_member(session, organization, workspace, name="alice")
+    for ip_address in ("203.0.113.7", "203.0.113.8"):
+        await _record(
+            client_id="oauth-client",
+            email=alice.email,
+            organization=organization,
+            ip_address=ip_address,
+        )
+    stale = await session.scalar(
+        select(MCPClientConnection).where(
+            MCPClientConnection.ip_address == "203.0.113.7"
+        )
+    )
+    assert stale is not None
+    stale.last_seen_at = datetime.now(UTC) - timedelta(days=90)
+    await session.commit()
+
+    service = MCPAccessService(session, role=_role(alice, workspace, ADMIN_SCOPES))
+    params = CursorPaginationParams(limit=10)
+
+    inactive = await service.list_users(params, status=MCPAccessStatus.INACTIVE)
+    assert inactive.items == []
+    active = await service.list_users(params, status=MCPAccessStatus.ACTIVE)
+    assert len(active.items) == 1
+    assert len(active.items[0].connections) == 2

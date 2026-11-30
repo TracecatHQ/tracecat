@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
@@ -103,11 +104,26 @@ class MCPAccessService(BaseWorkspaceService):
         if not self.can_manage_all_users:
             filters.append(MCPClientConnection.user_id == self.role.user_id)
         cutoff = now - timedelta(seconds=OAUTH_CONNECTION_ACTIVE_SECONDS)
+        # Activity is per OAuth client, not per row: a client that reconnects
+        # from a new IP stays active on all of its rows.
+        same_client = aliased(MCPClientConnection)
+        is_active = (
+            select(1)
+            .where(
+                same_client.organization_id == MCPClientConnection.organization_id,
+                same_client.user_id == MCPClientConnection.user_id,
+                same_client.credential_type == MCPClientConnection.credential_type,
+                same_client.credential_id == MCPClientConnection.credential_id,
+                same_client.workspace_id.is_(None),
+                same_client.last_seen_at > cutoff,
+            )
+            .exists()
+        )
         match status:
             case MCPAccessStatus.ACTIVE:
-                filters.append(MCPClientConnection.last_seen_at > cutoff)
+                filters.append(is_active)
             case MCPAccessStatus.INACTIVE:
-                filters.append(MCPClientConnection.last_seen_at <= cutoff)
+                filters.append(sa.not_(is_active))
             case None:
                 pass
         return filters

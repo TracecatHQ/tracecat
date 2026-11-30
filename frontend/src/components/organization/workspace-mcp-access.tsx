@@ -737,6 +737,21 @@ export function WorkspaceMcpAccess() {
     }
   }
 
+  // Search only covers loaded pages, so keep this reachable with no matches.
+  const loadMore = hasNextPage ? (
+    <div className="px-4 py-3">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={isFetchingNextPage}
+        onClick={() => void fetchNextPage()}
+      >
+        {isFetchingNextPage ? "Loading..." : "Load more"}
+      </Button>
+    </div>
+  ) : null
+
   function renderBody() {
     if (isLoading) {
       return (
@@ -763,17 +778,20 @@ export function WorkspaceMcpAccess() {
     }
     if (filteredUsers.length === 0) {
       return (
-        <Empty className="h-full rounded-none border-0">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <SearchIcon />
-            </EmptyMedia>
-            <EmptyTitle>No matching MCP access</EmptyTitle>
-            <EmptyDescription>
-              Adjust the search query or filters to find a user.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <div className="flex h-full flex-col">
+          <Empty className="flex-1 rounded-none border-0">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <SearchIcon />
+              </EmptyMedia>
+              <EmptyTitle>No matching MCP access</EmptyTitle>
+              <EmptyDescription>
+                Adjust the search query or filters to find a user.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+          {loadMore}
+        </div>
       )
     }
     return (
@@ -869,19 +887,7 @@ export function WorkspaceMcpAccess() {
           )
         })}
 
-        {hasNextPage ? (
-          <div className="px-4 py-3">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isFetchingNextPage}
-              onClick={() => void fetchNextPage()}
-            >
-              {isFetchingNextPage ? "Loading..." : "Load more"}
-            </Button>
-          </div>
-        ) : null}
+        {loadMore}
       </div>
     )
   }

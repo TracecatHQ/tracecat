@@ -11,6 +11,7 @@ import {
   mcpPersonalAccessTokensCreateMcpPersonalAccessToken,
   mcpPersonalAccessTokensRevokeMcpPersonalAccessToken,
 } from "@/client"
+import { useAuth } from "@/hooks/use-auth"
 import { useInfiniteQuery, useMutation, useQueryClient } from "@/lib/query"
 
 const MCP_ACCESS_PAGE_SIZE = 50
@@ -37,6 +38,7 @@ export function useWorkspaceMcpAccess(
   { status, credentialType }: WorkspaceMcpAccessFilters = {}
 ) {
   const queryClient = useQueryClient()
+  const { user } = useAuth()
 
   const query = useInfiniteQuery<
     McpAccessListMcpAccessUsersResponse,
@@ -45,8 +47,10 @@ export function useWorkspaceMcpAccess(
     readonly unknown[],
     string | null
   >({
+    // Results depend on the caller's role, so never share them across users.
     queryKey: [
       ...workspaceMcpAccessQueryKey(workspaceId),
+      user?.id ?? null,
       status ?? null,
       credentialType ?? null,
     ],
@@ -60,7 +64,7 @@ export function useWorkspaceMcpAccess(
       }),
     initialPageParam: null,
     getNextPageParam: (lastPage) => lastPage.next_cursor ?? null,
-    enabled: Boolean(workspaceId),
+    enabled: Boolean(workspaceId) && Boolean(user),
   })
 
   function invalidate() {
