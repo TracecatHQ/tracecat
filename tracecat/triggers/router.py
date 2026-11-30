@@ -27,7 +27,9 @@ from tracecat.triggers.schemas import (
     TriggerBindingUpdate,
     TriggerCreate,
     TriggerListResponse,
+    TriggerOrderBy,
     TriggerRead,
+    TriggerSortDirection,
     TriggerUpdate,
 )
 from tracecat.triggers.service import TriggersService, read_event_source
@@ -122,8 +124,19 @@ async def list_triggers(
     agent_preset_id: uuid.UUID | None = Query(default=None),
     status: TriggerStatus | None = Query(default=None),
     search: str | None = Query(default=None, max_length=TRIGGER_SEARCH_MAX_LENGTH),
+    order_by: TriggerOrderBy = Query(
+        default="created_at",
+        description="Field to sort by: created_at (default), name, kind or status",
+    ),
+    sort: TriggerSortDirection | None = Query(
+        default=None,
+        description="asc or desc. Default: desc for created_at, asc otherwise",
+    ),
 ) -> TriggerListResponse:
     """List triggers newest first, each with its config and bindings.
+
+    ``order_by`` and ``sort`` sort by another field; ties keep newest first.
+    A cursor only continues the order it came from (400 otherwise).
 
     ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
     target. ``status`` keeps online or offline triggers, and ``search`` those
@@ -142,6 +155,8 @@ async def list_triggers(
             agent_preset_id=agent_preset_id,
             status=status,
             search=search,
+            order_by=order_by,
+            sort=sort,
         )
     )
 

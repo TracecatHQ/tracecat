@@ -27,9 +27,10 @@ from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, delete, exists, func, select
+from sqlalchemy import ColumnElement, Select, String, delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import InstrumentedAttribute
 
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
@@ -90,7 +91,9 @@ from tracecat.triggers.schemas import (
     TriggerCreate,
     TriggerKindCount,
     TriggerListResponse,
+    TriggerOrderBy,
     TriggerRead,
+    TriggerSortDirection,
     TriggerUpdate,
     WebhookTriggerConfig,
     WebhookTriggerConfigRead,
@@ -368,8 +371,14 @@ class TriggersService(BaseWorkspaceService):
         agent_preset_id: uuid.UUID | None = None,
         status: TriggerStatus | None = None,
         search: str | None = None,
+        order_by: TriggerOrderBy = "created_at",
+        sort: TriggerSortDirection | None = None,
     ) -> TriggerListResponse:
         """List triggers newest first, each with its config and bindings.
+
+        ``order_by`` sorts by another field instead, ``sort`` in which
+        direction (see ``_trigger_ordering``). A cursor holds its order, so a
+        cursor from one order is refused under another.
 
         Kinds the caller may not read (``_check_kind_readable``) and kinds
         this version does not know are left out. Those left out because the
@@ -421,7 +430,7 @@ class TriggersService(BaseWorkspaceService):
             self.session,
             select(Trigger).where(*listed, Trigger.kind.in_(readable)),
             page=page,
-            order_by=(Trigger.created_at.desc(), Trigger.surrogate_id.desc()),
+            order_by=_trigger_ordering(order_by, sort),
         )
         counts: list[LockedTriggerCount] = []
         if locked:
@@ -1439,6 +1448,33 @@ def _check_can_run(role: Role, target_type: TriggerTargetType) -> None:
     """Binding a target means every matching event runs it, so a caller who
     makes a binding live needs the right to run its target."""
     check_scopes(role, EXECUTE_SCOPE_BY_TARGET[target_type])
+
+
+def _trigger_ordering(
+    order_by: TriggerOrderBy, sort: TriggerSortDirection | None
+) -> tuple[ColumnElement[Any], ...]:
+    """The trigger list's ``ORDER BY``: the field, then newest first.
+
+    Without ``sort``, ``created_at`` sorts newest first and the other fields
+    ascending. ``name`` ignores case. Ties on ``name``, ``kind`` or
+    ``status`` keep the default newest-first order; ``surrogate_id`` is
+    unique, so every order is total and cursors page without gaps or repeats.
+    """
+    newest_first = (Trigger.created_at.desc(), Trigger.surrogate_id.desc())
+    if order_by == "created_at":
+        if sort == "asc":
+            return (Trigger.created_at.asc(), Trigger.surrogate_id.asc())
+        return newest_first
+    key: ColumnElement[str] | InstrumentedAttribute[str]
+    match order_by:
+        case "name":
+            # Typed so the paginator can carry the value in a cursor.
+            key = func.lower(Trigger.name, type_=String())
+        case "kind":
+            key = Trigger.kind
+        case "status":
+            key = Trigger.status
+    return (key.desc() if sort == "desc" else key.asc(), *newest_first)
 
 
 def _has_binding(target: ColumnElement[bool]) -> ColumnElement[bool]:

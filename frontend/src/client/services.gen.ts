@@ -17415,6 +17415,9 @@ export const triggersUpdateEventSource = (
  * List Triggers
  * List triggers newest first, each with its config and bindings.
  *
+ * ``order_by`` and ``sort`` sort by another field; ties keep newest first.
+ * A cursor only continues the order it came from (400 otherwise).
+ *
  * ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
  * target. ``status`` keeps online or offline triggers, and ``search`` those
  * whose name contains it. ``locked`` counts the triggers left out because
@@ -17428,6 +17431,8 @@ export const triggersUpdateEventSource = (
  * @param data.agentPresetId
  * @param data.status
  * @param data.search
+ * @param data.orderBy Field to sort by: created_at (default), name, kind or status
+ * @param data.sort asc or desc. Default: desc for created_at, asc otherwise
  * @param data.limit
  * @param data.cursor
  * @param data.workflowId
@@ -17449,6 +17454,8 @@ export const triggersListTriggers = (
       agent_preset_id: data.agentPresetId,
       status: data.status,
       search: data.search,
+      order_by: data.orderBy,
+      sort: data.sort,
       limit: data.limit,
       cursor: data.cursor,
       workflow_id: data.workflowId,
