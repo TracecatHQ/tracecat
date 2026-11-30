@@ -3508,6 +3508,11 @@ export type CaseLinkedTableRead = {
 }
 
 /**
+ * How the cases page lays out the case list.
+ */
+export type CaseListLayout = "minimal" | "columns"
+
+/**
  * Summary of a sub-case's parent case.
  */
 export type CaseParentRead = {
@@ -4091,6 +4096,7 @@ export type CaseViewCreate = {
   order_by?: CaseSearchOrder | null
   sort?: CaseViewSort | null
   columns?: CaseViewColumns | null
+  layout?: CaseListLayout | null
 }
 
 /**
@@ -4112,6 +4118,10 @@ export type CaseViewDetail = {
   order_by?: CaseSearchOrder | null
   sort?: CaseViewSort | null
   columns?: Array<string> | null
+  /**
+   * The view's case list layout, or null to use the viewer's own.
+   */
+  layout?: CaseListLayout | null
   /**
    * Whether the requesting user may rename, change, or delete it.
    */
@@ -4178,6 +4188,10 @@ export type CaseViewRead = {
   sort?: CaseViewSort | null
   columns?: Array<string> | null
   /**
+   * The view's case list layout, or null to use the viewer's own.
+   */
+  layout?: CaseListLayout | null
+  /**
    * Whether the requesting user may rename, change, or delete it.
    */
   can_edit: boolean
@@ -4205,7 +4219,8 @@ export type kind = "tag" | "dropdown"
 /**
  * Change a saved view. Omitted fields stay as they are.
  *
- * ``order_by``, ``sort``, and ``columns`` accept ``null`` to clear them.
+ * ``order_by``, ``sort``, ``columns``, and ``layout`` accept ``null`` to
+ * clear them.
  */
 export type CaseViewUpdate = {
   name?: CaseViewName | null
@@ -4214,6 +4229,7 @@ export type CaseViewUpdate = {
   order_by?: CaseSearchOrder | null
   sort?: CaseViewSort | null
   columns?: CaseViewColumns | null
+  layout?: CaseListLayout | null
 }
 
 /**
@@ -16410,6 +16426,7 @@ export type WorkspaceSettingsRead = {
   allowed_attachment_mime_types?: Array<string> | null
   validate_attachment_magic_number?: boolean | null
   close_sub_cases_with_parent?: boolean | null
+  default_case_layout?: CaseListLayout | null
   /**
    * Returns workspace-specific extensions if set, otherwise system defaults.
    */
@@ -16447,6 +16464,10 @@ export type WorkspaceSettingsUpdate = {
    * Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.
    */
   close_sub_cases_with_parent?: boolean | null
+  /**
+   * Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.
+   */
+  default_case_layout?: CaseListLayout | null
 }
 
 /**
