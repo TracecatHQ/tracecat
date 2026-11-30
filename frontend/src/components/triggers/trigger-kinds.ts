@@ -56,6 +56,7 @@ export const TRIGGER_KINDS: Record<TriggerKind, TriggerKindDefinition> = {
     fixedTargets:
       "A schedule runs the workflow it was created for. To run another workflow, create another schedule.",
     describeSource: describeSchedule,
+    sourceColumn: "Runs",
     CreateForm: ScheduleTriggerForm,
     Details: ScheduleTriggerDetails,
   },
@@ -82,6 +83,7 @@ export const TRIGGER_KINDS: Record<TriggerKind, TriggerKindDefinition> = {
     fixedTargets:
       "A webhook runs the workflow it belongs to. To run another workflow, use that workflow's webhook.",
     describeSource: describeWebhook,
+    sourceColumn: "Request rules",
     CreateForm: WebhookTriggerForm,
     Details: WebhookTriggerDetails,
   },
@@ -110,6 +112,7 @@ export const TRIGGER_KINDS: Record<TriggerKind, TriggerKindDefinition> = {
     fixedTargets:
       "A case trigger runs the workflow it belongs to. To run another workflow, use that workflow's case trigger.",
     describeSource: describeCaseTrigger,
+    sourceColumn: "Case events",
     CreateForm: CaseTriggerTriggerForm,
     Details: CaseTriggerTriggerDetails,
   },
@@ -133,6 +136,7 @@ export const TRIGGER_KINDS: Record<TriggerKind, TriggerKindDefinition> = {
         ? `${trigger.config.source_name} · ${prefix}`
         : trigger.config.source_name
     },
+    sourceColumn: "Event source · key prefix",
     CreateForm: ObjectStorageTriggerForm,
     Details: ObjectStorageTriggerDetails,
   },

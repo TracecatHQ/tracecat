@@ -88,6 +88,7 @@ from tracecat.triggers.schemas import (
     TriggerConfig,
     TriggerConfigRead,
     TriggerCreate,
+    TriggerKindCount,
     TriggerListResponse,
     TriggerRead,
     TriggerUpdate,
@@ -365,17 +366,24 @@ class TriggersService(BaseWorkspaceService):
         source_id: uuid.UUID | None = None,
         workflow_id: WorkflowUUID | None = None,
         agent_preset_id: uuid.UUID | None = None,
+        status: TriggerStatus | None = None,
+        search: str | None = None,
     ) -> TriggerListResponse:
         """List triggers newest first, each with its config and bindings.
 
         Kinds the caller may not read (``_check_kind_readable``) and kinds
         this version does not know are left out. Those left out because the
         plan lacks their feature are counted in ``locked``, so the tab can say
-        they exist. ``source_id`` keeps triggers that read that source.
+        they exist; that count follows every filter but ``status`` and
+        ``search``. ``source_id`` keeps triggers that read that source.
         ``workflow_id`` and ``agent_preset_id`` keep triggers with a binding
         to that target; every binding of a kept trigger is still returned.
-        Besides the page itself, one query reads the page's bindings, one per
-        kind reads settings, and one counts locked kinds when there are any.
+        ``status`` keeps online or offline triggers, and ``search`` those
+        whose name contains it, ignoring case. ``counts`` holds the
+        workspace's listable triggers per kind, ignoring every filter, so kind
+        tabs stay put while filtering. Besides the page itself, one query
+        reads the page's bindings, one per kind reads settings, one counts
+        kinds, and one counts locked kinds when there are any.
         """
         readable: list[str] = []
         locked: dict[str, Entitlement] = {}
@@ -402,9 +410,16 @@ class TriggersService(BaseWorkspaceService):
             filters.append(
                 _has_binding(TriggerBinding.agent_preset_id == agent_preset_id)
             )
+        # Status and name narrow the page only: the locked count never answers
+        # them, so it can't reveal a hidden trigger's name or state.
+        listed = list(filters)
+        if status is not None:
+            listed.append(Trigger.status == status.value)
+        if search:
+            listed.append(Trigger.name.icontains(search, autoescape=True))
         result = await paginate(
             self.session,
-            select(Trigger).where(*filters, Trigger.kind.in_(readable)),
+            select(Trigger).where(*listed, Trigger.kind.in_(readable)),
             page=page,
             order_by=(Trigger.created_at.desc(), Trigger.surrogate_id.desc()),
         )
@@ -424,6 +439,15 @@ class TriggersService(BaseWorkspaceService):
                 )
                 for locked_kind, count in rows.tuples()
             ]
+        kind_counts = await self.session.execute(
+            select(Trigger.kind, func.count())
+            .where(
+                Trigger.workspace_id == self.workspace_id,
+                Trigger.kind.in_(readable),
+            )
+            .group_by(Trigger.kind)
+            .order_by(Trigger.kind)
+        )
         return TriggerListResponse(
             items=await self._read_triggers(result.items),
             next_cursor=result.next_cursor,
@@ -431,6 +455,10 @@ class TriggersService(BaseWorkspaceService):
             has_more=result.has_more,
             has_previous=result.has_previous,
             locked=counts,
+            counts=[
+                TriggerKindCount(kind=TriggerKind(each), count=count)
+                for each, count in kind_counts.tuples()
+            ],
         )
 
     async def get_trigger(self, trigger_id: uuid.UUID) -> TriggerRead:

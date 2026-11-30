@@ -10579,10 +10579,13 @@ async def test_list_triggers_passes_its_filters_to_the_service(
         source_id=source_id,
         workflow_id=str(workflow_id),
         agent_preset_id=preset_id,
+        status="online",
+        search="uploads",
         limit=5,
     )
 
     assert result.items == []
+    assert result.counts == []
     [call] = list_triggers.await_args_list
     assert call.args[0].limit == 5
     assert call.kwargs == {
@@ -10590,7 +10593,17 @@ async def test_list_triggers_passes_its_filters_to_the_service(
         "source_id": source_id,
         "workflow_id": mcp_server.WorkflowUUID.new(workflow_id),
         "agent_preset_id": preset_id,
+        "status": mcp_server.TriggerStatus.ONLINE,
+        "search": "uploads",
     }
+
+
+@pytest.mark.anyio
+async def test_list_triggers_caps_search_as_the_route_does() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    search = tools["list_triggers"].parameters["properties"]["search"]
+
+    assert {"type": "string", "maxLength": 255} in search["anyOf"]
 
 
 @pytest.mark.anyio
@@ -10698,8 +10711,15 @@ async def test_trigger_run_tools_read_through_the_runs_service(
 
     monkeypatch.setattr(mcp_server, "TriggerRunsService", _runs_service)
 
+    workflow_id = uuid.uuid4()
     page = await _call_trigger_tool(
-        "list_trigger_runs", trigger_id=str(trigger_id), limit=5, cursor="c"
+        "list_trigger_runs",
+        trigger_id=str(trigger_id),
+        status=["RUNNING", "FAILED"],
+        workflow_id=str(workflow_id),
+        target_type="workflow",
+        limit=5,
+        cursor="c",
     )
     stopped = await _call_trigger_tool(
         "list_trigger_stopped_events", trigger_id=str(trigger_id)
@@ -10710,6 +10730,11 @@ async def test_trigger_run_tools_read_through_the_runs_service(
     [call] = runs.list_runs.await_args_list
     assert call.args[0] == trigger_id
     assert (call.args[1].limit, call.args[1].cursor) == (5, "c")
+    assert call.kwargs == {
+        "statuses": {"RUNNING", "FAILED"},
+        "workflow_id": mcp_server.WorkflowUUID.new(workflow_id),
+        "target_type": mcp_server.TriggerTargetType.WORKFLOW,
+    }
     assert stopped.items == []
     assert found is origin
     runs.run_origin.assert_awaited_once_with(wf_exec_id="wf_x/exec_y", session_id=None)

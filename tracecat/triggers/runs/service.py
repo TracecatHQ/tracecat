@@ -32,7 +32,11 @@ from tracecat.db.models import (
 )
 from tracecat.dsl.client import get_temporal_client
 from tracecat.identifiers.schedules import LEGACY_SCHEDULE_ID_PREFIX, ScheduleUUID
-from tracecat.identifiers.workflow import WorkflowExecutionID, exec_id_to_parts
+from tracecat.identifiers.workflow import (
+    WorkflowExecutionID,
+    WorkflowUUID,
+    exec_id_to_parts,
+)
 from tracecat.pagination import (
     CursorPaginationParams,
     PaginationError,
@@ -62,6 +66,7 @@ from tracecat.workflow.executions.correlation import (
 from tracecat.workflow.executions.enums import (
     TEMPORAL_SCHEDULED_BY_ID,
     TemporalSearchAttr,
+    WorkflowExecutionStatusLiteral,
 )
 from tracecat.workflow.executions.schemas import WorkflowExecutionRelationFilter
 from tracecat.workflow.executions.service import WorkflowExecutionsService
@@ -137,7 +142,13 @@ class TriggerRunsService(BaseWorkspaceService):
     service_name = "trigger_runs"
 
     async def list_runs(
-        self, trigger_id: uuid.UUID, params: CursorPaginationParams
+        self,
+        trigger_id: uuid.UUID,
+        params: CursorPaginationParams,
+        *,
+        statuses: set[WorkflowExecutionStatusLiteral] | None = None,
+        workflow_id: WorkflowUUID | None = None,
+        target_type: TriggerTargetType | None = None,
     ) -> TriggerRunsPage:
         """The runs the trigger started: open runs first, then by close time.
 
@@ -145,6 +156,12 @@ class TriggerRunsService(BaseWorkspaceService):
         are left out. Workflow runs need ``workflow:read`` and agent runs
         ``agent:read``; with one of them the page holds only that kind. A
         schedule starts workflow runs only, so it needs ``workflow:read``.
+
+        The filters narrow the same query and never widen it: ``statuses``
+        keeps runs in any of those states, ``workflow_id`` keeps that
+        workflow's runs (so no agent runs), and ``target_type`` keeps one
+        kind of run. A filter that leaves no readable kind answers an empty
+        page without asking Temporal.
 
         Raises:
             ScopeDeniedError: Without the trigger's read scopes, or without
@@ -170,12 +187,20 @@ class TriggerRunsService(BaseWorkspaceService):
                 check_scopes(
                     self.role, "workflow:read", "agent:read", require_all=False
                 )
+        # The filters only ever drop a kind the scopes allow.
+        if target_type == TriggerTargetType.AGENT:
+            workflows = False
+        if target_type == TriggerTargetType.WORKFLOW or workflow_id is not None:
+            agents = False
         agent_types = agent_turn_workflow_types()
         # An allowlist per readable kind: other types a trigger run can lead
         # to (such as registry tool runs) are never listed.
         workflow_types = ({DSL_WORKFLOW_TYPE} if workflows else set()) | (
             agent_types if agents else set()
         )
+        # An empty set would mean no type filter at all.
+        if not workflow_types:
+            return TriggerRunsPage(items=[])
         executions = await WorkflowExecutionsService.connect(
             role=self.role, session=self.session
         )
@@ -187,6 +212,8 @@ class TriggerRunsService(BaseWorkspaceService):
                     pagination=params,
                     scheduled_by=schedule.schedule_id,
                     workflow_types=workflow_types,
+                    workflow_id=workflow_id,
+                    statuses=statuses,
                     relation=WorkflowExecutionRelationFilter.ROOT,
                 )
             else:
@@ -194,6 +221,8 @@ class TriggerRunsService(BaseWorkspaceService):
                     pagination=params,
                     trigger_id=trigger.id,
                     workflow_types=workflow_types,
+                    workflow_id=workflow_id,
+                    statuses=statuses,
                     relation=WorkflowExecutionRelationFilter.ROOT,
                 )
         except RPCError as e:

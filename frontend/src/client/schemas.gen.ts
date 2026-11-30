@@ -45971,6 +45971,23 @@ export const $TriggerKind = {
     "What a trigger listens to. Each kind has its own source and config.",
 } as const
 
+export const $TriggerKindCount = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/TriggerKind",
+    },
+    count: {
+      type: "integer",
+      title: "Count",
+    },
+  },
+  type: "object",
+  required: ["kind", "count"],
+  title: "TriggerKindCount",
+  description:
+    "How many triggers of one kind the workspace has that a list can show.",
+} as const
+
 export const $TriggerListResponse = {
   properties: {
     items: {
@@ -46036,6 +46053,15 @@ export const $TriggerListResponse = {
       title: "Locked",
       description:
         "Triggers matching the filters that are not listed because the plan lacks their kind's feature, counted per kind. They are kept and come back when the plan has the feature again.",
+    },
+    counts: {
+      items: {
+        $ref: "#/components/schemas/TriggerKindCount",
+      },
+      type: "array",
+      title: "Counts",
+      description:
+        "The workspace's triggers per kind the caller can list, ignoring every filter. Kinds with none are left out.",
     },
   },
   type: "object",

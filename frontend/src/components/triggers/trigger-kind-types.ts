@@ -58,6 +58,8 @@ export interface TriggerKindDefinition {
   fixedTargets?: string
   /** Where events come from, for the list's "Source" column. */
   describeSource: (trigger: TriggerRead) => string
+  /** The Source column's heading on the kind's own tab, such as "Runs". */
+  sourceColumn: string
   CreateForm: ComponentType<TriggerKindFormProps>
   Details: ComponentType<TriggerKindDetailsProps>
 }

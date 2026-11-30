@@ -74,11 +74,16 @@ jest.mock("@/hooks/use-entitlements", () => ({
     isLoading: false,
   }),
 }))
+let workspaceId = "workspace-1"
 jest.mock("@/providers/workspace-id", () => ({
-  useWorkspaceId: () => "workspace-1",
+  useWorkspaceId: () => workspaceId,
 }))
+let searchParams = new URLSearchParams()
+const replace = jest.fn()
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
+  usePathname: () => "/workspaces/workspace-1/triggers",
+  useSearchParams: () => searchParams,
 }))
 jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 // The add-target dialog's pickers.
@@ -228,6 +233,8 @@ function renderWithClient(ui: ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  searchParams = new URLSearchParams()
+  workspaceId = "workspace-1"
   entitled = true
   entitlementsFailed = false
   presets = []
@@ -366,6 +373,280 @@ describe("WorkspaceTriggers", () => {
     expect(
       screen.getByRole("link", { name: /New uploads/ })
     ).toBeInTheDocument()
+  })
+})
+
+describe("WorkspaceTriggers kind tabs and filters", () => {
+  const COUNTS = [
+    { kind: "object_storage" as const, count: 3 },
+    { kind: "schedule" as const, count: 1 },
+  ]
+
+  it("shows a tab per kind the workspace has, with workspace counts", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [TRIGGER, SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const tabs = await screen.findAllByRole("tab")
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "All4",
+      "Schedule1",
+      "Object storage3",
+    ])
+    expect(screen.getByRole("tab", { name: /All/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await userEvent.click(screen.getByRole("tab", { name: /Schedule/ }))
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers?kind=schedule",
+      { scroll: false }
+    )
+  })
+
+  it("moves between kind tabs with the arrow keys", async () => {
+    const user = userEvent.setup()
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [TRIGGER, SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.click(await screen.findByRole("tab", { name: /All/ }))
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getByRole("tab", { name: /Schedule/ })).toHaveFocus()
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers?kind=schedule",
+      { scroll: false }
+    )
+  })
+
+  it("never shows another workspace's rows while the new one loads", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /New uploads/ })
+    ).toBeInTheDocument()
+
+    jest
+      .mocked(triggersListTriggers)
+      // Never settles: the new workspace's list stays loading.
+      .mockImplementationOnce(
+        () =>
+          new Promise(() => {}) as unknown as ReturnType<
+            typeof triggersListTriggers
+          >
+      )
+    workspaceId = "workspace-2"
+    rerender(<WorkspaceTriggers />)
+
+    await waitFor(() =>
+      expect(triggersListTriggers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ workspaceId: "workspace-2" })
+      )
+    )
+    expect(screen.queryByRole("link", { name: /New uploads/ })).toBeNull()
+    expect(screen.queryByRole("tab")).toBeNull()
+  })
+
+  it("never shows another kind's rows under a kind tab while it loads", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [TRIGGER, SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /New uploads/ })
+    ).toBeInTheDocument()
+
+    jest.mocked(triggersListTriggers).mockImplementationOnce(
+      // Never settles: the Schedule tab's list stays loading.
+      () =>
+        new Promise(() => {}) as unknown as ReturnType<
+          typeof triggersListTriggers
+        >
+    )
+    searchParams = new URLSearchParams("kind=schedule")
+    rerender(<WorkspaceTriggers />)
+
+    await waitFor(() =>
+      expect(triggersListTriggers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ kind: "schedule" })
+      )
+    )
+    expect(screen.queryByRole("link", { name: /New uploads/ })).toBeNull()
+    // The tab row stays, so keyboard focus on it isn't lost mid-load.
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
+  })
+
+  it("shows the spinner, not an empty list, while an uncached kind loads", async () => {
+    searchParams = new URLSearchParams("kind=object_storage")
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /New uploads/ })
+    ).toBeInTheDocument()
+
+    jest.mocked(triggersListTriggers).mockImplementationOnce(
+      // Never settles: the Schedule tab's list stays loading.
+      () =>
+        new Promise(() => {}) as unknown as ReturnType<
+          typeof triggersListTriggers
+        >
+    )
+    searchParams = new URLSearchParams("kind=schedule")
+    rerender(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("Loading")).toBeInTheDocument()
+    expect(screen.queryByText("No triggers here.")).toBeNull()
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
+  })
+
+  it("shows the spinner, not another kind's rows, while All loads", async () => {
+    searchParams = new URLSearchParams("kind=schedule")
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /Nightly report schedule/ })
+    ).toBeInTheDocument()
+
+    jest.mocked(triggersListTriggers).mockImplementationOnce(
+      // Never settles: the All list stays loading.
+      () =>
+        new Promise(() => {}) as unknown as ReturnType<
+          typeof triggersListTriggers
+        >
+    )
+    searchParams = new URLSearchParams()
+    rerender(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("Loading")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: /Nightly report schedule/ })
+    ).toBeNull()
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
+  })
+
+  it("caps the search at the API's limit", async () => {
+    jest
+      .mocked(triggersListTriggers)
+      .mockResolvedValue({ items: [TRIGGER], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("textbox", { name: "Search triggers" })
+    ).toHaveAttribute("maxLength", "255")
+  })
+
+  it("hides the tab row with fewer than two kinds", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: [{ kind: "schedule", count: 1 }],
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("link", { name: /Nightly report schedule/ })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("tab")).toBeNull()
+  })
+
+  it("opens a kind's tab from the URL, without the Kind column", async () => {
+    searchParams = new URLSearchParams("kind=schedule")
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("tab", { name: /Schedule/ })
+    ).toHaveAttribute("aria-selected", "true")
+    expect(triggersListTriggers).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "schedule" })
+    )
+    // The source column takes the kind's own heading.
+    expect(screen.getByText("Runs")).toBeInTheDocument()
+    expect(screen.queryByText("Kind")).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it("opens All for a kind the workspace has none of", async () => {
+    searchParams = new URLSearchParams("kind=webhook")
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/workspaces/workspace-1/triggers")
+    )
+  })
+
+  it("sends search, status and target to the API, and keeps them across tabs", async () => {
+    const user = userEvent.setup()
+    workflows = [
+      { id: "wf_3nF1fBrbY6AIX7Mr2qhEpR", title: "Nightly report", version: 1 },
+    ]
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Search triggers" }),
+      "night"
+    )
+    await user.click(screen.getByRole("button", { name: "Status" }))
+    await user.click(await screen.findByText("Online"))
+    await user.click(screen.getByRole("button", { name: "Target" }))
+    await user.click(await screen.findByText("Nightly report"))
+
+    await waitFor(() =>
+      expect(triggersListTriggers).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          search: "night",
+          status: "online",
+          workflowId: "wf_3nF1fBrbY6AIX7Mr2qhEpR",
+          kind: undefined,
+        })
+      )
+    )
+    expect(
+      await screen.findByText("No triggers match these filters.")
+    ).toBeInTheDocument()
+    // The tabs stay: their counts ignore the filters.
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 })
 
@@ -560,6 +841,31 @@ describe("TriggerDetail", () => {
   beforeEach(() => {
     jest.mocked(triggersGetTrigger).mockResolvedValue(TRIGGER)
     jest.mocked(triggersGetEventSource).mockResolvedValue(SOURCE)
+  })
+
+  it("keeps an unsaved bucket pin across a visit to another tab", async () => {
+    const user = userEvent.setup()
+    const { rerender } = renderWithClient(
+      <TriggerDetail triggerId="trigger-1" />
+    )
+
+    const bucket = await screen.findByPlaceholderText(
+      "Any bucket (name or ARN to pin one)"
+    )
+    await user.type(bucket, "uploads-bucket")
+    // The tab lives in the URL: open Runs, then come back.
+    searchParams = new URLSearchParams("tab=runs")
+    rerender(<TriggerDetail triggerId="trigger-1" />)
+    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    searchParams = new URLSearchParams()
+    rerender(<TriggerDetail triggerId="trigger-1" />)
+
+    expect(
+      screen.getByPlaceholderText("Any bucket (name or ARN to pin one)")
+    ).toHaveValue("uploads-bucket")
   })
 
   it("shows targets, the endpoint URL and the setup steps", async () => {

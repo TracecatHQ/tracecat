@@ -9,7 +9,7 @@ import {
   ZapIcon,
 } from "lucide-react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useState } from "react"
 import type { TriggerBindingRead, TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -17,7 +17,10 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { AddTargetDialog } from "@/components/triggers/add-target-dialog"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import { getTriggerKind } from "@/components/triggers/trigger-kinds"
-import { TriggerRunsSections } from "@/components/triggers/trigger-runs"
+import {
+  TriggerRunsPanel,
+  TriggerStoppedEventsPanel,
+} from "@/components/triggers/trigger-runs"
 import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
 import {
   RUN_ACTION_BY_TARGET,
@@ -36,7 +39,9 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
+import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { useTrigger, useTriggerMutations } from "@/hooks/use-triggers"
 import { getErrorStatus } from "@/lib/errors"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
@@ -96,6 +101,18 @@ function TriggerDetailBody({
   const { updateTrigger, deleteTrigger } = useTriggerMutations(workspaceId)
   const [addTargetOpen, setAddTargetOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const isObjectStorage = trigger.kind === "object_storage"
+  const tab = triggerTabFromParam(searchParams?.get("tab"), isObjectStorage)
+  // A database read, done on load so the tab can show a count.
+  const stoppedEvents = useTriggerStoppedEvents(workspaceId, trigger.id, {
+    enabled: isObjectStorage,
+  })
+  let stoppedCount: string | undefined
+  if (!stoppedEvents.isLoading && !stoppedEvents.error) {
+    stoppedCount = `${stoppedEvents.items.length}${stoppedEvents.hasNextPage ? "+" : ""}`
+  }
   const definition = getTriggerKind(trigger)
   // The kind may need its own scopes too, such as schedule:update.
   const canUpdate =
@@ -119,6 +136,19 @@ function TriggerDetailBody({
   const onlineBlockedReason = blockedTarget
     ? `You need permission to ${RUN_ACTION_BY_TARGET[blockedTarget.target_type]} to put this trigger online.`
     : undefined
+
+  function selectTab(next: string) {
+    const params = new URLSearchParams(searchParams?.toString())
+    if (next === "overview") {
+      params.delete("tab")
+    } else {
+      params.set("tab", next)
+    }
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : (pathname ?? ""), {
+      scroll: false,
+    })
+  }
 
   async function setOnline(online: boolean) {
     try {
@@ -193,64 +223,88 @@ function TriggerDetailBody({
         </div>
       </div>
 
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold">Targets</h3>
-            <p className="text-xs text-muted-foreground">
-              Workflows and agents this trigger starts. Each runs only while it
-              and the trigger are online.
-            </p>
-          </div>
-          {canUpdate === true && !definition?.fixedTargets ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7"
-              onClick={() => setAddTargetOpen(true)}
-            >
-              <PlusIcon className="mr-1 size-3.5" />
-              Add target
-            </Button>
+      <Tabs value={tab} onValueChange={selectTab} className="space-y-8">
+        <TabsList className="flex h-auto w-full justify-start gap-5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0">
+          <TriggerTab value="overview" label="Overview" />
+          <TriggerTab value="runs" label="Runs" />
+          {isObjectStorage ? (
+            <TriggerTab
+              value="stopped-events"
+              label="Stopped events"
+              count={stoppedCount}
+            />
           ) : null}
-        </div>
-        {trigger.bindings.length === 0 ? (
-          <p className="rounded-md border border-dashed px-4 py-6 text-center text-xs text-muted-foreground">
-            No targets yet. Add a workflow or an agent to run on each event.
-          </p>
-        ) : (
-          <div className="divide-y rounded-md border">
-            {trigger.bindings.map((binding) => (
-              <TargetRow
-                key={binding.id}
-                workspaceId={workspaceId}
-                trigger={trigger}
-                binding={binding}
-                fixed={Boolean(definition?.fixedTargets)}
-              />
-            ))}
-          </div>
-        )}
-        {definition?.fixedTargets ? (
-          <p className="text-xs text-muted-foreground">
-            {definition.fixedTargets}
-          </p>
+        </TabsList>
+        {/* Kept mounted while hidden, so an unsaved bucket pin and the
+            setup steps' open state survive a visit to another tab. */}
+        <TabsContent forceMount value="overview" className="mt-0 space-y-12">
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-semibold">Targets</h3>
+                <p className="text-xs text-muted-foreground">
+                  Workflows and agents this trigger starts. Each runs only while
+                  it and the trigger are online.
+                </p>
+              </div>
+              {canUpdate === true && !definition?.fixedTargets ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7"
+                  onClick={() => setAddTargetOpen(true)}
+                >
+                  <PlusIcon className="mr-1 size-3.5" />
+                  Add target
+                </Button>
+              ) : null}
+            </div>
+            {trigger.bindings.length === 0 ? (
+              <p className="rounded-md border border-dashed px-4 py-6 text-center text-xs text-muted-foreground">
+                No targets yet. Add a workflow or an agent to run on each event.
+              </p>
+            ) : (
+              <div className="divide-y rounded-md border">
+                {trigger.bindings.map((binding) => (
+                  <TargetRow
+                    key={binding.id}
+                    workspaceId={workspaceId}
+                    trigger={trigger}
+                    binding={binding}
+                    fixed={Boolean(definition?.fixedTargets)}
+                  />
+                ))}
+              </div>
+            )}
+            {definition?.fixedTargets ? (
+              <p className="text-xs text-muted-foreground">
+                {definition.fixedTargets}
+              </p>
+            ) : null}
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="text-sm font-semibold">Settings</h3>
+            {definition ? (
+              <definition.Details workspaceId={workspaceId} trigger={trigger} />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                This version of Tracecat can't show settings for {trigger.kind}{" "}
+                triggers.
+              </p>
+            )}
+          </section>
+        </TabsContent>
+        {/* Mounted only while open, so its Temporal query waits for the tab. */}
+        <TabsContent value="runs" className="mt-0">
+          <TriggerRunsPanel workspaceId={workspaceId} trigger={trigger} />
+        </TabsContent>
+        {isObjectStorage ? (
+          <TabsContent value="stopped-events" className="mt-0">
+            <TriggerStoppedEventsPanel events={stoppedEvents} />
+          </TabsContent>
         ) : null}
-      </section>
-
-      <section className="space-y-3">
-        <h3 className="text-sm font-semibold">Settings</h3>
-        {definition ? (
-          <definition.Details workspaceId={workspaceId} trigger={trigger} />
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            This version of Tracecat can't show settings for {trigger.kind}{" "}
-            triggers.
-          </p>
-        )}
-      </section>
-
-      <TriggerRunsSections workspaceId={workspaceId} trigger={trigger} />
+      </Tabs>
 
       {addTargetOpen ? (
         <AddTargetDialog
@@ -282,6 +336,48 @@ function TriggerDetailBody({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  )
+}
+
+/** The trigger page's tabs, picked by its `tab` search param. */
+type TriggerTab = "overview" | "runs" | "stopped-events"
+
+/** The tab a `tab` search param names; anything else opens Overview. */
+function triggerTabFromParam(
+  tab: string | null | undefined,
+  isObjectStorage: boolean
+): TriggerTab {
+  if (tab === "runs") {
+    return "runs"
+  }
+  if (tab === "stopped-events" && isObjectStorage) {
+    return "stopped-events"
+  }
+  return "overview"
+}
+
+function TriggerTab({
+  value,
+  label,
+  count,
+}: {
+  value: TriggerTab
+  label: string
+  count?: string
+}) {
+  return (
+    <TabsTrigger
+      value={value}
+      disableUnderline
+      className="h-9 gap-1.5 rounded-none border-b-2 border-transparent px-0 text-xs data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+    >
+      {label}
+      {count !== undefined ? (
+        <span className="text-[11px] font-normal text-muted-foreground">
+          {count}
+        </span>
+      ) : null}
+    </TabsTrigger>
   )
 }
 
@@ -371,7 +467,8 @@ function TargetRow({
           </p>
         ) : null}
       </div>
-      <span className="w-14 shrink-0 text-xs text-muted-foreground">
+      {/* The icon says the same; narrow screens give the name the room. */}
+      <span className="hidden w-14 shrink-0 text-xs text-muted-foreground sm:inline">
         {isAgent ? "Agent" : "Workflow"}
       </span>
       <span className="w-16 shrink-0">

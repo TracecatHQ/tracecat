@@ -9,6 +9,7 @@ import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useForms } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
+import { cn } from "@/lib/utils"
 
 const NO_FORMS: FormReadMinimal[] = []
 const PLAN_UNKNOWN = new Error("Couldn't check the plan")
@@ -73,10 +74,13 @@ export function FormTriggerRows({
   workspaceId,
   forms,
   error,
+  kindColumn = true,
 }: {
   workspaceId: string
   forms: FormReadMinimal[]
   error: unknown
+  /** Off on the Form tab, where the source column takes its width. */
+  kindColumn?: boolean
 }) {
   if (forms.length === 0 && !error) {
     return null
@@ -88,7 +92,12 @@ export function FormTriggerRows({
         on the Forms page.
       </div>
       {forms.map((form) => (
-        <FormTriggerRow key={form.id} workspaceId={workspaceId} form={form} />
+        <FormTriggerRow
+          key={form.id}
+          workspaceId={workspaceId}
+          form={form}
+          kindColumn={kindColumn}
+        />
       ))}
       {error ? (
         <p className="px-4 py-2 text-xs text-destructive">
@@ -102,9 +111,11 @@ export function FormTriggerRows({
 function FormTriggerRow({
   workspaceId,
   form,
+  kindColumn,
 }: {
   workspaceId: string
   form: FormReadMinimal
+  kindColumn: boolean
 }) {
   return (
     <Link
@@ -113,10 +124,17 @@ function FormTriggerRow({
     >
       <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />
       <span className="w-[220px] shrink-0 truncate">{form.title}</span>
-      <span className="w-[120px] shrink-0 truncate text-muted-foreground">
-        Form
-      </span>
-      <span className="w-[220px] shrink-0 truncate text-muted-foreground">
+      {kindColumn ? (
+        <span className="w-[120px] shrink-0 truncate text-muted-foreground">
+          Form
+        </span>
+      ) : null}
+      <span
+        className={cn(
+          "shrink-0 truncate text-muted-foreground",
+          kindColumn ? "w-[220px]" : "w-[300px]"
+        )}
+      >
         Form submissions
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">

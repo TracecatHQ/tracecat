@@ -481,12 +481,28 @@ class LockedTriggerCount(Schema):
     count: int = Field(description="How many such triggers match the list's filters")
 
 
+TRIGGER_SEARCH_MAX_LENGTH = 255
+"""The longest name search a trigger list takes: a trigger name's own cap."""
+
+
+class TriggerKindCount(Schema):
+    """How many triggers of one kind the workspace has that a list can show."""
+
+    kind: TriggerKind
+    count: int
+
+
 class TriggerListResponse(CursorPaginatedResponse[TriggerRead]):
     locked: list[LockedTriggerCount] = Field(
         default_factory=list,
         description="Triggers matching the filters that are not listed because"
         " the plan lacks their kind's feature, counted per kind. They are kept"
         " and come back when the plan has the feature again.",
+    )
+    counts: list[TriggerKindCount] = Field(
+        default_factory=list,
+        description="The workspace's triggers per kind the caller can list,"
+        " ignoring every filter. Kinds with none are left out.",
     )
 
 

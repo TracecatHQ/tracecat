@@ -326,7 +326,7 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
-from tracecat.triggers.enums import TriggerKind, TriggerStatus
+from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
 from tracecat.triggers.exceptions import TriggerError
 from tracecat.triggers.runs.schemas import (
     TriggerRunOrigin,
@@ -335,6 +335,7 @@ from tracecat.triggers.runs.schemas import (
 )
 from tracecat.triggers.runs.service import TriggerRunsService
 from tracecat.triggers.schemas import (
+    TRIGGER_SEARCH_MAX_LENGTH,
     BindingTarget,
     EventSourceConfig,
     EventSourceCreate,
@@ -365,6 +366,7 @@ from tracecat.workflow.case_triggers.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
+from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
 from tracecat.workflow.executions.schemas import (
     WorkflowExecutionActionResultResponse,
@@ -7115,6 +7117,8 @@ async def list_triggers(
     source_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
     agent_preset_id: uuid.UUID | None = None,
+    status: Literal["online", "offline"] | None = None,
+    search: Annotated[str, Field(max_length=TRIGGER_SEARCH_MAX_LENGTH)] | None = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPTriggerListResponse:
@@ -7140,6 +7144,8 @@ async def list_triggers(
         source_id: Only triggers reading this event source.
         workflow_id: Only triggers bound to this workflow.
         agent_preset_id: Only triggers bound to this agent preset.
+        status: Only `"online"` or only `"offline"` triggers.
+        search: Only triggers whose name contains this text, ignoring case.
         limit: Maximum number of triggers to return.
         cursor: `next_cursor` from a previous page.
 
@@ -7154,7 +7160,9 @@ async def list_triggers(
     need `schedule:read`, and webhooks and case triggers `workflow:read`, to be
     listed. Triggers of a kind the plan lacks (such as `object_storage`
     without `object_triggers`, or `case_trigger` without `case_addons`) are
-    not listed but counted in `locked` (kind, entitlement, count).
+    not listed but counted in `locked` (kind, entitlement, count). `counts`
+    holds the workspace's listable triggers per kind (kind, count), ignoring
+    every filter.
     """
     async with _triggers_service(workspace_id, "list triggers", "trigger:read") as svc:
         page = await svc.list_triggers(
@@ -7163,6 +7171,8 @@ async def list_triggers(
             source_id=source_id,
             workflow_id=WorkflowUUID.new(workflow_id) if workflow_id else None,
             agent_preset_id=agent_preset_id,
+            status=TriggerStatus(status) if status else None,
+            search=search,
         )
     return MCPTriggerListResponse(
         items=page.items,
@@ -7171,6 +7181,7 @@ async def list_triggers(
         has_more=page.has_more,
         has_previous=page.has_previous,
         locked=page.locked,
+        counts=page.counts,
     )
 
 
@@ -7195,6 +7206,9 @@ async def get_trigger(
 async def list_trigger_runs(
     workspace_id: uuid.UUID,
     trigger_id: uuid.UUID,
+    status: list[WorkflowExecutionStatusLiteral] | None = None,
+    workflow_id: MCPWorkflowUUID | None = None,
+    target_type: Literal["workflow", "agent"] | None = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[TriggerRunRead]:
@@ -7214,6 +7228,10 @@ async def list_trigger_runs(
     Args:
         workspace_id: The workspace ID.
         trigger_id: The trigger ID, from `list_triggers`.
+        status: Only runs in any of these states, such as `["RUNNING",
+            "FAILED"]`.
+        workflow_id: Only this workflow's runs (so no agent runs).
+        target_type: Only `"workflow"` runs or only `"agent"` runs.
         limit: Maximum number of runs to return.
         cursor: `next_cursor` from a previous page.
 
@@ -7229,6 +7247,9 @@ async def list_trigger_runs(
         page = await TriggerRunsService(svc.session, svc.role).list_runs(
             _coerce_uuid_arg(trigger_id, "trigger_id"),
             CursorPaginationParams(limit=_trigger_page_limit(limit), cursor=cursor),
+            statuses=set(status) if status else None,
+            workflow_id=WorkflowUUID.new(workflow_id) if workflow_id else None,
+            target_type=TriggerTargetType(target_type) if target_type else None,
         )
     return MCPPaginatedResponse(
         items=page.items,
