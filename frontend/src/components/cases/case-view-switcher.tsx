@@ -521,7 +521,7 @@ export function CaseViewEditorPanel({
           <span className="text-xs text-muted-foreground">
             {isEdit
               ? "Filters are saved from the filter bar."
-              : "Saves the current filters, sort, and columns."}
+              : "Saves the current filters, sort, columns, and layout."}
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             <Button
