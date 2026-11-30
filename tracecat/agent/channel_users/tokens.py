@@ -100,7 +100,11 @@ def _encode(*, audience: str, iat: datetime, claims: dict[str, Any]) -> str:
 
 
 def _decode[ClaimsT: BaseModel](
-    token: str, audience: str, claims_type: type[ClaimsT]
+    token: str,
+    audience: str,
+    claims_type: type[ClaimsT],
+    *,
+    verify_exp: bool = True,
 ) -> ClaimsT:
     try:
         payload = jwt.decode(
@@ -109,7 +113,7 @@ def _decode[ClaimsT: BaseModel](
             algorithms=["HS256"],
             audience=audience,
             issuer=_ISSUER,
-            options={"require": _REQUIRED_CLAIMS},
+            options={"require": _REQUIRED_CLAIMS, "verify_exp": verify_exp},
         )
         return claims_type.model_validate(payload)
     except (PyJWTError, ValidationError) as exc:
@@ -192,17 +196,12 @@ def mint_sign_in_state(sign_in: ChannelLinkSignIn) -> str:
 def started_from_settings(state: str) -> bool:
     """Whether a correctly signed sign-in state, even an expired one, came from Settings."""
     try:
-        payload = jwt.decode(
-            state,
-            get_service_key(),
-            algorithms=["HS256"],
-            audience=_SIGN_IN_STATE_AUDIENCE,
-            issuer=_ISSUER,
-            options={"verify_exp": False},
+        signed = _decode(
+            state, _SIGN_IN_STATE_AUDIENCE, _SignInStateClaims, verify_exp=False
         )
-    except PyJWTError:
+    except ChannelLinkInvalid:
         return False
-    return payload.get("link_token") is None
+    return signed.link_token is None
 
 
 def read_sign_in_state(state: str) -> ChannelLinkSignIn:
