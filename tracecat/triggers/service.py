@@ -60,6 +60,7 @@ from tracecat.pagination import CursorPaginatedResponse, PageParams, paginate
 from tracecat.service import BaseWorkspaceService
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
+    BindingChange,
     EventSourceKind,
     SubscriptionStatus,
     TriggerErrorCode,
@@ -100,6 +101,8 @@ from tracecat.triggers.types import (
     ENTITLEMENT_BY_TRIGGER_KIND,
     EXECUTE_SCOPE_BY_TARGET,
     SOURCE_KINDS_BY_TRIGGER_KIND,
+    TARGETS_ENTITLEMENT_BY_TRIGGER_KIND,
+    TargetsChange,
     event_source_endpoint_url,
 )
 from tracecat.webhooks import service as webhook_service
@@ -1027,7 +1030,7 @@ class TriggersService(BaseWorkspaceService):
                 binding.instruction = instruction
         self.session.add(binding)
         try:
-            await self.session.commit()
+            await self.session.flush()
         except IntegrityError as e:
             await self.session.rollback()
             if is_unique_violation(e, _UQ_BINDING_WORKFLOW, _UQ_BINDING_AGENT):
@@ -1036,6 +1039,9 @@ class TriggersService(BaseWorkspaceService):
                     "The trigger is already bound to that target",
                 ) from e
             raise
+        await self._commit_targets_change(
+            trigger, binding, BindingChange.CREATED, makes_live=True
+        )
         await self.session.refresh(binding)
         return binding
 
@@ -1064,8 +1070,12 @@ class TriggersService(BaseWorkspaceService):
         """
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
-        await self._check_bindings_editable(await self._get_trigger_row(trigger_id))
-        if params.status == TriggerStatus.ONLINE or params.instruction is not None:
+        trigger = await self._get_trigger_row(trigger_id)
+        await self._check_bindings_editable(trigger)
+        makes_live = (
+            params.status == TriggerStatus.ONLINE or params.instruction is not None
+        )
+        if makes_live:
             _check_can_run(self.role, TriggerTargetType(binding.target_type))
         if params.status is not None:
             binding.status = params.status.value
@@ -1075,7 +1085,9 @@ class TriggersService(BaseWorkspaceService):
                     TriggerErrorCode.INVALID, "Only agent bindings have an instruction"
                 )
             binding.instruction = params.instruction
-        await self.session.commit()
+        await self._commit_targets_change(
+            trigger, binding, BindingChange.UPDATED, makes_live=makes_live
+        )
         await self.session.refresh(binding)
         return binding
 
@@ -1093,8 +1105,9 @@ class TriggersService(BaseWorkspaceService):
                 ``invalid`` for a ``schedule``, ``webhook`` or ``case_trigger``
                 trigger, whose one target is fixed.
         """
-        await self._get_binding_row(trigger_id, binding_id)
-        await self._check_bindings_editable(await self._get_trigger_row(trigger_id))
+        binding = await self._get_binding_row(trigger_id, binding_id)
+        trigger = await self._get_trigger_row(trigger_id)
+        await self._check_bindings_editable(trigger)
         deleted = await self.session.scalar(
             delete(TriggerBinding)
             .where(
@@ -1106,7 +1119,9 @@ class TriggersService(BaseWorkspaceService):
         )
         if deleted is None:
             raise _not_found("Binding")
-        await self.session.commit()
+        await self._commit_targets_change(
+            trigger, binding, BindingChange.DELETED, makes_live=False
+        )
 
     async def read_binding(self, binding: TriggerBinding) -> TriggerBindingRead:
         """Build the API view of one binding."""
@@ -1118,6 +1133,132 @@ class TriggersService(BaseWorkspaceService):
             )
         )
         return item
+
+    # ----- Targets changed hooks -----
+
+    async def _commit_targets_change(
+        self,
+        trigger: Trigger,
+        binding: TriggerBinding,
+        change: BindingChange,
+        *,
+        makes_live: bool,
+    ) -> None:
+        """Run the targets changed hooks on a written binding, then commit.
+
+        A hook that raises refuses the change: it is rolled back.
+        """
+        try:
+            await self.session.flush()
+            await self._targets_changed(
+                trigger,
+                TargetsChange(
+                    trigger_id=trigger.id,
+                    kind=TriggerKind(trigger.kind),
+                    binding_id=binding.id,
+                    change=change,
+                    target_type=TriggerTargetType(binding.target_type),
+                    workflow_id=binding.workflow_id,
+                    makes_live=makes_live,
+                ),
+            )
+            await self.session.commit()
+        except BaseException:
+            await self.session.rollback()
+            raise
+
+    async def _targets_changed(self, trigger: Trigger, change: TargetsChange) -> None:
+        """Check and apply a change to a trigger's targets, before it commits.
+
+        An object storage trigger starts any targets, so nothing is checked.
+        A schedule, webhook or case trigger belongs to one workflow (its own
+        workflow, ``_own_workflow_id``) and always starts it:
+
+        - Its own workflow's binding cannot be changed or removed. To stop
+          it, turn the trigger off.
+        - Putting any other target to work needs ``trigger_targets``.
+          Removing a target or turning it off does not.
+
+        Then the kind's own hook runs. Not reached for those kinds yet: their
+        bindings are fixed (``_FIXED_TARGET_BY_KIND``).
+
+        Raises:
+            TriggerError: ``invalid`` for a change to the own workflow's binding.
+            EntitlementRequired: Without ``trigger_targets``.
+        """
+        if (
+            entitlement := TARGETS_ENTITLEMENT_BY_TRIGGER_KIND.get(change.kind)
+        ) is None:
+            return
+        if change.change != BindingChange.CREATED and (
+            change.target_type == TriggerTargetType.WORKFLOW
+            and change.workflow_id is not None
+            and change.workflow_id == await self._own_workflow_id(trigger)
+        ):
+            raise TriggerError(
+                TriggerErrorCode.INVALID,
+                "A trigger always starts its own workflow, so that target cannot"
+                " be changed or removed. Turn the trigger off instead.",
+            )
+        if change.makes_live and not await self.has_entitlement(entitlement):
+            raise EntitlementRequired(entitlement.value)
+        match change.kind:
+            case TriggerKind.SCHEDULE:
+                await self._schedule_targets_changed(trigger, change)
+            case TriggerKind.WEBHOOK:
+                await self._webhook_targets_changed(trigger, change)
+            case TriggerKind.CASE_TRIGGER:
+                await self._case_trigger_targets_changed(trigger, change)
+
+    async def _schedule_targets_changed(
+        self, trigger: Trigger, change: TargetsChange
+    ) -> None:
+        """Keep a schedule's Temporal action in step with its targets.
+
+        Nothing to do yet: a schedule starts its own workflow only.
+        """
+
+    async def _webhook_targets_changed(
+        self, trigger: Trigger, change: TargetsChange
+    ) -> None:
+        """Hold a webhook's targets to its wait mode.
+
+        Nothing to do yet: a webhook starts its own workflow only.
+        """
+
+    async def _case_trigger_targets_changed(
+        self, trigger: Trigger, change: TargetsChange
+    ) -> None:
+        """React to a change in a case trigger's targets.
+
+        Nothing to do yet: a case trigger starts its own workflow only.
+        """
+
+    async def _own_workflow_id(self, trigger: Trigger) -> uuid.UUID | None:
+        """The workflow a schedule, webhook or case trigger belongs to.
+
+        That is the ``workflow_id`` of the kind's settings row. ``None`` for
+        another kind, or for a trigger without a workflow of its own.
+        """
+        match TriggerKind(trigger.kind):
+            case TriggerKind.SCHEDULE:
+                stmt = select(Schedule.workflow_id).where(
+                    Schedule.workspace_id == self.workspace_id,
+                    Schedule.trigger_id == trigger.id,
+                )
+            case TriggerKind.WEBHOOK:
+                stmt = select(Webhook.workflow_id).where(
+                    Webhook.workspace_id == self.workspace_id,
+                    Webhook.trigger_id == trigger.id,
+                )
+            case TriggerKind.CASE_TRIGGER:
+                stmt = select(CaseTrigger.workflow_id).where(
+                    CaseTrigger.workspace_id == self.workspace_id,
+                    CaseTrigger.trigger_id == trigger.id,
+                )
+            case _:
+                return None
+        return await self.session.scalar(stmt)
 
     # ----- Helpers -----
 

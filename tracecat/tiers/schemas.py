@@ -163,6 +163,12 @@ class EffectiveEntitlements(Schema):
         description="Whether object storage events (S3 object created, over"
         " SNS) may start workflows and agents",
     )
+    trigger_targets: bool = Field(
+        default=False,
+        title="Trigger targets",
+        description="Whether a schedule, webhook or case trigger may start"
+        " targets other than its own workflow, and exist without one",
+    )
     custom_branding: bool = Field(
         default=False,
         title="Custom branding",
