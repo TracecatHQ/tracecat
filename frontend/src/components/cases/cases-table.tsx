@@ -27,6 +27,7 @@ import { cn } from "@/lib/utils"
 const CHECKBOX_WIDTH = 28
 const SUMMARY_MIN_WIDTH = 240
 const CUSTOM_COLUMN_WIDTH = 140
+const HEADER_HEIGHT = 32
 
 interface TableColumn {
   key: string
@@ -279,8 +280,8 @@ export function CasesTable({
         <div style={{ minWidth }}>
           <div
             role="row"
-            className="sticky top-0 z-10 grid h-8 items-center border-b bg-background pl-3 pr-3 text-xs font-medium text-muted-foreground"
-            style={{ gridTemplateColumns }}
+            className="sticky top-0 z-10 grid items-center border-b bg-background pl-3 pr-3 text-xs font-medium text-muted-foreground"
+            style={{ gridTemplateColumns, height: HEADER_HEIGHT }}
           >
             {headerCells}
           </div>
@@ -327,7 +328,8 @@ export function CasesTable({
           )}
         </div>
       </ScrollAreaPrimitive.Viewport>
-      <ScrollBar orientation="vertical" />
+      {/* Start below the sticky header so it never covers the thumb. */}
+      <ScrollBar orientation="vertical" style={{ top: HEADER_HEIGHT }} />
       <ScrollBar orientation="horizontal" />
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
