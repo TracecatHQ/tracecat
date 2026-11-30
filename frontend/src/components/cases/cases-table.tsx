@@ -33,15 +33,13 @@ interface TableColumn {
   sortField?: CaseSortField
 }
 
-const LEADING_COLUMNS: TableColumn[] = [
-  { key: "id", label: "ID", width: 96, sortField: "short_id" },
-]
+const LEADING_COLUMNS: TableColumn[] = [{ key: "id", label: "ID", width: 96 }]
 
 const STATUS_COLUMNS: TableColumn[] = [
   { key: "status", label: "Status", width: 120, sortField: "status" },
   { key: "priority", label: "Priority", width: 104, sortField: "priority" },
   { key: "severity", label: "Severity", width: 104, sortField: "severity" },
-  { key: "verdict", label: "Verdict", width: 120, sortField: "verdict" },
+  { key: "verdict", label: "Verdict", width: 120 },
 ]
 
 const TRAILING_COLUMNS: TableColumn[] = [

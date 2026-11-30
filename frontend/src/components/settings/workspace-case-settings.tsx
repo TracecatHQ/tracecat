@@ -57,7 +57,17 @@ export function WorkspaceCaseSettings({
   })
 
   async function onSubmit(values: CaseSettingsForm) {
-    await updateWorkspace({ settings: values })
+    // Send only changed settings so a stale form never overwrites another edit.
+    const { dirtyFields } = form.formState
+    const settings: Partial<CaseSettingsForm> = {}
+    if (dirtyFields.close_sub_cases_with_parent) {
+      settings.close_sub_cases_with_parent = values.close_sub_cases_with_parent
+    }
+    if (dirtyFields.default_case_layout) {
+      settings.default_case_layout = values.default_case_layout
+    }
+    await updateWorkspace({ settings })
+    form.reset(values)
   }
 
   return (
