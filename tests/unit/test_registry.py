@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 from tracecat_registry import registry
 
+from tracecat.auth.types import Role
 from tracecat.exceptions import RegistryValidationError
 from tracecat.git.utils import parse_git_url
 from tracecat.registry.actions.enums import TemplateActionValidationErrorType
@@ -19,6 +20,7 @@ from tracecat.registry.actions.schemas import RegistryActionReadMinimal
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.repository import Repository
+from tracecat.registry.sync.entrypoint import _serialize_loaded_repository
 
 
 @pytest.mark.parametrize(
@@ -138,7 +140,8 @@ def test_ai_agent_registry_schema_hides_unsupported_agents_config() -> None:
     assert "agents" not in properties
 
 
-def test_registry_skips_reserved_resource_namespace() -> None:
+@pytest.mark.anyio
+async def test_registry_skips_reserved_resource_namespace(svc_role: Role) -> None:
     @registry.register(description="Shadows a resource tool", namespace="resource")
     def table(num: int) -> int:
         return num
@@ -151,9 +154,19 @@ def test_registry_skips_reserved_resource_namespace() -> None:
     repo._register_udf_from_function(table, name="table")
     repo._register_udf_from_function(ok, name="ok")
 
-    assert "resource.table" not in repo
-    assert "tools.synthetic.ok" in repo
-    [error] = repo.load_errors["resource.table"]
+    result = await _serialize_loaded_repository(
+        repo=repo,
+        role=svc_role,
+        origin="git+ssh://git@example.com/synthetic/registry.git",
+        repository_id=uuid4(),
+        resolved_commit_sha=None,
+        validate=False,
+    )
+
+    assert [(a.namespace, a.name) for a in result.actions] == [
+        ("tools.synthetic", "ok")
+    ]
+    [error] = result.validation_errors["resource.table"]
     assert error.type == TemplateActionValidationErrorType.ACTION_NAME_CONFLICT
     assert "reserved namespace" in error.details[0]
 

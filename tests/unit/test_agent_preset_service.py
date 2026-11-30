@@ -4843,11 +4843,18 @@ async def _resource_skill(
 ) -> SkillRead:
     skills = SkillService(session, role=role)
     skill = await skills.create_skill(SkillCreate(name=name))
-    draft = await skills.get_draft(skill.id)
+    await _publish_skill_tables(skills, skill.id, name, tables)
+    return skill
+
+
+async def _publish_skill_tables(
+    skills: SkillService, skill_id: uuid.UUID, name: str, tables: list[str]
+) -> None:
+    draft = await skills.get_draft(skill_id)
     assert draft is not None
     table_lines = "".join(f"      - name: {table}\n" for table in tables)
     await skills.patch_draft(
-        skill_id=skill.id,
+        skill_id=skill_id,
         params=SkillDraftPatch(
             base_revision=draft.draft_revision,
             operations=[
@@ -4861,8 +4868,7 @@ async def _resource_skill(
             ],
         ),
     )
-    await skills.publish_skill(skill.id)
-    return skill
+    await skills.publish_skill(skill_id)
 
 
 @pytest.mark.anyio
@@ -5017,3 +5023,41 @@ async def test_missing_skill_table_drops_at_run_and_fails_only_when_skills_chang
         await service.update_preset(other, AgentPresetUpdate(skills=[skill_binding]))
     assert (exc.value.detail or {}).get("code") == "skill_resources_unavailable"
     assert (exc.value.detail or {}).get("missing") == {"table": ["assets"]}
+
+
+@pytest.mark.anyio
+async def test_republished_skill_with_missing_table_keeps_skill_set_saves(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    skill = await _resource_skill(session, svc_admin_role, "asset-skill", ["alerts"])
+    skill_binding = AgentPresetSkillBindingBase(skill_id=skill.id)
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"skills": [skill_binding]})
+    )
+    await _publish_skill_tables(
+        SkillService(session, role=svc_admin_role),
+        skill.id,
+        "asset-skill",
+        ["alerts", "missing"],
+    )
+
+    # The UI always sends skills; the same set at a new version still saves.
+    previous_version_id = preset.current_version_id
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(instructions="Changed instructions.", skills=[skill_binding]),
+    )
+    assert preset.current_version_id != previous_version_id
+
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert agent_config.resource_bindings == [
+        ResourceBinding(
+            kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+        )
+    ]

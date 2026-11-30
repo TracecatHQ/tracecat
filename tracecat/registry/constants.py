@@ -13,3 +13,6 @@ REGISTRY_ACTIONS_PATH: str = "/registry/actions"
 
 PLATFORM_REGISTRY_NAMESPACE: str = "platform"
 """Storage namespace for platform-scoped registry artifacts (S3 prefix segment)."""
+
+RESOURCE_TOOL_NAMESPACE: str = "resource"
+"""Action namespace agents route to generated resource tools; never synced."""

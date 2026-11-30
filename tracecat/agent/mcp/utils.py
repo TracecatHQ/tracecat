@@ -24,6 +24,7 @@ from mcp.types import (
 )
 
 from tracecat.agent.common.types import MCPToolDefinition
+from tracecat.registry.constants import RESOURCE_TOOL_NAMESPACE
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -64,7 +65,7 @@ class ReservedToolNamespace(StrEnum):
     """Tool namespaces the trusted MCP server owns; never registry actions."""
 
     INTERNAL = "internal"
-    RESOURCE = "resource"
+    RESOURCE = RESOURCE_TOOL_NAMESPACE
 
 
 def reserved_tool_namespace(action_name: str) -> ReservedToolNamespace | None:

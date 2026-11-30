@@ -113,18 +113,15 @@ class PresetResourceBindingService(BaseWorkspaceService):
         ]
 
     async def skill_bindings(
-        self, skill_version_ids: Sequence[uuid.UUID], *, strict: bool = False
-    ) -> list[ResourceBinding]:
+        self, skill_version_ids: Sequence[uuid.UUID]
+    ) -> tuple[list[ResourceBinding], dict[str, list[str]]]:
         """Resolve skill-declared resources to bindings in this workspace.
 
-        Unresolved references are dropped with a warning unless ``strict``.
-
-        Raises:
-            TracecatValidationError: If ``strict`` and a declared table or case
-                is missing.
+        Returns:
+            The resolved bindings, and the unresolved resource names by kind.
         """
         if not skill_version_ids:
-            return []
+            return [], {}
         declared = [
             SkillResources.model_validate(resources)
             for resources in await self.session.scalars(
@@ -159,19 +156,22 @@ class PresetResourceBindingService(BaseWorkspaceService):
             )
             if unresolved := sorted(keys - ids.keys()):
                 missing[kind] = unresolved
-        if missing and strict:
+        return merge_resource_bindings(bindings), missing
+
+    async def require_skill_resources(
+        self, skill_version_ids: Sequence[uuid.UUID]
+    ) -> None:
+        """Check every table and case the skills declare exists.
+
+        Raises:
+            TracecatValidationError: If a declared table or case is missing.
+        """
+        _, missing = await self.skill_bindings(skill_version_ids)
+        if missing:
             raise TracecatValidationError(
                 f"Attached skills use tables or cases that do not exist: {missing}",
                 detail={"code": "skill_resources_unavailable", "missing": missing},
             )
-        if missing:
-            # Matches deleted directly-bound resources, which cascade away.
-            logger.warning(
-                "Dropping skill resources that do not exist",
-                workspace_id=str(self.workspace_id),
-                missing=missing,
-            )
-        return merge_resource_bindings(bindings)
 
     async def effective(
         self,
@@ -179,21 +179,23 @@ class PresetResourceBindingService(BaseWorkspaceService):
         skill_version_ids: Sequence[uuid.UUID],
         *,
         model_provider: str,
-        strict_skill_resources: bool = False,
     ) -> list[ResourceBinding]:
         """Merge preset and skill bindings and check the Bedrock cap.
 
-        ``strict_skill_resources`` is for saves that set or change skills; runs
-        and carried-forward versions drop missing skill resources instead.
+        Missing skill resources are dropped with a warning.
 
         Raises:
-            TracecatValidationError: If ``strict_skill_resources`` and a skill
-                resource is missing, or the Bedrock cap is exceeded.
+            TracecatValidationError: If the Bedrock cap is exceeded.
         """
-        merged = merge_resource_bindings(
-            list(bindings),
-            await self.skill_bindings(skill_version_ids, strict=strict_skill_resources),
-        )
+        skill_bindings, missing = await self.skill_bindings(skill_version_ids)
+        if missing:
+            # Matches deleted directly-bound resources, which cascade away.
+            logger.warning(
+                "Dropping skill resources that do not exist",
+                workspace_id=str(self.workspace_id),
+                missing=missing,
+            )
+        merged = merge_resource_bindings(list(bindings), skill_bindings)
         if model_provider == "bedrock" and len(merged) > BEDROCK_MAX_RESOURCE_BINDINGS:
             raise TracecatValidationError(
                 f"Bedrock agents can bind at most {BEDROCK_MAX_RESOURCE_BINDINGS} "
