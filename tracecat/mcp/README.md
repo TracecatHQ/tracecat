@@ -174,7 +174,8 @@ turning a binding, trigger or source online, changing an agent binding's
 instruction, or changing what an online trigger or source matches. Switching
 things off and renaming need only `trigger:update`, except for kinds written
 through their own resource (`schedule`, `webhook`, `case_trigger`), which also
-need that resource's update scope. `endpoint_url` is null
+need that resource's update scope, and `table` triggers, which need
+`table:read` for any change. `endpoint_url` is null
 for callers without `trigger:update`.
 An `aws_sns` source config may carry `bucket` (a bucket name or ARN, stored as
 the name): the source then refuses events for any other bucket. Leave it out of

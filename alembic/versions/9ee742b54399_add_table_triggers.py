@@ -6,9 +6,12 @@ Create Date: 2026-11-30 12:00:00.000000
 
 Expand only:
 
+- Adds a unique ``(id, workspace_id)`` key on ``tables``, the target of a
+  same-workspace foreign key. ``id`` is already unique, so no row can violate
+  it; the build locks ``tables`` (one metadata row per user table) briefly.
 - Creates ``table_trigger``, the settings of the ``table`` trigger kind: the
   table, the row changes it fires on, and a filter. Its rows cascade from
-  their ``trigger`` row and from the table. A database trigger deletes the
+  their ``trigger`` row and from the table, which must be in its workspace. A database trigger deletes the
   ``trigger`` row when its settings row goes, so deleting a table never
   leaves a trigger without settings.
 - Adds ``event_outbox.trigger_ids`` (empty by default): the triggers a table
@@ -16,9 +19,9 @@ Expand only:
 - Makes ``event_outbox.source_id`` nullable: a table event has no source.
 
 Rolling deploy: the previous release never writes these rows or columns, and
-nothing in this release writes table events yet. Every statement is a catalog
-change (a new table, a column with a constant default, a dropped NOT NULL), so
-no row of ``event_outbox`` is scanned or rewritten.
+nothing in this release writes table events yet. The ``event_outbox`` changes
+are catalog-only (a column with a constant default, a dropped NOT NULL), so no
+row of it is scanned or rewritten.
 
 The downgrade deletes the ``table`` triggers with their bindings and settings
 (the previous release cannot read that kind) and every outbox row without a
@@ -70,6 +73,9 @@ DROP_SYNC_TRIGGER_SQL = f"DROP TRIGGER IF EXISTS {_SYNC_TRIGGER} ON public.{_TAB
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.create_unique_constraint(
+        op.f("uq_tables_id_workspace_id"), "tables", ["id", "workspace_id"]
+    )
     op.create_table(
         _TABLE,
         sa.Column("trigger_id", sa.UUID(), nullable=False),
@@ -93,9 +99,9 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["table_id"],
-            ["tables.id"],
-            name=op.f("fk_table_trigger_table_id_tables"),
+            ["table_id", "workspace_id"],
+            ["tables.id", "tables.workspace_id"],
+            name=op.f("fk_table_trigger_table_id_workspace_id_tables"),
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("trigger_id", name=op.f("pk_table_trigger")),
@@ -132,3 +138,4 @@ def downgrade() -> None:
     op.execute("""DELETE FROM "trigger" WHERE kind = 'table'""")
     op.execute(disable_workspace_table_rls(_TABLE))
     op.drop_table(_TABLE)
+    op.drop_constraint(op.f("uq_tables_id_workspace_id"), "tables", type_="unique")

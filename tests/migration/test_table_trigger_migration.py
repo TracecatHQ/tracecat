@@ -13,6 +13,7 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -78,7 +79,7 @@ def _only_changed_tables(
     _reflected: bool,
     _compare_to: object,
 ) -> bool:
-    return type_ != "table" or name in {"table_trigger", "event_outbox"}
+    return type_ != "table" or name in {"table_trigger", "event_outbox", "tables"}
 
 
 def _model_drift(engine: Engine) -> list[Any]:
@@ -167,6 +168,43 @@ def test_upgrade_matches_the_models_and_keeps_old_writes_working(
         " ORDER BY kind",
         ws=ids["ws"],
     ) == [("object_storage", []), ("table", [ids["trigger"]])]
+    _cleanup(engine, ids)
+
+
+def test_a_table_trigger_cannot_name_another_workspaces_table(
+    engine: Engine,
+) -> None:
+    ids = _seed(engine)
+    other_ws, other_table = uuid.uuid4(), uuid.uuid4()
+    with Session(engine) as db, db.begin():
+        db.add(Workspace(id=other_ws, organization_id=ids["org"], name="other"))
+    _run(
+        engine,
+        "INSERT INTO tables (id, workspace_id, name) VALUES (:t, :ws, 'theirs')",
+        t=other_table,
+        ws=other_ws,
+    )
+    trigger_id = uuid.uuid4()
+    _run(
+        engine,
+        """INSERT INTO "trigger" (id, workspace_id, kind, name, status)
+        VALUES (:t, :ws, 'table', 'x', 'offline')""",
+        t=trigger_id,
+        ws=ids["ws"],
+    )
+
+    with pytest.raises(IntegrityError) as exc:
+        _run(
+            engine,
+            """INSERT INTO table_trigger (trigger_id, workspace_id, table_id,
+                operations)
+            VALUES (:t, :ws, :table, ARRAY['insert'])""",
+            t=trigger_id,
+            ws=ids["ws"],
+            table=other_table,
+        )
+    assert "fk_table_trigger_table_id_workspace_id_tables" in str(exc.value)
+    _run(engine, "DELETE FROM workspace WHERE id = :ws", ws=other_ws)
     _cleanup(engine, ids)
 
 

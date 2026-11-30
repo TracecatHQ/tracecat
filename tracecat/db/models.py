@@ -2390,9 +2390,13 @@ class TableTrigger(Base):
             ["trigger.id", "trigger.workspace_id"],
             ondelete="CASCADE",
         ),
-        CheckConstraint(
-            "cardinality(operations) > 0", name="ck_table_trigger_operations"
+        # A table trigger never names another workspace's table.
+        ForeignKeyConstraint(
+            ["table_id", "workspace_id"],
+            ["tables.id", "tables.workspace_id"],
+            ondelete="CASCADE",
         ),
+        CheckConstraint("cardinality(operations) > 0", name="operations"),
         Index("ix_table_trigger_table_id", "table_id"),
     )
 
@@ -2400,9 +2404,7 @@ class TableTrigger(Base):
     workspace_id: Mapped[WorkspaceID] = mapped_column(
         UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
     )
-    table_id: Mapped[uuid.UUID] = mapped_column(
-        UUID, ForeignKey("tables.id", ondelete="CASCADE"), nullable=False
-    )
+    table_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
     operations: Mapped[list[str]] = mapped_column(
         ARRAY(String(16)),
         nullable=False,
@@ -3088,6 +3090,9 @@ class Table(WorkspaceModel):
     __tablename__ = "tables"
     __table_args__ = (
         UniqueConstraint("workspace_id", "name"),
+        # Target of the composite key that keeps table triggers in the
+        # table's workspace.
+        UniqueConstraint("id", "workspace_id"),
         Index("ix_tables_workspace_folder", "workspace_id", "folder_id"),
     )
 
