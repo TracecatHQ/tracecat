@@ -14501,13 +14501,17 @@ export const triggersUpdateEventSource = (
  * List triggers newest first, each with its config and bindings.
  *
  * ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
- * target. ``locked`` counts the matching triggers left out because the plan
- * lacks their kind's feature.
+ * target. ``status`` keeps online or offline triggers, and ``search`` those
+ * whose name contains it. ``locked`` counts the matching triggers left out
+ * because the plan lacks their kind's feature. ``counts`` holds the
+ * workspace's listable triggers per kind, ignoring every filter.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.kind
  * @param data.sourceId
  * @param data.agentPresetId
+ * @param data.status
+ * @param data.search
  * @param data.limit
  * @param data.cursor
  * @param data.workflowId
@@ -14527,6 +14531,8 @@ export const triggersListTriggers = (
       kind: data.kind,
       source_id: data.sourceId,
       agent_preset_id: data.agentPresetId,
+      status: data.status,
+      search: data.search,
       limit: data.limit,
       cursor: data.cursor,
       workflow_id: data.workflowId,
@@ -14791,11 +14797,17 @@ export const triggersGetTriggerRunOrigin = (
  * The runs the trigger started, open runs first, then by close time.
  *
  * Workflow runs need ``workflow:read`` and agent runs ``agent:read``.
+ * ``status`` (repeatable) keeps runs in any of those states,
+ * ``workflow_id`` keeps that workflow's runs, and ``target_type`` keeps
+ * workflow runs or agent runs.
  * @param data The data for the request.
  * @param data.triggerId
  * @param data.workspaceId
  * @param data.limit Maximum items per page
  * @param data.cursor
+ * @param data.status
+ * @param data.targetType
+ * @param data.workflowId
  * @returns TriggerRunsPage Successful Response
  * @throws ApiError
  */
@@ -14812,6 +14824,9 @@ export const triggersListTriggerRuns = (
     query: {
       limit: data.limit,
       cursor: data.cursor,
+      status: data.status,
+      target_type: data.targetType,
+      workflow_id: data.workflowId,
     },
     errors: {
       422: "Validation Error",

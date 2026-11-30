@@ -77,8 +77,12 @@ jest.mock("@/hooks/use-entitlements", () => ({
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
+let searchParams = new URLSearchParams()
+const replace = jest.fn()
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
+  usePathname: () => "/workspaces/workspace-1/triggers",
+  useSearchParams: () => searchParams,
 }))
 jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 // The add-target dialog's pickers.
@@ -228,6 +232,7 @@ function renderWithClient(ui: ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  searchParams = new URLSearchParams()
   entitled = true
   entitlementsFailed = false
   presets = []
@@ -366,6 +371,130 @@ describe("WorkspaceTriggers", () => {
     expect(
       screen.getByRole("link", { name: /New uploads/ })
     ).toBeInTheDocument()
+  })
+})
+
+describe("WorkspaceTriggers kind tabs and filters", () => {
+  const COUNTS = [
+    { kind: "object_storage" as const, count: 3 },
+    { kind: "schedule" as const, count: 1 },
+  ]
+
+  it("shows a tab per kind the workspace has, with workspace counts", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [TRIGGER, SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const tabs = await screen.findAllByRole("tab")
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "All4",
+      "Schedule1",
+      "Object storage3",
+    ])
+    expect(screen.getByRole("tab", { name: /All/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    await userEvent.click(screen.getByRole("tab", { name: /Schedule/ }))
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers?kind=schedule",
+      { scroll: false }
+    )
+  })
+
+  it("hides the tab row with fewer than two kinds", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: [{ kind: "schedule", count: 1 }],
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("link", { name: /Nightly report schedule/ })
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("tab")).toBeNull()
+  })
+
+  it("opens a kind's tab from the URL, without the Kind column", async () => {
+    searchParams = new URLSearchParams("kind=schedule")
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("tab", { name: /Schedule/ })
+    ).toHaveAttribute("aria-selected", "true")
+    expect(triggersListTriggers).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "schedule" })
+    )
+    // The source column takes the kind's own heading.
+    expect(screen.getByText("Runs")).toBeInTheDocument()
+    expect(screen.queryByText("Kind")).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it("opens All for a kind the workspace has none of", async () => {
+    searchParams = new URLSearchParams("kind=webhook")
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/workspaces/workspace-1/triggers")
+    )
+  })
+
+  it("sends search, status and target to the API, and keeps them across tabs", async () => {
+    const user = userEvent.setup()
+    workflows = [
+      { id: "wf_3nF1fBrbY6AIX7Mr2qhEpR", title: "Nightly report", version: 1 },
+    ]
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Search triggers" }),
+      "night"
+    )
+    await user.click(screen.getByRole("button", { name: "Status" }))
+    await user.click(await screen.findByText("Online"))
+    await user.click(screen.getByRole("button", { name: "Target" }))
+    await user.click(await screen.findByText("Nightly report"))
+
+    await waitFor(() =>
+      expect(triggersListTriggers).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          search: "night",
+          status: "online",
+          workflowId: "wf_3nF1fBrbY6AIX7Mr2qhEpR",
+          kind: undefined,
+        })
+      )
+    )
+    expect(
+      await screen.findByText("No triggers match these filters.")
+    ).toBeInTheDocument()
+    // The tabs stay: their counts ignore the filters.
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 })
 

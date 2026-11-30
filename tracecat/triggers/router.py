@@ -16,7 +16,7 @@ from tracecat.db.dependencies import AsyncDBSession
 from tracecat.identifiers.workflow import OptionalAnyWorkflowIDQuery
 from tracecat.pagination import CursorPaginatedResponse, PageParams, PaginationError
 from tracecat.triggers.dependencies import require_event_sources_enabled
-from tracecat.triggers.enums import TriggerKind
+from tracecat.triggers.enums import TriggerKind, TriggerStatus
 from tracecat.triggers.schemas import (
     EventSourceCreate,
     EventSourceRead,
@@ -40,6 +40,7 @@ event_sources_router = APIRouter(
 triggers_router = APIRouter(prefix="/triggers", tags=["triggers"])
 
 PageQuery = Annotated[PageParams, Depends()]
+TRIGGER_SEARCH_MAX_LENGTH = 255
 
 
 def _errors(*codes: int) -> dict[int | str, dict[str, Any]]:
@@ -119,12 +120,16 @@ async def list_triggers(
     kind: TriggerKind | None = Query(default=None),
     source_id: uuid.UUID | None = Query(default=None),
     agent_preset_id: uuid.UUID | None = Query(default=None),
+    status: TriggerStatus | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=TRIGGER_SEARCH_MAX_LENGTH),
 ) -> TriggerListResponse:
     """List triggers newest first, each with its config and bindings.
 
     ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
-    target. ``locked`` counts the matching triggers left out because the plan
-    lacks their kind's feature.
+    target. ``status`` keeps online or offline triggers, and ``search`` those
+    whose name contains it. ``locked`` counts the matching triggers left out
+    because the plan lacks their kind's feature. ``counts`` holds the
+    workspace's listable triggers per kind, ignoring every filter.
     """
     service = TriggersService(session, role)
     return await _paged(
@@ -134,6 +139,8 @@ async def list_triggers(
             source_id=source_id,
             workflow_id=workflow_id,
             agent_preset_id=agent_preset_id,
+            status=status,
+            search=search,
         )
     )
 

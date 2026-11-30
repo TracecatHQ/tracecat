@@ -16,7 +16,7 @@ from pydantic import (
 
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement, DSLConfig
-from tracecat.triggers.schemas import LockedTriggerCount, TriggerRead
+from tracecat.triggers.schemas import LockedTriggerCount, TriggerKindCount, TriggerRead
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig
 
 T = TypeVar("T")
@@ -420,6 +420,10 @@ class MCPTriggerListResponse(MCPPaginatedResponse[TriggerRead]):
         default_factory=list,
         description="Matching triggers not listed because the plan lacks their"
         " kind's feature, counted per kind",
+    )
+    counts: list[TriggerKindCount] = Field(
+        default_factory=list,
+        description="The workspace's listable triggers per kind, ignoring every filter",
     )
 
 

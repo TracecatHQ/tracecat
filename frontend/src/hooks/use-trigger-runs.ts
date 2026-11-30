@@ -4,6 +4,8 @@ import {
   type TriggerRunOrigin,
   type TriggerRunRead,
   type TriggerStoppedEventRead,
+  type TriggersListTriggerRunsData,
+  type TriggerTargetType,
   triggersGetTriggerRunOrigin,
   triggersListTriggerRuns,
   triggersListTriggerStoppedEvents,
@@ -26,6 +28,20 @@ export interface TriggerPagedList<T> {
   fetchNextPage: () => void
 }
 
+/** A run's state, as the runs list filters by it. */
+export type TriggerRunStatus = NonNullable<
+  TriggersListTriggerRunsData["status"]
+>[number]
+
+/** What a trigger's runs list narrows by. Each one is optional. */
+export interface TriggerRunFilters {
+  /** Runs in any of these states. */
+  statuses?: TriggerRunStatus[]
+  /** One workflow's runs (so no agent runs), by any workflow ID form. */
+  workflowId?: string
+  targetType?: TriggerTargetType
+}
+
 /**
  * Lists the runs a trigger started (workflow runs and agent turns), open runs
  * first, one page at a time.
@@ -33,16 +49,28 @@ export interface TriggerPagedList<T> {
 export function useTriggerRuns(
   workspaceId: string,
   triggerId: string,
-  { enabled = true }: { enabled?: boolean } = {}
+  {
+    enabled = true,
+    filters = {},
+  }: { enabled?: boolean; filters?: TriggerRunFilters } = {}
 ): TriggerPagedList<TriggerRunRead> {
+  const { statuses, workflowId, targetType } = filters
   const query = useInfiniteQuery({
-    queryKey: [...triggersQueryKey(workspaceId), triggerId, "runs"],
+    queryKey: [
+      ...triggersQueryKey(workspaceId),
+      triggerId,
+      "runs",
+      { statuses, workflowId, targetType },
+    ],
     queryFn: async ({ pageParam }) =>
       await triggersListTriggerRuns({
         workspaceId,
         triggerId,
         limit: RUNS_PAGE_SIZE,
         cursor: pageParam,
+        status: statuses?.length ? statuses : undefined,
+        workflowId,
+        targetType,
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) =>

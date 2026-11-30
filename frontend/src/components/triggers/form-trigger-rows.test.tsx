@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import {
   type FormReadMinimal,
@@ -36,8 +37,11 @@ jest.mock("@/hooks/use-entitlements", () => ({
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
+let searchParams = new URLSearchParams()
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/workspaces/workspace-1/triggers",
+  useSearchParams: () => searchParams,
 }))
 jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 jest.mock("@/lib/hooks", () => ({
@@ -115,6 +119,7 @@ function renderWithClient(ui: ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  searchParams = new URLSearchParams()
   entitlements = new Set(["forms"])
   entitlementsFailed = false
   scopes = {
@@ -179,6 +184,53 @@ describe("Forms in the Triggers tab", () => {
       screen.getByText(/Forms aren.t listed because your plan/)
     ).toBeInTheDocument()
     expect(formsListForms).not.toHaveBeenCalled()
+  })
+
+  it("gives forms a tab, filtered in the browser", async () => {
+    const user = userEvent.setup()
+    searchParams = new URLSearchParams("kind=form")
+    const offline = {
+      ...FORM,
+      id: "form-2",
+      title: "Access request",
+      status: "offline" as const,
+    }
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE],
+      has_more: false,
+      counts: [{ kind: "schedule", count: 1 }],
+    })
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM, offline], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByRole("tab", { name: /Form/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(
+      screen.getByRole("link", { name: /Report phishing/ })
+    ).toBeInTheDocument()
+    // Forms only: the schedule is on its own tab and on All.
+    expect(screen.queryByRole("link", { name: /Nightly report/ })).toBeNull()
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Search triggers" }),
+      "access"
+    )
+    expect(
+      await screen.findByRole("link", { name: /Access request/ })
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /Report phishing/ })).toBeNull()
+    )
+    await user.click(screen.getByRole("button", { name: "Status" }))
+    await user.click(await screen.findByText("Online"))
+    expect(
+      await screen.findByText("No triggers match these filters.")
+    ).toBeInTheDocument()
   })
 
   it("lists a form below a case trigger", async () => {

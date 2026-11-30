@@ -872,7 +872,12 @@ async def test_reads_hide_object_storage_triggers_without_the_plan(
     uploads_id = uploads.id
     await triggers.create_trigger(TriggerCreate(name="s", config=_config(workflow)))
 
-    assert (await triggers.list_triggers(PageParams(limit=10))).locked == []
+    full = await triggers.list_triggers(PageParams(limit=10))
+    assert full.locked == []
+    assert [(c.kind, c.count) for c in full.counts] == [
+        (TriggerKind.OBJECT_STORAGE, 1),
+        (TriggerKind.SCHEDULE, 1),
+    ]
 
     entitled = False
 
@@ -891,6 +896,9 @@ async def test_reads_hide_object_storage_triggers_without_the_plan(
         PageParams(limit=10), kind=TriggerKind.SCHEDULE
     )
     assert schedules_only.locked == []
+    # Kind counts ignore the filters and leave out the kind the plan hides.
+    assert [(c.kind, c.count) for c in page.counts] == [(TriggerKind.SCHEDULE, 1)]
+    assert schedules_only.counts == page.counts
     with pytest.raises(EntitlementRequired):
         await triggers.get_trigger(uploads_id)
 

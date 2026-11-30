@@ -158,7 +158,9 @@ lacks and counts them in `locked` (kind, entitlement, count). A `schedule` trigg
 a `webhook` trigger needs `workflow:read` (its `url` holds the webhook secret, as
 in `get_webhook`), and a `case_trigger` trigger needs `workflow:read` too (as in
 `get_case_trigger`). Forms are not triggers and `list_triggers` does not list
-them; `list_forms` does.
+them; `list_forms` does. `list_triggers` also filters by `status` and by
+`search` (part of the name, any case), and returns `counts`: the workspace's
+listable triggers per kind, ignoring every filter.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
@@ -180,13 +182,13 @@ conditions remain the ownership controls.
 - `get_event_source(workspace_id, source_id)`
 - `create_event_source(workspace_id, name, config, status="offline")`
 - `update_event_source(workspace_id, source_id, name=None, config=None, status=None)`
-- `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, limit=..., cursor=None)`
+- `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, limit=..., cursor=None)`
 - `get_trigger(workspace_id, trigger_id)`
 - `create_trigger(workspace_id, name, config, status=None)`
 - `update_trigger(workspace_id, trigger_id, name=None, config=None, status=None)`
 - `create_trigger_binding(workspace_id, trigger_id, target, status="online")`
 - `update_trigger_binding(workspace_id, trigger_id, binding_id, status=None, instruction=None)`
-- `list_trigger_runs(workspace_id, trigger_id, limit=..., cursor=None)`
+- `list_trigger_runs(workspace_id, trigger_id, status=None, workflow_id=None, target_type=None, limit=..., cursor=None)`
 - `list_trigger_stopped_events(workspace_id, trigger_id, limit=..., cursor=None)`
 - `get_trigger_run_origin(workspace_id, wf_exec_id=None, session_id=None)`
 
@@ -196,7 +198,10 @@ webhooks and case triggers that have a trigger row. Schedules need no link:
 Temporal stamps every run a schedule starts with its built-in
 `TemporalScheduledById`, so a schedule trigger lists all its runs, older ones
 included (workflow runs only, `workflow:read`). `list_trigger_runs` reads those runs (root runs only); workflow runs also
-need `workflow:read` and agent runs `agent:read`. `list_trigger_stopped_events`
+need `workflow:read` and agent runs `agent:read`. Its filters only narrow
+that: `status` (a list of run states), `workflow_id` (that workflow's runs, so
+no agent runs) and `target_type` (`workflow` or `agent`). A run doesn't record
+which agent target started it, so agent runs filter as one group. `list_trigger_stopped_events`
 lists an `object_storage` trigger's events that hit the attempt cap, with the
 redacted error and never the event; it also needs `workflow:read` and `agent:read`. `get_trigger_run_origin` goes the other
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its

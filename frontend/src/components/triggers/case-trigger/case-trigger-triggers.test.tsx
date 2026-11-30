@@ -44,7 +44,9 @@ jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace: jest.fn() }),
+  usePathname: () => "/workspaces/workspace-1/triggers",
+  useSearchParams: () => new URLSearchParams(),
 }))
 jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 let workflows: { id: string; title: string; version: number | null }[] = []

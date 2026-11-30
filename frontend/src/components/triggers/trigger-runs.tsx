@@ -1,22 +1,38 @@
 "use client"
 
-import { MousePointerClickIcon, WorkflowIcon, ZapIcon } from "lucide-react"
+import {
+  CircleDotIcon,
+  MousePointerClickIcon,
+  WorkflowIcon,
+  ZapIcon,
+} from "lucide-react"
 import Link from "next/link"
-import type { TriggerRead, TriggerRunRead } from "@/client"
+import { useState } from "react"
+import type {
+  TriggerRead,
+  TriggerRunRead,
+  TriggerStoppedEventRead,
+} from "@/client"
 import { getExecutionStatusIcon } from "@/components/executions/nav"
+import {
+  FilterMultiSelect,
+  type FilterOption,
+} from "@/components/filters/filter-multi-select"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import { Button } from "@/components/ui/button"
 import {
   type TriggerPagedList,
+  type TriggerRunFilters,
+  type TriggerRunStatus,
   type TriggerRunTarget,
   useTriggerRunOrigin,
   useTriggerRuns,
-  useTriggerStoppedEvents,
 } from "@/hooks/use-trigger-runs"
 import { getErrorStatus } from "@/lib/errors"
 import { executionId as parseExecutionId } from "@/lib/event-history"
 import { formatRelative } from "@/lib/time"
 import { cn } from "@/lib/utils"
+import { workflowUuidToShortId } from "@/lib/workflow-ids"
 
 /** Where a run opens: the workflow run page or the agent's session. */
 export function triggerRunHref(
@@ -39,44 +55,114 @@ function runFallbackName(run: TriggerRunRead): string {
     : "Deleted workflow"
 }
 
-/** A trigger's recent runs and, for kinds that queue events, its stopped events. */
-export function TriggerRunsSections({
-  workspaceId,
-  trigger,
-}: {
-  workspaceId: string
-  trigger: TriggerRead
-}) {
-  return (
-    <>
-      <TriggerRecentRuns workspaceId={workspaceId} trigger={trigger} />
-      {trigger.kind === "object_storage" ? (
-        <TriggerStoppedEvents workspaceId={workspaceId} trigger={trigger} />
-      ) : null}
-    </>
-  )
+const RUN_STATUS_OPTIONS: { value: TriggerRunStatus; label: string }[] = [
+  { value: "RUNNING", label: "Running" },
+  { value: "COMPLETED", label: "Completed" },
+  { value: "FAILED", label: "Failed" },
+  { value: "CANCELED", label: "Canceled" },
+  { value: "TERMINATED", label: "Terminated" },
+  { value: "TIMED_OUT", label: "Timed out" },
+]
+
+const RUN_STATUS_FILTER_OPTIONS: FilterOption<TriggerRunStatus>[] =
+  RUN_STATUS_OPTIONS.map(({ value, label }) => ({
+    value,
+    label,
+    renderIcon: () => getExecutionStatusIcon(value, "size-3.5 shrink-0"),
+  }))
+
+/** All of a trigger's agent targets, as one Target filter entry. */
+const AGENTS_TARGET = "agents"
+
+/**
+ * The Target filter's entries: each workflow target by name, and every agent
+ * as one "Agents" entry (a run doesn't record which agent target it was).
+ */
+function runTargetOptions(trigger: TriggerRead): FilterOption[] {
+  const options: FilterOption[] = trigger.bindings
+    .filter((binding) => binding.target_type === "workflow")
+    .map((binding) => ({
+      value: workflowUuidToShortId(binding.target_id),
+      label: binding.target_name,
+      icon: WorkflowIcon,
+      iconClassName: "text-muted-foreground",
+    }))
+  if (trigger.bindings.some((binding) => binding.target_type === "agent")) {
+    options.push({
+      value: AGENTS_TARGET,
+      label: "Agents",
+      icon: MousePointerClickIcon,
+      iconClassName: "text-muted-foreground",
+    })
+  }
+  return options
 }
 
-function TriggerRecentRuns({
+/**
+ * The runs a trigger started, with Status and Target filters. The Target
+ * filter shows only when the trigger has more than one target.
+ */
+export function TriggerRunsPanel({
   workspaceId,
   trigger,
 }: {
   workspaceId: string
   trigger: TriggerRead
 }) {
-  const runs = useTriggerRuns(workspaceId, trigger.id)
+  const [statuses, setStatuses] = useState<TriggerRunStatus[]>([])
+  const [targets, setTargets] = useState<string[]>([])
+  const target = targets.at(0)
+  let filters: TriggerRunFilters = { statuses }
+  if (target === AGENTS_TARGET) {
+    filters = { ...filters, targetType: "agent" }
+  } else if (target) {
+    filters = { ...filters, workflowId: target }
+  }
+  const runs = useTriggerRuns(workspaceId, trigger.id, { filters })
+  const filtered = statuses.length > 0 || target !== undefined
   return (
     <section className="space-y-3">
-      <div>
-        <h3 className="text-sm font-semibold">Recent runs</h3>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-xs text-muted-foreground">
           Workflow runs and agent sessions this trigger started, running ones
           first.
         </p>
+        <div className="ml-auto flex items-center gap-2">
+          <FilterMultiSelect
+            placeholder="Status"
+            icon={CircleDotIcon}
+            value={statuses}
+            options={RUN_STATUS_FILTER_OPTIONS}
+            onChange={setStatuses}
+            mode="include"
+            onModeChange={() => {}}
+            allowExclude={false}
+          />
+          {trigger.bindings.length > 1 ? (
+            <FilterMultiSelect
+              placeholder="Target"
+              icon={WorkflowIcon}
+              value={targets}
+              options={runTargetOptions(trigger)}
+              // One target at a time: the last pick replaces the first.
+              onChange={(values) => {
+                const last = values.at(-1)
+                setTargets(last ? [last] : [])
+              }}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
+            />
+          ) : null}
+        </div>
       </div>
       <PagedList
         list={runs}
-        empty="No runs yet. Runs appear here once the trigger starts one."
+        empty={
+          filtered
+            ? "No runs match these filters."
+            : "No runs yet. Runs appear here once the trigger starts one."
+        }
         forbidden="You need permission to view workflow runs or agents to see this trigger's runs."
         renderItem={(run) => (
           <RunRow key={run.wf_exec_id} workspaceId={workspaceId} run={run} />
@@ -128,18 +214,18 @@ function RunRow({
   )
 }
 
-function TriggerStoppedEvents({
-  workspaceId,
-  trigger,
+/**
+ * An object storage trigger's events that stopped retrying. The page reads
+ * the list on load for its tab's count and passes it in.
+ */
+export function TriggerStoppedEventsPanel({
+  events,
 }: {
-  workspaceId: string
-  trigger: TriggerRead
+  events: TriggerPagedList<TriggerStoppedEventRead>
 }) {
-  const events = useTriggerStoppedEvents(workspaceId, trigger.id)
   return (
     <section className="space-y-3">
       <div>
-        <h3 className="text-sm font-semibold">Stopped events</h3>
         <p className="text-xs text-muted-foreground">
           Events from this trigger's source and key prefix whose targets failed
           to start 8 times in a row. They are no longer retried. An error can

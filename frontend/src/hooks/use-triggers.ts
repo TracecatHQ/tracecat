@@ -8,7 +8,9 @@ import {
   type TriggerBindingRead,
   type TriggerBindingUpdate,
   type TriggerCreate,
+  type TriggerKind,
   type TriggerRead,
+  type TriggerStatus,
   type TriggerUpdate,
   triggersCreateEventSource,
   triggersCreateTrigger,
@@ -25,6 +27,7 @@ import {
 } from "@/client"
 import { retryHandler, type TracecatApiError } from "@/lib/errors"
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -46,26 +49,53 @@ function eventSourcesQueryKey(workspaceId: string) {
   return ["workspace-event-sources", workspaceId] as const
 }
 
+/** What the Triggers tab narrows its list by. Each one is optional. */
+export interface TriggerListFilters {
+  kind?: TriggerKind
+  status?: TriggerStatus
+  /** Part of the name, any case. */
+  search?: string
+  /** One target at most: a workflow (any ID form) or an agent preset. */
+  workflowId?: string
+  agentPresetId?: string
+}
+
 /**
  * Lists a workspace's triggers newest first, each with its config and
- * targets, one page at a time.
+ * targets, one page at a time. `counts` is the workspace's listable triggers
+ * per kind, whatever the filters.
  */
 export function useTriggers(
   workspaceId: string,
-  { enabled = true }: { enabled?: boolean } = {}
+  {
+    enabled = true,
+    filters = {},
+  }: { enabled?: boolean; filters?: TriggerListFilters } = {}
 ) {
+  const { kind, status, search, workflowId, agentPresetId } = filters
   const query = useInfiniteQuery({
-    queryKey: [...triggersQueryKey(workspaceId), "list"],
+    queryKey: [
+      ...triggersQueryKey(workspaceId),
+      "list",
+      { kind, status, search, workflowId, agentPresetId },
+    ],
     queryFn: async ({ pageParam }) =>
       await triggersListTriggers({
         workspaceId,
         limit: TRIGGERS_PAGE_SIZE,
         cursor: pageParam,
+        kind,
+        status,
+        search: search || undefined,
+        workflowId,
+        agentPresetId,
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) =>
       page.has_more ? (page.next_cursor ?? undefined) : undefined,
     enabled: enabled && Boolean(workspaceId),
+    // Keep the rows (and the tab counts) while another filter loads.
+    placeholderData: keepPreviousData,
     retry: retryHandler,
     meta: { suppressErrorToast: true },
   })
@@ -74,7 +104,9 @@ export function useTriggers(
     // Triggers the plan hides, counted per kind. Every page counts the same
     // filters, so the first page's count holds for the whole list.
     locked: query.data?.pages[0]?.locked ?? [],
+    counts: query.data?.pages[0]?.counts,
     isLoading: query.isLoading,
+    isPlaceholderData: query.isPlaceholderData,
     error: query.error as TracecatApiError | null,
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,

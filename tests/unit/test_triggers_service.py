@@ -575,6 +575,39 @@ async def test_list_triggers_filters_and_returns_bindings_in_one_page(
     assert len(by_kind.items) == 3
 
 
+async def test_list_triggers_filters_by_status_and_name(
+    service: TriggersService,
+) -> None:
+    nightly = await _trigger(service)
+    literal = await _trigger(service)
+    other = await _trigger(service)
+    await service.update_trigger(nightly, TriggerUpdate(name="Nightly Uploads"))
+    await service.update_trigger(literal, TriggerUpdate(name="Audit 100%_drops"))
+    await service.update_trigger(other, TriggerUpdate(name="Reports"))
+    await service.update_trigger(nightly, TriggerUpdate(status=TriggerStatus.ONLINE))
+
+    online = await service.list_triggers(PageParams(), status=TriggerStatus.ONLINE)
+    assert [t.id for t in online.items] == [nightly]
+    offline = await service.list_triggers(PageParams(), status=TriggerStatus.OFFLINE)
+    assert [t.id for t in offline.items] == [other, literal]
+
+    by_name = await service.list_triggers(PageParams(), search="nightly up")
+    assert [t.id for t in by_name.items] == [nightly]
+    # LIKE wildcards in the search are matched literally.
+    assert [
+        t.id for t in (await service.list_triggers(PageParams(), search="%_")).items
+    ] == [literal]
+    assert (await service.list_triggers(PageParams(), search="_x")).items == []
+    combined = await service.list_triggers(
+        PageParams(), status=TriggerStatus.ONLINE, search="reports"
+    )
+    assert combined.items == []
+    # Counts are the workspace's, whatever the filters.
+    assert [(c.kind, c.count) for c in combined.counts] == [
+        (TriggerKind.OBJECT_STORAGE, 3)
+    ]
+
+
 async def test_rows_of_a_kind_this_version_does_not_know_are_skipped(
     service: TriggersService,
     session: AsyncSession,

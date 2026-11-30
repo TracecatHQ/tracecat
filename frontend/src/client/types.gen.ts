@@ -14189,6 +14189,14 @@ export type TriggerKind =
   | "webhook"
   | "case_trigger"
 
+/**
+ * How many triggers of one kind the workspace has that a list can show.
+ */
+export type TriggerKindCount = {
+  kind: TriggerKind
+  count: number
+}
+
 export type TriggerListResponse = {
   items: Array<TriggerRead>
   /**
@@ -14215,6 +14223,10 @@ export type TriggerListResponse = {
    * Triggers matching the filters that are not listed because the plan lacks their kind's feature, counted per kind. They are kept and come back when the plan has the feature again.
    */
   locked?: Array<LockedTriggerCount>
+  /**
+   * The workspace's triggers per kind the caller can list, ignoring every filter. Kinds with none are left out.
+   */
+  counts?: Array<TriggerKindCount>
 }
 
 export type TriggerRead = {
@@ -20563,7 +20575,9 @@ export type TriggersListTriggersData = {
   cursor?: string | null
   kind?: TriggerKind | null
   limit?: number
+  search?: string | null
   sourceId?: string | null
+  status?: TriggerStatus | null
   workflowId?: string | null
   workspaceId: string
 }
@@ -20638,7 +20652,18 @@ export type TriggersListTriggerRunsData = {
    * Maximum items per page
    */
   limit?: number
+  status?: Array<
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED"
+    | "CANCELED"
+    | "TERMINATED"
+    | "CONTINUED_AS_NEW"
+    | "TIMED_OUT"
+  > | null
+  targetType?: TriggerTargetType | null
   triggerId: string
+  workflowId?: string | null
   workspaceId: string
 }
 

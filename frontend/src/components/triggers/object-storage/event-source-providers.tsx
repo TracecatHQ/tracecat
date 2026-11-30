@@ -1,5 +1,6 @@
 "use client"
 
+import { ChevronDownIcon } from "lucide-react"
 import { type ComponentType, useState } from "react"
 import type {
   EventSourceCreate,
@@ -10,6 +11,11 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyableValue } from "@/components/triggers/object-storage/copyable-value"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/use-toast"
 import { useTriggerMutations } from "@/hooks/use-triggers"
@@ -185,8 +191,7 @@ function SnsSetup({ workspaceId, source }: ProviderSetupProps) {
         workspaceId={workspaceId}
         source={source}
       />
-      <div className="space-y-2">
-        <p className="text-xs font-medium">Set up the SNS topic</p>
+      <SetupSteps confirmed={source.subscription_status === "confirmed"}>
         <ol className="list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
           <li>
             Send the bucket's object created events to this topic (S3 event
@@ -215,8 +220,42 @@ function SnsSetup({ workspaceId, source }: ProviderSetupProps) {
             toastMessage="Command copied"
           />
         ) : null}
-      </div>
+      </SetupSteps>
     </div>
+  )
+}
+
+/**
+ * A provider's setup steps: open while the subscription is pending, closed
+ * once it is confirmed. Opening them again doesn't change the state.
+ */
+function SetupSteps({
+  confirmed,
+  children,
+}: {
+  confirmed: boolean
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(!confirmed)
+  // Close once a pending subscription is confirmed while the page is open.
+  const [wasConfirmed, setWasConfirmed] = useState(confirmed)
+  if (confirmed !== wasConfirmed) {
+    setWasConfirmed(confirmed)
+    setOpen(!confirmed)
+  }
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="space-y-2">
+      <CollapsibleTrigger className="group flex items-center gap-1.5 text-xs font-medium">
+        <ChevronDownIcon className="size-3.5 text-muted-foreground transition-transform group-data-[state=closed]:-rotate-90" />
+        Setup steps
+        {confirmed ? (
+          <span className="font-normal text-muted-foreground">
+            · done, the subscription is confirmed
+          </span>
+        ) : null}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="space-y-2">{children}</CollapsibleContent>
+    </Collapsible>
   )
 }
 
