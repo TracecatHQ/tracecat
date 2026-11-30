@@ -16,6 +16,7 @@ from tracecat.agent.resources.types import (
     ResourceKind,
     merge_resource_bindings,
 )
+from tracecat.agent.skill.frontmatter import SkillResources
 from tracecat.db.models import AgentPresetVersionResource, SkillVersion
 from tracecat.exceptions import TracecatValidationError
 from tracecat.service import BaseWorkspaceService
@@ -137,7 +138,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
         if not skill_version_ids:
             return []
         declared = [
-            resources
+            SkillResources.model_validate(resources)
             for resources in await self.session.scalars(
                 select(SkillVersion.resources).where(
                     SkillVersion.workspace_id == self.workspace_id,

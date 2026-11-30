@@ -52,7 +52,6 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
-from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import (
@@ -62,7 +61,6 @@ from sqlalchemy.orm import (
     mapped_column,
     relationship,
 )
-from sqlalchemy.types import TypeDecorator
 
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
@@ -71,7 +69,6 @@ from tracecat.agent.channel_users.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
 from tracecat.agent.resources.types import ResourceAccess
 from tracecat.agent.session.enums import UserMessageOrigin
-from tracecat.agent.skill.frontmatter import SkillResources
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
@@ -195,23 +192,6 @@ CASE_VIEW_VISIBILITY_ENUM = Enum(
     values_callable=lambda enum: [member.value for member in enum],
     validate_strings=True,
 )
-
-
-class SkillResourcesJSONB(TypeDecorator[SkillResources]):
-    """Stores ``SkillResources`` as JSONB; SQL NULL when absent."""
-
-    impl = JSONB(none_as_null=True)
-    cache_ok = True
-
-    def process_bind_param(
-        self, value: SkillResources | None, dialect: Dialect
-    ) -> dict[str, Any] | None:
-        return None if value is None else value.model_dump(mode="json")
-
-    def process_result_value(
-        self, value: dict[str, Any] | None, dialect: Dialect
-    ) -> SkillResources | None:
-        return None if value is None else SkillResources.model_validate(value)
 
 
 # Naming convention for constraints so Alembic can generate deterministic names
@@ -6214,8 +6194,8 @@ class SkillVersion(WorkspaceModel):
         nullable=True,
         doc="Cached description parsed from root SKILL.md frontmatter",
     )
-    resources: Mapped[SkillResources | None] = mapped_column(
-        SkillResourcesJSONB,
+    resources: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
         nullable=True,
         doc="Resources declared in root SKILL.md metadata.resources",
     )
