@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -349,3 +349,27 @@ async def test_object_storage_bindings_skip_the_targets_checks(
 
     assert hook_calls == []
     assert await _bindings(session, trigger_id) == []
+
+
+async def test_a_trigger_without_its_settings_row_refuses_target_changes(
+    session: AsyncSession,
+    triggers: TriggersService,
+    entitlements: _Entitlements,
+    hook_calls: list[TargetsChange],
+) -> None:
+    """The own workflow check fails closed when it cannot find the settings."""
+    entitlements.trigger_targets = True
+    trigger_id, _, other = await _trigger(session, triggers, TriggerKind.WEBHOOK)
+    binding_id = (await triggers.create_binding(trigger_id, _bind(other))).id
+    await session.execute(
+        update(Webhook).where(Webhook.trigger_id == trigger_id).values(trigger_id=None)
+    )
+    await session.commit()
+    hook_calls.clear()
+
+    with pytest.raises(TriggerError) as e:
+        await triggers.delete_binding(trigger_id, binding_id)
+    assert e.value.code is TriggerErrorCode.NOT_FOUND
+
+    assert other in {w for w, _ in await _bindings(session, trigger_id)}
+    assert hook_calls == []

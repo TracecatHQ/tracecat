@@ -1239,6 +1239,10 @@ class TriggersService(BaseWorkspaceService):
 
         That is the ``workflow_id`` of the kind's settings row. ``None`` for
         another kind, or for a trigger without a workflow of its own.
+
+        Raises:
+            TriggerError: ``not_found`` if the trigger has no settings row, so
+                a check that relies on the answer fails closed.
         """
         match TriggerKind(trigger.kind):
             case TriggerKind.SCHEDULE:
@@ -1258,7 +1262,9 @@ class TriggersService(BaseWorkspaceService):
                 )
             case _:
                 return None
-        return await self.session.scalar(stmt)
+        if (row := (await self.session.execute(stmt)).one_or_none()) is None:
+            raise _not_found("Trigger settings")
+        return row[0]
 
     # ----- Helpers -----
 
