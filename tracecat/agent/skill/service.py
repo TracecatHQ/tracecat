@@ -159,9 +159,7 @@ class ManifestValidationResult:
         if self.frontmatter is None:
             return None
         resources = self.frontmatter.metadata.resources
-        if not resources.tables and not resources.cases:
-            return None
-        return resources
+        return None if resources == SkillResources() else resources
 
 
 @dataclass(frozen=True, slots=True)

@@ -32,6 +32,8 @@ TABLE = "agent_preset_version_resource"
 
 
 def upgrade() -> None:
+    # Fail fast instead of queueing reads behind a long transaction.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.create_table(
         TABLE,
         sa.Column("surrogate_id", sa.Integer(), nullable=False),
@@ -107,8 +109,6 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_" + TABLE + "_case_id"), TABLE, ["case_id"], unique=False)
     op.execute(enable_workspace_table_rls(TABLE))
-    # Fail fast instead of queueing skill reads behind a long transaction.
-    op.execute("SET LOCAL lock_timeout = '10s'")
     op.add_column(
         "skill_version",
         sa.Column("resources", postgresql.JSONB(astext_type=sa.Text()), nullable=True),

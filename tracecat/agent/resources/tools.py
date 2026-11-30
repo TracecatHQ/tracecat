@@ -19,7 +19,11 @@ from tracecat.agent.mcp.utils import (
     action_name_to_mcp_tool_name,
     sanitize_tool_description,
 )
-from tracecat.agent.resources.kinds import RESOURCE_KINDS
+from tracecat.agent.resources.kinds import (
+    RESOURCE_KINDS,
+    LoadedResources,
+    load_resources,
+)
 from tracecat.agent.resources.names import granted_operation, resource_tool_names
 from tracecat.agent.resources.spec import ResourceToolError, ResourceToolErrorCode
 from tracecat.agent.resources.types import (
@@ -33,25 +37,16 @@ from tracecat.db.engine import get_async_session_context_manager
 from tracecat.identifiers import WorkspaceID
 from tracecat.logger import logger
 
-type _Loaded = dict[tuple[ResourceKind, uuid.UUID], Any]
-
 
 async def _load(
     workspace_id: WorkspaceID, keys: Sequence[tuple[ResourceKind, uuid.UUID]]
-) -> _Loaded:
-    loaded: _Loaded = {}
+) -> LoadedResources:
     async with get_async_session_context_manager() as session:
-        for kind, spec in RESOURCE_KINDS.items():
-            if ids := {resource_id for k, resource_id in keys if k == kind}:
-                for resource_id, resource in (
-                    await spec.load(session, workspace_id, ids)
-                ).items():
-                    loaded[(kind, resource_id)] = resource
-    return loaded
+        return await load_resources(session, workspace_id, keys)
 
 
 def _describe(
-    grants: Mapping[str, ResourceToolGrant], loaded: _Loaded
+    grants: Mapping[str, ResourceToolGrant], loaded: LoadedResources
 ) -> dict[str, MCPToolDefinition]:
     # A resource deleted since the grant was minted drops its tools.
     definitions: dict[str, MCPToolDefinition] = {}

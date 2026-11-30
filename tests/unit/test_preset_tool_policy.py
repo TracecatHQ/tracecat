@@ -269,6 +269,7 @@ async def test_runtime_loads_direct_mcp_metadata_once(
         AsyncMock(return_value=[]),
     )
     monkeypatch.setattr(service.skill_tools, "require_entitlement", AsyncMock())
+    monkeypatch.setattr(service.resources, "for_version", AsyncMock(return_value=[]))
     load = AsyncMock(return_value=[integration])
     monkeypatch.setattr(IntegrationService, "list_mcp_integrations", load)
     result = await service._version_to_agent_config(version)

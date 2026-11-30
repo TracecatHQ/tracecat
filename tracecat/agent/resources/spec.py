@@ -1,8 +1,15 @@
 """How a resource kind turns a binding into tools pinned to one resource.
 
 A kind owns its binding column, skill references, tool operations, argument
-schemas and the pinned argument it adds at call time. Adding a kind does not
-change grant, token or preset code.
+schemas and the pinned argument it adds at call time. Grant, token and preset
+code stay unchanged. Adding a kind touches:
+
+- a ``ResourceKindSpec`` subclass registered in ``kinds.RESOURCE_KINDS``,
+- a ``ResourceKind`` member,
+- a field on ``SkillResources`` if skills can declare it,
+- a migration adding the ``agent_preset_version_resource`` FK column and
+  extending its ``one_resource`` CHECK,
+- the frontend kind config in ``agent-preset-resources-panel.tsx``.
 """
 
 from __future__ import annotations
@@ -18,7 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import KeyedColumnElement
 
-from tracecat.agent.resources.types import ResourceAccess, ResourceBinding, ResourceKind
+from tracecat.agent.resources.types import ResourceAccess, ResourceKind
 from tracecat.agent.skill.types import SkillResources
 from tracecat.identifiers import WorkspaceID
 
@@ -47,25 +54,23 @@ class ResourceOperation:
     access: ResourceAccess
     action: str
     summary: str
-    arguments: type[BaseModel]
+    arguments: type[BaseModel] | Callable[[Any], type[BaseModel]]
+    """Argument model, or a builder narrowing it to one resource."""
     fixed_args: Mapping[str, Any] = field(default_factory=dict)
     """Action arguments the model never sets."""
-    arguments_for: Callable[[Any], type[BaseModel]] | None = None
-    """Arguments narrowed to one resource, used for its schema and calls."""
 
     def resource_arguments(self, resource: Any) -> type[BaseModel]:
-        if self.arguments_for is None:
+        if isinstance(self.arguments, type):
             return self.arguments
-        return self.arguments_for(resource)
+        return self.arguments(resource)
 
 
 @dataclass(frozen=True, slots=True)
-class SkillReferences:
-    """Skill-declared references of one kind, resolved to bindings."""
+class SkillReference:
+    """One resource a skill declares, as written in ``metadata.resources``."""
 
-    bindings: list[ResourceBinding]
-    missing: list[str]
-    """References with no resource in the workspace."""
+    key: str
+    access: ResourceAccess
 
 
 class ResourceKindSpec[R](ABC):
@@ -90,13 +95,17 @@ class ResourceKindSpec[R](ABC):
         """Load resources by ID, scoped to the workspace."""
 
     @abstractmethod
+    def skill_references(self, resources: SkillResources) -> list[SkillReference]:
+        """This kind's references in a skill's ``metadata.resources``."""
+
+    @abstractmethod
     async def resolve_skill_references(
         self,
         session: AsyncSession,
         workspace_id: WorkspaceID,
-        resources: SkillResources,
-    ) -> SkillReferences:
-        """Resolve this kind's references in a skill's ``metadata.resources``."""
+        keys: Collection[str],
+    ) -> dict[str, uuid.UUID]:
+        """Map reference keys to resource IDs; unresolved keys are omitted."""
 
     @abstractmethod
     def name(self, resource: R) -> str:

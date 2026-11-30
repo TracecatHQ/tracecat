@@ -43,6 +43,7 @@ from tracecat.agent.skill.schemas import (
     SkillCreate,
     SkillDraftPatch,
     SkillDraftUpsertTextFileOp,
+    SkillRead,
 )
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.subagents import (
@@ -4837,6 +4838,33 @@ async def _resource_table(session: AsyncSession, role: Role, name: str) -> Table
     )
 
 
+async def _resource_skill(
+    session: AsyncSession, role: Role, name: str, tables: list[str]
+) -> SkillRead:
+    skills = SkillService(session, role=role)
+    skill = await skills.create_skill(SkillCreate(name=name))
+    draft = await skills.get_draft(skill.id)
+    assert draft is not None
+    table_lines = "".join(f"      - name: {table}\n" for table in tables)
+    await skills.patch_draft(
+        skill_id=skill.id,
+        params=SkillDraftPatch(
+            base_revision=draft.draft_revision,
+            operations=[
+                SkillDraftUpsertTextFileOp(
+                    path="SKILL.md",
+                    content=(
+                        f"---\nname: {name}\nmetadata:\n  resources:\n"
+                        f"    tables:\n{table_lines}---\nUse the tables.\n"
+                    ),
+                )
+            ],
+        ),
+    )
+    await skills.publish_skill(skill.id)
+    return skill
+
+
 @pytest.mark.anyio
 async def test_preset_resource_bindings_version_and_merge_with_skills(
     session: AsyncSession,
@@ -4846,27 +4874,9 @@ async def test_preset_resource_bindings_version_and_merge_with_skills(
     service = AgentPresetService(session=session, role=svc_admin_role)
     alerts = await _resource_table(session, svc_admin_role, "alerts")
     assets = await _resource_table(session, svc_admin_role, "assets")
-    skills = SkillService(session, role=svc_admin_role)
-    skill = await skills.create_skill(SkillCreate(name="asset-skill"))
-    draft = await skills.get_draft(skill.id)
-    assert draft is not None
-    await skills.patch_draft(
-        skill_id=skill.id,
-        params=SkillDraftPatch(
-            base_revision=draft.draft_revision,
-            operations=[
-                SkillDraftUpsertTextFileOp(
-                    path="SKILL.md",
-                    content=(
-                        "---\nname: asset-skill\nmetadata:\n  resources:\n"
-                        "    tables:\n      - name: assets\n      - name: alerts\n"
-                        "---\nUse the tables.\n"
-                    ),
-                )
-            ],
-        ),
+    skill = await _resource_skill(
+        session, svc_admin_role, "asset-skill", ["assets", "alerts"]
     )
-    await skills.publish_skill(skill.id)
     write_alerts = ResourceBinding(
         kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.WRITE
     )
@@ -4962,3 +4972,48 @@ async def test_bedrock_preset_resource_binding_cap(
     assert len((await service.build_preset_read(preset)).resource_bindings) == (
         BEDROCK_MAX_RESOURCE_BINDINGS
     )
+
+
+@pytest.mark.anyio
+async def test_missing_skill_table_drops_at_run_and_fails_only_when_skills_change(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    tables = TablesService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    assets = await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(
+        session, svc_admin_role, "asset-skill", ["alerts", "assets"]
+    )
+    skill_binding = AgentPresetSkillBindingBase(skill_id=skill.id)
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"skills": [skill_binding]})
+    )
+    await tables.delete_table(assets)
+
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert agent_config.resource_bindings == [
+        ResourceBinding(
+            kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+        )
+    ]
+
+    # An edit unrelated to skills carries the skill forward.
+    previous_version_id = preset.current_version_id
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(instructions="Changed instructions.")
+    )
+    assert preset.current_version_id != previous_version_id
+
+    # Adding the skill to another preset fails at save.
+    other = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"slug": "no-skills"})
+    )
+    with pytest.raises(TracecatValidationError) as exc:
+        await service.update_preset(other, AgentPresetUpdate(skills=[skill_binding]))
+    assert (exc.value.detail or {}).get("code") == "skill_resources_unavailable"
+    assert (exc.value.detail or {}).get("missing") == {"table": ["assets"]}

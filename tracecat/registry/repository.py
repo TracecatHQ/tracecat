@@ -39,7 +39,11 @@ from tracecat.git.utils import GitUrl, get_git_repository_sha, parse_git_url
 from tracecat.logger import logger
 from tracecat.parse import safe_url
 from tracecat.registry.actions.bound import BoundRegistryAction
-from tracecat.registry.actions.schemas import TemplateAction
+from tracecat.registry.actions.enums import TemplateActionValidationErrorType
+from tracecat.registry.actions.schemas import (
+    RegistryActionValidationErrorInfo,
+    TemplateAction,
+)
 from tracecat.registry.constants import (
     DEFAULT_LOCAL_REGISTRY_ORIGIN,
     DEFAULT_REGISTRY_ORIGIN,
@@ -221,6 +225,8 @@ class Repository:
         package_name_override: str | None = None,
     ):
         self._store: dict[str, BoundRegistryAction[ArgsClsT]] = {}
+        self.load_errors: dict[str, list[RegistryActionValidationErrorInfo]] = {}
+        """Actions skipped while loading, reported with sync validation errors."""
         self._is_initialized: bool = False
         self._origin = origin
         self._package_name_override = package_name_override
@@ -306,10 +312,20 @@ class Repository:
         action = f"{namespace}.{name}"
         # Agents route these names to generated resource tools, never the registry.
         if reserved_tool_namespace(action) == ReservedToolNamespace.RESOURCE:
-            raise RegistryError(
+            message = (
                 f"Action {action!r} uses the reserved namespace "
-                f"'{ReservedToolNamespace.RESOURCE}'"
+                f"'{ReservedToolNamespace.RESOURCE}', skipped"
             )
+            logger.error(message, action=action, origin=origin)
+            self.load_errors.setdefault(action, []).append(
+                RegistryActionValidationErrorInfo(
+                    type=TemplateActionValidationErrorType.ACTION_NAME_CONFLICT,
+                    details=[message],
+                    is_template=type == "template",
+                    loc_primary=action,
+                )
+            )
+            return
         reg_action = BoundRegistryAction(
             fn=fn,
             name=name,

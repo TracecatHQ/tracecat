@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.agent.resources.spec import (
     ResourceKindSpec,
     ResourceOperation,
-    SkillReferences,
+    SkillReference,
 )
-from tracecat.agent.resources.types import ResourceAccess, ResourceBinding, ResourceKind
+from tracecat.agent.resources.types import ResourceAccess, ResourceKind
 from tracecat.agent.skill.types import SkillResources
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.db.models import AgentPresetVersionResource, Case
@@ -102,25 +102,20 @@ class CaseResourceKind(ResourceKindSpec[CaseResource]):
             for case_id, number in (await session.execute(stmt)).tuples()
         }
 
+    def skill_references(self, resources: SkillResources) -> list[SkillReference]:
+        return [
+            SkillReference(key=str(ref.id), access=ref.access)
+            for ref in resources.cases
+        ]
+
     async def resolve_skill_references(
         self,
         session: AsyncSession,
         workspace_id: WorkspaceID,
-        resources: SkillResources,
-    ) -> SkillReferences:
-        found = await self.load(
-            session, workspace_id, {ref.id for ref in resources.cases}
-        )
-        return SkillReferences(
-            bindings=[
-                ResourceBinding(kind=self.kind, resource_id=ref.id, access=ref.access)
-                for ref in resources.cases
-                if ref.id in found
-            ],
-            missing=sorted(
-                {str(ref.id) for ref in resources.cases if ref.id not in found}
-            ),
-        )
+        keys: Collection[str],
+    ) -> dict[str, uuid.UUID]:
+        found = await self.load(session, workspace_id, {uuid.UUID(key) for key in keys})
+        return {str(case_id): case_id for case_id in found}
 
     def name(self, resource: CaseResource) -> str:
         return f"CASE-{resource.case_number:04d}"

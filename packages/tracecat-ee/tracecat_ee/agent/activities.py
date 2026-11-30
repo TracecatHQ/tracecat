@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -54,7 +54,7 @@ from tracecat.agent.mcp.utils import (
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.resources.names import granted_actions, resource_tool_approvals
 from tracecat.agent.resources.spec import ResourceToolError
-from tracecat.agent.resources.tools import build_resource_tools
+from tracecat.agent.resources.tools import ResourceToolBuild, build_resource_tools
 from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
 from tracecat.agent.schemas import ToolFilters
 from tracecat.agent.stream.connector import AgentStream
@@ -401,6 +401,37 @@ async def _build_stdio_mcp_tool_definitions(
     )
 
 
+async def _resource_tool_scope(
+    bindings: list[ResourceBinding],
+    *,
+    role: Role,
+    tool_approvals: Mapping[str, bool],
+) -> tuple[ResourceToolBuild, dict[str, bool]]:
+    """Build pinned resource tools and the approval rules they add."""
+    if role.workspace_id is None:
+        raise_application_error_from_classification(
+            agent_preparation_failed(retryable=False)
+        )
+    try:
+        build = await build_resource_tools(bindings, workspace_id=role.workspace_id)
+    except ResourceToolError as e:
+        raise_application_error_from_classification(
+            RuntimeErrorClassification.user(
+                kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+                message=str(e),
+                retry_disposition=RetryDisposition.NON_RETRYABLE,
+            ),
+            {"code": e.code},
+        )
+    async with PresetToolPolicyService.with_session(role=role) as policy:
+        approval_defaults = await policy.registry_approval_defaults(
+            granted_actions(build.grants)
+        )
+    return build, resource_tool_approvals(
+        build.grants, tool_approvals, approval_defaults
+    )
+
+
 async def _plugin_grant_or_empty(
     role: Role, session_id: uuid.UUID | None
 ) -> SessionPluginGrant:
@@ -509,34 +540,14 @@ class AgentActivities:
 
         resource_grants: dict[str, ResourceToolGrant] = {}
         if args.resource_bindings:
-            if role.workspace_id is None:
-                raise_application_error_from_classification(
-                    agent_preparation_failed(retryable=False)
-                )
-            try:
-                resource_build = await build_resource_tools(
-                    args.resource_bindings, workspace_id=role.workspace_id
-                )
-            except ResourceToolError as e:
-                raise_application_error_from_classification(
-                    RuntimeErrorClassification.user(
-                        kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
-                        message=str(e),
-                        retry_disposition=RetryDisposition.NON_RETRYABLE,
-                    ),
-                    {"code": e.code},
-                )
+            resource_build, resource_approvals = await _resource_tool_scope(
+                args.resource_bindings,
+                role=role,
+                tool_approvals=effective_tool_approvals,
+            )
             defs.update(resource_build.definitions)
             resource_grants = resource_build.grants
-            async with PresetToolPolicyService.with_session(role=role) as policy:
-                approval_defaults = await policy.registry_approval_defaults(
-                    granted_actions(resource_grants)
-                )
-            effective_tool_approvals.update(
-                resource_tool_approvals(
-                    resource_grants, effective_tool_approvals, approval_defaults
-                )
-            )
+            effective_tool_approvals.update(resource_approvals)
 
         # Add internal tools for builder assistant
         allowed_internal_tools: list[str] | None = None

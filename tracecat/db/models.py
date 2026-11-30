@@ -192,8 +192,6 @@ CASE_VIEW_VISIBILITY_ENUM = Enum(
     values_callable=lambda enum: [member.value for member in enum],
     validate_strings=True,
 )
-
-
 # Naming convention for constraints so Alembic can generate deterministic names
 # See: https://alembic.sqlalchemy.org/en/latest/naming.html
 NAMING_CONVENTION: dict[str, str] = {
@@ -5845,10 +5843,6 @@ class AgentPresetVersion(WorkspaceModel):
     skill_refs: Mapped[list[AgentPresetVersionSkill]] = relationship(
         "AgentPresetVersionSkill",
         back_populates="preset_version",
-        cascade="all, delete-orphan",
-    )
-    resource_refs: Mapped[list[AgentPresetVersionResource]] = relationship(
-        "AgentPresetVersionResource",
         cascade="all, delete-orphan",
     )
 

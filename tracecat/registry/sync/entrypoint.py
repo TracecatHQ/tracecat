@@ -94,6 +94,9 @@ async def _serialize_loaded_repository(
                 num_errors=sum(len(v) for v in validation_errors.values()),
             )
 
+    for action_name, errors in repo.load_errors.items():
+        validation_errors.setdefault(action_name, []).extend(errors)
+
     serialized_actions: list[RegistryActionCreate] = []
     for bound_action in repo.store.values():
         try:

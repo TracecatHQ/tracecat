@@ -16,9 +16,9 @@ from tracecat.agent.resources.spec import (
     ResourceOperation,
     ResourceToolError,
     ResourceToolErrorCode,
-    SkillReferences,
+    SkillReference,
 )
-from tracecat.agent.resources.types import ResourceAccess, ResourceBinding, ResourceKind
+from tracecat.agent.resources.types import ResourceAccess, ResourceKind
 from tracecat.agent.skill.types import SkillResources
 from tracecat.db.models import AgentPresetVersionResource, Table, TableColumn
 from tracecat.identifiers import WorkspaceID
@@ -138,24 +138,21 @@ class TableResourceKind(ResourceKindSpec[Table]):
             access=ResourceAccess.READ,
             action="core.table.lookup_many",
             summary="Get rows where a column equals a value",
-            arguments=_LookupRowsArguments[str],
-            arguments_for=_lookup_arguments,
+            arguments=_lookup_arguments,
         ),
         ResourceOperation(
             name="insert_row",
             access=ResourceAccess.WRITE,
             action="core.table.insert_row",
             summary="Insert a row",
-            arguments=_InsertRowArguments[dict[str, Any]],
-            arguments_for=_insert_arguments,
+            arguments=_insert_arguments,
         ),
         ResourceOperation(
             name="update_row",
             access=ResourceAccess.WRITE,
             action="core.table.update_row",
             summary="Update a row by ID",
-            arguments=_UpdateRowArguments[dict[str, Any]],
-            arguments_for=_update_arguments,
+            arguments=_update_arguments,
         ),
     )
 
@@ -170,31 +167,23 @@ class TableResourceKind(ResourceKindSpec[Table]):
         )
         return {table.id: table for table in (await session.scalars(stmt)).all()}
 
+    def skill_references(self, resources: SkillResources) -> list[SkillReference]:
+        return [
+            SkillReference(key=ref.name, access=ref.access) for ref in resources.tables
+        ]
+
     async def resolve_skill_references(
         self,
         session: AsyncSession,
         workspace_id: WorkspaceID,
-        resources: SkillResources,
-    ) -> SkillReferences:
-        names = {ref.name for ref in resources.tables}
-        if not names:
-            return SkillReferences(bindings=[], missing=[])
+        keys: Collection[str],
+    ) -> dict[str, uuid.UUID]:
         rows = await session.execute(
             select(Table.name, Table.id).where(
-                Table.workspace_id == workspace_id, Table.name.in_(names)
+                Table.workspace_id == workspace_id, Table.name.in_(keys)
             )
         )
-        ids = dict(rows.tuples().all())
-        return SkillReferences(
-            bindings=[
-                ResourceBinding(
-                    kind=self.kind, resource_id=ids[ref.name], access=ref.access
-                )
-                for ref in resources.tables
-                if ref.name in ids
-            ],
-            missing=sorted(names - ids.keys()),
-        )
+        return dict(rows.tuples().all())
 
     def name(self, resource: Table) -> str:
         return resource.name

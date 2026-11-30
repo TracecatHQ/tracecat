@@ -107,7 +107,7 @@ function CasePicker({
       onOpenChange={onOpenChange}
       workspaceId={workspaceId}
       title="Add cases"
-      description="The agent gets tools fixed to each selected case."
+      placeholder="Add cases the agent gets tools fixed to..."
       hierarchy="all"
       multiple
       isCandidate={(item) => !boundIds.has(item.id)}
