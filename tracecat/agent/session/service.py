@@ -21,6 +21,7 @@ from sqlalchemy import (
     case,
     column,
     delete,
+    exists,
     func,
     literal,
     or_,
@@ -126,7 +127,11 @@ from tracecat.agent.session.schemas import (
     AgentSessionRead,
     AgentSessionUpdate,
 )
-from tracecat.agent.session.title_generator import generate_session_title
+from tracecat.agent.session.title_generator import (
+    TITLE_PROMPT_MAX_CHARS,
+    generate_session_title,
+    is_broken_session_title,
+)
 from tracecat.agent.session.types import (
     AgentSessionEntity,
     PreparedAgentTurn,
@@ -1885,6 +1890,219 @@ class AgentSessionService(BaseWorkspaceService):
             new_title_length=len(agent_session.title),
             reason="compare_and_set_guard_failed",
         )
+
+    def _is_workspace_admin(self) -> bool:
+        """Return whether the caller holds both ``workspace:update`` and ``agent:execute``."""
+        return (
+            self.role.scopes is not None
+            and has_scope(self.role.scopes, "workspace:update")
+            and has_scope(self.role.scopes, "agent:execute")
+        )
+
+    def _can_edit_builder_sessions(self) -> bool:
+        """Return whether the caller holds ``agent:update`` to edit builder chats."""
+        return self.role.scopes is not None and has_scope(
+            self.role.scopes, "agent:update"
+        )
+
+    async def _can_retitle_session(self, agent_session: AgentSession) -> bool:
+        """Enforce workspace-admin permission, builder scope, and entitlement checks."""
+        if not self._is_workspace_admin():
+            return False
+        if (
+            agent_session.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER.value
+            and not self._can_edit_builder_sessions()
+        ):
+            return False
+        if agent_session.entity_type == AgentSessionEntity.WORKSPACE_CHAT.value:
+            return await is_workspace_chat_entitled(self.session, self.role)
+        return True
+
+    async def list_broken_title_sessions(
+        self,
+        *,
+        limit: int = 500,
+    ) -> list[tuple[uuid.UUID, str]]:
+        """Return ``(session_id, title)`` pairs for all workspace sessions with broken titles.
+
+        Requires org or workspace admin (``workspace:update``) and includes
+        teammates' chats. Skips spawned child sessions, internal
+        workflow/approval sessions, builder sessions when the caller lacks
+        ``agent:update``, workspace-chat sessions when unentitled, and sessions
+        with no persisted history rows.
+        """
+        if not self._is_workspace_admin():
+            return []
+
+        excluded_entity_types = [
+            AgentSessionEntity.WORKFLOW.value,
+            AgentSessionEntity.APPROVAL.value,
+        ]
+        if not self._can_edit_builder_sessions():
+            excluded_entity_types.append(AgentSessionEntity.AGENT_PRESET_BUILDER.value)
+        if not await is_workspace_chat_entitled(self.session, self.role):
+            excluded_entity_types.append(AgentSessionEntity.WORKSPACE_CHAT.value)
+
+        has_history = exists(
+            select(1).where(
+                AgentSessionHistory.session_id == AgentSession.id,
+                AgentSessionHistory.workspace_id == self.workspace_id,
+            )
+        )
+        stmt = (
+            select(AgentSession.id, AgentSession.title)
+            .where(
+                AgentSession.workspace_id == self.workspace_id,
+                AgentSession.spawned_by_session_id.is_(None),
+                AgentSession.entity_type.notin_(excluded_entity_types),
+                has_history,
+            )
+            .order_by(AgentSession.created_at.desc())
+        )
+        result = await self.session.execute(stmt)
+        candidates: list[tuple[uuid.UUID, str]] = []
+        for session_id, title in result.tuples().all():
+            if is_broken_session_title(title):
+                candidates.append((session_id, title))
+                if len(candidates) >= limit:
+                    break
+        return candidates
+
+    async def extract_title_prompt_for_session(
+        self,
+        session_id: uuid.UUID,
+    ) -> str | None:
+        """Extract user prompt text from persisted session history for title generation.
+
+        Returns the first non-empty user prompt; when it is very short (under
+        20 characters), concatenates up to the first three user prompts so the
+        model has enough context to produce a meaningful title.
+        """
+        messages = await self.list_messages(
+            session_id,
+            kinds=[MessageKind.CHAT_MESSAGE],
+            include_active=False,
+            with_authors=False,
+            name_linked_senders=False,
+        )
+        prompts: list[str] = []
+        for chat_message in messages:
+            if chat_message.channel_message is not None:
+                text = chat_message.channel_message.summary_text().strip()
+                if text:
+                    prompts.append(text)
+            elif isinstance(chat_message.message, UserMessage):
+                content = chat_message.message.content
+                if isinstance(content, str):
+                    text = content.strip()
+                else:
+                    parts = [
+                        block.text.strip()
+                        for block in content
+                        if isinstance(block, TextBlock) and block.text.strip()
+                    ]
+                    text = "\n".join(parts).strip()
+                if text:
+                    prompts.append(text)
+            if len(prompts) >= 3:
+                break
+            if len(prompts) == 1 and len(prompts[0]) >= 20:
+                break
+
+        if not prompts:
+            return None
+        combined = "\n".join(prompts).strip()
+        return combined[:TITLE_PROMPT_MAX_CHARS] if combined else None
+
+    async def retitle_broken_session(
+        self,
+        session_id: uuid.UUID,
+        *,
+        expected_title: str,
+    ) -> Literal["renamed", "skipped", "failed"]:
+        """Regenerate a meaningful title for a single session if still broken.
+
+        Uses compare-and-set on ``expected_title`` so concurrent manual renames
+        are never overwritten, and rejects regenerated titles that are still
+        broken.
+        """
+        agent_session = await self.get_session(session_id)
+        if agent_session is None:
+            return "skipped"
+        if not await self._can_retitle_session(agent_session):
+            return "skipped"
+        if agent_session.title != expected_title or not is_broken_session_title(
+            agent_session.title
+        ):
+            return "skipped"
+
+        prompt = await self.extract_title_prompt_for_session(session_id)
+        if not prompt:
+            return "skipped"
+
+        service_role = self.role.model_copy(
+            update={
+                "type": "service",
+                "service_id": AUTO_TITLE_SERVICE_ID,
+                "scopes": SERVICE_PRINCIPAL_SCOPES.get(
+                    AUTO_TITLE_SERVICE_ID,
+                    frozenset(),
+                ),
+            }
+        )
+        try:
+            new_title = await generate_session_title(
+                user_prompt=prompt,
+                session=self.session,
+                role=service_role,
+            )
+        except (
+            LLMCompletionError,
+            SecretNotFoundError,
+            TracecatNotFoundError,
+            TracecatValidationError,
+            ValueError,
+        ) as e:
+            logger.warning(
+                "session_retitle_failure",
+                session_id=str(session_id),
+                error=str(e),
+                error_type=type(e).__name__,
+            )
+            return "failed"
+
+        if (
+            not new_title
+            or new_title == expected_title
+            or is_broken_session_title(new_title)
+        ):
+            return "skipped"
+
+        try:
+            result = await self.session.execute(
+                update(AgentSession)
+                .where(
+                    AgentSession.id == session_id,
+                    AgentSession.workspace_id == self.workspace_id,
+                    AgentSession.title == expected_title,
+                )
+                .values(title=new_title)
+                .returning(AgentSession.id)
+            )
+            await self.session.commit()
+        except SQLAlchemyError as e:
+            await self.session.rollback()
+            logger.warning(
+                "session_retitle_failure",
+                session_id=str(session_id),
+                error=str(e),
+                error_type=type(e).__name__,
+            )
+            return "failed"
+
+        if result.scalar_one_or_none() is None:
+            return "skipped"
+        return "renamed"
 
     # =========================================================================
     # Chat / Message Turn Operations

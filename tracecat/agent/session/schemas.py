@@ -318,3 +318,36 @@ class AgentBackendRead(BaseModel):
 
     id: str
     name: str
+
+
+class RetitleJobRead(BaseModel):
+    """Resource representation of a workspace chat retitle background job."""
+
+    id: str | None = Field(
+        default=None,
+        description="Run identifier for the background retitle job, or null when idle",
+    )
+    status: Literal["idle", "running", "completed", "failed"] = Field(
+        default="idle",
+        description="Current lifecycle state of the background retitle job",
+    )
+    total: int = Field(
+        default=0,
+        description="Total broken-title sessions discovered for this run",
+    )
+    processed: int = Field(
+        default=0,
+        description="Number of sessions processed so far",
+    )
+    renamed: int = Field(
+        default=0,
+        description="Number of sessions renamed so far",
+    )
+    skipped: int = Field(
+        default=0,
+        description="Number of sessions skipped (no prompt, changed concurrently, or model returned no valid title)",
+    )
+    failed: int = Field(
+        default=0,
+        description="Number of sessions that failed to regenerate",
+    )

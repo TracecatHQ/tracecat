@@ -75,6 +75,7 @@ import {
   CasesViewMode,
   CasesViewToggle,
 } from "@/components/cases/cases-view-toggle"
+import { RetitleBrokenChatsButton } from "@/components/chat/retitle-broken-chats-button"
 import { AddWorkflowTag } from "@/components/dashboard/add-workflow-tag"
 import { CreateWorkflowButton } from "@/components/dashboard/create-workflow-button"
 import {
@@ -2900,6 +2901,13 @@ function getPageConfig(
       title: "Members",
       documentTitle: formatDocumentTitle("Workspace", "Members"),
       actions: <MembersActions />,
+    }
+  }
+
+  if (pagePath.startsWith("/chat")) {
+    return {
+      title: "Chat",
+      actions: <RetitleBrokenChatsButton />,
     }
   }
 

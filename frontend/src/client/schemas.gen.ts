@@ -35394,6 +35394,66 @@ export const $ResultMessage = {
   title: "ResultMessage",
 } as const
 
+export const $RetitleJobRead = {
+  properties: {
+    id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description:
+        "Run identifier for the background retitle job, or null when idle",
+    },
+    status: {
+      type: "string",
+      enum: ["idle", "running", "completed", "failed"],
+      title: "Status",
+      description: "Current lifecycle state of the background retitle job",
+      default: "idle",
+    },
+    total: {
+      type: "integer",
+      title: "Total",
+      description: "Total broken-title sessions discovered for this run",
+      default: 0,
+    },
+    processed: {
+      type: "integer",
+      title: "Processed",
+      description: "Number of sessions processed so far",
+      default: 0,
+    },
+    renamed: {
+      type: "integer",
+      title: "Renamed",
+      description: "Number of sessions renamed so far",
+      default: 0,
+    },
+    skipped: {
+      type: "integer",
+      title: "Skipped",
+      description:
+        "Number of sessions skipped (no prompt, changed concurrently, or model returned no valid title)",
+      default: 0,
+    },
+    failed: {
+      type: "integer",
+      title: "Failed",
+      description: "Number of sessions that failed to regenerate",
+      default: 0,
+    },
+  },
+  type: "object",
+  title: "RetitleJobRead",
+  description:
+    "Resource representation of a workspace chat retitle background job.",
+} as const
+
 export const $Role = {
   properties: {
     type: {
