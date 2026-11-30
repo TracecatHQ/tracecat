@@ -469,9 +469,10 @@ export function CasesAccordion({
           const groupCount = knownCount ?? groupCases.length
           const isGroupCountCapped = isCountCapped && filteredCount !== null
           const isGroupEmpty =
-            typeof knownCount === "number"
+            groupCases.length === 0 &&
+            (typeof knownCount === "number"
               ? knownCount === 0
-              : groupCases.length === 0 && !hasNextPage && !isCountsLoading
+              : !hasNextPage && !isCountsLoading)
           if (isGroupEmpty) {
             return null
           }

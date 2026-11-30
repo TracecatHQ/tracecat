@@ -58,6 +58,15 @@ describe("CasesAccordion", () => {
     expect(screen.queryByText("In progress")).not.toBeInTheDocument()
   })
 
+  it("keeps a group with loaded cases even when its cached count is zero", () => {
+    const { container } = renderAccordion({
+      cases: [NEW_CASE, { ...NEW_CASE, id: "moved", status: "in_progress" }],
+      stageCounts: STAGE_COUNTS,
+    })
+
+    expect(renderedGroups(container)).toEqual(["new", "in_progress", "closed"])
+  })
+
   it("hides empty groups when every case is loaded and counts are unknown", () => {
     const { container } = renderAccordion({ stageCounts: null })
 
