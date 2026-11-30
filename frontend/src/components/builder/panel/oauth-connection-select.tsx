@@ -55,7 +55,7 @@ const GRAPH_PROVIDER_IDS = new Set([
 ])
 
 /** The action's Microsoft Graph token filters, as set or defaulted. */
-export type GraphTokenFilters = { authMode?: string; oauthProvider?: string }
+type GraphTokenFilters = { authMode?: string; oauthProvider?: string }
 
 type OAuthConnectionForm = { oauth_connection?: OAuthConnectionRef }
 
@@ -102,6 +102,7 @@ export function graphTokenConflict(
   if (
     oauthProvider &&
     GRAPH_PROVIDER_IDS.has(oauthProvider) &&
+    GRAPH_PROVIDER_IDS.has(pick.provider_id) &&
     pick.provider_id !== oauthProvider &&
     pick.provider_id !== "microsoft_graph"
   ) {
@@ -116,10 +117,12 @@ export function graphTokenConflict(
  */
 export function OAuthConnectionField({
   secrets,
-  graphFilters = {},
+  properties,
+  inputs,
 }: {
   secrets: RegistrySecretType[]
-  graphFilters?: GraphTokenFilters
+  properties: Record<string, unknown>
+  inputs: Record<string, unknown>
 }) {
   const { control } = useFormContext<OAuthConnectionForm>()
   const value = useWatch({ control, name: "oauth_connection" })
@@ -129,7 +132,10 @@ export function OAuthConnectionField({
   if (oauthSecrets.length < 2 && !value) {
     return null
   }
-  const conflict = graphTokenConflict(value, graphFilters)
+  const conflict = graphTokenConflict(value, {
+    authMode: resolveActionInput(properties, inputs, "auth_mode"),
+    oauthProvider: resolveActionInput(properties, inputs, "oauth_provider"),
+  })
   return (
     <ControlFlowField
       label="OAuth connection"

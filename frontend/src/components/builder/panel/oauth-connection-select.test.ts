@@ -73,5 +73,10 @@ describe("graphTokenConflict", () => {
       graphTokenConflict(undefined, { authMode: "application" })
     ).toBeNull()
     expect(graphTokenConflict(outlookUser, {})).toBeNull()
+    expect(
+      graphTokenConflict(pick("slack", "client_credentials"), {
+        oauthProvider: "microsoft_graph",
+      })
+    ).toBeNull()
   })
 })

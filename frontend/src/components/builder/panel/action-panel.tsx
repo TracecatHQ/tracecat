@@ -54,10 +54,7 @@ import {
   WaitUntilTooltip,
 } from "@/components/builder/panel/action-panel-tooltips"
 import { ControlFlowField } from "@/components/builder/panel/control-flow-fields"
-import {
-  OAuthConnectionField,
-  resolveActionInput,
-} from "@/components/builder/panel/oauth-connection-select"
+import { OAuthConnectionField } from "@/components/builder/panel/oauth-connection-select"
 import { YamlViewOnlyEditor } from "@/components/editor/codemirror/yaml-editor"
 import { ExpressionInput } from "@/components/editor/expression-input"
 import {
@@ -1455,18 +1452,8 @@ function ActionPanelContent({
 
                         <OAuthConnectionField
                           secrets={registryAction.secrets ?? []}
-                          graphFilters={{
-                            authMode: resolveActionInput(
-                              actionProperties,
-                              currentInputs,
-                              "auth_mode"
-                            ),
-                            oauthProvider: resolveActionInput(
-                              actionProperties,
-                              currentInputs,
-                              "oauth_provider"
-                            ),
-                          }}
+                          properties={actionProperties}
+                          inputs={currentInputs}
                         />
 
                         <ControlFlowField
