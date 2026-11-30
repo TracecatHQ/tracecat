@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.llm import complete as llm_complete
@@ -9,17 +11,43 @@ from tracecat.auth.types import Role
 
 TITLE_MAX_WORDS = 8
 TITLE_MAX_CHARS = 60
+BROKEN_TITLE_MIN_CHARS = 5
+BROKEN_TITLE_MIN_WORDS = 2
 TITLE_GEN_TIMEOUT_SECONDS = 15.0
 TITLE_PROMPT_MAX_CHARS = 2000
+
+_DEFAULT_TITLE_PATTERN = re.compile(
+    r"^(?:chat(?:\s+\d+)?|new\s+chat(?:\s*[-–—:].*)?|slack\s+thread)$",
+    re.IGNORECASE,
+)
 
 _SYSTEM_PROMPT = (
     "Generate a concise chat title from the user's first message.\n"
     "Rules:\n"
     "- Return plain text only.\n"
     "- No quotes, markdown, or trailing punctuation.\n"
-    "- Maximum 8 words and 60 characters.\n"
+    "- Use 2 to 8 words and at most 60 characters.\n"
     "- Capture the user's intent clearly."
 )
+
+
+def is_broken_session_title(title: str | None) -> bool:
+    """Return True when a session title is a placeholder or too short to be meaningful.
+
+    Matches empty titles, default placeholders (``Chat``, ``Chat {N}``,
+    ``New Chat``, ``New Chat - ...``, ``Slack thread``), titles shorter than
+    ``BROKEN_TITLE_MIN_CHARS`` characters, and single-word titles (e.g. ``As``).
+    """
+    if title is None:
+        return True
+    normalized = " ".join(title.split())
+    if not normalized:
+        return True
+    if _DEFAULT_TITLE_PATTERN.match(normalized):
+        return True
+    if len(normalized) < BROKEN_TITLE_MIN_CHARS:
+        return True
+    return len(normalized.split()) < BROKEN_TITLE_MIN_WORDS
 
 
 def sanitize_session_title(raw_title: str) -> str | None:

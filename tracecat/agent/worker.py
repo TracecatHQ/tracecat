@@ -35,6 +35,11 @@ with workflow.unsafe.imports_passed_through():
         resolve_custom_model_provider_config_activity,
     )
     from tracecat.agent.session.activities import get_session_activities
+    from tracecat.agent.session.retitle_workflow import (
+        RetitleBrokenSessionsWorkflow,
+        list_broken_title_sessions_activity,
+        retitle_single_session_activity,
+    )
     from tracecat.agent.workflow_turns.activities import (
         check_channel_reply_thread_activity,
         open_channel_reply_thread_activity,
@@ -113,6 +118,8 @@ def get_activities() -> list[Callable[..., object]]:
     activities.append(resolve_custom_model_provider_config_activity)
     activities.append(persist_stdio_mcp_connection_activity)
     activities.extend(get_session_activities())
+    activities.append(list_broken_title_sessions_activity)
+    activities.append(retitle_single_session_activity)
     activities.append(complete_comment_agent_invocation_activity)
     activities.append(fail_comment_agent_invocation_activity)
     activities.append(prepare_comment_agent_invocation_activity)
@@ -168,6 +175,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 WorkflowAgentTurnWorkflow,
                 ExecuteRegistryToolWorkflow,
                 StdioMCPProbeWorkflow,
+                RetitleBrokenSessionsWorkflow,
             ]
 
             async with Worker(

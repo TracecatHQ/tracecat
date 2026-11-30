@@ -10965,6 +10965,41 @@ export type ResultMessage = {
 }
 
 /**
+ * Status and progress counters for the workspace chat retitle background job.
+ */
+export type RetitleBrokenSessionsStatusRead = {
+  /**
+   * Current lifecycle state of the background retitle job
+   */
+  status?: "idle" | "running" | "completed" | "failed"
+  /**
+   * Total broken-title sessions discovered for this run
+   */
+  total?: number
+  /**
+   * Number of sessions processed so far
+   */
+  processed?: number
+  /**
+   * Number of sessions renamed so far
+   */
+  renamed?: number
+  /**
+   * Number of sessions skipped (no prompt, changed concurrently, or model returned no valid title)
+   */
+  skipped?: number
+  /**
+   * Number of sessions that failed to regenerate
+   */
+  failed?: number
+}
+
+/**
+ * Current lifecycle state of the background retitle job
+ */
+export type status9 = "idle" | "running" | "completed" | "failed"
+
+/**
  * The identity, intrinsic bindings, and resolved authorization context.
  *
  * User roles
@@ -11224,7 +11259,7 @@ export type RunArtifact = {
   startedAt: string
 }
 
-export type status9 = "running" | "success" | "failed" | "cancelled"
+export type status10 = "running" | "success" | "failed" | "cancelled"
 
 /**
  * This is the runtime context model for a workflow run. Passed into activities.
@@ -14281,7 +14316,7 @@ export type TriggerRunRead = {
   close_time?: string | null
 }
 
-export type status10 =
+export type status11 =
   | "RUNNING"
   | "COMPLETED"
   | "FAILED"
@@ -15201,7 +15236,7 @@ export type WorkflowCommitResponse = {
   } | null
 }
 
-export type status11 = "success" | "failure"
+export type status12 = "success" | "failure"
 
 /**
  * API response model for persisted workflow definitions.
@@ -15289,7 +15324,7 @@ export type WorkflowDslPublishResult = {
   message: string
 }
 
-export type status12 = "committed" | "no_op"
+export type status13 = "committed" | "no_op"
 
 export type WorkflowEditDefinition_Input = {
   entrypoint?: DSLEntrypoint_Input
@@ -19115,6 +19150,20 @@ export type AgentSessionsListAgentBackendsData = {
 }
 
 export type AgentSessionsListAgentBackendsResponse = Array<AgentBackendRead>
+
+export type AgentSessionsGetRetitleBrokenSessionsData = {
+  workspaceId: string
+}
+
+export type AgentSessionsGetRetitleBrokenSessionsResponse =
+  RetitleBrokenSessionsStatusRead
+
+export type AgentSessionsStartRetitleBrokenSessionsData = {
+  workspaceId: string
+}
+
+export type AgentSessionsStartRetitleBrokenSessionsResponse =
+  RetitleBrokenSessionsStatusRead
 
 export type AgentSessionsCreateSessionData = {
   requestBody: AgentSessionCreate
@@ -27132,6 +27181,42 @@ export type $OpenApiTs = {
          * Validation Error
          */
         422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/retitle-broken": {
+    get: {
+      req: AgentSessionsGetRetitleBrokenSessionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RetitleBrokenSessionsStatusRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentSessionsStartRetitleBrokenSessionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: RetitleBrokenSessionsStatusRead
+        /**
+         * No default model configured for this organization
+         */
+        400: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Background job service is temporarily unavailable
+         */
+        503: unknown
       }
     }
   }

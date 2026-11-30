@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from redis.exceptions import RedisError
+from temporalio.service import RPCError
 from tenacity import RetryError
 from tracecat_ee.workspace_chat.policy import (
     is_workspace_chat_entitled,
@@ -30,12 +31,18 @@ from tracecat.agent.backends.types import (
 )
 from tracecat.agent.channel_notifier import list_channel_destinations
 from tracecat.agent.control.schemas import AgentControlReceipt, AgentControlRequest
+from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.channel_sync import (
     ChannelThreadUnavailable,
     get_channel_sync,
     get_channel_sync_enabled,
     set_channel_sync,
     with_channel_thread,
+)
+from tracecat.agent.session.retitle_workflow import (
+    RetitleBrokenSessionsProgress,
+    get_retitle_broken_sessions_status,
+    start_retitle_broken_sessions_job,
 )
 from tracecat.agent.session.schemas import (
     AgentBackendRead,
@@ -52,6 +59,7 @@ from tracecat.agent.session.schemas import (
     AgentSessionReadVercel,
     AgentSessionReadWithMessages,
     AgentSessionUpdate,
+    RetitleBrokenSessionsStatusRead,
 )
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import (
@@ -229,6 +237,83 @@ async def list_agent_backends(
         if backend.is_enabled()
         and await _can_use_backend(session=session, role=role, backend_id=key)
     ]
+
+
+def _to_retitle_status_read(
+    progress: RetitleBrokenSessionsProgress,
+) -> RetitleBrokenSessionsStatusRead:
+    return RetitleBrokenSessionsStatusRead(
+        status=progress.status,
+        total=progress.total,
+        processed=progress.processed,
+        renamed=progress.renamed,
+        skipped=progress.skipped,
+        failed=progress.failed,
+    )
+
+
+@router.get("/retitle-broken")
+@require_scope("agent:read")
+async def get_retitle_broken_sessions(
+    role: WorkspaceActorRouteRole,
+) -> RetitleBrokenSessionsStatusRead:
+    """Return live or last completed progress for the workspace retitle job."""
+    if role.workspace_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace context is required.",
+        )
+    try:
+        progress = await get_retitle_broken_sessions_status(role.workspace_id)
+    except RPCError as exc:
+        logger.warning(
+            "Failed to query retitle broken sessions job status",
+            workspace_id=str(role.workspace_id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Background job service is temporarily unavailable.",
+        ) from exc
+    return _to_retitle_status_read(progress)
+
+
+@router.post(
+    "/retitle-broken",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        400: {"description": "No default model configured for this organization"},
+        503: {"description": "Background job service is temporarily unavailable"},
+    },
+)
+@require_scope("agent:execute")
+async def start_retitle_broken_sessions(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> RetitleBrokenSessionsStatusRead:
+    """Start (or attach to) the background job that renames broken chat titles."""
+    model_selection = await AgentManagementService(
+        session, role
+    ).get_default_model_selection()
+    if model_selection is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Configure a default model before regenerating chat titles.",
+        )
+
+    try:
+        progress = await start_retitle_broken_sessions_job(role)
+    except RPCError as exc:
+        logger.warning(
+            "Failed to start retitle broken sessions job",
+            workspace_id=str(role.workspace_id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Background job service is temporarily unavailable.",
+        ) from exc
+    return _to_retitle_status_read(progress)
 
 
 @router.post(

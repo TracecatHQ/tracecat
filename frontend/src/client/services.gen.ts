@@ -293,6 +293,8 @@ import type {
   AgentSessionsDeleteSessionResponse,
   AgentSessionsForkSessionData,
   AgentSessionsForkSessionResponse,
+  AgentSessionsGetRetitleBrokenSessionsData,
+  AgentSessionsGetRetitleBrokenSessionsResponse,
   AgentSessionsGetSessionChannelSyncData,
   AgentSessionsGetSessionChannelSyncResponse,
   AgentSessionsGetSessionData,
@@ -311,6 +313,8 @@ import type {
   AgentSessionsRemoveSessionArtifactResponse,
   AgentSessionsSendMessageData,
   AgentSessionsSendMessageResponse,
+  AgentSessionsStartRetitleBrokenSessionsData,
+  AgentSessionsStartRetitleBrokenSessionsResponse,
   AgentSessionsStreamSessionEventsData,
   AgentSessionsStreamSessionEventsResponse,
   AgentSessionsStreamSessionFeedData,
@@ -9588,6 +9592,54 @@ export const agentSessionsListAgentBackends = (
     },
     errors: {
       422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Retitle Broken Sessions
+ * Return live or last completed progress for the workspace retitle job.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns RetitleBrokenSessionsStatusRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsGetRetitleBrokenSessions = (
+  data: AgentSessionsGetRetitleBrokenSessionsData
+): CancelablePromise<AgentSessionsGetRetitleBrokenSessionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-broken",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Start Retitle Broken Sessions
+ * Start (or attach to) the background job that renames broken chat titles.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns RetitleBrokenSessionsStatusRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsStartRetitleBrokenSessions = (
+  data: AgentSessionsStartRetitleBrokenSessionsData
+): CancelablePromise<AgentSessionsStartRetitleBrokenSessionsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-broken",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "No default model configured for this organization",
+      422: "Validation Error",
+      503: "Background job service is temporarily unavailable",
     },
   })
 }
