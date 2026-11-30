@@ -21,7 +21,7 @@ from tests.database import TEST_DB_CONFIG
 from tracecat.db.models import Base, Organization, Workflow, Workspace
 
 MIGRATION_REVISION = "9ee742b54399"
-PREVIOUS_REVISION = "b7d2c9e41f6a"
+PREVIOUS_REVISION = "3c8e5a1d7f42"
 _POSTGRESQL_ENUM_DIFFS = frozenset({"create_enum", "drop_enum", "change_enum_variants"})
 
 
