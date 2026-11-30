@@ -215,3 +215,11 @@
 .text-part-editor .simple-editor-content .simple-editor {
   white-space: inherit;
 }
+
+/*
+ * Outline jumps land headings below the description's sticky toolbar band
+ * (the pinned bar plus its 1rem inset) instead of underneath it.
+ */
+.case-description-editor--page .case-description-editor :is(h1, h2, h3, h4) {
+  scroll-margin-top: 5.5rem;
+}

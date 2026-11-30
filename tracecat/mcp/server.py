@@ -347,7 +347,9 @@ from tracecat.triggers.schemas import (
     TriggerBindingUpdate,
     TriggerConfig,
     TriggerCreate,
+    TriggerOrderBy,
     TriggerRead,
+    TriggerSortDirection,
     TriggerUpdate,
 )
 from tracecat.triggers.service import TriggersService, read_event_source
@@ -7120,10 +7122,12 @@ async def list_triggers(
     agent_preset_id: uuid.UUID | None = None,
     status: Literal["online", "offline"] | None = None,
     search: Annotated[str, Field(max_length=TRIGGER_SEARCH_MAX_LENGTH)] | None = None,
+    order_by: TriggerOrderBy = "created_at",
+    sort: TriggerSortDirection | None = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPTriggerListResponse:
-    """List triggers newest first, each with its config and bindings.
+    """List triggers with their config and bindings, newest first by default.
 
     A trigger is a rule over events; its bindings start a Workflow or an Agent
     for each matching event. Kind `object_storage` fires once per object
@@ -7147,8 +7151,13 @@ async def list_triggers(
         agent_preset_id: Only triggers bound to this agent preset.
         status: Only `"online"` or only `"offline"` triggers.
         search: Only triggers whose name contains this text, ignoring case.
+        order_by: Sort by `"created_at"` (default), `"name"` (ignoring case),
+            `"kind"` or `"status"`. Ties keep newest first.
+        sort: `"asc"` or `"desc"`. Default: `"desc"` for `created_at`,
+            `"asc"` otherwise.
         limit: Maximum number of triggers to return.
-        cursor: `next_cursor` from a previous page.
+        cursor: `next_cursor` from a previous page, with the same filters and
+            sort; a cursor from another sort is refused.
 
     Returns JSON with `items` (id, kind, name, status, config, bindings with
     target_type, target_id and target_name) and the cursor fields. An
@@ -7174,6 +7183,8 @@ async def list_triggers(
             agent_preset_id=agent_preset_id,
             status=TriggerStatus(status) if status else None,
             search=search,
+            order_by=order_by,
+            sort=sort,
         )
     return MCPTriggerListResponse(
         items=page.items,

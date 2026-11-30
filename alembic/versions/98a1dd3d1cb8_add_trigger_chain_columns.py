@@ -1,7 +1,7 @@
 """Add the trigger chain to event_outbox and agent_session.
 
 Revision ID: 98a1dd3d1cb8
-Revises: 3c8e5a1d7f42
+Revises: 1fc19228fcb7
 Create Date: 2026-11-30 12:00:00.000000
 
 Expand only. Adds ``event_outbox.chain`` and ``agent_session.trigger_chain``:
@@ -26,7 +26,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "98a1dd3d1cb8"
-down_revision: str | None = "3c8e5a1d7f42"
+down_revision: str | None = "1fc19228fcb7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -489,6 +489,49 @@ describe("Forms in the Triggers tab", () => {
   })
 })
 
+describe("Forms under a sort", () => {
+  const forms = [
+    { ...FORM, id: "form-1", title: "bravo", status: "online" as const },
+    { ...FORM, id: "form-2", title: "Alpha", status: "offline" as const },
+    { ...FORM, id: "form-3", title: "charlie", status: "offline" as const },
+  ]
+
+  async function formTitles(): Promise<string[]> {
+    await screen.findByRole("link", { name: /bravo/ })
+    return screen
+      .getAllByRole("link")
+      .map((link) => link.textContent ?? "")
+      .flatMap((text) => forms.filter((f) => text.startsWith(f.title)))
+      .map((form) => form.title)
+  }
+
+  beforeEach(() => {
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: forms, has_more: false })
+  })
+
+  it.each([
+    ["", ["bravo", "Alpha", "charlie"]],
+    ["order_by=name&sort=asc", ["Alpha", "bravo", "charlie"]],
+    ["order_by=name&sort=desc", ["charlie", "bravo", "Alpha"]],
+    ["order_by=status&sort=asc", ["Alpha", "charlie", "bravo"]],
+    ["order_by=status&sort=desc", ["bravo", "Alpha", "charlie"]],
+    ["order_by=kind&sort=desc", ["bravo", "Alpha", "charlie"]],
+  ])(
+    "sorts forms among themselves after the triggers (%s)",
+    async (query, titles) => {
+      searchParams = new URLSearchParams(query)
+
+      renderWithClient(<WorkspaceTriggers />)
+
+      expect(await formTitles()).toEqual(titles)
+      const links = screen.getAllByRole("link")
+      expect(links[0]).toHaveTextContent("Nightly report")
+    }
+  )
+})
+
 describe("CreateTriggerDialog kind picker", () => {
   it("offers no form kind", () => {
     renderWithClient(<CreateTriggerDialog open onOpenChange={jest.fn()} />)

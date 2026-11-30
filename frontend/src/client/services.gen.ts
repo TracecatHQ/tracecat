@@ -1403,2231 +1403,6 @@ import type {
 } from "./types.gen"
 
 /**
- * Incoming Webhook Post
- * Webhook endpoint to trigger a workflow.
- *
- * This is an external facing endpoint is used to trigger a workflow by sending a webhook request.
- * The workflow is identified by the `path` parameter, which is equivalent to the workflow id.
- * @param data The data for the request.
- * @param data.secret
- * @param data.workflowId
- * @param data.echo Echo back to the caller
- * @param data.emptyEcho Return an empty response. Assumes `echo` to be `True`.
- * @param data.vendor Vendor specific webhook verification. Supported vendors: `okta`.
- * @param data.contentType
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const publicIncomingWebhookPost = (
-  data: PublicIncomingWebhookPostData
-): CancelablePromise<PublicIncomingWebhookPostResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/webhooks/{workflow_id}/{secret}",
-    path: {
-      secret: data.secret,
-      workflow_id: data.workflowId,
-    },
-    headers: {
-      "content-type": data.contentType,
-    },
-    query: {
-      echo: data.echo,
-      empty_echo: data.emptyEcho,
-      vendor: data.vendor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Incoming Webhook Get
- * Webhook endpoint to trigger a workflow.
- *
- * This is an external facing endpoint is used to trigger a workflow by sending a webhook request.
- * The workflow is identified by the `path` parameter, which is equivalent to the workflow id.
- * @param data The data for the request.
- * @param data.secret
- * @param data.workflowId
- * @param data.echo Echo back to the caller
- * @param data.emptyEcho Return an empty response. Assumes `echo` to be `True`.
- * @param data.vendor Vendor specific webhook verification. Supported vendors: `okta`.
- * @param data.contentType
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const publicIncomingWebhookGet = (
-  data: PublicIncomingWebhookGetData
-): CancelablePromise<PublicIncomingWebhookGetResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/webhooks/{workflow_id}/{secret}",
-    path: {
-      secret: data.secret,
-      workflow_id: data.workflowId,
-    },
-    headers: {
-      "content-type": data.contentType,
-    },
-    query: {
-      echo: data.echo,
-      empty_echo: data.emptyEcho,
-      vendor: data.vendor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Incoming Webhook Wait
- * Webhook endpoint to trigger a workflow.
- *
- * This is an external facing endpoint is used to trigger a workflow by sending a webhook request.
- * The workflow is identified by the `path` parameter, which is equivalent to the workflow id.
- * @param data The data for the request.
- * @param data.secret
- * @param data.workflowId
- * @param data.unwrap Return the workflow result directly as the response body, without the `{kind, value}` envelope. Requires the result to fit inline. If the result was externalized, returns 413 with the download envelope in `detail`.
- * @param data.contentType
- * @returns WaitResultOutput Successful Response
- * @throws ApiError
- */
-export const publicIncomingWebhookWait = (
-  data: PublicIncomingWebhookWaitData
-): CancelablePromise<PublicIncomingWebhookWaitResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/webhooks/{workflow_id}/{secret}/wait",
-    path: {
-      secret: data.secret,
-      workflow_id: data.workflowId,
-    },
-    headers: {
-      "content-type": data.contentType,
-    },
-    query: {
-      unwrap: data.unwrap,
-    },
-    errors: {
-      413: "Unwrapped workflow result exceeded inline response limits. Use `detail.download_url` to fetch the externalized result.",
-      422: "Invalid request parameters or a user-owned workflow failure.",
-    },
-  })
-}
-
-/**
- * Incoming Webhook Draft
- * Draft webhook endpoint to trigger a workflow execution using the draft workflow graph.
- *
- * This endpoint runs the current (uncommitted) workflow graph rather than the committed definition.
- * Child workflows using aliases will resolve to the latest draft aliases, not committed aliases.
- * @param data The data for the request.
- * @param data.secret
- * @param data.workflowId
- * @param data.contentType
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const publicIncomingWebhookDraft = (
-  data: PublicIncomingWebhookDraftData
-): CancelablePromise<PublicIncomingWebhookDraftResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/webhooks/{workflow_id}/{secret}/draft",
-    path: {
-      secret: data.secret,
-      workflow_id: data.workflowId,
-    },
-    headers: {
-      "content-type": data.contentType,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Handle Channel Event
- * Receive public external channel events.
- * @param data The data for the request.
- * @param data.channelType
- * @param data.token
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const publicHandleChannelEvent = (
-  data: PublicHandleChannelEventData
-): CancelablePromise<PublicHandleChannelEventResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/agent/channels/{channel_type}/{token}",
-    path: {
-      channel_type: data.channelType,
-      token: data.token,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Handle Slack Oauth Callback
- * @param data The data for the request.
- * @param data.state
- * @param data.code
- * @param data.error
- * @param data.errorDescription
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const publicHandleSlackOauthCallback = (
-  data: PublicHandleSlackOauthCallbackData
-): CancelablePromise<PublicHandleSlackOauthCallbackResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/agent/channels/slack/oauth/callback",
-    query: {
-      code: data.code,
-      state: data.state,
-      error: data.error,
-      error_description: data.errorDescription,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Start Channel Link Sign In
- * Start the provider sign-in that proves the sender is this user.
- * @param data The data for the request.
- * @param data.token
- * @returns ChannelLinkSignInRead Successful Response
- * @throws ApiError
- */
-export const agentChannelUsersStartChannelLinkSignIn = (
-  data: AgentChannelUsersStartChannelLinkSignInData
-): CancelablePromise<AgentChannelUsersStartChannelLinkSignInResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/agent/channel-links/{token}/sign-in",
-    path: {
-      token: data.token,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List My Channel Users
- * The caller's own channel links in this organization.
- * @param data The data for the request.
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_AgentChannelUserRead_ Successful Response
- * @throws ApiError
- */
-export const agentChannelUsersListMyChannelUsers = (
-  data: AgentChannelUsersListMyChannelUsersData = {}
-): CancelablePromise<AgentChannelUsersListMyChannelUsersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/agent/channel-users/me",
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Unlink My Channel User
- * Remove one of the caller's own links.
- * @param data The data for the request.
- * @param data.linkId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentChannelUsersUnlinkMyChannelUser = (
-  data: AgentChannelUsersUnlinkMyChannelUserData
-): CancelablePromise<AgentChannelUsersUnlinkMyChannelUserResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/agent/channel-users/me/{link_id}",
-    path: {
-      link_id: data.linkId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Organization Channel Users
- * Every channel link in the organization, or one member's.
- * @param data The data for the request.
- * @param data.userId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_AgentChannelUserRead_ Successful Response
- * @throws ApiError
- */
-export const agentChannelUsersListOrganizationChannelUsers = (
-  data: AgentChannelUsersListOrganizationChannelUsersData = {}
-): CancelablePromise<AgentChannelUsersListOrganizationChannelUsersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/agent/channel-users",
-    query: {
-      user_id: data.userId,
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Unlink Organization Channel User
- * Remove any link in the organization.
- * @param data The data for the request.
- * @param data.linkId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentChannelUsersUnlinkOrganizationChannelUser = (
-  data: AgentChannelUsersUnlinkOrganizationChannelUserData
-): CancelablePromise<AgentChannelUsersUnlinkOrganizationChannelUserResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/agent/channel-users/{link_id}",
-    path: {
-      link_id: data.linkId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workspaces
- * List workspaces the user has access to.
- *
- * Access
- * ------
- * - Org owners/admins (have `org:workspace:read` scope): See all workspaces in the org.
- * - Org members (have `org:read` scope): See only workspaces where they are a member.
- * - Workspace-bound service accounts: See only their bound workspace.
- *
- * Membership limits workspace-scoped access to the actor's workspaces.
- * @returns WorkspaceReadMinimal Successful Response
- * @throws ApiError
- */
-export const workspacesListWorkspaces =
-  (): CancelablePromise<WorkspacesListWorkspacesResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/workspaces",
-    })
-  }
-
-/**
- * Create Workspace
- * Create a new workspace.
- *
- * Authorization
- * -------------
- * - Admin: Can create a workspace for any user.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns WorkspaceReadMinimal Successful Response
- * @throws ApiError
- */
-export const workspacesCreateWorkspace = (
-  data: WorkspacesCreateWorkspaceData
-): CancelablePromise<WorkspacesCreateWorkspaceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Search Workspaces
- * Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs.
- * @param data The data for the request.
- * @param data.name
- * @returns WorkspaceReadMinimal Successful Response
- * @throws ApiError
- */
-export const workspacesSearchWorkspaces = (
-  data: WorkspacesSearchWorkspacesData = {}
-): CancelablePromise<WorkspacesSearchWorkspacesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/search",
-    query: {
-      name: data.name,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace
- * Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns WorkspaceRead Successful Response
- * @throws ApiError
- */
-export const workspacesGetWorkspace = (
-  data: WorkspacesGetWorkspaceData
-): CancelablePromise<WorkspacesGetWorkspaceResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Workspace
- * Update a workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkspaceRead Successful Response
- * @throws ApiError
- */
-export const workspacesUpdateWorkspace = (
-  data: WorkspacesUpdateWorkspaceData
-): CancelablePromise<WorkspacesUpdateWorkspaceResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Workspace
- * Delete a workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workspacesDeleteWorkspace = (
-  data: WorkspacesDeleteWorkspaceData
-): CancelablePromise<WorkspacesDeleteWorkspaceResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workspace Members
- * List members of a workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns WorkspaceMember Successful Response
- * @throws ApiError
- */
-export const workspacesListWorkspaceMembers = (
-  data: WorkspacesListWorkspaceMembersData
-): CancelablePromise<WorkspacesListWorkspaceMembersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/members",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workspace Memberships
- * List memberships of a workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns WorkspaceMembershipRead Successful Response
- * @throws ApiError
- */
-export const workspacesListWorkspaceMemberships = (
-  data: WorkspacesListWorkspaceMembershipsData
-): CancelablePromise<WorkspacesListWorkspaceMembershipsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/memberships",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Workspace Membership
- * Create a workspace membership for a user.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkspaceMembershipRead Successful Response
- * @throws ApiError
- */
-export const workspacesCreateWorkspaceMembership = (
-  data: WorkspacesCreateWorkspaceMembershipData
-): CancelablePromise<WorkspacesCreateWorkspaceMembershipResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/memberships",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      404: "User is not a member of the organization.",
-      409: "User is already a member of the workspace.",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace Membership
- * Get a workspace membership for a user.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.userId
- * @returns WorkspaceMembershipRead Successful Response
- * @throws ApiError
- */
-export const workspacesGetWorkspaceMembership = (
-  data: WorkspacesGetWorkspaceMembershipData
-): CancelablePromise<WorkspacesGetWorkspaceMembershipResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/memberships/{user_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      user_id: data.userId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Workspace Membership
- * Delete a workspace membership.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.userId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workspacesDeleteWorkspaceMembership = (
-  data: WorkspacesDeleteWorkspaceMembershipData
-): CancelablePromise<WorkspacesDeleteWorkspaceMembershipResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/memberships/{user_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      user_id: data.userId,
-    },
-    errors: {
-      409: "User remains a member through a group.",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Embedding Configuration
- * Read automatic embedding availability without credential metadata.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns EmbeddingConfigurationRead Successful Response
- * @throws ApiError
- */
-export const searchGetEmbeddingConfiguration = (
-  data: SearchGetEmbeddingConfigurationData
-): CancelablePromise<SearchGetEmbeddingConfigurationResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/search/configuration",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      400: "Bad Request",
-      409: "Conflict",
-      422: "Validation Error",
-      429: "Too Many Requests",
-      502: "Bad Gateway",
-      504: "Gateway Timeout",
-    },
-  })
-}
-
-/**
- * List Workspace Service Accounts
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_ServiceAccountRead_ Successful Response
- * @throws ApiError
- */
-export const serviceAccountsListWorkspaceServiceAccounts = (
-  data: ServiceAccountsListWorkspaceServiceAccountsData
-): CancelablePromise<ServiceAccountsListWorkspaceServiceAccountsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/service-accounts",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Workspace Service Account
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ServiceAccountApiKeyIssueResponse Successful Response
- * @throws ApiError
- */
-export const serviceAccountsCreateWorkspaceServiceAccount = (
-  data: ServiceAccountsCreateWorkspaceServiceAccountData
-): CancelablePromise<ServiceAccountsCreateWorkspaceServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/service-accounts",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workspace Service Account Scopes
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns ServiceAccountScopeList Successful Response
- * @throws ApiError
- */
-export const serviceAccountsListWorkspaceServiceAccountScopes = (
-  data: ServiceAccountsListWorkspaceServiceAccountScopesData
-): CancelablePromise<ServiceAccountsListWorkspaceServiceAccountScopesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/service-accounts/scopes",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.workspaceId
- * @returns ServiceAccountRead Successful Response
- * @throws ApiError
- */
-export const serviceAccountsGetWorkspaceServiceAccount = (
-  data: ServiceAccountsGetWorkspaceServiceAccountData
-): CancelablePromise<ServiceAccountsGetWorkspaceServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}",
-    path: {
-      service_account_id: data.serviceAccountId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Workspace Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ServiceAccountRead Successful Response
- * @throws ApiError
- */
-export const serviceAccountsUpdateWorkspaceServiceAccount = (
-  data: ServiceAccountsUpdateWorkspaceServiceAccountData
-): CancelablePromise<ServiceAccountsUpdateWorkspaceServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}",
-    path: {
-      service_account_id: data.serviceAccountId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workspace Service Account Api Keys
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_ServiceAccountApiKeyRead_ Successful Response
- * @throws ApiError
- */
-export const serviceAccountsListWorkspaceServiceAccountApiKeys = (
-  data: ServiceAccountsListWorkspaceServiceAccountApiKeysData
-): CancelablePromise<ServiceAccountsListWorkspaceServiceAccountApiKeysResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys",
-    path: {
-      service_account_id: data.serviceAccountId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Workspace Service Account Api Key
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ServiceAccountApiKeyIssueResponse Successful Response
- * @throws ApiError
- */
-export const serviceAccountsCreateWorkspaceServiceAccountApiKey = (
-  data: ServiceAccountsCreateWorkspaceServiceAccountApiKeyData
-): CancelablePromise<ServiceAccountsCreateWorkspaceServiceAccountApiKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys",
-    path: {
-      service_account_id: data.serviceAccountId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Disable Workspace Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const serviceAccountsDisableWorkspaceServiceAccount = (
-  data: ServiceAccountsDisableWorkspaceServiceAccountData
-): CancelablePromise<ServiceAccountsDisableWorkspaceServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/disable",
-    path: {
-      service_account_id: data.serviceAccountId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Enable Workspace Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const serviceAccountsEnableWorkspaceServiceAccount = (
-  data: ServiceAccountsEnableWorkspaceServiceAccountData
-): CancelablePromise<ServiceAccountsEnableWorkspaceServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/enable",
-    path: {
-      service_account_id: data.serviceAccountId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Revoke Workspace Service Account Api Key
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.apiKeyId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const serviceAccountsRevokeWorkspaceServiceAccountApiKey = (
-  data: ServiceAccountsRevokeWorkspaceServiceAccountApiKeyData
-): CancelablePromise<ServiceAccountsRevokeWorkspaceServiceAccountApiKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke",
-    path: {
-      service_account_id: data.serviceAccountId,
-      api_key_id: data.apiKeyId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Mcp Personal Access Tokens
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_MCPPersonalAccessTokenRead_ Successful Response
- * @throws ApiError
- */
-export const mcpPersonalAccessTokensListMcpPersonalAccessTokens = (
-  data: McpPersonalAccessTokensListMcpPersonalAccessTokensData
-): CancelablePromise<McpPersonalAccessTokensListMcpPersonalAccessTokensResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/mcp-personal-access-tokens",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Mcp Personal Access Token
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns MCPPersonalAccessTokenIssueResponse Successful Response
- * @throws ApiError
- */
-export const mcpPersonalAccessTokensCreateMcpPersonalAccessToken = (
-  data: McpPersonalAccessTokensCreateMcpPersonalAccessTokenData
-): CancelablePromise<McpPersonalAccessTokensCreateMcpPersonalAccessTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/mcp-personal-access-tokens",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Revoke Mcp Personal Access Token
- * @param data The data for the request.
- * @param data.tokenId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const mcpPersonalAccessTokensRevokeMcpPersonalAccessToken = (
-  data: McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData
-): CancelablePromise<McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/mcp-personal-access-tokens/{token_id}/revoke",
-    path: {
-      token_id: data.tokenId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Mcp Access Users
- * List users with MCP credentials and their client connections.
- *
- * Callers without `workspace:update` only see their own entry.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @param data.status
- * @param data.credentialType
- * @returns CursorPaginatedResponse_MCPAccessUserRead_ Successful Response
- * @throws ApiError
- */
-export const mcpAccessListMcpAccessUsers = (
-  data: McpAccessListMcpAccessUsersData
-): CancelablePromise<McpAccessListMcpAccessUsersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/mcp-access/users",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-      status: data.status,
-      credential_type: data.credentialType,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workflows
- * List workflows.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.tag Filter workflows by tags
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_WorkflowReadMinimal_ Successful Response
- * @throws ApiError
- */
-export const workflowsListWorkflows = (
-  data: WorkflowsListWorkflowsData
-): CancelablePromise<WorkflowsListWorkflowsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      tag: data.tag,
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Workflow
- * Create a new Workflow.
- *
- * Optionally, you can provide a YAML file to create a workflow.
- * You can also provide a title and description to create a blank workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.formData
- * @returns WorkflowReadMinimal Successful Response
- * @throws ApiError
- */
-export const workflowsCreateWorkflow = (
-  data: WorkflowsCreateWorkflowData
-): CancelablePromise<WorkflowsCreateWorkflowResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    formData: data.formData,
-    mediaType: "multipart/form-data",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Validate Workflow Entrypoint
- * Validate a workflow entrypoint expects definition.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkflowEntrypointValidationResponse Successful Response
- * @throws ApiError
- */
-export const workflowsValidateWorkflowEntrypoint = (
-  data: WorkflowsValidateWorkflowEntrypointData
-): CancelablePromise<WorkflowsValidateWorkflowEntrypointResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/validate-entrypoint",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow
- * Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WorkflowRead Successful Response
- * @throws ApiError
- */
-export const workflowsGetWorkflow = (
-  data: WorkflowsGetWorkflowData
-): CancelablePromise<WorkflowsGetWorkflowResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Workflow
- * Update a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns WorkflowRead Successful Response
- * @throws ApiError
- */
-export const workflowsUpdateWorkflow = (
-  data: WorkflowsUpdateWorkflowData
-): CancelablePromise<WorkflowsUpdateWorkflowResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Workflow
- * Delete a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workflowsDeleteWorkflow = (
-  data: WorkflowsDeleteWorkflowData
-): CancelablePromise<WorkflowsDeleteWorkflowResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Commit Workflow
- * Commit a workflow.
- *
- * This deploys the workflow and updates its version, delegating to the shared
- * ``WorkflowsManagementService.publish_workflow`` so the build/validate/lock/
- * commit orchestration lives in one place (also used by the MCP publish tool
- * and the internal publish route).
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WorkflowCommitResponse Successful Response
- * @throws ApiError
- */
-export const workflowsCommitWorkflow = (
-  data: WorkflowsCommitWorkflowData
-): CancelablePromise<WorkflowsCommitWorkflowResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/commit",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Export Workflow
- * Export a workflow's current state and optionally its definitions and logs.
- *
- * Supported formats are JSON and YAML.
- *
- * When `draft=True`, exports the current draft state from the workflow canvas
- * without requiring a saved definition. When `draft=False` (default), exports
- * from a saved workflow definition version.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.format Export format: 'json' or 'yaml'
- * @param data.version Workflow definition version. If not provided, the latest version is exported.
- * @param data.draft Export current draft state instead of saved definition.
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const workflowsExportWorkflow = (
-  data: WorkflowsExportWorkflowData
-): CancelablePromise<WorkflowsExportWorkflowResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/export",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    query: {
-      format: data.format,
-      version: data.version,
-      draft: data.draft,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workflow Definitions
- * List all workflow definitions for a Workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WorkflowDefinitionRead Successful Response
- * @throws ApiError
- */
-export const workflowsListWorkflowDefinitions = (
-  data: WorkflowsListWorkflowDefinitionsData
-): CancelablePromise<WorkflowsListWorkflowDefinitionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Restore Workflow Definition
- * Restore a saved workflow definition as the current published version.
- * @param data The data for the request.
- * @param data.version
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WorkflowRead Successful Response
- * @throws ApiError
- */
-export const workflowsRestoreWorkflowDefinition = (
-  data: WorkflowsRestoreWorkflowDefinitionData
-): CancelablePromise<WorkflowsRestoreWorkflowDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions/{version}/restore",
-    path: {
-      version: data.version,
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Definition
- * Get the latest version of a workflow definition.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.version
- * @returns WorkflowDefinitionRead Successful Response
- * @throws ApiError
- */
-export const workflowsGetWorkflowDefinition = (
-  data: WorkflowsGetWorkflowDefinitionData
-): CancelablePromise<WorkflowsGetWorkflowDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/definition",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    query: {
-      version: data.version,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Draft
- * Return the workflow's current draft as a canonical editable document.
- *
- * The document has the same shape accepted by ``PUT /workflows/{id}/draft``
- * (metadata, definition, layout, schedules, case trigger), and
- * ``draft_revision`` is a content hash suitable for optimistic concurrency.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WorkflowDraftRead Successful Response
- * @throws ApiError
- */
-export const workflowsGetWorkflowDraft = (
-  data: WorkflowsGetWorkflowDraftData
-): CancelablePromise<WorkflowsGetWorkflowDraftResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/draft",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Replace Workflow Draft
- * Replace the workflow's draft with the supplied document.
- *
- * Validates the definition, then rewrites the action graph, layout,
- * schedules, and case trigger in one transaction. Omit ``schedules`` from
- * the document to leave the workflow's schedules untouched (they can be
- * managed independently via ``/schedules``). Publishing is separate: call
- * ``POST /workflows/{id}/commit`` afterwards to create a new version.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns WorkflowDraftRead Successful Response
- * @throws ApiError
- */
-export const workflowsReplaceWorkflowDraft = (
-  data: WorkflowsReplaceWorkflowDraftData
-): CancelablePromise<WorkflowsReplaceWorkflowDraftResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/draft",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Webhook
- * Create a webhook for a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns WebhookRead Successful Response
- * @throws ApiError
- */
-export const triggersCreateWebhook = (
-  data: TriggersCreateWebhookData
-): CancelablePromise<TriggersCreateWebhookResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Webhook
- * Get the webhook from a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WebhookRead Successful Response
- * @throws ApiError
- */
-export const triggersGetWebhook = (
-  data: TriggersGetWebhookData
-): CancelablePromise<TriggersGetWebhookResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Webhook
- * Update the webhook for a workflow. We currently supprt only one webhook per workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns WebhookRead Successful Response
- * @throws ApiError
- */
-export const triggersUpdateWebhook = (
-  data: TriggersUpdateWebhookData
-): CancelablePromise<TriggersUpdateWebhookResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Case Trigger
- * Create or replace the case trigger configuration for a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns CaseTriggerRead Successful Response
- * @throws ApiError
- */
-export const triggersCreateCaseTrigger = (
-  data: TriggersCreateCaseTriggerData
-): CancelablePromise<TriggersCreateCaseTriggerResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Case Trigger
- * Get the case trigger configuration for a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns CaseTriggerRead Successful Response
- * @throws ApiError
- */
-export const triggersGetCaseTrigger = (
-  data: TriggersGetCaseTriggerData
-): CancelablePromise<TriggersGetCaseTriggerResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Case Trigger
- * Update the case trigger configuration for a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns CaseTriggerRead Successful Response
- * @throws ApiError
- */
-export const triggersUpdateCaseTrigger = (
-  data: TriggersUpdateCaseTriggerData
-): CancelablePromise<TriggersUpdateCaseTriggerResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Generate Webhook Api Key
- * Create or rotate the API key for a webhook.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WebhookApiKeyGenerateResponse Successful Response
- * @throws ApiError
- */
-export const triggersGenerateWebhookApiKey = (
-  data: TriggersGenerateWebhookApiKeyData
-): CancelablePromise<TriggersGenerateWebhookApiKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Webhook Api Key
- * Delete the current API key for a webhook.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const triggersDeleteWebhookApiKey = (
-  data: TriggersDeleteWebhookApiKeyData
-): CancelablePromise<TriggersDeleteWebhookApiKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Revoke Webhook Api Key
- * Revoke the current API key for a webhook.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const triggersRevokeWebhookApiKey = (
-  data: TriggersRevokeWebhookApiKeyData
-): CancelablePromise<TriggersRevokeWebhookApiKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key/revoke",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Move Workflow To Folder
- * Move a workflow to a different folder.
- *
- * If folder_id is null, the workflow will be moved to the root (no folder).
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workflowsMoveWorkflowToFolder = (
-  data: WorkflowsMoveWorkflowToFolderData
-): CancelablePromise<WorkflowsMoveWorkflowToFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/move",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Execution By Workflow Id
- * Get a workflow execution by workflow ID and execution suffix.
- * @param data The data for the request.
- * @param data.executionId
- * @param data.workspaceId
- * @param data.workflowId
- * @returns WorkflowExecutionRead Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsGetWorkflowExecutionByWorkflowId = (
-  data: WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData
-): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionByWorkflowIdResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/executions/{execution_id}",
-    path: {
-      execution_id: data.executionId,
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Graph
- * Get the canonical graph projection for a workflow.
- *
- * Returns the graph built from Actions (single source of truth),
- * not from Workflow.object.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns GraphResponse Successful Response
- * @throws ApiError
- */
-export const graphGetGraph = (
-  data: GraphGetGraphData
-): CancelablePromise<GraphGetGraphResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/graph",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Apply Graph Operations
- * Apply graph operations with optimistic concurrency.
- *
- * Validates base_version matches current graph_version.
- * Returns 409 Conflict with latest graph if versions mismatch.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns GraphResponse Successful Response
- * @throws ApiError
- */
-export const graphApplyGraphOperations = (
-  data: GraphApplyGraphOperationsData
-): CancelablePromise<GraphApplyGraphOperationsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/graph",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Preview Auto Layout
- * Get the graph with auto-layout positions applied, without saving them.
- *
- * Read-only users can tidy their own view of the canvas. Use the
- * ``auto_layout`` graph operation to persist the layout.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns GraphResponse Successful Response
- * @throws ApiError
- */
-export const graphPreviewAutoLayout = (
-  data: GraphPreviewAutoLayoutData
-): CancelablePromise<GraphPreviewAutoLayoutResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/graph/auto-layout",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workflow Executions
- * List all workflow executions.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.trigger
- * @param data.limit
- * @param data.workflowId
- * @param data.userId
- * @returns WorkflowExecutionReadMinimal Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsListWorkflowExecutions = (
-  data: WorkflowExecutionsListWorkflowExecutionsData
-): CancelablePromise<WorkflowExecutionsListWorkflowExecutionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflow-executions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      trigger: data.trigger,
-      limit: data.limit,
-      workflow_id: data.workflowId,
-      user_id: data.userId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Workflow Execution
- * Create and schedule a workflow execution.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkflowExecutionCreateResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsCreateWorkflowExecution = (
-  data: WorkflowExecutionsCreateWorkflowExecutionData
-): CancelablePromise<WorkflowExecutionsCreateWorkflowExecutionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Search Workflow Executions
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.trigger
- * @param data.status
- * @param data.statusMode
- * @param data.startTimeFrom
- * @param data.startTimeTo
- * @param data.closeTimeFrom
- * @param data.closeTimeTo
- * @param data.durationGteSeconds
- * @param data.durationLteSeconds
- * @param data.searchTerm Filter by workflow title or alias.
- * @param data.relation
- * @param data.caseTaskId Filter by the case task that started the run.
- * @param data.workflowId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @param data.userId
- * @returns CursorPaginatedResponse_WorkflowRunReadMinimal_ Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsSearchWorkflowExecutions = (
-  data: WorkflowExecutionsSearchWorkflowExecutionsData
-): CancelablePromise<WorkflowExecutionsSearchWorkflowExecutionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflow-executions/search",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      trigger: data.trigger,
-      status: data.status,
-      status_mode: data.statusMode,
-      start_time_from: data.startTimeFrom,
-      start_time_to: data.startTimeTo,
-      close_time_from: data.closeTimeFrom,
-      close_time_to: data.closeTimeTo,
-      duration_gte_seconds: data.durationGteSeconds,
-      duration_lte_seconds: data.durationLteSeconds,
-      search_term: data.searchTerm,
-      relation: data.relation,
-      case_task_id: data.caseTaskId,
-      workflow_id: data.workflowId,
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-      user_id: data.userId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workflow Execution Reset Points
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.limit
- * @returns WorkflowExecutionResetPointRead Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsListWorkflowExecutionResetPoints = (
-  data: WorkflowExecutionsListWorkflowExecutionResetPointsData
-): CancelablePromise<WorkflowExecutionsListWorkflowExecutionResetPointsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset-points",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    query: {
-      limit: data.limit,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Reset Workflow Execution
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.requestBody
- * @returns WorkflowExecutionResetResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsResetWorkflowExecution = (
-  data: WorkflowExecutionsResetWorkflowExecutionData
-): CancelablePromise<WorkflowExecutionsResetWorkflowExecutionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Preview Workflow Execution Rerun
- * Match a past run's successful action results against a rerun target.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.requestBody
- * @returns WorkflowRerunPlan Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsPreviewWorkflowExecutionRerun = (
-  data: WorkflowExecutionsPreviewWorkflowExecutionRerunData
-): CancelablePromise<WorkflowExecutionsPreviewWorkflowExecutionRerunResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun/preview",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Rerun Workflow Execution
- * Rerun a past run, reusing results of its successful actions.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.requestBody
- * @returns WorkflowRerunResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsRerunWorkflowExecution = (
-  data: WorkflowExecutionsRerunWorkflowExecutionData
-): CancelablePromise<WorkflowExecutionsRerunWorkflowExecutionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Bulk Reset Workflow Executions
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkflowExecutionBulkResetResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsBulkResetWorkflowExecutions = (
-  data: WorkflowExecutionsBulkResetWorkflowExecutionsData
-): CancelablePromise<WorkflowExecutionsBulkResetWorkflowExecutionsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/reset/bulk",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Execution
- * Get a workflow execution.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @returns WorkflowExecutionRead Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsGetWorkflowExecution = (
-  data: WorkflowExecutionsGetWorkflowExecutionData
-): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Execution Compact
- * Get a workflow execution.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @returns WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_ Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsGetWorkflowExecutionCompact = (
-  data: WorkflowExecutionsGetWorkflowExecutionCompactData
-): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionCompactResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/compact",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Execution Object Download
- * Generate a presigned download URL for a workflow execution result object.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.requestBody
- * @returns WorkflowExecutionObjectDownloadResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsGetWorkflowExecutionObjectDownload = (
-  data: WorkflowExecutionsGetWorkflowExecutionObjectDownloadData
-): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionObjectDownloadResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/download",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Execution Object Preview
- * Fetch a bounded text preview for a workflow execution result object.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.requestBody
- * @returns WorkflowExecutionObjectPreviewResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsGetWorkflowExecutionObjectPreview = (
-  data: WorkflowExecutionsGetWorkflowExecutionObjectPreviewData
-): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionObjectPreviewResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/preview",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workflow Execution Collection Page
- * Fetch a bounded page of collection item descriptors.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.requestBody
- * @returns WorkflowExecutionCollectionPageResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsGetWorkflowExecutionCollectionPage = (
-  data: WorkflowExecutionsGetWorkflowExecutionCollectionPageData
-): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionCollectionPageResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/collection/page",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Draft Workflow Execution
- * Create and schedule a draft workflow execution.
- *
- * Draft executions run the current draft workflow graph (not the committed definition).
- * Child workflows using aliases will resolve to the latest draft aliases, not committed aliases.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkflowExecutionCreateResponse Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsCreateDraftWorkflowExecution = (
-  data: WorkflowExecutionsCreateDraftWorkflowExecutionData
-): CancelablePromise<WorkflowExecutionsCreateDraftWorkflowExecutionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/draft",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Cancel Workflow Execution
- * Get a workflow execution.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsCancelWorkflowExecution = (
-  data: WorkflowExecutionsCancelWorkflowExecutionData
-): CancelablePromise<WorkflowExecutionsCancelWorkflowExecutionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/cancel",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Terminate Workflow Execution
- * Get a workflow execution.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsTerminateWorkflowExecution = (
-  data: WorkflowExecutionsTerminateWorkflowExecutionData
-): CancelablePromise<WorkflowExecutionsTerminateWorkflowExecutionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/terminate",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * Batch Update Positions
  * Batch update action and trigger positions.
  *
@@ -3825,6437 +1600,6 @@ export const actionsDeleteAction = (
       workflow_id: data.workflowId,
     },
     errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Tags
- * List all tags for a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns TagRead Successful Response
- * @throws ApiError
- */
-export const workflowsListTags = (
-  data: WorkflowsListTagsData
-): CancelablePromise<WorkflowsListTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/tags",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Add Tag
- * Add a tag to a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const workflowsAddTag = (
-  data: WorkflowsAddTagData
-): CancelablePromise<WorkflowsAddTagResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/tags",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Remove Tag
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @param data.workflowId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workflowsRemoveTag = (
-  data: WorkflowsRemoveTagData
-): CancelablePromise<WorkflowsRemoveTagResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Publish Workflow
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @param data.requestBody
- * @returns WorkflowDslPublishResult Successful Response
- * @throws ApiError
- */
-export const workflowsPublishWorkflow = (
-  data: WorkflowsPublishWorkflowData
-): CancelablePromise<WorkflowsPublishWorkflowResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/publish",
-    path: {
-      workspace_id: data.workspaceId,
-      workflow_id: data.workflowId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workflow Repositories
- * List repositories granted to the configured GitHub App installation.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns GitHubAppRepository Successful Response
- * @throws ApiError
- */
-export const workflowsListWorkflowRepositories = (
-  data: WorkflowsListWorkflowRepositoriesData
-): CancelablePromise<WorkflowsListWorkflowRepositoriesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/repositories",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workflow Commits
- * Get commit list for the configured workspace repository.
- *
- * Returns a list of commits from the repository configured in workspace settings,
- * suitable for use in workflow pull operations.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.branch Branch name to fetch commits from
- * @param data.limit Maximum number of commits to return
- * @returns GitCommitInfo Successful Response
- * @throws ApiError
- */
-export const workflowsListWorkflowCommits = (
-  data: WorkflowsListWorkflowCommitsData
-): CancelablePromise<WorkflowsListWorkflowCommitsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/commits",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      branch: data.branch,
-      limit: data.limit,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workflow Branches
- * Get branch list for the configured workspace repository.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit Maximum number of branches to return
- * @returns GitBranchInfo Successful Response
- * @throws ApiError
- */
-export const workflowsListWorkflowBranches = (
-  data: WorkflowsListWorkflowBranchesData
-): CancelablePromise<WorkflowsListWorkflowBranchesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/branches",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Export Workspace Sync
- * Export workspace workflow specs to a Git branch and optional PR.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkspaceSyncExportResult Successful Response
- * @throws ApiError
- */
-export const workflowsExportWorkspaceSync = (
-  data: WorkflowsExportWorkspaceSyncData
-): CancelablePromise<WorkflowsExportWorkspaceSyncResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/sync/export",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace Sync Package
- * Read the managed resources package selection of the source workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.ref
- * @returns WorkspacePackageRead Successful Response
- * @throws ApiError
- */
-export const workflowsGetWorkspaceSyncPackage = (
-  data: WorkflowsGetWorkspaceSyncPackageData
-): CancelablePromise<WorkflowsGetWorkspaceSyncPackageResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/package",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      ref: data.ref,
-    },
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Preview Export Workspace Sync
- * Project which resources an export would commit, without writing to Git.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkspaceSyncExportPreview Successful Response
- * @throws ApiError
- */
-export const workflowsPreviewExportWorkspaceSync = (
-  data: WorkflowsPreviewExportWorkspaceSyncData
-): CancelablePromise<WorkflowsPreviewExportWorkspaceSyncResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/sync/export/preview",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Pull Workflows
- * Pull workflows from Git repository at specific commit.
- *
- * Imports workflow definitions from the specified repository and commit,
- * with configurable conflict resolution strategy. Repository URL is retrieved
- * from workspace settings.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns PullResult Successful Response
- * @throws ApiError
- */
-export const workflowsPullWorkflows = (
-  data: WorkflowsPullWorkflowsData
-): CancelablePromise<WorkflowsPullWorkflowsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/sync/pull",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Managed Resources
- * List the workspace's managed resources, optionally of one type.
- *
- * Only resources of types the caller can read are listed, so a workflow
- * reader sees managed workflows without needing ``workspace:read``.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.resourceType
- * @param data.limit
- * @param data.cursor
- * @returns Page_ManagedResourceRead_ Successful Response
- * @throws ApiError
- */
-export const managedResourcesListManagedResources = (
-  data: ManagedResourcesListManagedResourcesData
-): CancelablePromise<ManagedResourcesListManagedResourcesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/managed-resources",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      resource_type: data.resourceType,
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Detached Copies
- * List copies made by detaching managed resources, for "detached from X".
- *
- * Only copies of types the caller can read are listed.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns Page_DetachedCopyRead_ Successful Response
- * @throws ApiError
- */
-export const managedResourcesListDetachedCopies = (
-  data: ManagedResourcesListDetachedCopiesData
-): CancelablePromise<ManagedResourcesListDetachedCopiesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/managed-resources/detached",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Detach Managed Resource
- * Copy a managed resource into an editable, customer-owned resource.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns DetachedCopy Successful Response
- * @throws ApiError
- */
-export const managedResourcesDetachManagedResource = (
-  data: ManagedResourcesDetachManagedResourceData
-): CancelablePromise<ManagedResourcesDetachManagedResourceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/managed-resources/detach",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Sync Operation
- * Accept a preview and return before any Git or resource work begins.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SyncOperationRead Successful Response
- * @throws ApiError
- */
-export const workflowsCreateSyncOperation = (
-  data: WorkflowsCreateSyncOperationData
-): CancelablePromise<WorkflowsCreateSyncOperationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/sync/operations",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      403: "Forbidden",
-      404: "Not Found",
-      409: "Conflict",
-      422: "Validation Error",
-      503: "Service Unavailable",
-    },
-  })
-}
-
-/**
- * List Sync Operations
- * Recover the initiating actor's operations after a reload or reconnect.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns Page_SyncOperationRead_ Successful Response
- * @throws ApiError
- */
-export const workflowsListSyncOperations = (
-  data: WorkflowsListSyncOperationsData
-): CancelablePromise<WorkflowsListSyncOperationsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/operations",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      400: "Bad Request",
-      403: "Forbidden",
-      404: "Not Found",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Sync Operation
- * Poll durable progress without starting or mutating the operation.
- * @param data The data for the request.
- * @param data.operationId
- * @param data.workspaceId
- * @returns SyncOperationRead Successful Response
- * @throws ApiError
- */
-export const workflowsGetSyncOperation = (
-  data: WorkflowsGetSyncOperationData
-): CancelablePromise<WorkflowsGetSyncOperationResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}",
-    path: {
-      operation_id: data.operationId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      403: "Forbidden",
-      404: "Not Found",
-      422: "Validation Error",
-      503: "Service Unavailable",
-    },
-  })
-}
-
-/**
- * Apply Sync Operation
- * Send a stable apply command to the existing lifecycle workflow.
- * @param data The data for the request.
- * @param data.operationId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SyncOperationRead Successful Response
- * @throws ApiError
- */
-export const workflowsApplySyncOperation = (
-  data: WorkflowsApplySyncOperationData
-): CancelablePromise<WorkflowsApplySyncOperationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/apply",
-    path: {
-      operation_id: data.operationId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      403: "Forbidden",
-      404: "Not Found",
-      409: "Conflict",
-      422: "Validation Error",
-      503: "Service Unavailable",
-    },
-  })
-}
-
-/**
- * Retry Sync Operation
- * Send a stable retry command to the existing lifecycle workflow.
- * @param data The data for the request.
- * @param data.operationId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SyncOperationRead Successful Response
- * @throws ApiError
- */
-export const workflowsRetrySyncOperation = (
-  data: WorkflowsRetrySyncOperationData
-): CancelablePromise<WorkflowsRetrySyncOperationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/retry",
-    path: {
-      operation_id: data.operationId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      403: "Forbidden",
-      404: "Not Found",
-      409: "Conflict",
-      422: "Validation Error",
-      503: "Service Unavailable",
-    },
-  })
-}
-
-/**
- * List Sync Diffs
- * Read one bounded page of diff metadata, without loading file contents.
- * @param data The data for the request.
- * @param data.operationId
- * @param data.workspaceId
- * @param data.cursor
- * @returns SyncDiffPage Successful Response
- * @throws ApiError
- */
-export const workflowsListSyncDiffs = (
-  data: WorkflowsListSyncDiffsData
-): CancelablePromise<WorkflowsListSyncDiffsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs",
-    path: {
-      operation_id: data.operationId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      cursor: data.cursor,
-    },
-    errors: {
-      400: "Bad Request",
-      403: "Forbidden",
-      404: "Not Found",
-      410: "Gone",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Sync Diff
- * Load one selected file diff on demand.
- * @param data The data for the request.
- * @param data.operationId
- * @param data.index
- * @param data.workspaceId
- * @returns PullResourceDiff Successful Response
- * @throws ApiError
- */
-export const workflowsGetSyncDiff = (
-  data: WorkflowsGetSyncDiffData
-): CancelablePromise<WorkflowsGetSyncDiffResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs/{index}",
-    path: {
-      operation_id: data.operationId,
-      index: data.index,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      403: "Forbidden",
-      404: "Not Found",
-      410: "Gone",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Secret Reference
- * Create a custom secret whose values live in an external secret store.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const secretsCreateSecretReference = (
-  data: SecretsCreateSecretReferenceData
-): CancelablePromise<SecretsCreateSecretReferenceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets/references",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Secret Reference
- * Update the reference or key mapping of an externally backed secret.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.secretId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const secretsUpdateSecretReference = (
-  data: SecretsUpdateSecretReferenceData
-): CancelablePromise<SecretsUpdateSecretReferenceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets/references/{secret_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      secret_id: data.secretId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Check Secret Reference
- * Verify a saved external reference resolves. Values are never returned.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.secretId
- * @returns SecretReferenceCheckResult Successful Response
- * @throws ApiError
- */
-export const secretsCheckSecretReference = (
-  data: SecretsCheckSecretReferenceData
-): CancelablePromise<SecretsCheckSecretReferenceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets/references/{secret_id}/check",
-    path: {
-      workspace_id: data.workspaceId,
-      secret_id: data.secretId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * @deprecated
- * Create Aws Secret Reference
- * Create a custom secret whose values live in AWS Secrets Manager.
- *
- * Deprecated: use ``POST /secrets/references``.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const secretsCreateAwsSecretReference = (
-  data: SecretsCreateAwsSecretReferenceData
-): CancelablePromise<SecretsCreateAwsSecretReferenceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets/aws",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * @deprecated
- * Update Aws Secret Reference
- * Update the reference or key mapping of an AWS-backed secret.
- *
- * Deprecated: use ``POST /secrets/references/{secret_id}``.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.secretId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const secretsUpdateAwsSecretReference = (
-  data: SecretsUpdateAwsSecretReferenceData
-): CancelablePromise<SecretsUpdateAwsSecretReferenceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets/aws/{secret_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      secret_id: data.secretId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * @deprecated
- * Check Aws Secret Reference
- * Verify a saved AWS-backed reference resolves. Values are never returned.
- *
- * Deprecated: use ``POST /secrets/references/{secret_id}/check``.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.secretId
- * @returns SecretReferenceCheckResult Successful Response
- * @throws ApiError
- */
-export const secretsCheckAwsSecretReference = (
-  data: SecretsCheckAwsSecretReferenceData
-): CancelablePromise<SecretsCheckAwsSecretReferenceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets/aws/{secret_id}/check",
-    path: {
-      workspace_id: data.workspaceId,
-      secret_id: data.secretId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Authorized Secret Stores
- * List external secret stores this workspace is authorized to reference.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns Page_WorkspaceSecretStoreRead_ Successful Response
- * @throws ApiError
- */
-export const secretsListAuthorizedSecretStores = (
-  data: SecretsListAuthorizedSecretStoresData
-): CancelablePromise<SecretsListAuthorizedSecretStoresResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/secret-stores",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Search Secrets
- * Search secrets.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.environment
- * @param data.name Filter by secret name
- * @param data.id Filter by secret ID
- * @param data.type Filter by secret type
- * @returns SecretRead Successful Response
- * @throws ApiError
- */
-export const secretsSearchSecrets = (
-  data: SecretsSearchSecretsData
-): CancelablePromise<SecretsSearchSecretsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/secrets/search",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      environment: data.environment,
-      name: data.name,
-      id: data.id,
-      type: data.type,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Secrets
- * List user secrets.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.type Filter by secret type
- * @returns SecretReadMinimal Successful Response
- * @throws ApiError
- */
-export const secretsListSecrets = (
-  data: SecretsListSecretsData
-): CancelablePromise<SecretsListSecretsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/secrets",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      type: data.type,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Secret
- * Create a secret.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SecretReadMinimal Successful Response
- * @throws ApiError
- */
-export const secretsCreateSecret = (
-  data: SecretsCreateSecretData
-): CancelablePromise<SecretsCreateSecretResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Secret Definitions
- * List aggregated secret definitions from the registry.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns SecretDefinition Successful Response
- * @throws ApiError
- */
-export const secretsListSecretDefinitions = (
-  data: SecretsListSecretDefinitionsData
-): CancelablePromise<SecretsListSecretDefinitionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/secrets/definitions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Aws Assume Role Access
- * Get workspace-scoped AWS AssumeRole details for credential setup.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns AwsAssumeRoleAccessRead Successful Response
- * @throws ApiError
- */
-export const secretsGetAwsAssumeRoleAccess = (
-  data: SecretsGetAwsAssumeRoleAccessData
-): CancelablePromise<SecretsGetAwsAssumeRoleAccessResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/secrets/aws-assume-role",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Secret By Name
- * Get a secret.
- * @param data The data for the request.
- * @param data.secretName
- * @param data.workspaceId
- * @returns SecretRead Successful Response
- * @throws ApiError
- */
-export const secretsGetSecretByName = (
-  data: SecretsGetSecretByNameData
-): CancelablePromise<SecretsGetSecretByNameResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/secrets/{secret_name}",
-    path: {
-      secret_name: data.secretName,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Secret By Id
- * Update a secret by ID.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.secretId
- * @param data.requestBody
- * @returns SecretReadMinimal Successful Response
- * @throws ApiError
- */
-export const secretsUpdateSecretById = (
-  data: SecretsUpdateSecretByIdData
-): CancelablePromise<SecretsUpdateSecretByIdResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/secrets/{secret_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      secret_id: data.secretId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Secret By Id
- * Delete a secret by ID.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.secretId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const secretsDeleteSecretById = (
-  data: SecretsDeleteSecretByIdData
-): CancelablePromise<SecretsDeleteSecretByIdResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/secrets/{secret_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      secret_id: data.secretId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Search Variables
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.environment
- * @param data.name Filter by variable name
- * @param data.id Filter by variable ID
- * @returns VariableRead Successful Response
- * @throws ApiError
- */
-export const variablesSearchVariables = (
-  data: VariablesSearchVariablesData
-): CancelablePromise<VariablesSearchVariablesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/variables/search",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      environment: data.environment,
-      name: data.name,
-      id: data.id,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Variables
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.environment
- * @returns VariableReadMinimal Successful Response
- * @throws ApiError
- */
-export const variablesListVariables = (
-  data: VariablesListVariablesData
-): CancelablePromise<VariablesListVariablesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/variables",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      environment: data.environment,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Variable
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns VariableRead Successful Response
- * @throws ApiError
- */
-export const variablesCreateVariable = (
-  data: VariablesCreateVariableData
-): CancelablePromise<VariablesCreateVariableResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/variables",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Variable By Name
- * @param data The data for the request.
- * @param data.variableName
- * @param data.workspaceId
- * @param data.environment
- * @returns VariableRead Successful Response
- * @throws ApiError
- */
-export const variablesGetVariableByName = (
-  data: VariablesGetVariableByNameData
-): CancelablePromise<VariablesGetVariableByNameResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/variables/{variable_name}",
-    path: {
-      variable_name: data.variableName,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      environment: data.environment,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Variable By Id
- * @param data The data for the request.
- * @param data.variableId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns VariableRead Successful Response
- * @throws ApiError
- */
-export const variablesUpdateVariableById = (
-  data: VariablesUpdateVariableByIdData
-): CancelablePromise<VariablesUpdateVariableByIdResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/variables/{variable_id}",
-    path: {
-      variable_id: data.variableId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Variable By Id
- * @param data The data for the request.
- * @param data.variableId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const variablesDeleteVariableById = (
-  data: VariablesDeleteVariableByIdData
-): CancelablePromise<VariablesDeleteVariableByIdResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/variables/{variable_id}",
-    path: {
-      variable_id: data.variableId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Tunnels
- * List tunnels in the workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns Page_TunnelRead_ Successful Response
- * @throws ApiError
- */
-export const tunnelsListTunnels = (
-  data: TunnelsListTunnelsData
-): CancelablePromise<TunnelsListTunnelsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tunnels",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Tunnel
- * Create a tunnel in the workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TunnelRead Successful Response
- * @throws ApiError
- */
-export const tunnelsCreateTunnel = (
-  data: TunnelsCreateTunnelData
-): CancelablePromise<TunnelsCreateTunnelResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tunnels",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Tunnel Availability
- * Report whether this deployment can run tunnel gateways.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns TunnelAvailabilityRead Successful Response
- * @throws ApiError
- */
-export const tunnelsGetTunnelAvailability = (
-  data: TunnelsGetTunnelAvailabilityData
-): CancelablePromise<TunnelsGetTunnelAvailabilityResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tunnels/availability",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Managed Tunnel
- * Create a tunnel whose Pangolin site, machine client, and resources Tracecat provisions.
- *
- * The site credentials and install command are returned only in this response.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ManagedTunnelCreated Successful Response
- * @throws ApiError
- */
-export const tunnelsCreateManagedTunnel = (
-  data: TunnelsCreateManagedTunnelData
-): CancelablePromise<TunnelsCreateManagedTunnelResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tunnels/managed",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Tunnel Status
- * Get whether a managed tunnel's on-prem site is connected.
- * @param data The data for the request.
- * @param data.tunnelId
- * @param data.workspaceId
- * @returns TunnelStatusRead Successful Response
- * @throws ApiError
- */
-export const tunnelsGetTunnelStatus = (
-  data: TunnelsGetTunnelStatusData
-): CancelablePromise<TunnelsGetTunnelStatusResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}/status",
-    path: {
-      tunnel_id: data.tunnelId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Tunnel
- * Get a tunnel in the workspace and the resources that reference it.
- * @param data The data for the request.
- * @param data.tunnelId
- * @param data.workspaceId
- * @returns TunnelDetailRead Successful Response
- * @throws ApiError
- */
-export const tunnelsGetTunnel = (
-  data: TunnelsGetTunnelData
-): CancelablePromise<TunnelsGetTunnelResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}",
-    path: {
-      tunnel_id: data.tunnelId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Tunnel
- * Update a tunnel. Sending `client_secret` rotates the stored secret.
- * @param data The data for the request.
- * @param data.tunnelId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TunnelRead Successful Response
- * @throws ApiError
- */
-export const tunnelsUpdateTunnel = (
-  data: TunnelsUpdateTunnelData
-): CancelablePromise<TunnelsUpdateTunnelResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}",
-    path: {
-      tunnel_id: data.tunnelId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Tunnel
- * Delete a tunnel from the workspace.
- * @param data The data for the request.
- * @param data.tunnelId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const tunnelsDeleteTunnel = (
-  data: TunnelsDeleteTunnelData
-): CancelablePromise<TunnelsDeleteTunnelResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}",
-    path: {
-      tunnel_id: data.tunnelId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Issue Tunnel Gateway Key
- * Issue a gateway key for the tunnel, revoking the previous key.
- *
- * The key is returned only in this response.
- * @param data The data for the request.
- * @param data.tunnelId
- * @param data.workspaceId
- * @returns TunnelGatewayKeyRead Successful Response
- * @throws ApiError
- */
-export const tunnelsIssueTunnelGatewayKey = (
-  data: TunnelsIssueTunnelGatewayKeyData
-): CancelablePromise<TunnelsIssueTunnelGatewayKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}/gateway-key",
-    path: {
-      tunnel_id: data.tunnelId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Schedules
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns ScheduleRead Successful Response
- * @throws ApiError
- */
-export const schedulesListSchedules = (
-  data: SchedulesListSchedulesData
-): CancelablePromise<SchedulesListSchedulesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/schedules",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Schedule
- * Create a schedule for a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ScheduleRead Successful Response
- * @throws ApiError
- */
-export const schedulesCreateSchedule = (
-  data: SchedulesCreateScheduleData
-): CancelablePromise<SchedulesCreateScheduleResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/schedules",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Schedule
- * Get a schedule from a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.scheduleId
- * @returns ScheduleRead Successful Response
- * @throws ApiError
- */
-export const schedulesGetSchedule = (
-  data: SchedulesGetScheduleData
-): CancelablePromise<SchedulesGetScheduleResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/schedules/{schedule_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      schedule_id: data.scheduleId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Schedule
- * Update a schedule from a workflow. You cannot update the Workflow Definition, but you can update other fields.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.scheduleId
- * @param data.requestBody
- * @returns ScheduleRead Successful Response
- * @throws ApiError
- */
-export const schedulesUpdateSchedule = (
-  data: SchedulesUpdateScheduleData
-): CancelablePromise<SchedulesUpdateScheduleResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/schedules/{schedule_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      schedule_id: data.scheduleId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Schedule
- * Delete a schedule from a workflow.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.scheduleId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const schedulesDeleteSchedule = (
-  data: SchedulesDeleteScheduleData
-): CancelablePromise<SchedulesDeleteScheduleResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/schedules/{schedule_id}",
-    path: {
-      workspace_id: data.workspaceId,
-      schedule_id: data.scheduleId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Search Schedules
- * **[WORK IN PROGRESS]** Search for schedules.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ScheduleRead Successful Response
- * @throws ApiError
- */
-export const schedulesSearchSchedules = (
-  data: SchedulesSearchSchedulesData
-): CancelablePromise<SchedulesSearchSchedulesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/schedules/search",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Tags
- * List all tags for the current workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns TagRead Successful Response
- * @throws ApiError
- */
-export const tagsListTags = (
-  data: TagsListTagsData
-): CancelablePromise<TagsListTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Tag
- * Create a new tag.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TagRead Successful Response
- * @throws ApiError
- */
-export const tagsCreateTag = (
-  data: TagsCreateTagData
-): CancelablePromise<TagsCreateTagResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Tag
- * Get a specific tag by ID.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns TagRead Successful Response
- * @throws ApiError
- */
-export const tagsGetTag = (
-  data: TagsGetTagData
-): CancelablePromise<TagsGetTagResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Tag
- * Update an existing tag.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TagRead Successful Response
- * @throws ApiError
- */
-export const tagsUpdateTag = (
-  data: TagsUpdateTagData
-): CancelablePromise<TagsUpdateTagResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Tag
- * Delete a tag.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const tagsDeleteTag = (
-  data: TagsDeleteTagData
-): CancelablePromise<TagsDeleteTagResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Users:Current User
- * @returns UserRead Successful Response
- * @throws ApiError
- */
-export const usersUsersCurrentUser =
-  (): CancelablePromise<UsersUsersCurrentUserResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/users/me",
-      errors: {
-        401: "Missing token or inactive user.",
-      },
-    })
-  }
-
-/**
- * Users:Patch Current User
- * Update the current user's profile.
- *
- * Replaces the fastapi-users route, which also accepted email and password
- * without the current password.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns UserRead Successful Response
- * @throws ApiError
- */
-export const usersUsersPatchCurrentUser = (
-  data: UsersUsersPatchCurrentUserData
-): CancelablePromise<UsersUsersPatchCurrentUserResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/users/me",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Current User Login Methods
- * Report which sign-in credentials the current user can change.
- * @returns LoginMethodsRead Successful Response
- * @throws ApiError
- */
-export const usersGetCurrentUserLoginMethods =
-  (): CancelablePromise<UsersGetCurrentUserLoginMethodsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/users/me/login-methods",
-    })
-  }
-
-/**
- * Change Current User Password
- * Change the current user's password and sign out their other sessions.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const usersChangeCurrentUserPassword = (
-  data: UsersChangeCurrentUserPasswordData
-): CancelablePromise<UsersChangeCurrentUserPasswordResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/users/me/password",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Search User
- * Find a member of the caller's organization by email.
- *
- * Users outside the caller's organization return 404, the same as an unknown
- * email, so the route cannot be used to enumerate accounts. Platform admins
- * are scoped the same way; platform-wide lookups go through ``/admin/users``.
- * @param data The data for the request.
- * @param data.email
- * @param data.workspaceId
- * @returns UserSearchRead Successful Response
- * @throws ApiError
- */
-export const usersSearchUser = (
-  data: UsersSearchUserData = {}
-): CancelablePromise<UsersSearchUserResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/users/search",
-    query: {
-      email: data.email,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Organization
- * Get the current organization.
- *
- * Returns basic information about the organization the authenticated user belongs to.
- * @returns tracecat__organization__schemas__OrgRead Successful Response
- * @throws ApiError
- */
-export const organizationGetOrganization =
-  (): CancelablePromise<OrganizationGetOrganizationResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization",
-    })
-  }
-
-/**
- * Delete Organization
- * Delete the current organization.
- *
- * Restricted to organization owners/admins through tenant RBAC.
- * @param data The data for the request.
- * @param data.confirm Must exactly match the organization name.
- * @returns void Successful Response
- * @throws ApiError
- */
-export const organizationDeleteOrganization = (
-  data: OrganizationDeleteOrganizationData = {}
-): CancelablePromise<OrganizationDeleteOrganizationResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/organization",
-    query: {
-      confirm: data.confirm,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Current User Organization Memberships
- * List active organizations the current user belongs to.
- * @returns tracecat__organization__schemas__OrgRead Successful Response
- * @throws ApiError
- */
-export const organizationListCurrentUserOrganizationMemberships =
-  (): CancelablePromise<OrganizationListCurrentUserOrganizationMembershipsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/memberships",
-    })
-  }
-
-/**
- * List Organization Domains
- * List domains assigned to the current organization.
- * @returns tracecat__organization__schemas__OrgDomainRead Successful Response
- * @throws ApiError
- */
-export const organizationListOrganizationDomains =
-  (): CancelablePromise<OrganizationListOrganizationDomainsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/domains",
-    })
-  }
-
-/**
- * Get Organization Entitlements
- * Get the effective entitlements for the current organization.
- * @returns EffectiveEntitlements Successful Response
- * @throws ApiError
- */
-export const organizationGetOrganizationEntitlements =
-  (): CancelablePromise<OrganizationGetOrganizationEntitlementsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/entitlements",
-    })
-  }
-
-/**
- * Get Organization Limits
- * Get the current organization's concurrency limits and observed usage.
- * @returns OrganizationLimitsRead Successful Response
- * @throws ApiError
- */
-export const organizationGetOrganizationLimits =
-  (): CancelablePromise<OrganizationGetOrganizationLimitsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/limits",
-    })
-  }
-
-/**
- * Get Current Org Member
- * Get the current user's organization membership.
- *
- * Returns the organization membership details for the authenticated user,
- * including their org role (member, admin, or owner).
- *
- * This endpoint doesn't require admin access - any authenticated org member
- * can view their own membership details.
- * @returns OrgMemberDetail Successful Response
- * @throws ApiError
- */
-export const organizationGetCurrentOrgMember =
-  (): CancelablePromise<OrganizationGetCurrentOrgMemberResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/members/me",
-    })
-  }
-
-/**
- * List Org Members
- * @returns OrgMemberRead Successful Response
- * @throws ApiError
- */
-export const organizationListOrgMembers =
-  (): CancelablePromise<OrganizationListOrgMembersResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/members",
-    })
-  }
-
-/**
- * Trace Org Member Access
- * Trace a member's roles to their direct and group sources.
- * @param data The data for the request.
- * @param data.userId
- * @returns MemberAccessTrace Successful Response
- * @throws ApiError
- */
-export const organizationTraceOrgMemberAccess = (
-  data: OrganizationTraceOrgMemberAccessData
-): CancelablePromise<OrganizationTraceOrgMemberAccessResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/members/{user_id}/access",
-    path: {
-      user_id: data.userId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Org Member
- * @param data The data for the request.
- * @param data.userId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const organizationDeleteOrgMember = (
-  data: OrganizationDeleteOrgMemberData
-): CancelablePromise<OrganizationDeleteOrgMemberResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/organization/members/{user_id}",
-    path: {
-      user_id: data.userId,
-    },
-    errors: {
-      409: "The member is managed by the identity provider.",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Org Member
- * @param data The data for the request.
- * @param data.userId
- * @param data.requestBody
- * @returns OrgMemberDetail Successful Response
- * @throws ApiError
- */
-export const organizationUpdateOrgMember = (
-  data: OrganizationUpdateOrgMemberData
-): CancelablePromise<OrganizationUpdateOrgMemberResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/organization/members/{user_id}",
-    path: {
-      user_id: data.userId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Change Org Member Email
- * Change a member's sign-in email and sign them out of every session.
- * @param data The data for the request.
- * @param data.userId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const organizationChangeOrgMemberEmail = (
-  data: OrganizationChangeOrgMemberEmailData
-): CancelablePromise<OrganizationChangeOrgMemberEmailResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/organization/members/{user_id}/email",
-    path: {
-      user_id: data.userId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "The email can't be used.",
-      403: "The member is a superuser or belongs to another organization.",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Sessions
- * @returns SessionRead Successful Response
- * @throws ApiError
- */
-export const organizationListSessions =
-  (): CancelablePromise<OrganizationListSessionsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/sessions",
-    })
-  }
-
-/**
- * Delete Session
- * @param data The data for the request.
- * @param data.sessionId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const organizationDeleteSession = (
-  data: OrganizationDeleteSessionData
-): CancelablePromise<OrganizationDeleteSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/organization/sessions/{session_id}",
-    path: {
-      session_id: data.sessionId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Invitation
- * Create an invitation carrying one or more role grants.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns InvitationRead Successful Response
- * @throws ApiError
- */
-export const invitationsCreateInvitation = (
-  data: InvitationsCreateInvitationData
-): CancelablePromise<InvitationsCreateInvitationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/invitations",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Accept Invitation
- * Accept an invitation and join the organization.
- *
- * This endpoint doesn't require organization context since the user
- * may not belong to any organization yet. Uses AuthenticatedUserOnly
- * which only requires an authenticated user (role.organization_id is None).
- * @param data The data for the request.
- * @param data.requestBody
- * @returns string Successful Response
- * @throws ApiError
- */
-export const invitationsAcceptInvitation = (
-  data: InvitationsAcceptInvitationData
-): CancelablePromise<InvitationsAcceptInvitationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/invitations/accept",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List My Pending Invitations
- * List pending, unexpired invitations for the authenticated user.
- * @returns PendingInvitationRead Successful Response
- * @throws ApiError
- */
-export const invitationsListMyPendingInvitations =
-  (): CancelablePromise<InvitationsListMyPendingInvitationsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/invitations/pending/me",
-    })
-  }
-
-/**
- * Get Invitation By Token
- * Get minimal invitation details by token (public endpoint for UI).
- *
- * Returns organization name and inviter info for the acceptance page.
- * If user is authenticated, also returns whether their email matches the invitation.
- * @param data The data for the request.
- * @param data.token
- * @returns InvitationReadMinimal Successful Response
- * @throws ApiError
- */
-export const invitationsGetInvitationByToken = (
-  data: InvitationsGetInvitationByTokenData
-): CancelablePromise<InvitationsGetInvitationByTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/invitations/token/{token}",
-    path: {
-      token: data.token,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Revoke Invitation
- * Revoke a pending invitation.
- * @param data The data for the request.
- * @param data.invitationId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const invitationsRevokeInvitation = (
-  data: InvitationsRevokeInvitationData
-): CancelablePromise<InvitationsRevokeInvitationResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/invitations/{invitation_id}",
-    path: {
-      invitation_id: data.invitationId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Resend Invitation
- * Queue another delivery of a pending invitation email.
- * @param data The data for the request.
- * @param data.invitationId
- * @returns InvitationRead Successful Response
- * @throws ApiError
- */
-export const invitationsResendInvitation = (
-  data: InvitationsResendInvitationData
-): CancelablePromise<InvitationsResendInvitationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/invitations/{invitation_id}/resend",
-    path: {
-      invitation_id: data.invitationId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Invitation Token
- * Get the token for a specific invitation (admin only).
- *
- * This endpoint is used to generate shareable invitation links.
- * @param data The data for the request.
- * @param data.invitationId
- * @returns InvitationTokenRead Successful Response
- * @throws ApiError
- */
-export const invitationsGetInvitationToken = (
-  data: InvitationsGetInvitationTokenData
-): CancelablePromise<InvitationsGetInvitationTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/invitations/{invitation_id}/token",
-    path: {
-      invitation_id: data.invitationId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Organization Service Accounts
- * @param data The data for the request.
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_ServiceAccountRead_ Successful Response
- * @throws ApiError
- */
-export const serviceAccountsListOrganizationServiceAccounts = (
-  data: ServiceAccountsListOrganizationServiceAccountsData = {}
-): CancelablePromise<ServiceAccountsListOrganizationServiceAccountsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/service-accounts",
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Organization Service Account
- * @param data The data for the request.
- * @param data.requestBody
- * @returns ServiceAccountApiKeyIssueResponse Successful Response
- * @throws ApiError
- */
-export const serviceAccountsCreateOrganizationServiceAccount = (
-  data: ServiceAccountsCreateOrganizationServiceAccountData
-): CancelablePromise<ServiceAccountsCreateOrganizationServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/service-accounts",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Organization Service Account Scopes
- * @returns ServiceAccountScopeList Successful Response
- * @throws ApiError
- */
-export const serviceAccountsListOrganizationServiceAccountScopes =
-  (): CancelablePromise<ServiceAccountsListOrganizationServiceAccountScopesResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/service-accounts/scopes",
-    })
-  }
-
-/**
- * Get Organization Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @returns ServiceAccountRead Successful Response
- * @throws ApiError
- */
-export const serviceAccountsGetOrganizationServiceAccount = (
-  data: ServiceAccountsGetOrganizationServiceAccountData
-): CancelablePromise<ServiceAccountsGetOrganizationServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/service-accounts/{service_account_id}",
-    path: {
-      service_account_id: data.serviceAccountId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Organization Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.requestBody
- * @returns ServiceAccountRead Successful Response
- * @throws ApiError
- */
-export const serviceAccountsUpdateOrganizationServiceAccount = (
-  data: ServiceAccountsUpdateOrganizationServiceAccountData
-): CancelablePromise<ServiceAccountsUpdateOrganizationServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/organization/service-accounts/{service_account_id}",
-    path: {
-      service_account_id: data.serviceAccountId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Organization Service Account Api Keys
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_ServiceAccountApiKeyRead_ Successful Response
- * @throws ApiError
- */
-export const serviceAccountsListOrganizationServiceAccountApiKeys = (
-  data: ServiceAccountsListOrganizationServiceAccountApiKeysData
-): CancelablePromise<ServiceAccountsListOrganizationServiceAccountApiKeysResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/service-accounts/{service_account_id}/api-keys",
-    path: {
-      service_account_id: data.serviceAccountId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Organization Service Account Api Key
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.requestBody
- * @returns ServiceAccountApiKeyIssueResponse Successful Response
- * @throws ApiError
- */
-export const serviceAccountsCreateOrganizationServiceAccountApiKey = (
-  data: ServiceAccountsCreateOrganizationServiceAccountApiKeyData
-): CancelablePromise<ServiceAccountsCreateOrganizationServiceAccountApiKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/service-accounts/{service_account_id}/api-keys",
-    path: {
-      service_account_id: data.serviceAccountId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Disable Organization Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const serviceAccountsDisableOrganizationServiceAccount = (
-  data: ServiceAccountsDisableOrganizationServiceAccountData
-): CancelablePromise<ServiceAccountsDisableOrganizationServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/service-accounts/{service_account_id}/disable",
-    path: {
-      service_account_id: data.serviceAccountId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Enable Organization Service Account
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const serviceAccountsEnableOrganizationServiceAccount = (
-  data: ServiceAccountsEnableOrganizationServiceAccountData
-): CancelablePromise<ServiceAccountsEnableOrganizationServiceAccountResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/service-accounts/{service_account_id}/enable",
-    path: {
-      service_account_id: data.serviceAccountId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Revoke Organization Service Account Api Key
- * @param data The data for the request.
- * @param data.serviceAccountId
- * @param data.apiKeyId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const serviceAccountsRevokeOrganizationServiceAccountApiKey = (
-  data: ServiceAccountsRevokeOrganizationServiceAccountApiKeyData
-): CancelablePromise<ServiceAccountsRevokeOrganizationServiceAccountApiKeyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke",
-    path: {
-      service_account_id: data.serviceAccountId,
-      api_key_id: data.apiKeyId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Models
- * List all available AI models.
- * @returns ModelConfig Successful Response
- * @throws ApiError
- */
-export const agentListModels =
-  (): CancelablePromise<AgentListModelsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/agent/models",
-    })
-  }
-
-/**
- * List Providers
- * List all available AI model providers.
- * @returns string Successful Response
- * @throws ApiError
- */
-export const agentListProviders =
-  (): CancelablePromise<AgentListProvidersResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/agent/providers",
-    })
-  }
-
-/**
- * Get Providers Status
- * Get credential status for all providers.
- * @returns boolean Successful Response
- * @throws ApiError
- */
-export const agentGetProvidersStatus =
-  (): CancelablePromise<AgentGetProvidersStatusResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/agent/providers/status",
-    })
-  }
-
-/**
- * List Provider Credential Configs
- * List credential field configurations for all providers.
- * @returns ProviderCredentialConfig Successful Response
- * @throws ApiError
- */
-export const agentListProviderCredentialConfigs =
-  (): CancelablePromise<AgentListProviderCredentialConfigsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/agent/providers/configs",
-    })
-  }
-
-/**
- * Get Provider Credential Config
- * Get credential field configuration for a specific provider.
- * @param data The data for the request.
- * @param data.provider
- * @returns ProviderCredentialConfig Successful Response
- * @throws ApiError
- */
-export const agentGetProviderCredentialConfig = (
-  data: AgentGetProviderCredentialConfigData
-): CancelablePromise<AgentGetProviderCredentialConfigResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/agent/providers/{provider}/config",
-    path: {
-      provider: data.provider,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Provider Credentials
- * Create or update credentials for an AI provider.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns string Successful Response
- * @throws ApiError
- */
-export const agentCreateProviderCredentials = (
-  data: AgentCreateProviderCredentialsData
-): CancelablePromise<AgentCreateProviderCredentialsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/agent/credentials",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Provider Credentials
- * Update existing credentials for an AI provider.
- * @param data The data for the request.
- * @param data.provider
- * @param data.requestBody
- * @returns string Successful Response
- * @throws ApiError
- */
-export const agentUpdateProviderCredentials = (
-  data: AgentUpdateProviderCredentialsData
-): CancelablePromise<AgentUpdateProviderCredentialsResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/agent/credentials/{provider}",
-    path: {
-      provider: data.provider,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Provider Credentials
- * Delete credentials for an AI provider.
- * @param data The data for the request.
- * @param data.provider
- * @returns string Successful Response
- * @throws ApiError
- */
-export const agentDeleteProviderCredentials = (
-  data: AgentDeleteProviderCredentialsData
-): CancelablePromise<AgentDeleteProviderCredentialsResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/agent/credentials/{provider}",
-    path: {
-      provider: data.provider,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Refresh Provider Models
- * Re-discover models for Bedrock or a built-in gateway provider.
- * @param data The data for the request.
- * @param data.provider
- * @returns number Successful Response
- * @throws ApiError
- */
-export const agentRefreshProviderModels = (
-  data: AgentRefreshProviderModelsData
-): CancelablePromise<AgentRefreshProviderModelsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/agent/providers/{provider}/refresh",
-    path: {
-      provider: data.provider,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Subscribe Bedrock Model
- * Accept the AWS Marketplace offer for a Bedrock catalog model.
- * @param data The data for the request.
- * @param data.catalogId
- * @returns BedrockSubscriptionRead Successful Response
- * @throws ApiError
- */
-export const agentSubscribeBedrockModel = (
-  data: AgentSubscribeBedrockModelData
-): CancelablePromise<AgentSubscribeBedrockModelResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/agent/providers/bedrock/models/{catalog_id}/subscribe",
-    path: {
-      catalog_id: data.catalogId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Default Model
- * Get the organization's default AI model.
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentGetDefaultModel =
-  (): CancelablePromise<AgentGetDefaultModelResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/agent/default-model",
-    })
-  }
-
-/**
- * Set Default Model
- * Set the organization's default AI model by catalog id.
- *
- * Names aren't unique once an org enables the same ``model_name`` under
- * multiple providers (e.g. ``openai/gpt-4o`` + ``azure_openai/gpt-4o``),
- * so the selection is keyed by catalog row. Rejects catalog ids that
- * aren't enabled for this org with a 404.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns DefaultModelSelection Successful Response
- * @throws ApiError
- */
-export const agentSetDefaultModel = (
-  data: AgentSetDefaultModelData
-): CancelablePromise<AgentSetDefaultModelResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/agent/default-model",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Default Model Selection
- * Get the organization's canonical default model selection.
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentGetDefaultModelSelection =
-  (): CancelablePromise<AgentGetDefaultModelSelectionResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/agent/default-model-selection",
-    })
-  }
-
-/**
- * Set Default Model Selection
- * Set the organization's canonical default model selection.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns DefaultModelSelection Successful Response
- * @throws ApiError
- */
-export const agentSetDefaultModelSelection = (
-  data: AgentSetDefaultModelSelectionData
-): CancelablePromise<AgentSetDefaultModelSelectionResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/agent/default-model-selection",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Catalog
- * List catalog entries with optional filtering and pagination.
- * @param data The data for the request.
- * @param data.provider
- * @param data.modelName
- * @param data.cursor
- * @param data.limit
- * @returns AgentCatalogListResponse Successful Response
- * @throws ApiError
- */
-export const listCatalog = (
-  data: ListCatalogData = {}
-): CancelablePromise<ListCatalogResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/agent-catalog",
-    query: {
-      provider: data.provider,
-      model_name: data.modelName,
-      cursor: data.cursor,
-      limit: data.limit,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Catalog Entry
- * Create an org-scoped catalog entry and auto-enable it at the org level.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns AgentCatalogRead Successful Response
- * @throws ApiError
- */
-export const createCatalogEntry = (
-  data: CreateCatalogEntryData
-): CancelablePromise<CreateCatalogEntryResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/agent-catalog",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Catalog Entry
- * Get a specific catalog entry.
- * @param data The data for the request.
- * @param data.catalogId
- * @returns AgentCatalogRead Successful Response
- * @throws ApiError
- */
-export const getCatalogEntry = (
-  data: GetCatalogEntryData
-): CancelablePromise<GetCatalogEntryResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/agent-catalog/{catalog_id}",
-    path: {
-      catalog_id: data.catalogId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Catalog Entry
- * Update metadata on an org-scoped catalog entry.
- * @param data The data for the request.
- * @param data.catalogId
- * @param data.requestBody
- * @returns AgentCatalogRead Successful Response
- * @throws ApiError
- */
-export const updateCatalogEntry = (
-  data: UpdateCatalogEntryData
-): CancelablePromise<UpdateCatalogEntryResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/organization/agent-catalog/{catalog_id}",
-    path: {
-      catalog_id: data.catalogId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Catalog Entry
- * Delete an org-scoped catalog entry.
- * @param data The data for the request.
- * @param data.catalogId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const deleteCatalogEntry = (
-  data: DeleteCatalogEntryData
-): CancelablePromise<DeleteCatalogEntryResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/organization/agent-catalog/{catalog_id}",
-    path: {
-      catalog_id: data.catalogId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace Models
- * Get models accessible to a workspace, and its default model.
- *
- * Returns the full effective set; the list is bounded by org enablement
- * and is expected to be small, so pagination is not used here. The default
- * is the organization's default model, if it is enabled for this workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns WorkspaceAgentModelListResponse Successful Response
- * @throws ApiError
- */
-export const getWorkspaceModels = (
-  data: GetWorkspaceModelsData
-): CancelablePromise<GetWorkspaceModelsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent-models",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace Model Access
- * Get a workspace's model subset and the organization models it can use.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns WorkspaceAgentModelAccessRead Successful Response
- * @throws ApiError
- */
-export const getWorkspaceModelAccess = (
-  data: GetWorkspaceModelAccessData
-): CancelablePromise<GetWorkspaceModelAccessResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent-model-access",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Workspace Model Access
- * Replace a workspace's model subset, or clear it to inherit the org's models.
- *
- * Every catalog ID must be enabled for the organization.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkspaceAgentModelAccessRead Successful Response
- * @throws ApiError
- */
-export const updateWorkspaceModelAccess = (
-  data: UpdateWorkspaceModelAccessData
-): CancelablePromise<UpdateWorkspaceModelAccessResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/workspaces/{workspace_id}/agent-model-access",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Enable Model
- * Enable a model for org or workspace.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns AgentModelAccessRead Successful Response
- * @throws ApiError
- */
-export const enableModel = (
-  data: EnableModelData
-): CancelablePromise<EnableModelResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/agent-model-access",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Enabled Models
- * List enabled models with pagination.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.cursor
- * @param data.limit
- * @returns AgentModelAccessListResponse Successful Response
- * @throws ApiError
- */
-export const listEnabledModels = (
-  data: ListEnabledModelsData = {}
-): CancelablePromise<ListEnabledModelsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/agent-model-access",
-    query: {
-      workspace_id: data.workspaceId,
-      cursor: data.cursor,
-      limit: data.limit,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Disable Model
- * Disable a model.
- * @param data The data for the request.
- * @param data.accessId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const disableModel = (
-  data: DisableModelData
-): CancelablePromise<DisableModelResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/organization/agent-model-access/{access_id}",
-    path: {
-      access_id: data.accessId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Custom Provider
- * Create a new custom LLM provider.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns AgentCustomProviderRead Successful Response
- * @throws ApiError
- */
-export const createCustomProvider = (
-  data: CreateCustomProviderData
-): CancelablePromise<CreateCustomProviderResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/agent-custom-providers",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Custom Providers
- * List organization custom providers with pagination.
- * @param data The data for the request.
- * @param data.cursor
- * @param data.limit
- * @returns AgentCustomProviderListResponse Successful Response
- * @throws ApiError
- */
-export const listCustomProviders = (
-  data: ListCustomProvidersData = {}
-): CancelablePromise<ListCustomProvidersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/agent-custom-providers",
-    query: {
-      cursor: data.cursor,
-      limit: data.limit,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Custom Provider
- * Get a specific custom provider.
- * @param data The data for the request.
- * @param data.providerId
- * @returns AgentCustomProviderRead Successful Response
- * @throws ApiError
- */
-export const getCustomProvider = (
-  data: GetCustomProviderData
-): CancelablePromise<GetCustomProviderResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/agent-custom-providers/{provider_id}",
-    path: {
-      provider_id: data.providerId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Custom Provider
- * Update custom provider configuration.
- * @param data The data for the request.
- * @param data.providerId
- * @param data.requestBody
- * @returns AgentCustomProviderRead Successful Response
- * @throws ApiError
- */
-export const updateCustomProvider = (
-  data: UpdateCustomProviderData
-): CancelablePromise<UpdateCustomProviderResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/organization/agent-custom-providers/{provider_id}",
-    path: {
-      provider_id: data.providerId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Custom Provider
- * Delete a custom provider.
- * @param data The data for the request.
- * @param data.providerId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const deleteCustomProvider = (
-  data: DeleteCustomProviderData
-): CancelablePromise<DeleteCustomProviderResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/organization/agent-custom-providers/{provider_id}",
-    path: {
-      provider_id: data.providerId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Refresh Custom Provider Catalog
- * Trigger model discovery for a custom provider.
- * @param data The data for the request.
- * @param data.providerId
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const refreshCustomProviderCatalog = (
-  data: RefreshCustomProviderCatalogData
-): CancelablePromise<RefreshCustomProviderCatalogResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/agent-custom-providers/{provider_id}/refresh",
-    path: {
-      provider_id: data.providerId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Validate Custom Provider Connection
- * Test provider connectivity without saving.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns boolean Successful Response
- * @throws ApiError
- */
-export const validateCustomProviderConnection = (
-  data: ValidateCustomProviderConnectionData
-): CancelablePromise<ValidateCustomProviderConnectionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/agent-custom-providers/validate",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Workspace Providers Status
- * Get workspace credential status for all providers.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns boolean Successful Response
- * @throws ApiError
- */
-export const agentGetWorkspaceProvidersStatus = (
-  data: AgentGetWorkspaceProvidersStatusData
-): CancelablePromise<AgentGetWorkspaceProvidersStatusResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/workspace/providers/status",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Channel Token
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentChannelTokenRead Successful Response
- * @throws ApiError
- */
-export const agentChannelsCreateChannelToken = (
-  data: AgentChannelsCreateChannelTokenData
-): CancelablePromise<AgentChannelsCreateChannelTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channels/tokens",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Channel Tokens
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.agentPresetId Filter by agent preset
- * @param data.channelType Filter by channel type
- * @returns AgentChannelTokenRead Successful Response
- * @throws ApiError
- */
-export const agentChannelsListChannelTokens = (
-  data: AgentChannelsListChannelTokensData
-): CancelablePromise<AgentChannelsListChannelTokensResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channels/tokens",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      agent_preset_id: data.agentPresetId,
-      channel_type: data.channelType,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Channel Token
- * @param data The data for the request.
- * @param data.tokenId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentChannelTokenRead Successful Response
- * @throws ApiError
- */
-export const agentChannelsUpdateChannelToken = (
-  data: AgentChannelsUpdateChannelTokenData
-): CancelablePromise<AgentChannelsUpdateChannelTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}",
-    path: {
-      token_id: data.tokenId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Channel Token
- * @param data The data for the request.
- * @param data.tokenId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentChannelsDeleteChannelToken = (
-  data: AgentChannelsDeleteChannelTokenData
-): CancelablePromise<AgentChannelsDeleteChannelTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}",
-    path: {
-      token_id: data.tokenId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Rotate Channel Token
- * @param data The data for the request.
- * @param data.tokenId
- * @param data.workspaceId
- * @returns AgentChannelTokenRead Successful Response
- * @throws ApiError
- */
-export const agentChannelsRotateChannelToken = (
-  data: AgentChannelsRotateChannelTokenData
-): CancelablePromise<AgentChannelsRotateChannelTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}/rotate",
-    path: {
-      token_id: data.tokenId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Start Slack Oauth
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SlackOAuthStartResponse Successful Response
- * @throws ApiError
- */
-export const agentChannelsStartSlackOauth = (
-  data: AgentChannelsStartSlackOauthData
-): CancelablePromise<AgentChannelsStartSlackOauthResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channels/tokens/slack/oauth/start",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Bots
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.agentPresetId
- * @param data.provider
- * @param data.appOwner
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_AgentChannelBotRead_ Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsListBots = (
-  data: AgentChannelBotsListBotsData
-): CancelablePromise<AgentChannelBotsListBotsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channel-bots",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      agent_preset_id: data.agentPresetId,
-      provider: data.provider,
-      app_owner: data.appOwner,
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Bot
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentChannelBotRead Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsCreateBot = (
-  data: AgentChannelBotsCreateBotData
-): CancelablePromise<AgentChannelBotsCreateBotResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channel-bots",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Bot
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentChannelBotRead Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsUpdateBot = (
-  data: AgentChannelBotsUpdateBotData
-): CancelablePromise<AgentChannelBotsUpdateBotResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Rotate Bot Endpoint
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @returns AgentChannelBotRead Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsRotateBotEndpoint = (
-  data: AgentChannelBotsRotateBotEndpointData
-): CancelablePromise<AgentChannelBotsRotateBotEndpointResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/rotate",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Disconnect Bot
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @returns AgentChannelBotRead Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsDisconnectBot = (
-  data: AgentChannelBotsDisconnectBotData
-): CancelablePromise<AgentChannelBotsDisconnectBotResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/disconnect",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Install Bot
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ChannelBotInstallResult Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsInstallBot = (
-  data: AgentChannelBotsInstallBotData
-): CancelablePromise<AgentChannelBotsInstallBotResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/install",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Platform Apps
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns ChannelBotPlatformApp Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsListPlatformApps = (
-  data: AgentChannelBotsListPlatformAppsData
-): CancelablePromise<AgentChannelBotsListPlatformAppsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/platform-apps",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Install Platform Bot
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ChannelBotInstallResult Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsInstallPlatformBot = (
-  data: AgentChannelBotsInstallPlatformBotData
-): CancelablePromise<AgentChannelBotsInstallPlatformBotResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/platform-apps/install",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Bot App Manifest
- * What an admin takes to the provider to create the bot's own app.
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.appName
- * @returns ChannelBotAppManifest Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsGetBotAppManifest = (
-  data: AgentChannelBotsGetBotAppManifestData
-): CancelablePromise<AgentChannelBotsGetBotAppManifestResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/app-manifest",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      app_name: data.appName,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Workspace Routes
- * Every channel the workspace's bots answer in, across bots, with its agent.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.q
- * @param data.limit
- * @param data.cursor
- * @returns AgentChannelWorkspaceRoutesPage Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsListWorkspaceRoutes = (
-  data: AgentChannelBotsListWorkspaceRoutesData
-): CancelablePromise<AgentChannelBotsListWorkspaceRoutesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/routes",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      q: data.q,
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Bot Routes
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.agentPresetId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_AgentChannelRouteRead_ Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsListBotRoutes = (
-  data: AgentChannelBotsListBotRoutesData
-): CancelablePromise<AgentChannelBotsListBotRoutesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      agent_preset_id: data.agentPresetId,
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Add Bot Route
- * Route a channel that has no route yet; 409 when it has one.
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentChannelRouteRead Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsAddBotRoute = (
-  data: AgentChannelBotsAddBotRouteData
-): CancelablePromise<AgentChannelBotsAddBotRouteResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Set Bot Route
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentChannelRouteRead Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsSetBotRoute = (
-  data: AgentChannelBotsSetBotRouteData
-): CancelablePromise<AgentChannelBotsSetBotRouteResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Bot Route
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.providerChannelId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsDeleteBotRoute = (
-  data: AgentChannelBotsDeleteBotRouteData
-): CancelablePromise<AgentChannelBotsDeleteBotRouteResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      provider_channel_id: data.providerChannelId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Bot Channels
- * The channels the bot is a member of, for an install of any app.
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_ChannelBotChannel_ Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsListBotChannels = (
-  data: AgentChannelBotsListBotChannelsData
-): CancelablePromise<AgentChannelBotsListBotChannelsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/channels",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-      424: "The bot's app lacks the scopes to list channels; reinstall it",
-      501: "The bot's provider cannot list its channels",
-    },
-  })
-}
-
-/**
- * List Bot Routable Channels
- * @param data The data for the request.
- * @param data.botId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_ChannelBotChannel_ Successful Response
- * @throws ApiError
- */
-export const agentChannelBotsListBotRoutableChannels = (
-  data: AgentChannelBotsListBotRoutableChannelsData
-): CancelablePromise<AgentChannelBotsListBotRoutableChannelsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routable-channels",
-    path: {
-      bot_id: data.botId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-      424: "The bot's app lacks the scopes to list channels; reinstall it",
-      501: "The bot's provider cannot list its channels",
-    },
-  })
-}
-
-/**
- * List Agent Presets
- * List all agent presets for the current workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.useInChat
- * @returns AgentPresetReadMinimal Successful Response
- * @throws ApiError
- */
-export const agentPresetsListAgentPresets = (
-  data: AgentPresetsListAgentPresetsData
-): CancelablePromise<AgentPresetsListAgentPresetsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      use_in_chat: data.useInChat,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Agent Preset
- * Create a new agent preset.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentPresetRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsCreateAgentPreset = (
-  data: AgentPresetsCreateAgentPresetData
-): CancelablePromise<AgentPresetsCreateAgentPresetResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/presets",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Invalid agent preset configuration",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Agent Preset Workflow References
- * Page through the workflows that run each agent preset.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_AgentPresetWorkflowReference_ Successful Response
- * @throws ApiError
- */
-export const agentPresetsListAgentPresetWorkflowReferences = (
-  data: AgentPresetsListAgentPresetWorkflowReferencesData
-): CancelablePromise<AgentPresetsListAgentPresetWorkflowReferencesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/workflow-references",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      400: "Invalid cursor",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Preview Tool Policy
- * Evaluate unsaved tool selections without changing a preset.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentPresetToolPolicyRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsPreviewToolPolicy = (
-  data: AgentPresetsPreviewToolPolicyData
-): CancelablePromise<AgentPresetsPreviewToolPolicyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/presets/tool-policy",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Invalid tool policy selections",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Agent Preset Approver Options
- * Page through the principals that already apply in this workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.search
- * @returns CursorPaginatedResponse_AgentPresetApproverRead_ Successful Response
- * @throws ApiError
- */
-export const agentPresetsListAgentPresetApproverOptions = (
-  data: AgentPresetsListAgentPresetApproverOptionsData
-): CancelablePromise<AgentPresetsListAgentPresetApproverOptionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/approver-options",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      search: data.search,
-    },
-    errors: {
-      400: "Invalid cursor",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Agent Preset Approvers
- * Page through who may approve the preset's tool calls; none = default rule.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_AgentPresetApproverRead_ Successful Response
- * @throws ApiError
- */
-export const agentPresetsListAgentPresetApprovers = (
-  data: AgentPresetsListAgentPresetApproversData
-): CancelablePromise<AgentPresetsListAgentPresetApproversResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      400: "Invalid cursor",
-      404: "Agent preset not found",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Add Agent Preset Approvers
- * Add who may approve the preset's tool calls; idempotent, applies at once.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentPresetApproverRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsAddAgentPresetApprovers = (
-  data: AgentPresetsAddAgentPresetApproversData
-): CancelablePromise<AgentPresetsAddAgentPresetApproversResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Approvers outside the workspace, or over the cap",
-      404: "Agent preset not found",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Remove Agent Preset Approvers
- * Remove approvers; idempotent. Removing the last restores the default rule.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentPresetsRemoveAgentPresetApprovers = (
-  data: AgentPresetsRemoveAgentPresetApproversData
-): CancelablePromise<AgentPresetsRemoveAgentPresetApproversResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      404: "Agent preset not found",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Agent Preset
- * Retrieve an agent preset by ID.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @returns AgentPresetRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsGetAgentPreset = (
-  data: AgentPresetsGetAgentPresetData
-): CancelablePromise<AgentPresetsGetAgentPresetResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Agent Preset
- * Update an existing agent preset.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentPresetRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsUpdateAgentPreset = (
-  data: AgentPresetsUpdateAgentPresetData
-): CancelablePromise<AgentPresetsUpdateAgentPresetResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Invalid agent preset configuration",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Agent Preset
- * Delete an agent preset.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentPresetsDeleteAgentPreset = (
-  data: AgentPresetsDeleteAgentPresetData
-): CancelablePromise<AgentPresetsDeleteAgentPresetResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      400: "Agent preset is the default agent of an installed channel app",
-      404: "Agent preset not found",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Agent Preset By Slug
- * Retrieve an agent preset by slug.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns AgentPresetRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsGetAgentPresetBySlug = (
-  data: AgentPresetsGetAgentPresetBySlugData
-): CancelablePromise<AgentPresetsGetAgentPresetBySlugResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/by-slug/{slug}",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Agent Preset Channel Tools
- * List the tools the agent's channel connections grant; approvals live in `tool_approvals`.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @returns AgentPresetChannelToolsRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsListAgentPresetChannelTools = (
-  data: AgentPresetsListAgentPresetChannelToolsData
-): CancelablePromise<AgentPresetsListAgentPresetChannelToolsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/channel-tools",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Agent Preset Versions
- * List immutable versions for an agent preset.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_AgentPresetVersionReadMinimal_ Successful Response
- * @throws ApiError
- */
-export const agentPresetsListAgentPresetVersions = (
-  data: AgentPresetsListAgentPresetVersionsData
-): CancelablePromise<AgentPresetsListAgentPresetVersionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      400: "Invalid agent preset configuration",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Agent Preset Version
- * Retrieve an immutable agent preset version.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.versionId
- * @param data.workspaceId
- * @returns AgentPresetVersionRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsGetAgentPresetVersion = (
-  data: AgentPresetsGetAgentPresetVersionData
-): CancelablePromise<AgentPresetsGetAgentPresetVersionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}",
-    path: {
-      preset_id: data.presetId,
-      version_id: data.versionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      400: "Invalid agent preset configuration",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Compare Agent Preset Versions
- * Compare two preset versions belonging to the same preset.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.versionId
- * @param data.workspaceId
- * @param data.compareTo Version ID to compare against
- * @returns AgentPresetVersionDiff Successful Response
- * @throws ApiError
- */
-export const agentPresetsCompareAgentPresetVersions = (
-  data: AgentPresetsCompareAgentPresetVersionsData
-): CancelablePromise<AgentPresetsCompareAgentPresetVersionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/compare",
-    path: {
-      preset_id: data.presetId,
-      version_id: data.versionId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      compare_to: data.compareTo,
-    },
-    errors: {
-      400: "Invalid agent preset configuration",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Restore Agent Preset Version
- * Restore a historical preset version as current.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.versionId
- * @param data.workspaceId
- * @returns AgentPresetRead Successful Response
- * @throws ApiError
- */
-export const agentPresetsRestoreAgentPresetVersion = (
-  data: AgentPresetsRestoreAgentPresetVersionData
-): CancelablePromise<AgentPresetsRestoreAgentPresetVersionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/restore",
-    path: {
-      preset_id: data.presetId,
-      version_id: data.versionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      400: "Invalid agent preset configuration",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Move Agent Preset To Folder
- * Move an agent preset to a folder.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentPresetsMoveAgentPresetToFolder = (
-  data: AgentPresetsMoveAgentPresetToFolderData
-): CancelablePromise<AgentPresetsMoveAgentPresetToFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/move",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Preset Tags
- * List all tags for an agent preset.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_AgentTagRead_ Successful Response
- * @throws ApiError
- */
-export const agentPresetsListPresetTags = (
-  data: AgentPresetsListPresetTagsData
-): CancelablePromise<AgentPresetsListPresetTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Add Preset Tag
- * Add a tag to an agent preset.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentPresetsAddPresetTag = (
-  data: AgentPresetsAddPresetTagData
-): CancelablePromise<AgentPresetsAddPresetTagResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags",
-    path: {
-      preset_id: data.presetId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Remove Preset Tag
- * Remove a tag from an agent preset.
- * @param data The data for the request.
- * @param data.presetId
- * @param data.tagId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentPresetsRemovePresetTag = (
-  data: AgentPresetsRemovePresetTagData
-): CancelablePromise<AgentPresetsRemovePresetTagResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags/{tag_id}",
-    path: {
-      preset_id: data.presetId,
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Directory
- * Get directory items (presets and folders) in the given path.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.path Folder path
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentFoldersGetDirectory = (
-  data: AgentFoldersGetDirectoryData
-): CancelablePromise<AgentFoldersGetDirectoryResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent-folders/directory",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      path: data.path,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Folders
- * List folders under the specified parent path.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.parentPath Parent folder path
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_AgentFolderRead_ Successful Response
- * @throws ApiError
- */
-export const agentFoldersListFolders = (
-  data: AgentFoldersListFoldersData
-): CancelablePromise<AgentFoldersListFoldersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent-folders",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      parent_path: data.parentPath,
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Folder
- * Create a new agent folder.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentFolderRead Successful Response
- * @throws ApiError
- */
-export const agentFoldersCreateFolder = (
-  data: AgentFoldersCreateFolderData
-): CancelablePromise<AgentFoldersCreateFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent-folders",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Folder
- * Get folder details by ID.
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @returns AgentFolderRead Successful Response
- * @throws ApiError
- */
-export const agentFoldersGetFolder = (
-  data: AgentFoldersGetFolderData
-): CancelablePromise<AgentFoldersGetFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Folder
- * Update a folder (rename).
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentFolderRead Successful Response
- * @throws ApiError
- */
-export const agentFoldersUpdateFolder = (
-  data: AgentFoldersUpdateFolderData
-): CancelablePromise<AgentFoldersUpdateFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Folder
- * Delete an agent folder.
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentFoldersDeleteFolder = (
-  data: AgentFoldersDeleteFolderData
-): CancelablePromise<AgentFoldersDeleteFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Move Folder
- * Move a folder to a new parent folder.
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentFolderRead Successful Response
- * @throws ApiError
- */
-export const agentFoldersMoveFolder = (
-  data: AgentFoldersMoveFolderData
-): CancelablePromise<AgentFoldersMoveFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}/move",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Agent Tags
- * List all agent tags in the workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_AgentTagRead_ Successful Response
- * @throws ApiError
- */
-export const agentTagsListAgentTags = (
-  data: AgentTagsListAgentTagsData
-): CancelablePromise<AgentTagsListAgentTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent-tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Agent Tag
- * Create a new agent tag definition.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentTagRead Successful Response
- * @throws ApiError
- */
-export const agentTagsCreateAgentTag = (
-  data: AgentTagsCreateAgentTagData
-): CancelablePromise<AgentTagsCreateAgentTagResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent-tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Agent Tag
- * Get an agent tag by ID.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns AgentTagRead Successful Response
- * @throws ApiError
- */
-export const agentTagsGetAgentTag = (
-  data: AgentTagsGetAgentTagData
-): CancelablePromise<AgentTagsGetAgentTagResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Agent Tag
- * Update an agent tag definition.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentTagRead Successful Response
- * @throws ApiError
- */
-export const agentTagsUpdateAgentTag = (
-  data: AgentTagsUpdateAgentTagData
-): CancelablePromise<AgentTagsUpdateAgentTagResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Agent Tag
- * Delete an agent tag definition.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentTagsDeleteAgentTag = (
-  data: AgentTagsDeleteAgentTagData
-): CancelablePromise<AgentTagsDeleteAgentTagResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Skills
- * List workspace skills for the current workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_SkillReadMinimal_ Successful Response
- * @throws ApiError
- */
-export const agentSkillsListSkills = (
-  data: AgentSkillsListSkillsData
-): CancelablePromise<AgentSkillsListSkillsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Skill
- * Create a new logical skill and seed its draft.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsCreateSkill = (
-  data: AgentSkillsCreateSkillData
-): CancelablePromise<AgentSkillsCreateSkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/skills",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Upload Skill
- * Create a new skill by importing a full draft file tree.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsUploadSkill = (
-  data: AgentSkillsUploadSkillData
-): CancelablePromise<AgentSkillsUploadSkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/skills:upload",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Skill
- * Return a skill summary including draft and current version status.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @returns SkillRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsGetSkill = (
-  data: AgentSkillsGetSkillData
-): CancelablePromise<AgentSkillsGetSkillResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Archive Skill
- * Archive a logical skill.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentSkillsArchiveSkill = (
-  data: AgentSkillsArchiveSkillData
-): CancelablePromise<AgentSkillsArchiveSkillResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Move Skill
- * Move a skill to a folder or the workspace root.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentSkillsMoveSkill = (
-  data: AgentSkillsMoveSkillData
-): CancelablePromise<AgentSkillsMoveSkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/move",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Skill Draft
- * Return the mutable draft manifest for a skill.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @returns SkillDraftRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsGetSkillDraft = (
-  data: AgentSkillsGetSkillDraftData
-): CancelablePromise<AgentSkillsGetSkillDraftResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Patch Skill Draft
- * Apply optimistic-concurrency mutations to a draft.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillDraftRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsPatchSkillDraft = (
-  data: AgentSkillsPatchSkillDraftData
-): CancelablePromise<AgentSkillsPatchSkillDraftResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Skill Draft File
- * Return one draft file inline or as a presigned download.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @param data.path
- * @returns SkillDraftFileRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsGetSkillDraftFile = (
-  data: AgentSkillsGetSkillDraftFileData
-): CancelablePromise<AgentSkillsGetSkillDraftFileResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/file",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      path: data.path,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Skill Draft Upload
- * Create a staged upload session for a draft file blob.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillUploadSessionRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsCreateSkillDraftUpload = (
-  data: AgentSkillsCreateSkillDraftUploadData
-): CancelablePromise<AgentSkillsCreateSkillDraftUploadResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/uploads",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Publish Skill
- * Publish the current draft into a new immutable version.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @returns SkillVersionRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsPublishSkill = (
-  data: AgentSkillsPublishSkillData
-): CancelablePromise<AgentSkillsPublishSkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/publish",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Skill Versions
- * List immutable versions for a skill.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_SkillVersionReadMinimal_ Successful Response
- * @throws ApiError
- */
-export const agentSkillsListSkillVersions = (
-  data: AgentSkillsListSkillVersionsData
-): CancelablePromise<AgentSkillsListSkillVersionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Skill Version
- * Return one immutable skill version manifest.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.versionId
- * @param data.workspaceId
- * @returns SkillVersionRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsGetSkillVersion = (
-  data: AgentSkillsGetSkillVersionData
-): CancelablePromise<AgentSkillsGetSkillVersionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}",
-    path: {
-      skill_id: data.skillId,
-      version_id: data.versionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Skill Version File
- * Return one published version file inline or as a presigned download.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.versionId
- * @param data.workspaceId
- * @param data.path
- * @returns SkillDraftFileRead Successful Response
- * @throws ApiError
- */
-export const agentSkillsGetSkillVersionFile = (
-  data: AgentSkillsGetSkillVersionFileData
-): CancelablePromise<AgentSkillsGetSkillVersionFileResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/file",
-    path: {
-      skill_id: data.skillId,
-      version_id: data.versionId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      path: data.path,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Restore Skill Version
- * Restore a historical version as the current selected skill version.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.versionId
- * @param data.workspaceId
- * @returns SkillReadMinimal Successful Response
- * @throws ApiError
- */
-export const agentSkillsRestoreSkillVersion = (
-  data: AgentSkillsRestoreSkillVersionData
-): CancelablePromise<AgentSkillsRestoreSkillVersionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/restore",
-    path: {
-      skill_id: data.skillId,
-      version_id: data.versionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Directory
- * Get directory items (skills and folders) in the given path.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.path Folder path
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const skillFoldersGetDirectory = (
-  data: SkillFoldersGetDirectoryData
-): CancelablePromise<SkillFoldersGetDirectoryResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-folders/directory",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      path: data.path,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Folders
- * List folders under the specified parent path.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.parentPath Parent folder path
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_SkillFolderRead_ Successful Response
- * @throws ApiError
- */
-export const skillFoldersListFolders = (
-  data: SkillFoldersListFoldersData
-): CancelablePromise<SkillFoldersListFoldersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-folders",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      parent_path: data.parentPath,
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Folder
- * Create a new skill folder.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillFolderRead Successful Response
- * @throws ApiError
- */
-export const skillFoldersCreateFolder = (
-  data: SkillFoldersCreateFolderData
-): CancelablePromise<SkillFoldersCreateFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-folders",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Folder
- * Get folder details by ID.
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @returns SkillFolderRead Successful Response
- * @throws ApiError
- */
-export const skillFoldersGetFolder = (
-  data: SkillFoldersGetFolderData
-): CancelablePromise<SkillFoldersGetFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Folder
- * Update a folder (rename).
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillFolderRead Successful Response
- * @throws ApiError
- */
-export const skillFoldersUpdateFolder = (
-  data: SkillFoldersUpdateFolderData
-): CancelablePromise<SkillFoldersUpdateFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Folder
- * Delete a skill folder.
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const skillFoldersDeleteFolder = (
-  data: SkillFoldersDeleteFolderData
-): CancelablePromise<SkillFoldersDeleteFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Move Folder
- * Move a folder to a new parent folder.
- * @param data The data for the request.
- * @param data.folderId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillFolderRead Successful Response
- * @throws ApiError
- */
-export const skillFoldersMoveFolder = (
-  data: SkillFoldersMoveFolderData
-): CancelablePromise<SkillFoldersMoveFolderResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}/move",
-    path: {
-      folder_id: data.folderId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Library Skills
- * List library skills with this workspace's install state.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_LibrarySkillRead_ Successful Response
- * @throws ApiError
- */
-export const skillLibraryListLibrarySkills = (
-  data: SkillLibraryListLibrarySkillsData
-): CancelablePromise<SkillLibraryListLibrarySkillsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-library",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      400: "Invalid cursor",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Batch Install Library Skills
- * Install every selected library skill in one transaction.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns LibrarySkillRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryBatchInstallLibrarySkills = (
-  data: SkillLibraryBatchInstallLibrarySkillsData
-): CancelablePromise<SkillLibraryBatchInstallLibrarySkillsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/batch-install",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Batch Uninstall Library Skills
- * Uninstall every selected library skill in one transaction.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const skillLibraryBatchUninstallLibrarySkills = (
-  data: SkillLibraryBatchUninstallLibrarySkillsData
-): CancelablePromise<SkillLibraryBatchUninstallLibrarySkillsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/batch-uninstall",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      404: "A library skill is not installed",
-      409: "A preset head binds a selected skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Library Skill
- * Return a library skill's files for the read-only preview.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns LibrarySkillDetailRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryGetLibrarySkill = (
-  data: SkillLibraryGetLibrarySkillData
-): CancelablePromise<SkillLibraryGetLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Install Library Skill
- * Install a library skill into this workspace.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns LibrarySkillRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryInstallLibrarySkill = (
-  data: SkillLibraryInstallLibrarySkillData
-): CancelablePromise<SkillLibraryInstallLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}/install",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Uninstall Library Skill
- * Uninstall a library skill that no preset binds.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const skillLibraryUninstallLibrarySkill = (
-  data: SkillLibraryUninstallLibrarySkillData
-): CancelablePromise<SkillLibraryUninstallLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}/install",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "Library skill is not installed",
-      409: "A preset head binds the skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Fork Library Skill
- * Copy a library skill into an editable workspace skill.
- * @param data The data for the request.
- * @param data.slug
- * @param data.workspaceId
- * @returns SkillRead Successful Response
- * @throws ApiError
- */
-export const skillLibraryForkLibrarySkill = (
-  data: SkillLibraryForkLibrarySkillData
-): CancelablePromise<SkillLibraryForkLibrarySkillResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-library/{slug}/fork",
-    path: {
-      slug: data.slug,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      400: "Forked skill is invalid",
-      404: "Unknown library skill",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Skill Tags
- * List all skill tags in the workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_SkillTagRead_ Successful Response
- * @throws ApiError
- */
-export const skillTagsListSkillTags = (
-  data: SkillTagsListSkillTagsData
-): CancelablePromise<SkillTagsListSkillTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Skill Tag
- * Create a new skill tag definition.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillTagRead Successful Response
- * @throws ApiError
- */
-export const skillTagsCreateSkillTag = (
-  data: SkillTagsCreateSkillTagData
-): CancelablePromise<SkillTagsCreateSkillTagResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/skill-tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Skill Tag
- * Get a skill tag by ID.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns SkillTagRead Successful Response
- * @throws ApiError
- */
-export const skillTagsGetSkillTag = (
-  data: SkillTagsGetSkillTagData
-): CancelablePromise<SkillTagsGetSkillTagResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/skill-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Skill Tag
- * Update a skill tag definition.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns SkillTagRead Successful Response
- * @throws ApiError
- */
-export const skillTagsUpdateSkillTag = (
-  data: SkillTagsUpdateSkillTagData
-): CancelablePromise<SkillTagsUpdateSkillTagResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/skill-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Skill Tag
- * Delete a skill tag definition.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const skillTagsDeleteSkillTag = (
-  data: SkillTagsDeleteSkillTagData
-): CancelablePromise<SkillTagsDeleteSkillTagResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/skill-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Skill Tags
- * List all tags for a skill.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @returns CursorPaginatedResponse_SkillTagRead_ Successful Response
- * @throws ApiError
- */
-export const agentSkillsListSkillTags = (
-  data: AgentSkillsListSkillTagsData
-): CancelablePromise<AgentSkillsListSkillTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Add Skill Tag
- * Add a tag to a skill.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentSkillsAddSkillTag = (
-  data: AgentSkillsAddSkillTagData
-): CancelablePromise<AgentSkillsAddSkillTagResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags",
-    path: {
-      skill_id: data.skillId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Remove Skill Tag
- * Remove a tag from a skill.
- * @param data The data for the request.
- * @param data.skillId
- * @param data.tagId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentSkillsRemoveSkillTag = (
-  data: AgentSkillsRemoveSkillTagData
-): CancelablePromise<AgentSkillsRemoveSkillTagResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags/{tag_id}",
-    path: {
-      skill_id: data.skillId,
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Agent Backends
- * List enabled installed backends this organization may start sessions on.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns AgentBackendRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsListAgentBackends = (
-  data: AgentSessionsListAgentBackendsData
-): CancelablePromise<AgentSessionsListAgentBackendsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/backends",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Current Retitle Job
- * Return the active or most recent chat retitle job for the workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns RetitleJobRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsGetCurrentRetitleJob = (
-  data: AgentSessionsGetCurrentRetitleJobData
-): CancelablePromise<AgentSessionsGetCurrentRetitleJobResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/current",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Retitle Job
- * Return status and progress for a specific chat retitle job.
- * @param data The data for the request.
- * @param data.jobId
- * @param data.workspaceId
- * @returns RetitleJobRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsGetRetitleJob = (
-  data: AgentSessionsGetRetitleJobData
-): CancelablePromise<AgentSessionsGetRetitleJobResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/{job_id}",
-    path: {
-      job_id: data.jobId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "Retitle job not found in this workspace",
-      422: "Validation Error",
-      503: "Background job service is temporarily unavailable",
-    },
-  })
-}
-
-/**
- * Create Retitle Job
- * Create (or attach to) a workspace background job that renames broken chat titles.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns RetitleJobRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsCreateRetitleJob = (
-  data: AgentSessionsCreateRetitleJobData
-): CancelablePromise<AgentSessionsCreateRetitleJobResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      400: "No default model configured for this organization",
-      422: "Validation Error",
-      503: "Background job service is temporarily unavailable",
-    },
-  })
-}
-
-/**
- * Create Session
- * Create a new agent session associated with an entity.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentSessionRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsCreateSession = (
-  data: AgentSessionsCreateSessionData
-): CancelablePromise<AgentSessionsCreateSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/sessions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      403: "Workspace Chat or agent backend entitlement, or parent session write access required",
-      404: "Parent session not found in this workspace",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Sessions
- * List agent sessions for the current workspace with optional filtering.
- *
- * Returns root sessions by default, including standalone history forks and
- * legacy chats. Filter by spawned_by_session_id to find spawned children.
- * Legacy chats have is_readonly=True.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.entityType Filter by entity type
- * @param data.entityId Filter by entity ID
- * @param data.createdBy Filter by session creator. Omit to list the entire workspace.
- * @param data.excludeEntityTypes Entity types to exclude from results
- * @param data.spawnedBySessionId Filter by spawning parent session ID
- * @param data.includeChildren Include spawned children without a parent filter
- * @param data.participating Only your chats: copilot sessions you created, and copilot or channel sessions you sent a message in.
- * @param data.limit Maximum number of sessions to return
- * @param data.forkedFromSessionId Filter by history source session ID
- * @param data.parentSessionId Legacy alias for forked_from_session_id
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentSessionsListSessions = (
-  data: AgentSessionsListSessionsData
-): CancelablePromise<AgentSessionsListSessionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      entity_type: data.entityType,
-      entity_id: data.entityId,
-      created_by: data.createdBy,
-      exclude_entity_types: data.excludeEntityTypes,
-      spawned_by_session_id: data.spawnedBySessionId,
-      include_children: data.includeChildren,
-      participating: data.participating,
-      limit: data.limit,
-      forked_from_session_id: data.forkedFromSessionId,
-      parent_session_id: data.parentSessionId,
-    },
-    errors: {
-      400: "Conflicting parent_session_id and forked_from_session_id filters",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Session
- * Get an agent session or legacy chat with its message history.
- *
- * Legacy chats have is_readonly=True.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentSessionsGetSession = (
-  data: AgentSessionsGetSessionData
-): CancelablePromise<AgentSessionsGetSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Session
- * Update session properties.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentSessionRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsUpdateSession = (
-  data: AgentSessionsUpdateSessionData
-): CancelablePromise<AgentSessionsUpdateSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Session
- * Delete an agent session.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const agentSessionsDeleteSession = (
-  data: AgentSessionsDeleteSessionData
-): CancelablePromise<AgentSessionsDeleteSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Session Vercel
- * Get an agent session or legacy chat with message history in Vercel format.
- *
- * Legacy chats have is_readonly=True.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentSessionsGetSessionVercel = (
-  data: AgentSessionsGetSessionVercelData
-): CancelablePromise<AgentSessionsGetSessionVercelResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/vercel",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Remove Session Artifact
- * Remove one artifact from a session's persisted artifact projection.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.artifactType
- * @param data.artifactId
- * @param data.workspaceId
- * @returns AgentSessionArtifactsRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsRemoveSessionArtifact = (
-  data: AgentSessionsRemoveSessionArtifactData
-): CancelablePromise<AgentSessionsRemoveSessionArtifactResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/artifacts/{artifact_type}/{artifact_id}",
-    path: {
-      session_id: data.sessionId,
-      artifact_type: data.artifactType,
-      artifact_id: data.artifactId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Send Message
- * Send a message to the agent session with streaming response.
- *
- * This endpoint combines message sending with streaming response,
- * compatible with Vercel's AI SDK useChat hook. It:
- * 1. Accepts Vercel UI message format or continuation requests
- * 2. Starts the agent execution
- * 3. Streams the response back in Vercel's data protocol format
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentSessionsSendMessage = (
-  data: AgentSessionsSendMessageData
-): CancelablePromise<AgentSessionsSendMessageResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/messages",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      403: "The agent's approver policy refuses the decider",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Stream Session Events
- * Stream session events via Server-Sent Events (SSE).
- *
- * This endpoint provides real-time streaming of AI agent execution steps
- * using Server-Sent Events. It supports automatic reconnection via the
- * Last-Event-ID header.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.format Streaming format (e.g. 'vercel')
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentSessionsStreamSessionEvents = (
-  data: AgentSessionsStreamSessionEventsData
-): CancelablePromise<AgentSessionsStreamSessionEventsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/stream",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      format: data.format,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Stream Session Feed
- * Stream the session's run state changes via Server-Sent Events (SSE).
- *
- * Sends a snapshot of the current run first, then ``run.started``,
- * ``run.paused``, ``run.resumed`` and ``run.finished``. Clients attach to a
- * run's output through ``/stream``. A reconnect gets a fresh snapshot, so
- * there is no resume cursor.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const agentSessionsStreamSessionFeed = (
-  data: AgentSessionsStreamSessionFeedData
-): CancelablePromise<AgentSessionsStreamSessionFeedResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/feed",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Pending Messages
- * List the user messages the model has not read yet, in send order.
- *
- * Covers steers waiting to join the running turn and messages queued for a
- * later turn. The list is short-lived and small, so it is not paginated. Only
- * actors who may act on the session see it.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns AgentSessionPendingRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsListPendingMessages = (
-  data: AgentSessionsListPendingMessagesData
-): CancelablePromise<AgentSessionsListPendingMessagesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/pending",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Session Channel Sync
- * Whether the session syncs with a channel thread, and whether the actor can
- * turn that on or off.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns AgentSessionChannelSyncRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsGetSessionChannelSync = (
-  data: AgentSessionsGetSessionChannelSyncData
-): CancelablePromise<AgentSessionsGetSessionChannelSyncResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Session Channel Sync
- * Turn channel sync on or off. Turning it on for a session without a thread
- * opens one in the agent's channel; only later messages are synced.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentSessionChannelSyncRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsUpdateSessionChannelSync = (
-  data: AgentSessionsUpdateSessionChannelSyncData
-): CancelablePromise<AgentSessionsUpdateSessionChannelSyncResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Session Channel Destinations
- * Where the actor can open the thread of a session that has none. One bounded
- * list, not paged: the picker filters it in the browser.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns AgentSessionChannelDestinationsRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsListSessionChannelDestinations = (
-  data: AgentSessionsListSessionChannelDestinationsData
-): CancelablePromise<AgentSessionsListSessionChannelDestinationsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync/destinations",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Fork Session
- * Fork an existing session to continue conversation post-decision.
- *
- * Creates a new session linked to a history source, allowing users
- * to ask the agent for context after making approval decisions.
- *
- * Set entity_type to 'approval' for inbox forks to hide from main chat list.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentSessionRead Successful Response
- * @throws ApiError
- */
-export const agentSessionsForkSession = (
-  data: AgentSessionsForkSessionData
-): CancelablePromise<AgentSessionsForkSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/fork",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * @deprecated
- * Cancel Session
- * Request graceful cancellation for the active agent session turn.
- *
- * Deprecated: send a `cancel` control to `/control` instead.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentSessionCancelResponse Successful Response
- * @throws ApiError
- */
-export const agentSessionsCancelSession = (
-  data: AgentSessionsCancelSessionData
-): CancelablePromise<AgentSessionsCancelSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/cancel",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Control Session
- * Steer, withdraw from, or cancel the active turn without waiting for it.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns AgentControlReceipt Successful Response
- * @throws ApiError
- */
-export const agentSessionsControlSession = (
-  data: AgentSessionsControlSessionData
-): CancelablePromise<AgentSessionsControlSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/control",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Submit Approvals
- * Submit approval decisions to a running agent workflow.
- *
- * This endpoint sends approval decisions back to an agent workflow
- * that is waiting for human-in-the-loop approval on tool calls.
- *
- * Args:
- * role: The authenticated user role.
- * session_id: The agent session ID (used to lookup the workflow).
- * payload: The approval decisions mapping tool_call_id to decision.
- * session: Database session for workspace-scoped lookups.
- *
- * Raises:
- * HTTPException 400: If the approval submission fails validation.
- * HTTPException 403: If the agent's approver policy refuses the caller.
- * HTTPException 404: If the agent session/workflow is not found.
- * HTTPException 500: For unexpected errors.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const approvalsSubmitApprovals = (
-  data: ApprovalsSubmitApprovalsData
-): CancelablePromise<ApprovalsSubmitApprovalsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/approvals/{session_id}",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      403: "The agent's approver policy refuses the decider",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Approval
- * Dismiss all pending approvals for a session.
- *
- * If the Temporal workflow is alive, deny the approvals so it fails at the
- * agent step. If the workflow is already gone, delete the approval records
- * directly. The session itself is left intact in both cases.
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const approvalsDeleteApproval = (
-  data: ApprovalsDeleteApprovalData
-): CancelablePromise<ApprovalsDeleteApprovalResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/approvals/{session_id}",
-    path: {
-      session_id: data.sessionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      403: "The agent's approver policy refuses the decider",
       422: "Validation Error",
     },
   })
@@ -11980,275 +3324,98 @@ export const adminSlackAppMarkSlackAppSetupSteps = (
 }
 
 /**
- * Get Pending Count
- * Get the number of pending inbox items that require attention.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns InboxPendingCount Successful Response
+ * List Models
+ * List all available AI models.
+ * @returns ModelConfig Successful Response
  * @throws ApiError
  */
-export const inboxGetPendingCount = (
-  data: InboxGetPendingCountData
-): CancelablePromise<InboxGetPendingCountResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/inbox/items/pending-count",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Items
- * List inbox items with cursor-based pagination.
- *
- * Supports sorting by created_at or updated_at.
- * Default sort is by created_at descending.
- * Filtering by case requires the case add-ons entitlement.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @param data.orderBy Column name to order by (created_at, updated_at)
- * @param data.sort Sort direction (asc or desc)
- * @param data.search Case-insensitive search on item title
- * @param data.caseId Filter items to root sessions associated with this case
- * @param data.group Filter items to a single display group
- * @param data.entityType Filter items to a single entity type
- * @param data.createdAfter Only items created at or after this time (ISO 8601)
- * @param data.updatedAfter Only items updated at or after this time (ISO 8601)
- * @returns CursorPaginatedResponse_InboxItemRead_ Successful Response
- * @throws ApiError
- */
-export const inboxListItems = (
-  data: InboxListItemsData
-): CancelablePromise<InboxListItemsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/inbox/items",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-      order_by: data.orderBy,
-      sort: data.sort,
-      search: data.search,
-      case_id: data.caseId,
-      group: data.group,
-      entity_type: data.entityType,
-      created_after: data.createdAfter,
-      updated_after: data.updatedAfter,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Functions
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns EditorFunctionRead Successful Response
- * @throws ApiError
- */
-export const editorListFunctions = (
-  data: EditorListFunctionsData
-): CancelablePromise<EditorListFunctionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/editor/functions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Actions
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.workflowId
- * @returns EditorActionRead Successful Response
- * @throws ApiError
- */
-export const editorListActions = (
-  data: EditorListActionsData
-): CancelablePromise<EditorListActionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/editor/actions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Validate Expression
- * LSP endpoint for validating template expressions using the Lark grammar.
- *
- * This endpoint provides syntax validation and token information for syntax highlighting
- * of template expressions like: ACTIONS.step1.result, SECRETS.api_key, etc.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns ExpressionValidationResponse Successful Response
- * @throws ApiError
- */
-export const editorValidateExpression = (
-  data: EditorValidateExpressionData
-): CancelablePromise<EditorValidateExpressionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/editor/expressions/validate",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Field Schema
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns EditorComponent Successful Response
- * @throws ApiError
- */
-export const editorFieldSchema = (
-  data: EditorFieldSchemaData
-): CancelablePromise<EditorFieldSchemaResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/editor/field-schema",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Sync Registry Repository
- * Sync an org-scoped registry repository.
- *
- * For platform registries (base registry), use the admin API at /admin/registry/sync.
- *
- * Args:
- * repository_id: The ID of the repository to sync
- * sync_params: Optional sync parameters, including target commit SHA and force flag
- *
- * Raises:
- * 422: If there is an error syncing the repository (validation error)
- * 404: If the repository is not found
- * 400: If there is an error syncing the repository
- * @param data The data for the request.
- * @param data.repositoryId
- * @param data.requestBody
- * @returns tracecat__registry__repositories__schemas__RegistrySyncResponse Successful Response
- * @throws ApiError
- */
-export const registryRepositoriesSyncRegistryRepository = (
-  data: RegistryRepositoriesSyncRegistryRepositoryData
-): CancelablePromise<RegistryRepositoriesSyncRegistryRepositoryResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/registry/repos/{repository_id}/sync",
-    path: {
-      repository_id: data.repositoryId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Cannot sync repository",
-      404: "Registry repository not found",
-      422: "Registry sync validation error",
-    },
-  })
-}
-
-/**
- * List Repository Versions
- * List all versions for an org-scoped registry repository.
- *
- * For platform registry versions, use the admin API at /admin/registry/versions.
- * @param data The data for the request.
- * @param data.repositoryId
- * @returns tracecat__registry__repositories__schemas__RegistryVersionRead Successful Response
- * @throws ApiError
- */
-export const registryRepositoriesListRepositoryVersions = (
-  data: RegistryRepositoriesListRepositoryVersionsData
-): CancelablePromise<RegistryRepositoriesListRepositoryVersionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/registry/repos/{repository_id}/versions",
-    path: {
-      repository_id: data.repositoryId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Registry Repositories
- * List org-scoped registry repositories.
- *
- * This endpoint ensures org-scoped repositories (local, custom git) exist
- * before returning the list. Platform registry is handled separately at startup.
- *
- * For platform registries (base registry), use the admin API at /admin/registry/repos.
- * @returns RegistryRepositoryReadMinimal Successful Response
- * @throws ApiError
- */
-export const registryRepositoriesListRegistryRepositories =
-  (): CancelablePromise<RegistryRepositoriesListRegistryRepositoriesResponse> => {
+export const agentListModels =
+  (): CancelablePromise<AgentListModelsResponse> => {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/registry/repos",
+      url: "/agent/models",
     })
   }
 
 /**
- * Create Registry Repository
- * Create a new registry repository.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns RegistryRepositoryRead Successful Response
+ * List Providers
+ * List all available AI model providers.
+ * @returns string Successful Response
  * @throws ApiError
  */
-export const registryRepositoriesCreateRegistryRepository = (
-  data: RegistryRepositoriesCreateRegistryRepositoryData
-): CancelablePromise<RegistryRepositoriesCreateRegistryRepositoryResponse> => {
+export const agentListProviders =
+  (): CancelablePromise<AgentListProvidersResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/agent/providers",
+    })
+  }
+
+/**
+ * Get Providers Status
+ * Get credential status for all providers.
+ * @returns boolean Successful Response
+ * @throws ApiError
+ */
+export const agentGetProvidersStatus =
+  (): CancelablePromise<AgentGetProvidersStatusResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/agent/providers/status",
+    })
+  }
+
+/**
+ * List Provider Credential Configs
+ * List credential field configurations for all providers.
+ * @returns ProviderCredentialConfig Successful Response
+ * @throws ApiError
+ */
+export const agentListProviderCredentialConfigs =
+  (): CancelablePromise<AgentListProviderCredentialConfigsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/agent/providers/configs",
+    })
+  }
+
+/**
+ * Get Provider Credential Config
+ * Get credential field configuration for a specific provider.
+ * @param data The data for the request.
+ * @param data.provider
+ * @returns ProviderCredentialConfig Successful Response
+ * @throws ApiError
+ */
+export const agentGetProviderCredentialConfig = (
+  data: AgentGetProviderCredentialConfigData
+): CancelablePromise<AgentGetProviderCredentialConfigResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/agent/providers/{provider}/config",
+    path: {
+      provider: data.provider,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Provider Credentials
+ * Create or update credentials for an AI provider.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns string Successful Response
+ * @throws ApiError
+ */
+export const agentCreateProviderCredentials = (
+  data: AgentCreateProviderCredentialsData
+): CancelablePromise<AgentCreateProviderCredentialsResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/registry/repos",
+    url: "/agent/credentials",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
@@ -12258,47 +3425,22 @@ export const registryRepositoriesCreateRegistryRepository = (
 }
 
 /**
- * Get Registry Repository
- * Get a specific org-scoped registry repository by ID.
- *
- * For platform registries, use the admin API at /admin/registry/repos/{repository_id}.
+ * Update Provider Credentials
+ * Update existing credentials for an AI provider.
  * @param data The data for the request.
- * @param data.repositoryId
- * @returns RegistryRepositoryRead Successful Response
- * @throws ApiError
- */
-export const registryRepositoriesGetRegistryRepository = (
-  data: RegistryRepositoriesGetRegistryRepositoryData
-): CancelablePromise<RegistryRepositoriesGetRegistryRepositoryResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/registry/repos/{repository_id}",
-    path: {
-      repository_id: data.repositoryId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Registry Repository
- * Update an existing registry repository.
- * @param data The data for the request.
- * @param data.repositoryId
+ * @param data.provider
  * @param data.requestBody
- * @returns RegistryRepositoryRead Successful Response
+ * @returns string Successful Response
  * @throws ApiError
  */
-export const registryRepositoriesUpdateRegistryRepository = (
-  data: RegistryRepositoriesUpdateRegistryRepositoryData
-): CancelablePromise<RegistryRepositoriesUpdateRegistryRepositoryResponse> => {
+export const agentUpdateProviderCredentials = (
+  data: AgentUpdateProviderCredentialsData
+): CancelablePromise<AgentUpdateProviderCredentialsResponse> => {
   return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/registry/repos/{repository_id}",
+    method: "PUT",
+    url: "/agent/credentials/{provider}",
     path: {
-      repository_id: data.repositoryId,
+      provider: data.provider,
     },
     body: data.requestBody,
     mediaType: "application/json",
@@ -12309,21 +3451,21 @@ export const registryRepositoriesUpdateRegistryRepository = (
 }
 
 /**
- * Delete Registry Repository
- * Delete a registry repository.
+ * Delete Provider Credentials
+ * Delete credentials for an AI provider.
  * @param data The data for the request.
- * @param data.repositoryId
- * @returns void Successful Response
+ * @param data.provider
+ * @returns string Successful Response
  * @throws ApiError
  */
-export const registryRepositoriesDeleteRegistryRepository = (
-  data: RegistryRepositoriesDeleteRegistryRepositoryData
-): CancelablePromise<RegistryRepositoriesDeleteRegistryRepositoryResponse> => {
+export const agentDeleteProviderCredentials = (
+  data: AgentDeleteProviderCredentialsData
+): CancelablePromise<AgentDeleteProviderCredentialsResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/registry/repos/{repository_id}",
+    url: "/agent/credentials/{provider}",
     path: {
-      repository_id: data.repositoryId,
+      provider: data.provider,
     },
     errors: {
       422: "Validation Error",
@@ -12332,69 +3474,21 @@ export const registryRepositoriesDeleteRegistryRepository = (
 }
 
 /**
- * List Repository Commits
- * List commits from a specific registry repository.
+ * Refresh Provider Models
+ * Re-discover models for Bedrock or a built-in gateway provider.
  * @param data The data for the request.
- * @param data.repositoryId
- * @param data.branch
- * @param data.limit
- * @returns GitCommitInfo Successful Response
+ * @param data.provider
+ * @returns number Successful Response
  * @throws ApiError
  */
-export const registryRepositoriesListRepositoryCommits = (
-  data: RegistryRepositoriesListRepositoryCommitsData
-): CancelablePromise<RegistryRepositoriesListRepositoryCommitsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/registry/repos/{repository_id}/commits",
-    path: {
-      repository_id: data.repositoryId,
-    },
-    query: {
-      branch: data.branch,
-      limit: data.limit,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Promote Registry Version
- * Promote a specific version to be the current version of an org-scoped repository.
- *
- * This endpoint allows administrators to manually promote or rollback to a
- * specific registry version, overriding the auto-promotion that happens during sync.
- *
- * For platform registries, use the admin API at
- * /admin/registry/{repository_id}/versions/{version_id}/promote.
- *
- * Args:
- * repository_id: The ID of the repository
- * version_id: The ID of the version to promote
- *
- * Returns:
- * RegistryVersionPromoteResponse with previous and current version info
- *
- * Raises:
- * 404: If repository or version not found
- * 400: If version doesn't belong to repository or has no tarball
- * @param data The data for the request.
- * @param data.repositoryId
- * @param data.versionId
- * @returns tracecat__registry__repositories__schemas__RegistryVersionPromoteResponse Successful Response
- * @throws ApiError
- */
-export const registryRepositoriesPromoteRegistryVersion = (
-  data: RegistryRepositoriesPromoteRegistryVersionData
-): CancelablePromise<RegistryRepositoriesPromoteRegistryVersionResponse> => {
+export const agentRefreshProviderModels = (
+  data: AgentRefreshProviderModelsData
+): CancelablePromise<AgentRefreshProviderModelsResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/registry/repos/{repository_id}/versions/{version_id}/promote",
+    url: "/agent/providers/{provider}/refresh",
     path: {
-      repository_id: data.repositoryId,
-      version_id: data.versionId,
+      provider: data.provider,
     },
     errors: {
       422: "Validation Error",
@@ -12403,29 +3497,21 @@ export const registryRepositoriesPromoteRegistryVersion = (
 }
 
 /**
- * Delete Registry Version
- * Delete a specific registry version.
- *
- * Safety checks:
- * - Cannot delete the currently promoted version
- * - Cannot delete versions referenced by published workflow definitions
- *
- * For platform registries, use the admin API.
+ * Subscribe Bedrock Model
+ * Accept the AWS Marketplace offer for a Bedrock catalog model.
  * @param data The data for the request.
- * @param data.repositoryId
- * @param data.versionId
- * @returns void Successful Response
+ * @param data.catalogId
+ * @returns BedrockSubscriptionRead Successful Response
  * @throws ApiError
  */
-export const registryRepositoriesDeleteRegistryVersion = (
-  data: RegistryRepositoriesDeleteRegistryVersionData
-): CancelablePromise<RegistryRepositoriesDeleteRegistryVersionResponse> => {
+export const agentSubscribeBedrockModel = (
+  data: AgentSubscribeBedrockModelData
+): CancelablePromise<AgentSubscribeBedrockModelResponse> => {
   return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/registry/repos/{repository_id}/versions/{version_id}",
+    method: "POST",
+    url: "/agent/providers/bedrock/models/{catalog_id}/subscribe",
     path: {
-      repository_id: data.repositoryId,
-      version_id: data.versionId,
+      catalog_id: data.catalogId,
     },
     errors: {
       422: "Validation Error",
@@ -12434,316 +3520,38 @@ export const registryRepositoriesDeleteRegistryVersion = (
 }
 
 /**
- * Compare Registry Versions
- * Compare two registry versions and return the diff.
- *
- * Args:
- * repository_id: The repository ID
- * version_id: The base version ID (typically older)
- * compare_to: The version ID to compare against (typically newer)
- *
- * Returns:
- * VersionDiff with added, removed, and modified actions
- * @param data The data for the request.
- * @param data.repositoryId
- * @param data.versionId
- * @param data.compareTo
- * @returns VersionDiff Successful Response
- * @throws ApiError
- */
-export const registryRepositoriesCompareRegistryVersions = (
-  data: RegistryRepositoriesCompareRegistryVersionsData
-): CancelablePromise<RegistryRepositoriesCompareRegistryVersionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/registry/repos/{repository_id}/versions/{version_id}/diff",
-    path: {
-      repository_id: data.repositoryId,
-      version_id: data.versionId,
-    },
-    query: {
-      compare_to: data.compareTo,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Previous Registry Version
- * Get the previous version before the specified version.
- *
- * Useful for quick rollback UX - returns the version to rollback to.
- * Returns null if there is no previous version.
- * @param data The data for the request.
- * @param data.repositoryId
- * @param data.versionId
+ * Get Default Model
+ * Get the organization's default AI model.
  * @returns unknown Successful Response
  * @throws ApiError
  */
-export const registryRepositoriesGetPreviousRegistryVersion = (
-  data: RegistryRepositoriesGetPreviousRegistryVersionData
-): CancelablePromise<RegistryRepositoriesGetPreviousRegistryVersionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/registry/repos/{repository_id}/versions/{version_id}/previous",
-    path: {
-      repository_id: data.repositoryId,
-      version_id: data.versionId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Registry Actions
- * List all actions from registry index.
- * @param data The data for the request.
- * @param data.includeLocked Include actions locked by missing entitlements
- * @returns RegistryActionReadMinimal Successful Response
- * @throws ApiError
- */
-export const registryActionsListRegistryActions = (
-  data: RegistryActionsListRegistryActionsData = {}
-): CancelablePromise<RegistryActionsListRegistryActionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/registry/actions",
-    query: {
-      include_locked: data.includeLocked,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Registry Action
- * Get a specific registry action.
- * @param data The data for the request.
- * @param data.actionName
- * @returns RegistryActionRead Successful Response
- * @throws ApiError
- */
-export const registryActionsGetRegistryAction = (
-  data: RegistryActionsGetRegistryActionData
-): CancelablePromise<RegistryActionsGetRegistryActionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/registry/actions/{action_name}",
-    path: {
-      action_name: data.actionName,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Git Settings
- * @returns GitSettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetGitSettings =
-  (): CancelablePromise<SettingsGetGitSettingsResponse> => {
+export const agentGetDefaultModel =
+  (): CancelablePromise<AgentGetDefaultModelResponse> => {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/settings/git",
+      url: "/agent/default-model",
     })
   }
 
 /**
- * Update Git Settings
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const settingsUpdateGitSettings = (
-  data: SettingsUpdateGitSettingsData
-): CancelablePromise<SettingsUpdateGitSettingsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/git",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Saml Settings
- * @returns SAMLSettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetSamlSettings =
-  (): CancelablePromise<SettingsGetSamlSettingsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/settings/saml",
-    })
-  }
-
-/**
- * Update Saml Settings
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const settingsUpdateSamlSettings = (
-  data: SettingsUpdateSamlSettingsData
-): CancelablePromise<SettingsUpdateSamlSettingsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/saml",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get App Settings
- * @returns AppSettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetAppSettings =
-  (): CancelablePromise<SettingsGetAppSettingsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/settings/app",
-    })
-  }
-
-/**
- * Update App Settings
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const settingsUpdateAppSettings = (
-  data: SettingsUpdateAppSettingsData
-): CancelablePromise<SettingsUpdateAppSettingsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/app",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Branding Settings
- * @returns BrandingSettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetBrandingSettings =
-  (): CancelablePromise<SettingsGetBrandingSettingsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/settings/branding",
-    })
-  }
-
-/**
- * Update Branding Settings
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const settingsUpdateBrandingSettings = (
-  data: SettingsUpdateBrandingSettingsData
-): CancelablePromise<SettingsUpdateBrandingSettingsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/branding",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Audit Settings
- * @returns AuditSettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetAuditSettings =
-  (): CancelablePromise<SettingsGetAuditSettingsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/settings/audit",
-    })
-  }
-
-/**
- * Update Audit Settings
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const settingsUpdateAuditSettings = (
-  data: SettingsUpdateAuditSettingsData
-): CancelablePromise<SettingsUpdateAuditSettingsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/audit",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Security Settings
- * @returns SecuritySettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetSecuritySettings =
-  (): CancelablePromise<SettingsGetSecuritySettingsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/settings/security",
-    })
-  }
-
-/**
- * Update Security Settings
- * Update the organization IP allowlist.
+ * Set Default Model
+ * Set the organization's default AI model by catalog id.
  *
- * Enabling a non-empty allowlist that excludes the caller's own IP is
- * rejected so an admin cannot lock themselves out of the organization.
+ * Names aren't unique once an org enables the same ``model_name`` under
+ * multiple providers (e.g. ``openai/gpt-4o`` + ``azure_openai/gpt-4o``),
+ * so the selection is keyed by catalog row. Rejects catalog ids that
+ * aren't enabled for this org with a 404.
  * @param data The data for the request.
  * @param data.requestBody
- * @returns void Successful Response
+ * @returns DefaultModelSelection Successful Response
  * @throws ApiError
  */
-export const settingsUpdateSecuritySettings = (
-  data: SettingsUpdateSecuritySettingsData
-): CancelablePromise<SettingsUpdateSecuritySettingsResponse> => {
+export const agentSetDefaultModel = (
+  data: AgentSetDefaultModelData
+): CancelablePromise<AgentSetDefaultModelResponse> => {
   return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/security",
+    method: "PUT",
+    url: "/agent/default-model",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
@@ -12753,36 +3561,33 @@ export const settingsUpdateSecuritySettings = (
 }
 
 /**
- * Get Mfa Policy
- * Whether members must sign in with a security key.
- * @returns MfaPolicyRead Successful Response
+ * Get Default Model Selection
+ * Get the organization's canonical default model selection.
+ * @returns unknown Successful Response
  * @throws ApiError
  */
-export const settingsGetMfaPolicy =
-  (): CancelablePromise<SettingsGetMfaPolicyResponse> => {
+export const agentGetDefaultModelSelection =
+  (): CancelablePromise<AgentGetDefaultModelSelectionResponse> => {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/settings/security/mfa",
+      url: "/agent/default-model-selection",
     })
   }
 
 /**
- * Update Mfa Policy
- * Require (or stop requiring) a security key at sign-in for all members.
- *
- * Applies to password, OIDC, and SAML sign-in. Members without a key must
- * register one before they can continue. The caller must already have one.
+ * Set Default Model Selection
+ * Set the organization's canonical default model selection.
  * @param data The data for the request.
  * @param data.requestBody
- * @returns MfaPolicyRead Successful Response
+ * @returns DefaultModelSelection Successful Response
  * @throws ApiError
  */
-export const settingsUpdateMfaPolicy = (
-  data: SettingsUpdateMfaPolicyData
-): CancelablePromise<SettingsUpdateMfaPolicyResponse> => {
+export const agentSetDefaultModelSelection = (
+  data: AgentSetDefaultModelSelectionData
+): CancelablePromise<AgentSetDefaultModelSelectionResponse> => {
   return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/security/mfa",
+    method: "PUT",
+    url: "/agent/default-model-selection",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
@@ -12792,133 +3597,21 @@ export const settingsUpdateMfaPolicy = (
 }
 
 /**
- * Check Ip Allowlist
- * Report whether an IP address is admitted by the saved allowlist.
+ * Get Workspace Providers Status
+ * Get workspace credential status for all providers.
  * @param data The data for the request.
- * @param data.requestBody
- * @returns IPAllowlistCheckResult Successful Response
+ * @param data.workspaceId
+ * @returns boolean Successful Response
  * @throws ApiError
  */
-export const settingsCheckIpAllowlist = (
-  data: SettingsCheckIpAllowlistData
-): CancelablePromise<SettingsCheckIpAllowlistResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/settings/security/ip-allowlist/check",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Test Audit Webhook
- * Probe the submitted audit webhook configuration with a marked test event.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns AuditWebhookTestResult Successful Response
- * @throws ApiError
- */
-export const settingsTestAuditWebhook = (
-  data: SettingsTestAuditWebhookData
-): CancelablePromise<SettingsTestAuditWebhookResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/settings/audit/test",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Agent Settings
- * @returns AgentSettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetAgentSettings =
-  (): CancelablePromise<SettingsGetAgentSettingsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/settings/agent",
-    })
-  }
-
-/**
- * Update Agent Settings
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const settingsUpdateAgentSettings = (
-  data: SettingsUpdateAgentSettingsData
-): CancelablePromise<SettingsUpdateAgentSettingsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/agent",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Agent Otel Settings
- * @returns AgentOtelSettingsRead Successful Response
- * @throws ApiError
- */
-export const settingsGetAgentOtelSettings =
-  (): CancelablePromise<SettingsGetAgentOtelSettingsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/settings/agent-otel",
-    })
-  }
-
-/**
- * Update Agent Otel Settings
- * @param data The data for the request.
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const settingsUpdateAgentOtelSettings = (
-  data: SettingsUpdateAgentOtelSettingsData
-): CancelablePromise<SettingsUpdateAgentOtelSettingsResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/settings/agent-otel",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Org Secrets
- * List organization secrets.
- * @param data The data for the request.
- * @param data.type Filter by secret type
- * @returns SecretReadMinimal Successful Response
- * @throws ApiError
- */
-export const organizationSecretsListOrgSecrets = (
-  data: OrganizationSecretsListOrgSecretsData = {}
-): CancelablePromise<OrganizationSecretsListOrgSecretsResponse> => {
+export const agentGetWorkspaceProvidersStatus = (
+  data: AgentGetWorkspaceProvidersStatusData
+): CancelablePromise<AgentGetWorkspaceProvidersStatusResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/organization/secrets",
-    query: {
-      type: data.type,
+    url: "/workspaces/{workspace_id}/agent/workspace/providers/status",
+    path: {
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",
@@ -12927,47 +3620,27 @@ export const organizationSecretsListOrgSecrets = (
 }
 
 /**
- * Create Org Secret
- * Create an organization secret.
+ * List Catalog
+ * List catalog entries with optional filtering and pagination.
  * @param data The data for the request.
- * @param data.requestBody
- * @returns SecretReadMinimal Successful Response
+ * @param data.provider
+ * @param data.modelName
+ * @param data.cursor
+ * @param data.limit
+ * @returns AgentCatalogListResponse Successful Response
  * @throws ApiError
  */
-export const organizationSecretsCreateOrgSecret = (
-  data: OrganizationSecretsCreateOrgSecretData
-): CancelablePromise<OrganizationSecretsCreateOrgSecretResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/secrets",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Org Secret By Name
- * Get an organization secret by name.
- * @param data The data for the request.
- * @param data.secretName
- * @param data.environment
- * @returns OrganizationSecretRead Successful Response
- * @throws ApiError
- */
-export const organizationSecretsGetOrgSecretByName = (
-  data: OrganizationSecretsGetOrgSecretByNameData
-): CancelablePromise<OrganizationSecretsGetOrgSecretByNameResponse> => {
+export const listCatalog = (
+  data: ListCatalogData = {}
+): CancelablePromise<ListCatalogResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/organization/secrets/{secret_name}",
-    path: {
-      secret_name: data.secretName,
-    },
+    url: "/organization/agent-catalog",
     query: {
-      environment: data.environment,
+      provider: data.provider,
+      model_name: data.modelName,
+      cursor: data.cursor,
+      limit: data.limit,
     },
     errors: {
       422: "Validation Error",
@@ -12976,22 +3649,67 @@ export const organizationSecretsGetOrgSecretByName = (
 }
 
 /**
- * Update Org Secret By Id
- * Update an organization secret by ID.
+ * Create Catalog Entry
+ * Create an org-scoped catalog entry and auto-enable it at the org level.
  * @param data The data for the request.
- * @param data.secretId
  * @param data.requestBody
- * @returns SecretReadMinimal Successful Response
+ * @returns AgentCatalogRead Successful Response
  * @throws ApiError
  */
-export const organizationSecretsUpdateOrgSecretById = (
-  data: OrganizationSecretsUpdateOrgSecretByIdData
-): CancelablePromise<OrganizationSecretsUpdateOrgSecretByIdResponse> => {
+export const createCatalogEntry = (
+  data: CreateCatalogEntryData
+): CancelablePromise<CreateCatalogEntryResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/organization/secrets/{secret_id}",
+    url: "/organization/agent-catalog",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Catalog Entry
+ * Get a specific catalog entry.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @returns AgentCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const getCatalogEntry = (
+  data: GetCatalogEntryData
+): CancelablePromise<GetCatalogEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-catalog/{catalog_id}",
     path: {
-      secret_id: data.secretId,
+      catalog_id: data.catalogId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Catalog Entry
+ * Update metadata on an org-scoped catalog entry.
+ * @param data The data for the request.
+ * @param data.catalogId
+ * @param data.requestBody
+ * @returns AgentCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const updateCatalogEntry = (
+  data: UpdateCatalogEntryData
+): CancelablePromise<UpdateCatalogEntryResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/organization/agent-catalog/{catalog_id}",
+    path: {
+      catalog_id: data.catalogId,
     },
     body: data.requestBody,
     mediaType: "application/json",
@@ -13002,21 +3720,21 @@ export const organizationSecretsUpdateOrgSecretById = (
 }
 
 /**
- * Delete Org Secret By Id
- * Delete an organization secret by ID.
+ * Delete Catalog Entry
+ * Delete an org-scoped catalog entry.
  * @param data The data for the request.
- * @param data.secretId
+ * @param data.catalogId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const organizationSecretsDeleteOrgSecretById = (
-  data: OrganizationSecretsDeleteOrgSecretByIdData
-): CancelablePromise<OrganizationSecretsDeleteOrgSecretByIdResponse> => {
+export const deleteCatalogEntry = (
+  data: DeleteCatalogEntryData
+): CancelablePromise<DeleteCatalogEntryResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/organization/secrets/{secret_id}",
+    url: "/organization/agent-catalog/{catalog_id}",
     path: {
-      secret_id: data.secretId,
+      catalog_id: data.catalogId,
     },
     errors: {
       422: "Validation Error",
@@ -13025,20 +3743,489 @@ export const organizationSecretsDeleteOrgSecretById = (
 }
 
 /**
- * List Secret Stores
- * List external secret stores owned by the organization.
+ * List Bots
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.agentPresetId
+ * @param data.provider
+ * @param data.appOwner
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_AgentChannelBotRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsListBots = (
+  data: AgentChannelBotsListBotsData
+): CancelablePromise<AgentChannelBotsListBotsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      agent_preset_id: data.agentPresetId,
+      provider: data.provider,
+      app_owner: data.appOwner,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Bot
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentChannelBotRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsCreateBot = (
+  data: AgentChannelBotsCreateBotData
+): CancelablePromise<AgentChannelBotsCreateBotResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channel-bots",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Bot
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentChannelBotRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsUpdateBot = (
+  data: AgentChannelBotsUpdateBotData
+): CancelablePromise<AgentChannelBotsUpdateBotResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Rotate Bot Endpoint
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @returns AgentChannelBotRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsRotateBotEndpoint = (
+  data: AgentChannelBotsRotateBotEndpointData
+): CancelablePromise<AgentChannelBotsRotateBotEndpointResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/rotate",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Disconnect Bot
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @returns AgentChannelBotRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsDisconnectBot = (
+  data: AgentChannelBotsDisconnectBotData
+): CancelablePromise<AgentChannelBotsDisconnectBotResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/disconnect",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Install Bot
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ChannelBotInstallResult Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsInstallBot = (
+  data: AgentChannelBotsInstallBotData
+): CancelablePromise<AgentChannelBotsInstallBotResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/install",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Platform Apps
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ChannelBotPlatformApp Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsListPlatformApps = (
+  data: AgentChannelBotsListPlatformAppsData
+): CancelablePromise<AgentChannelBotsListPlatformAppsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/platform-apps",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Install Platform Bot
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ChannelBotInstallResult Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsInstallPlatformBot = (
+  data: AgentChannelBotsInstallPlatformBotData
+): CancelablePromise<AgentChannelBotsInstallPlatformBotResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/platform-apps/install",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Bot App Manifest
+ * What an admin takes to the provider to create the bot's own app.
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.appName
+ * @returns ChannelBotAppManifest Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsGetBotAppManifest = (
+  data: AgentChannelBotsGetBotAppManifestData
+): CancelablePromise<AgentChannelBotsGetBotAppManifestResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/app-manifest",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      app_name: data.appName,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Routes
+ * Every channel the workspace's bots answer in, across bots, with its agent.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.q
+ * @param data.limit
+ * @param data.cursor
+ * @returns AgentChannelWorkspaceRoutesPage Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsListWorkspaceRoutes = (
+  data: AgentChannelBotsListWorkspaceRoutesData
+): CancelablePromise<AgentChannelBotsListWorkspaceRoutesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/routes",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      q: data.q,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Bot Routes
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.agentPresetId
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_AgentChannelRouteRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsListBotRoutes = (
+  data: AgentChannelBotsListBotRoutesData
+): CancelablePromise<AgentChannelBotsListBotRoutesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      agent_preset_id: data.agentPresetId,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Add Bot Route
+ * Route a channel that has no route yet; 409 when it has one.
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentChannelRouteRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsAddBotRoute = (
+  data: AgentChannelBotsAddBotRouteData
+): CancelablePromise<AgentChannelBotsAddBotRouteResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Set Bot Route
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentChannelRouteRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsSetBotRoute = (
+  data: AgentChannelBotsSetBotRouteData
+): CancelablePromise<AgentChannelBotsSetBotRouteResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Bot Route
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.providerChannelId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsDeleteBotRoute = (
+  data: AgentChannelBotsDeleteBotRouteData
+): CancelablePromise<AgentChannelBotsDeleteBotRouteResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      provider_channel_id: data.providerChannelId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Bot Channels
+ * The channels the bot is a member of, for an install of any app.
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_ChannelBotChannel_ Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsListBotChannels = (
+  data: AgentChannelBotsListBotChannelsData
+): CancelablePromise<AgentChannelBotsListBotChannelsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/channels",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+      424: "The bot's app lacks the scopes to list channels; reinstall it",
+      501: "The bot's provider cannot list its channels",
+    },
+  })
+}
+
+/**
+ * List Bot Routable Channels
+ * @param data The data for the request.
+ * @param data.botId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_ChannelBotChannel_ Successful Response
+ * @throws ApiError
+ */
+export const agentChannelBotsListBotRoutableChannels = (
+  data: AgentChannelBotsListBotRoutableChannelsData
+): CancelablePromise<AgentChannelBotsListBotRoutableChannelsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routable-channels",
+    path: {
+      bot_id: data.botId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+      424: "The bot's app lacks the scopes to list channels; reinstall it",
+      501: "The bot's provider cannot list its channels",
+    },
+  })
+}
+
+/**
+ * Start Channel Link Sign In
+ * Start the provider sign-in that proves the sender is this user.
+ * @param data The data for the request.
+ * @param data.token
+ * @returns ChannelLinkSignInRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelUsersStartChannelLinkSignIn = (
+  data: AgentChannelUsersStartChannelLinkSignInData
+): CancelablePromise<AgentChannelUsersStartChannelLinkSignInResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/agent/channel-links/{token}/sign-in",
+    path: {
+      token: data.token,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List My Channel Users
+ * The caller's own channel links in this organization.
  * @param data The data for the request.
  * @param data.limit
  * @param data.cursor
- * @returns Page_SecretStoreRead_ Successful Response
+ * @returns CursorPaginatedResponse_AgentChannelUserRead_ Successful Response
  * @throws ApiError
  */
-export const organizationSecretStoresListSecretStores = (
-  data: OrganizationSecretStoresListSecretStoresData = {}
-): CancelablePromise<OrganizationSecretStoresListSecretStoresResponse> => {
+export const agentChannelUsersListMyChannelUsers = (
+  data: AgentChannelUsersListMyChannelUsersData = {}
+): CancelablePromise<AgentChannelUsersListMyChannelUsersResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/organization/secret-stores",
+    url: "/agent/channel-users/me",
     query: {
       limit: data.limit,
       cursor: data.cursor,
@@ -13050,92 +4237,21 @@ export const organizationSecretStoresListSecretStores = (
 }
 
 /**
- * Create Secret Store
- * Create a store. The AssumeRole external ID is generated server-side.
+ * Unlink My Channel User
+ * Remove one of the caller's own links.
  * @param data The data for the request.
- * @param data.requestBody
- * @returns SecretStoreRead Successful Response
- * @throws ApiError
- */
-export const organizationSecretStoresCreateSecretStore = (
-  data: OrganizationSecretStoresCreateSecretStoreData
-): CancelablePromise<OrganizationSecretStoresCreateSecretStoreResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/secret-stores",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Unprocessable Entity",
-    },
-  })
-}
-
-/**
- * Get Secret Store
- * Get a store, including its persisted trust-policy inputs.
- * @param data The data for the request.
- * @param data.storeId
- * @returns SecretStoreRead Successful Response
- * @throws ApiError
- */
-export const organizationSecretStoresGetSecretStore = (
-  data: OrganizationSecretStoresGetSecretStoreData
-): CancelablePromise<OrganizationSecretStoresGetSecretStoreResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/secret-stores/{store_id}",
-    path: {
-      store_id: data.storeId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Secret Store
- * Update store metadata. The external ID never changes.
- * @param data The data for the request.
- * @param data.storeId
- * @param data.requestBody
+ * @param data.linkId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const organizationSecretStoresUpdateSecretStore = (
-  data: OrganizationSecretStoresUpdateSecretStoreData
-): CancelablePromise<OrganizationSecretStoresUpdateSecretStoreResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/organization/secret-stores/{store_id}",
-    path: {
-      store_id: data.storeId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Unprocessable Entity",
-    },
-  })
-}
-
-/**
- * Delete Secret Store
- * Delete a store. Rejected while workspace secrets still reference it.
- * @param data The data for the request.
- * @param data.storeId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const organizationSecretStoresDeleteSecretStore = (
-  data: OrganizationSecretStoresDeleteSecretStoreData
-): CancelablePromise<OrganizationSecretStoresDeleteSecretStoreResponse> => {
+export const agentChannelUsersUnlinkMyChannelUser = (
+  data: AgentChannelUsersUnlinkMyChannelUserData
+): CancelablePromise<AgentChannelUsersUnlinkMyChannelUserResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/organization/secret-stores/{store_id}",
+    url: "/agent/channel-users/me/{link_id}",
     path: {
-      store_id: data.storeId,
+      link_id: data.linkId,
     },
     errors: {
       422: "Validation Error",
@@ -13144,330 +4260,101 @@ export const organizationSecretStoresDeleteSecretStore = (
 }
 
 /**
- * Authorize Secret Store Workspace
- * Authorize a workspace to reference this store.
+ * List Organization Channel Users
+ * Every channel link in the organization, or one member's.
  * @param data The data for the request.
- * @param data.storeId
- * @param data.requestBody
- * @returns SecretStoreAuthorizationRead Successful Response
- * @throws ApiError
- */
-export const organizationSecretStoresAuthorizeSecretStoreWorkspace = (
-  data: OrganizationSecretStoresAuthorizeSecretStoreWorkspaceData
-): CancelablePromise<OrganizationSecretStoresAuthorizeSecretStoreWorkspaceResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/secret-stores/{store_id}/authorizations",
-    path: {
-      store_id: data.storeId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Revoke Secret Store Workspace
- * Revoke a workspace authorization. Rejected while references remain.
- * @param data The data for the request.
- * @param data.storeId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const organizationSecretStoresRevokeSecretStoreWorkspace = (
-  data: OrganizationSecretStoresRevokeSecretStoreWorkspaceData
-): CancelablePromise<OrganizationSecretStoresRevokeSecretStoreWorkspaceResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/organization/secret-stores/{store_id}/authorizations/{workspace_id}",
-    path: {
-      store_id: data.storeId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Tables
- * List all tables.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns TableReadMinimal Successful Response
- * @throws ApiError
- */
-export const tablesListTables = (
-  data: TablesListTablesData
-): CancelablePromise<TablesListTablesResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tables",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Table
- * Create a new table.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TableRead Successful Response
- * @throws ApiError
- */
-export const tablesCreateTable = (
-  data: TablesCreateTableData
-): CancelablePromise<TablesCreateTableResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Table
- * Get a table by ID.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @returns TableRead Successful Response
- * @throws ApiError
- */
-export const tablesGetTable = (
-  data: TablesGetTableData
-): CancelablePromise<TablesGetTableResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tables/{table_id}",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Table
- * Update table metadata.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TableRead Successful Response
- * @throws ApiError
- */
-export const tablesUpdateTable = (
-  data: TablesUpdateTableData
-): CancelablePromise<TablesUpdateTableResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/tables/{table_id}",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Table
- * Delete a table.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const tablesDeleteTable = (
-  data: TablesDeleteTableData
-): CancelablePromise<TablesDeleteTableResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/tables/{table_id}",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Move Table
- * Move a table to a folder or the workspace root.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const tablesMoveTable = (
-  data: TablesMoveTableData
-): CancelablePromise<TablesMoveTableResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/move",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Column
- * Add a column to a table.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TableColumnRead Successful Response
- * @throws ApiError
- */
-export const tablesCreateColumn = (
-  data: TablesCreateColumnData
-): CancelablePromise<TablesCreateColumnResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/columns",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Column
- * Update a column.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.columnId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TableColumnRead Successful Response
- * @throws ApiError
- */
-export const tablesUpdateColumn = (
-  data: TablesUpdateColumnData
-): CancelablePromise<TablesUpdateColumnResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/columns/{column_id}",
-    path: {
-      table_id: data.tableId,
-      column_id: data.columnId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Column
- * Delete a column from a table.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.columnId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const tablesDeleteColumn = (
-  data: TablesDeleteColumnData
-): CancelablePromise<TablesDeleteColumnResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/columns/{column_id}",
-    path: {
-      table_id: data.tableId,
-      column_id: data.columnId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Rows
- * List table rows with cursor-based pagination, sorting and text search.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
+ * @param data.userId
  * @param data.limit
  * @param data.cursor
- * @param data.reverse
- * @param data.orderBy Column name to order by
- * @param data.sort Sort direction (asc or desc)
- * @param data.searchTerm Text to search for in text-searchable columns
- * @param data.searchColumn Restrict search_term to this column
- * @returns CursorPaginatedResponse_TableRowRead_ Successful Response
+ * @returns CursorPaginatedResponse_AgentChannelUserRead_ Successful Response
  * @throws ApiError
  */
-export const tablesListRows = (
-  data: TablesListRowsData
-): CancelablePromise<TablesListRowsResponse> => {
+export const agentChannelUsersListOrganizationChannelUsers = (
+  data: AgentChannelUsersListOrganizationChannelUsersData = {}
+): CancelablePromise<AgentChannelUsersListOrganizationChannelUsersResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows",
+    url: "/agent/channel-users",
+    query: {
+      user_id: data.userId,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Unlink Organization Channel User
+ * Remove any link in the organization.
+ * @param data The data for the request.
+ * @param data.linkId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentChannelUsersUnlinkOrganizationChannelUser = (
+  data: AgentChannelUsersUnlinkOrganizationChannelUserData
+): CancelablePromise<AgentChannelUsersUnlinkOrganizationChannelUserResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/agent/channel-users/{link_id}",
     path: {
-      table_id: data.tableId,
+      link_id: data.linkId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Channel Token
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentChannelTokenRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelsCreateChannelToken = (
+  data: AgentChannelsCreateChannelTokenData
+): CancelablePromise<AgentChannelsCreateChannelTokenResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channels/tokens",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Channel Tokens
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.agentPresetId Filter by agent preset
+ * @param data.channelType Filter by channel type
+ * @returns AgentChannelTokenRead Successful Response
+ * @throws ApiError
+ */
+export const agentChannelsListChannelTokens = (
+  data: AgentChannelsListChannelTokensData
+): CancelablePromise<AgentChannelsListChannelTokensResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/channels/tokens",
+    path: {
       workspace_id: data.workspaceId,
     },
     query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-      order_by: data.orderBy,
-      sort: data.sort,
-      search_term: data.searchTerm,
-      search_column: data.searchColumn,
+      agent_preset_id: data.agentPresetId,
+      channel_type: data.channelType,
     },
     errors: {
       422: "Validation Error",
@@ -13476,23 +4363,22 @@ export const tablesListRows = (
 }
 
 /**
- * Insert Row
- * Create a new row in a table.
+ * Update Channel Token
  * @param data The data for the request.
- * @param data.tableId
+ * @param data.tokenId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns TableRowRead Successful Response
+ * @returns AgentChannelTokenRead Successful Response
  * @throws ApiError
  */
-export const tablesInsertRow = (
-  data: TablesInsertRowData
-): CancelablePromise<TablesInsertRowResponse> => {
+export const agentChannelsUpdateChannelToken = (
+  data: AgentChannelsUpdateChannelTokenData
+): CancelablePromise<AgentChannelsUpdateChannelTokenResponse> => {
   return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows",
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}",
     path: {
-      table_id: data.tableId,
+      token_id: data.tokenId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
@@ -13504,51 +4390,21 @@ export const tablesInsertRow = (
 }
 
 /**
- * Get Row
- * Get a row by ID.
+ * Delete Channel Token
  * @param data The data for the request.
- * @param data.tableId
- * @param data.rowId
- * @param data.workspaceId
- * @returns TableRowRead Successful Response
- * @throws ApiError
- */
-export const tablesGetRow = (
-  data: TablesGetRowData
-): CancelablePromise<TablesGetRowResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}",
-    path: {
-      table_id: data.tableId,
-      row_id: data.rowId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Row
- * Delete a row from a table.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.rowId
+ * @param data.tokenId
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const tablesDeleteRow = (
-  data: TablesDeleteRowData
-): CancelablePromise<TablesDeleteRowResponse> => {
+export const agentChannelsDeleteChannelToken = (
+  data: AgentChannelsDeleteChannelTokenData
+): CancelablePromise<AgentChannelsDeleteChannelTokenResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}",
+    url: "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}",
     path: {
-      table_id: data.tableId,
-      row_id: data.rowId,
+      token_id: data.tokenId,
       workspace_id: data.workspaceId,
     },
     errors: {
@@ -13558,25 +4414,44 @@ export const tablesDeleteRow = (
 }
 
 /**
- * Update Row
- * Update a row in a table.
+ * Rotate Channel Token
  * @param data The data for the request.
- * @param data.tableId
- * @param data.rowId
+ * @param data.tokenId
  * @param data.workspaceId
- * @param data.requestBody
- * @returns TableRowRead Successful Response
+ * @returns AgentChannelTokenRead Successful Response
  * @throws ApiError
  */
-export const tablesUpdateRow = (
-  data: TablesUpdateRowData
-): CancelablePromise<TablesUpdateRowResponse> => {
+export const agentChannelsRotateChannelToken = (
+  data: AgentChannelsRotateChannelTokenData
+): CancelablePromise<AgentChannelsRotateChannelTokenResponse> => {
   return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}",
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}/rotate",
     path: {
-      table_id: data.tableId,
-      row_id: data.rowId,
+      token_id: data.tokenId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Start Slack Oauth
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SlackOAuthStartResponse Successful Response
+ * @throws ApiError
+ */
+export const agentChannelsStartSlackOauth = (
+  data: AgentChannelsStartSlackOauthData
+): CancelablePromise<AgentChannelsStartSlackOauthResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/channels/tokens/slack/oauth/start",
+    path: {
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
@@ -13588,28 +4463,19 @@ export const tablesUpdateRow = (
 }
 
 /**
- * Batch Insert Rows
- * Insert multiple rows into a table atomically.
- *
- * All rows will be inserted in a single transaction. If any row fails,
- * the entire batch will be rolled back.
+ * Create Custom Provider
+ * Create a new custom LLM provider.
  * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
  * @param data.requestBody
- * @returns TableRowInsertBatchResponse Successful Response
+ * @returns AgentCustomProviderRead Successful Response
  * @throws ApiError
  */
-export const tablesBatchInsertRows = (
-  data: TablesBatchInsertRowsData
-): CancelablePromise<TablesBatchInsertRowsResponse> => {
+export const createCustomProvider = (
+  data: CreateCustomProviderData
+): CancelablePromise<CreateCustomProviderResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/batch",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
+    url: "/organization/agent-custom-providers",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
@@ -13619,233 +4485,142 @@ export const tablesBatchInsertRows = (
 }
 
 /**
- * Batch Delete Rows
- * Delete multiple rows from a table.
+ * List Custom Providers
+ * List organization custom providers with pagination.
  * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TableRowBatchDeleteResponse Successful Response
+ * @param data.cursor
+ * @param data.limit
+ * @returns AgentCustomProviderListResponse Successful Response
  * @throws ApiError
  */
-export const tablesBatchDeleteRows = (
-  data: TablesBatchDeleteRowsData
-): CancelablePromise<TablesBatchDeleteRowsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-delete",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Batch Update Rows
- * Update multiple rows in a table with the same data.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TableRowBatchUpdateResponse Successful Response
- * @throws ApiError
- */
-export const tablesBatchUpdateRows = (
-  data: TablesBatchUpdateRowsData
-): CancelablePromise<TablesBatchUpdateRowsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-update",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Import Table From Csv
- * Create a new table by importing a CSV file.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.formData
- * @returns TableImportResponse Successful Response
- * @throws ApiError
- */
-export const tablesImportTableFromCsv = (
-  data: TablesImportTableFromCsvData
-): CancelablePromise<TablesImportTableFromCsvResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/import",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    formData: data.formData,
-    mediaType: "multipart/form-data",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Import Csv
- * Import data from a CSV file into a table.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.formData
- * @returns TableRowInsertBatchResponse Successful Response
- * @throws ApiError
- */
-export const tablesImportCsv = (
-  data: TablesImportCsvData
-): CancelablePromise<TablesImportCsvResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/import",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    formData: data.formData,
-    mediaType: "multipart/form-data",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Table Search
- * Read settings and provider availability; requires table:read and workspace:read.
- * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @returns TableSearchConfiguration Successful Response
- * @throws ApiError
- */
-export const tablesGetTableSearch = (
-  data: TablesGetTableSearchData
-): CancelablePromise<TablesGetTableSearchResponse> => {
+export const listCustomProviders = (
+  data: ListCustomProvidersData = {}
+): CancelablePromise<ListCustomProvidersResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/search",
-    path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
+    url: "/organization/agent-custom-providers",
+    query: {
+      cursor: data.cursor,
+      limit: data.limit,
     },
     errors: {
-      404: "Not Found",
-      409: "Conflict",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Select Table Search Column
- * Persist selection and backfill marker together, even without a provider.
+ * Get Custom Provider
+ * Get a specific custom provider.
  * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TableSearchConfiguration Successful Response
+ * @param data.providerId
+ * @returns AgentCustomProviderRead Successful Response
  * @throws ApiError
  */
-export const tablesSelectTableSearchColumn = (
-  data: TablesSelectTableSearchColumnData
-): CancelablePromise<TablesSelectTableSearchColumnResponse> => {
+export const getCustomProvider = (
+  data: GetCustomProviderData
+): CancelablePromise<GetCustomProviderResponse> => {
   return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/search/selection",
+    method: "GET",
+    url: "/organization/agent-custom-providers/{provider_id}",
     path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
+      provider_id: data.providerId,
     },
-    body: data.requestBody,
-    mediaType: "application/json",
     errors: {
-      404: "Not Found",
-      409: "Conflict",
-      422: "Unprocessable Entity",
+      422: "Validation Error",
     },
   })
 }
 
 /**
- * Retry Table Search
- * Record retry intent for a bounded explicit list of failed documents.
+ * Update Custom Provider
+ * Update custom provider configuration.
  * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
+ * @param data.providerId
  * @param data.requestBody
+ * @returns AgentCustomProviderRead Successful Response
+ * @throws ApiError
+ */
+export const updateCustomProvider = (
+  data: UpdateCustomProviderData
+): CancelablePromise<UpdateCustomProviderResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/organization/agent-custom-providers/{provider_id}",
+    path: {
+      provider_id: data.providerId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Custom Provider
+ * Delete a custom provider.
+ * @param data The data for the request.
+ * @param data.providerId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const tablesRetryTableSearch = (
-  data: TablesRetryTableSearchData
-): CancelablePromise<TablesRetryTableSearchResponse> => {
+export const deleteCustomProvider = (
+  data: DeleteCustomProviderData
+): CancelablePromise<DeleteCustomProviderResponse> => {
   return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/search/retry",
+    method: "DELETE",
+    url: "/organization/agent-custom-providers/{provider_id}",
     path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
+      provider_id: data.providerId,
     },
-    body: data.requestBody,
-    mediaType: "application/json",
     errors: {
-      404: "Not Found",
-      409: "Conflict",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Get Table Search Progress
- * Read bounded per-document progress and safe retry references.
+ * Refresh Custom Provider Catalog
+ * Trigger model discovery for a custom provider.
  * @param data The data for the request.
- * @param data.tableId
- * @param data.workspaceId
- * @param data.generation
- * @param data.limit
- * @param data.cursor
- * @returns TableSearchProgressPage Successful Response
+ * @param data.providerId
+ * @returns unknown Successful Response
  * @throws ApiError
  */
-export const tablesGetTableSearchProgress = (
-  data: TablesGetTableSearchProgressData
-): CancelablePromise<TablesGetTableSearchProgressResponse> => {
+export const refreshCustomProviderCatalog = (
+  data: RefreshCustomProviderCatalogData
+): CancelablePromise<RefreshCustomProviderCatalogResponse> => {
   return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/tables/{table_id}/search/documents",
+    method: "POST",
+    url: "/organization/agent-custom-providers/{provider_id}/refresh",
     path: {
-      table_id: data.tableId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      generation: data.generation,
+      provider_id: data.providerId,
     },
     errors: {
-      400: "Bad Request",
-      404: "Not Found",
-      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Validate Custom Provider Connection
+ * Test provider connectivity without saving.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns boolean Successful Response
+ * @throws ApiError
+ */
+export const validateCustomProviderConnection = (
+  data: ValidateCustomProviderConnectionData
+): CancelablePromise<ValidateCustomProviderConnectionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/agent-custom-providers/validate",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
       422: "Validation Error",
     },
   })
@@ -13853,19 +4628,19 @@ export const tablesGetTableSearchProgress = (
 
 /**
  * Get Directory
- * Get directory items (tables and folders) in the given path.
+ * Get directory items (presets and folders) in the given path.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.path Folder path
  * @returns unknown Successful Response
  * @throws ApiError
  */
-export const tableFoldersGetDirectory = (
-  data: TableFoldersGetDirectoryData
-): CancelablePromise<TableFoldersGetDirectoryResponse> => {
+export const agentFoldersGetDirectory = (
+  data: AgentFoldersGetDirectoryData
+): CancelablePromise<AgentFoldersGetDirectoryResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/table-folders/directory",
+    url: "/workspaces/{workspace_id}/agent-folders/directory",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -13887,15 +4662,15 @@ export const tableFoldersGetDirectory = (
  * @param data.limit
  * @param data.cursor
  * @param data.reverse
- * @returns CursorPaginatedResponse_TableFolderRead_ Successful Response
+ * @returns CursorPaginatedResponse_AgentFolderRead_ Successful Response
  * @throws ApiError
  */
-export const tableFoldersListFolders = (
-  data: TableFoldersListFoldersData
-): CancelablePromise<TableFoldersListFoldersResponse> => {
+export const agentFoldersListFolders = (
+  data: AgentFoldersListFoldersData
+): CancelablePromise<AgentFoldersListFoldersResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/table-folders",
+    url: "/workspaces/{workspace_id}/agent-folders",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -13913,19 +4688,19 @@ export const tableFoldersListFolders = (
 
 /**
  * Create Folder
- * Create a new table folder.
+ * Create a new agent folder.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.requestBody
- * @returns TableFolderRead Successful Response
+ * @returns AgentFolderRead Successful Response
  * @throws ApiError
  */
-export const tableFoldersCreateFolder = (
-  data: TableFoldersCreateFolderData
-): CancelablePromise<TableFoldersCreateFolderResponse> => {
+export const agentFoldersCreateFolder = (
+  data: AgentFoldersCreateFolderData
+): CancelablePromise<AgentFoldersCreateFolderResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/table-folders",
+    url: "/workspaces/{workspace_id}/agent-folders",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -13943,15 +4718,15 @@ export const tableFoldersCreateFolder = (
  * @param data The data for the request.
  * @param data.folderId
  * @param data.workspaceId
- * @returns TableFolderRead Successful Response
+ * @returns AgentFolderRead Successful Response
  * @throws ApiError
  */
-export const tableFoldersGetFolder = (
-  data: TableFoldersGetFolderData
-): CancelablePromise<TableFoldersGetFolderResponse> => {
+export const agentFoldersGetFolder = (
+  data: AgentFoldersGetFolderData
+): CancelablePromise<AgentFoldersGetFolderResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/table-folders/{folder_id}",
+    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}",
     path: {
       folder_id: data.folderId,
       workspace_id: data.workspaceId,
@@ -13969,15 +4744,15 @@ export const tableFoldersGetFolder = (
  * @param data.folderId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns TableFolderRead Successful Response
+ * @returns AgentFolderRead Successful Response
  * @throws ApiError
  */
-export const tableFoldersUpdateFolder = (
-  data: TableFoldersUpdateFolderData
-): CancelablePromise<TableFoldersUpdateFolderResponse> => {
+export const agentFoldersUpdateFolder = (
+  data: AgentFoldersUpdateFolderData
+): CancelablePromise<AgentFoldersUpdateFolderResponse> => {
   return __request(OpenAPI, {
     method: "PATCH",
-    url: "/workspaces/{workspace_id}/table-folders/{folder_id}",
+    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}",
     path: {
       folder_id: data.folderId,
       workspace_id: data.workspaceId,
@@ -13992,7 +4767,7 @@ export const tableFoldersUpdateFolder = (
 
 /**
  * Delete Folder
- * Delete a table folder.
+ * Delete an agent folder.
  * @param data The data for the request.
  * @param data.folderId
  * @param data.workspaceId
@@ -14000,12 +4775,12 @@ export const tableFoldersUpdateFolder = (
  * @returns void Successful Response
  * @throws ApiError
  */
-export const tableFoldersDeleteFolder = (
-  data: TableFoldersDeleteFolderData
-): CancelablePromise<TableFoldersDeleteFolderResponse> => {
+export const agentFoldersDeleteFolder = (
+  data: AgentFoldersDeleteFolderData
+): CancelablePromise<AgentFoldersDeleteFolderResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/workspaces/{workspace_id}/table-folders/{folder_id}",
+    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}",
     path: {
       folder_id: data.folderId,
       workspace_id: data.workspaceId,
@@ -14025,15 +4800,15 @@ export const tableFoldersDeleteFolder = (
  * @param data.folderId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns TableFolderRead Successful Response
+ * @returns AgentFolderRead Successful Response
  * @throws ApiError
  */
-export const tableFoldersMoveFolder = (
-  data: TableFoldersMoveFolderData
-): CancelablePromise<TableFoldersMoveFolderResponse> => {
+export const agentFoldersMoveFolder = (
+  data: AgentFoldersMoveFolderData
+): CancelablePromise<AgentFoldersMoveFolderResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/table-folders/{folder_id}/move",
+    url: "/workspaces/{workspace_id}/agent-folders/{folder_id}/move",
     path: {
       folder_id: data.folderId,
       workspace_id: data.workspaceId,
@@ -14047,21 +4822,225 @@ export const tableFoldersMoveFolder = (
 }
 
 /**
- * List Forms
- * List forms. Callers without form:update only see online forms.
+ * Get Workspace Models
+ * Get models accessible to a workspace, and its default model.
+ *
+ * Returns the full effective set; the list is bounded by org enablement
+ * and is expected to be small, so pagination is not used here. The default
+ * is the organization's default model, if it is enabled for this workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns WorkspaceAgentModelListResponse Successful Response
+ * @throws ApiError
+ */
+export const getWorkspaceModels = (
+  data: GetWorkspaceModelsData
+): CancelablePromise<GetWorkspaceModelsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-models",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workspace Model Access
+ * Get a workspace's model subset and the organization models it can use.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns WorkspaceAgentModelAccessRead Successful Response
+ * @throws ApiError
+ */
+export const getWorkspaceModelAccess = (
+  data: GetWorkspaceModelAccessData
+): CancelablePromise<GetWorkspaceModelAccessResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-model-access",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Workspace Model Access
+ * Replace a workspace's model subset, or clear it to inherit the org's models.
+ *
+ * Every catalog ID must be enabled for the organization.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkspaceAgentModelAccessRead Successful Response
+ * @throws ApiError
+ */
+export const updateWorkspaceModelAccess = (
+  data: UpdateWorkspaceModelAccessData
+): CancelablePromise<UpdateWorkspaceModelAccessResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/agent-model-access",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Enable Model
+ * Enable a model for org or workspace.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns AgentModelAccessRead Successful Response
+ * @throws ApiError
+ */
+export const enableModel = (
+  data: EnableModelData
+): CancelablePromise<EnableModelResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/agent-model-access",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Enabled Models
+ * List enabled models with pagination.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.cursor
+ * @param data.limit
+ * @returns AgentModelAccessListResponse Successful Response
+ * @throws ApiError
+ */
+export const listEnabledModels = (
+  data: ListEnabledModelsData = {}
+): CancelablePromise<ListEnabledModelsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/agent-model-access",
+    query: {
+      workspace_id: data.workspaceId,
+      cursor: data.cursor,
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Disable Model
+ * Disable a model.
+ * @param data The data for the request.
+ * @param data.accessId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const disableModel = (
+  data: DisableModelData
+): CancelablePromise<DisableModelResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/agent-model-access/{access_id}",
+    path: {
+      access_id: data.accessId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Presets
+ * List all agent presets for the current workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.useInChat
+ * @returns AgentPresetReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsListAgentPresets = (
+  data: AgentPresetsListAgentPresetsData
+): CancelablePromise<AgentPresetsListAgentPresetsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      use_in_chat: data.useInChat,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Agent Preset
+ * Create a new agent preset.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentPresetRead Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsCreateAgentPreset = (
+  data: AgentPresetsCreateAgentPresetData
+): CancelablePromise<AgentPresetsCreateAgentPresetResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/presets",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Invalid agent preset configuration",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Preset Workflow References
+ * Page through the workflows that run each agent preset.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.limit
  * @param data.cursor
- * @returns CursorPaginatedResponse_FormReadMinimal_ Successful Response
+ * @returns CursorPaginatedResponse_AgentPresetWorkflowReference_ Successful Response
  * @throws ApiError
  */
-export const formsListForms = (
-  data: FormsListFormsData
-): CancelablePromise<FormsListFormsResponse> => {
+export const agentPresetsListAgentPresetWorkflowReferences = (
+  data: AgentPresetsListAgentPresetWorkflowReferencesData
+): CancelablePromise<AgentPresetsListAgentPresetWorkflowReferencesResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/forms",
+    url: "/workspaces/{workspace_id}/agent/presets/workflow-references",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -14070,59 +5049,180 @@ export const formsListForms = (
       cursor: data.cursor,
     },
     errors: {
+      400: "Invalid cursor",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Create Form
- * Create the form of a workflow.
+ * Preview Tool Policy
+ * Evaluate unsaved tool selections without changing a preset.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.requestBody
- * @returns FormRead Successful Response
+ * @returns AgentPresetToolPolicyRead Successful Response
  * @throws ApiError
  */
-export const formsCreateForm = (
-  data: FormsCreateFormData
-): CancelablePromise<FormsCreateFormResponse> => {
+export const agentPresetsPreviewToolPolicy = (
+  data: AgentPresetsPreviewToolPolicyData
+): CancelablePromise<AgentPresetsPreviewToolPolicyResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/forms",
+    url: "/workspaces/{workspace_id}/agent/presets/tool-policy",
     path: {
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
-      404: "Not Found",
-      409: "Conflict",
-      422: "Unprocessable Entity",
+      400: "Invalid tool policy selections",
+      422: "Validation Error",
     },
   })
 }
 
 /**
- * Get Form
- * Get a form's config, its issues, its URL and its counts.
- *
- * Needs form:update or form:submission:read on top of form:read; other
- * callers get 404.
+ * List Agent Preset Approver Options
+ * Page through the principals that already apply in this workspace.
  * @param data The data for the request.
- * @param data.formId
  * @param data.workspaceId
- * @returns FormRead Successful Response
+ * @param data.limit
+ * @param data.cursor
+ * @param data.search
+ * @returns CursorPaginatedResponse_AgentPresetApproverRead_ Successful Response
  * @throws ApiError
  */
-export const formsGetForm = (
-  data: FormsGetFormData
-): CancelablePromise<FormsGetFormResponse> => {
+export const agentPresetsListAgentPresetApproverOptions = (
+  data: AgentPresetsListAgentPresetApproverOptionsData
+): CancelablePromise<AgentPresetsListAgentPresetApproverOptionsResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/forms/{form_id}",
+    url: "/workspaces/{workspace_id}/agent/presets/approver-options",
     path: {
-      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+    },
+    errors: {
+      400: "Invalid cursor",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Preset Approvers
+ * Page through who may approve the preset's tool calls; none = default rule.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_AgentPresetApproverRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsListAgentPresetApprovers = (
+  data: AgentPresetsListAgentPresetApproversData
+): CancelablePromise<AgentPresetsListAgentPresetApproversResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers",
+    path: {
+      preset_id: data.presetId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      400: "Invalid cursor",
+      404: "Agent preset not found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Add Agent Preset Approvers
+ * Add who may approve the preset's tool calls; idempotent, applies at once.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentPresetApproverRead Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsAddAgentPresetApprovers = (
+  data: AgentPresetsAddAgentPresetApproversData
+): CancelablePromise<AgentPresetsAddAgentPresetApproversResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers",
+    path: {
+      preset_id: data.presetId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Approvers outside the workspace, or over the cap",
+      404: "Agent preset not found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Remove Agent Preset Approvers
+ * Remove approvers; idempotent. Removing the last restores the default rule.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsRemoveAgentPresetApprovers = (
+  data: AgentPresetsRemoveAgentPresetApproversData
+): CancelablePromise<AgentPresetsRemoveAgentPresetApproversResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers",
+    path: {
+      preset_id: data.presetId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      404: "Agent preset not found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Preset
+ * Retrieve an agent preset by ID.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.workspaceId
+ * @returns AgentPresetRead Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsGetAgentPreset = (
+  data: AgentPresetsGetAgentPresetData
+): CancelablePromise<AgentPresetsGetAgentPresetResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}",
+    path: {
+      preset_id: data.presetId,
       workspace_id: data.workspaceId,
     },
     errors: {
@@ -14132,51 +5232,78 @@ export const formsGetForm = (
 }
 
 /**
- * Update Form
- * Update a form's status, config or both. The config is replaced whole.
+ * Update Agent Preset
+ * Update an existing agent preset.
  * @param data The data for the request.
- * @param data.formId
+ * @param data.presetId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns FormRead Successful Response
+ * @returns AgentPresetRead Successful Response
  * @throws ApiError
  */
-export const formsUpdateForm = (
-  data: FormsUpdateFormData
-): CancelablePromise<FormsUpdateFormResponse> => {
+export const agentPresetsUpdateAgentPreset = (
+  data: AgentPresetsUpdateAgentPresetData
+): CancelablePromise<AgentPresetsUpdateAgentPresetResponse> => {
   return __request(OpenAPI, {
     method: "PATCH",
-    url: "/workspaces/{workspace_id}/forms/{form_id}",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}",
     path: {
-      form_id: data.formId,
+      preset_id: data.presetId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
-      409: "Conflict",
-      422: "Unprocessable Entity",
+      400: "Invalid agent preset configuration",
+      422: "Validation Error",
     },
   })
 }
 
 /**
- * Delete Form
- * Delete a form with its submissions, views and files.
+ * Delete Agent Preset
+ * Delete an agent preset.
  * @param data The data for the request.
- * @param data.formId
+ * @param data.presetId
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const formsDeleteForm = (
-  data: FormsDeleteFormData
-): CancelablePromise<FormsDeleteFormResponse> => {
+export const agentPresetsDeleteAgentPreset = (
+  data: AgentPresetsDeleteAgentPresetData
+): CancelablePromise<AgentPresetsDeleteAgentPresetResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/workspaces/{workspace_id}/forms/{form_id}",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}",
     path: {
-      form_id: data.formId,
+      preset_id: data.presetId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "Agent preset is the default agent of an installed channel app",
+      404: "Agent preset not found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Preset By Slug
+ * Retrieve an agent preset by slug.
+ * @param data The data for the request.
+ * @param data.slug
+ * @param data.workspaceId
+ * @returns AgentPresetRead Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsGetAgentPresetBySlug = (
+  data: AgentPresetsGetAgentPresetBySlugData
+): CancelablePromise<AgentPresetsGetAgentPresetBySlugResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets/by-slug/{slug}",
+    path: {
+      slug: data.slug,
       workspace_id: data.workspaceId,
     },
     errors: {
@@ -14186,26 +5313,170 @@ export const formsDeleteForm = (
 }
 
 /**
- * Validate Form
- * Resolve a config, saved or not, against the inputs of a form's workflow.
- *
- * Needs form:update or form:submission:read on top of form:read; other
- * callers get 404.
+ * List Agent Preset Channel Tools
+ * List the tools the agent's channel connections grant; approvals live in `tool_approvals`.
  * @param data The data for the request.
- * @param data.formId
+ * @param data.presetId
  * @param data.workspaceId
- * @param data.requestBody
- * @returns FormValidateResponse Successful Response
+ * @returns AgentPresetChannelToolsRead Successful Response
  * @throws ApiError
  */
-export const formsValidateForm = (
-  data: FormsValidateFormData
-): CancelablePromise<FormsValidateFormResponse> => {
+export const agentPresetsListAgentPresetChannelTools = (
+  data: AgentPresetsListAgentPresetChannelToolsData
+): CancelablePromise<AgentPresetsListAgentPresetChannelToolsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/channel-tools",
+    path: {
+      preset_id: data.presetId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Preset Versions
+ * List immutable versions for an agent preset.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_AgentPresetVersionReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsListAgentPresetVersions = (
+  data: AgentPresetsListAgentPresetVersionsData
+): CancelablePromise<AgentPresetsListAgentPresetVersionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions",
+    path: {
+      preset_id: data.presetId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      400: "Invalid agent preset configuration",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Preset Version
+ * Retrieve an immutable agent preset version.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.versionId
+ * @param data.workspaceId
+ * @returns AgentPresetVersionRead Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsGetAgentPresetVersion = (
+  data: AgentPresetsGetAgentPresetVersionData
+): CancelablePromise<AgentPresetsGetAgentPresetVersionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}",
+    path: {
+      preset_id: data.presetId,
+      version_id: data.versionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "Invalid agent preset configuration",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Compare Agent Preset Versions
+ * Compare two preset versions belonging to the same preset.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.versionId
+ * @param data.workspaceId
+ * @param data.compareTo Version ID to compare against
+ * @returns AgentPresetVersionDiff Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsCompareAgentPresetVersions = (
+  data: AgentPresetsCompareAgentPresetVersionsData
+): CancelablePromise<AgentPresetsCompareAgentPresetVersionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/compare",
+    path: {
+      preset_id: data.presetId,
+      version_id: data.versionId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      compare_to: data.compareTo,
+    },
+    errors: {
+      400: "Invalid agent preset configuration",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Restore Agent Preset Version
+ * Restore a historical preset version as current.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.versionId
+ * @param data.workspaceId
+ * @returns AgentPresetRead Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsRestoreAgentPresetVersion = (
+  data: AgentPresetsRestoreAgentPresetVersionData
+): CancelablePromise<AgentPresetsRestoreAgentPresetVersionResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/validate",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/restore",
     path: {
-      form_id: data.formId,
+      preset_id: data.presetId,
+      version_id: data.versionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "Invalid agent preset configuration",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Move Agent Preset To Folder
+ * Move an agent preset to a folder.
+ * @param data The data for the request.
+ * @param data.presetId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentPresetsMoveAgentPresetToFolder = (
+  data: AgentPresetsMoveAgentPresetToFolderData
+): CancelablePromise<AgentPresetsMoveAgentPresetToFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/move",
+    path: {
+      preset_id: data.presetId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
@@ -14217,124 +5488,86 @@ export const formsValidateForm = (
 }
 
 /**
- * Render Form
- * Get an online form as the blocks a client renders, and record the view.
+ * List Preset Tags
+ * List all tags for an agent preset.
  * @param data The data for the request.
- * @param data.formId
+ * @param data.presetId
  * @param data.workspaceId
- * @returns FormPreview Successful Response
- * @throws ApiError
- */
-export const formsRenderForm = (
-  data: FormsRenderFormData
-): CancelablePromise<FormsRenderFormResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/render",
-    path: {
-      form_id: data.formId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      409: "Conflict",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Search Form Users
- * Search organization members for a form's user field.
- * @param data The data for the request.
- * @param data.formId
- * @param data.workspaceId
- * @param data.search
  * @param data.limit
  * @param data.cursor
- * @returns CursorPaginatedResponse_FormUserRead_ Successful Response
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_AgentTagRead_ Successful Response
  * @throws ApiError
  */
-export const formsSearchFormUsers = (
-  data: FormsSearchFormUsersData
-): CancelablePromise<FormsSearchFormUsersResponse> => {
+export const agentPresetsListPresetTags = (
+  data: AgentPresetsListPresetTagsData
+): CancelablePromise<AgentPresetsListPresetTagsResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/users",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags",
     path: {
-      form_id: data.formId,
+      preset_id: data.presetId,
       workspace_id: data.workspaceId,
     },
     query: {
-      search: data.search,
       limit: data.limit,
       cursor: data.cursor,
+      reverse: data.reverse,
     },
     errors: {
-      404: "Not Found",
-      409: "Conflict",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Submit Form
- * Submit a form. Starts the form's workflow with the answers as inputs.
+ * Add Preset Tag
+ * Add a tag to an agent preset.
  * @param data The data for the request.
- * @param data.formId
+ * @param data.presetId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns FormSubmissionReceipt Successful Response
+ * @returns unknown Successful Response
  * @throws ApiError
  */
-export const formsSubmitForm = (
-  data: FormsSubmitFormData
-): CancelablePromise<FormsSubmitFormResponse> => {
+export const agentPresetsAddPresetTag = (
+  data: AgentPresetsAddPresetTagData
+): CancelablePromise<AgentPresetsAddPresetTagResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags",
     path: {
-      form_id: data.formId,
+      preset_id: data.presetId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
-      409: "Conflict",
-      422: "Unprocessable Entity",
-      503: "Service Unavailable",
+      422: "Validation Error",
     },
   })
 }
 
 /**
- * List Form Submissions
- * List a form's submissions with answers, submitter and run status.
+ * Remove Preset Tag
+ * Remove a tag from an agent preset.
  * @param data The data for the request.
- * @param data.formId
+ * @param data.presetId
+ * @param data.tagId
  * @param data.workspaceId
- * @param data.submittedAfter Only submissions at or after this time.
- * @param data.submittedBefore Only submissions before this time.
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_FormSubmissionRead_ Successful Response
+ * @returns void Successful Response
  * @throws ApiError
  */
-export const formsListFormSubmissions = (
-  data: FormsListFormSubmissionsData
-): CancelablePromise<FormsListFormSubmissionsResponse> => {
+export const agentPresetsRemovePresetTag = (
+  data: AgentPresetsRemovePresetTagData
+): CancelablePromise<AgentPresetsRemovePresetTagResponse> => {
   return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions",
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags/{tag_id}",
     path: {
-      form_id: data.formId,
+      preset_id: data.presetId,
+      tag_id: data.tagId,
       workspace_id: data.workspaceId,
-    },
-    query: {
-      submitted_after: data.submittedAfter,
-      submitted_before: data.submittedBefore,
-      limit: data.limit,
-      cursor: data.cursor,
     },
     errors: {
       422: "Validation Error",
@@ -14343,66 +5576,1881 @@ export const formsListFormSubmissions = (
 }
 
 /**
- * Upload Form File
- * Upload a file for one of an online form's file fields.
- *
- * Submit the returned ID as the field's value. A file that is not submitted
- * within 24 hours is deleted.
+ * List Agent Backends
+ * List enabled installed backends this organization may start sessions on.
  * @param data The data for the request.
- * @param data.formId
  * @param data.workspaceId
- * @param data.field Name of the file field the upload is for.
+ * @returns AgentBackendRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsListAgentBackends = (
+  data: AgentSessionsListAgentBackendsData
+): CancelablePromise<AgentSessionsListAgentBackendsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/backends",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Current Retitle Job
+ * Return the active or most recent chat retitle job for the workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns RetitleJobRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsGetCurrentRetitleJob = (
+  data: AgentSessionsGetCurrentRetitleJobData
+): CancelablePromise<AgentSessionsGetCurrentRetitleJobResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/current",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Retitle Job
+ * Return status and progress for a specific chat retitle job.
+ * @param data The data for the request.
+ * @param data.jobId
+ * @param data.workspaceId
+ * @returns RetitleJobRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsGetRetitleJob = (
+  data: AgentSessionsGetRetitleJobData
+): CancelablePromise<AgentSessionsGetRetitleJobResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/{job_id}",
+    path: {
+      job_id: data.jobId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "Retitle job not found in this workspace",
+      422: "Validation Error",
+      503: "Background job service is temporarily unavailable",
+    },
+  })
+}
+
+/**
+ * Create Retitle Job
+ * Create (or attach to) a workspace background job that renames broken chat titles.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns RetitleJobRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsCreateRetitleJob = (
+  data: AgentSessionsCreateRetitleJobData
+): CancelablePromise<AgentSessionsCreateRetitleJobResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/sessions/retitle-jobs",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "No default model configured for this organization",
+      422: "Validation Error",
+      503: "Background job service is temporarily unavailable",
+    },
+  })
+}
+
+/**
+ * Create Session
+ * Create a new agent session associated with an entity.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsCreateSession = (
+  data: AgentSessionsCreateSessionData
+): CancelablePromise<AgentSessionsCreateSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/sessions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Workspace Chat or agent backend entitlement, or parent session write access required",
+      404: "Parent session not found in this workspace",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Sessions
+ * List agent sessions for the current workspace with optional filtering.
+ *
+ * Returns root sessions by default, including standalone history forks and
+ * legacy chats. Filter by spawned_by_session_id to find spawned children.
+ * Legacy chats have is_readonly=True.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.entityType Filter by entity type
+ * @param data.entityId Filter by entity ID
+ * @param data.createdBy Filter by session creator. Omit to list the entire workspace.
+ * @param data.excludeEntityTypes Entity types to exclude from results
+ * @param data.spawnedBySessionId Filter by spawning parent session ID
+ * @param data.includeChildren Include spawned children without a parent filter
+ * @param data.participating Only your chats: copilot sessions you created, and copilot or channel sessions you sent a message in.
+ * @param data.limit Maximum number of sessions to return
+ * @param data.forkedFromSessionId Filter by history source session ID
+ * @param data.parentSessionId Legacy alias for forked_from_session_id
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsListSessions = (
+  data: AgentSessionsListSessionsData
+): CancelablePromise<AgentSessionsListSessionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      entity_type: data.entityType,
+      entity_id: data.entityId,
+      created_by: data.createdBy,
+      exclude_entity_types: data.excludeEntityTypes,
+      spawned_by_session_id: data.spawnedBySessionId,
+      include_children: data.includeChildren,
+      participating: data.participating,
+      limit: data.limit,
+      forked_from_session_id: data.forkedFromSessionId,
+      parent_session_id: data.parentSessionId,
+    },
+    errors: {
+      400: "Conflicting parent_session_id and forked_from_session_id filters",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Session
+ * Get an agent session or legacy chat with its message history.
+ *
+ * Legacy chats have is_readonly=True.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsGetSession = (
+  data: AgentSessionsGetSessionData
+): CancelablePromise<AgentSessionsGetSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Session
+ * Update session properties.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsUpdateSession = (
+  data: AgentSessionsUpdateSessionData
+): CancelablePromise<AgentSessionsUpdateSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Session
+ * Delete an agent session.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsDeleteSession = (
+  data: AgentSessionsDeleteSessionData
+): CancelablePromise<AgentSessionsDeleteSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Session Vercel
+ * Get an agent session or legacy chat with message history in Vercel format.
+ *
+ * Legacy chats have is_readonly=True.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsGetSessionVercel = (
+  data: AgentSessionsGetSessionVercelData
+): CancelablePromise<AgentSessionsGetSessionVercelResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/vercel",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Remove Session Artifact
+ * Remove one artifact from a session's persisted artifact projection.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.artifactType
+ * @param data.artifactId
+ * @param data.workspaceId
+ * @returns AgentSessionArtifactsRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsRemoveSessionArtifact = (
+  data: AgentSessionsRemoveSessionArtifactData
+): CancelablePromise<AgentSessionsRemoveSessionArtifactResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/artifacts/{artifact_type}/{artifact_id}",
+    path: {
+      session_id: data.sessionId,
+      artifact_type: data.artifactType,
+      artifact_id: data.artifactId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Send Message
+ * Send a message to the agent session with streaming response.
+ *
+ * This endpoint combines message sending with streaming response,
+ * compatible with Vercel's AI SDK useChat hook. It:
+ * 1. Accepts Vercel UI message format or continuation requests
+ * 2. Starts the agent execution
+ * 3. Streams the response back in Vercel's data protocol format
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsSendMessage = (
+  data: AgentSessionsSendMessageData
+): CancelablePromise<AgentSessionsSendMessageResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/messages",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "The agent's approver policy refuses the decider",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Stream Session Events
+ * Stream session events via Server-Sent Events (SSE).
+ *
+ * This endpoint provides real-time streaming of AI agent execution steps
+ * using Server-Sent Events. It supports automatic reconnection via the
+ * Last-Event-ID header.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.format Streaming format (e.g. 'vercel')
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsStreamSessionEvents = (
+  data: AgentSessionsStreamSessionEventsData
+): CancelablePromise<AgentSessionsStreamSessionEventsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/stream",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      format: data.format,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Stream Session Feed
+ * Stream the session's run state changes via Server-Sent Events (SSE).
+ *
+ * Sends a snapshot of the current run first, then ``run.started``,
+ * ``run.paused``, ``run.resumed`` and ``run.finished``. Clients attach to a
+ * run's output through ``/stream``. A reconnect gets a fresh snapshot, so
+ * there is no resume cursor.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsStreamSessionFeed = (
+  data: AgentSessionsStreamSessionFeedData
+): CancelablePromise<AgentSessionsStreamSessionFeedResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/feed",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Pending Messages
+ * List the user messages the model has not read yet, in send order.
+ *
+ * Covers steers waiting to join the running turn and messages queued for a
+ * later turn. The list is short-lived and small, so it is not paginated. Only
+ * actors who may act on the session see it.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns AgentSessionPendingRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsListPendingMessages = (
+  data: AgentSessionsListPendingMessagesData
+): CancelablePromise<AgentSessionsListPendingMessagesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/pending",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Session Channel Sync
+ * Whether the session syncs with a channel thread, and whether the actor can
+ * turn that on or off.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns AgentSessionChannelSyncRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsGetSessionChannelSync = (
+  data: AgentSessionsGetSessionChannelSyncData
+): CancelablePromise<AgentSessionsGetSessionChannelSyncResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Session Channel Sync
+ * Turn channel sync on or off. Turning it on for a session without a thread
+ * opens one in the agent's channel; only later messages are synced.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionChannelSyncRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsUpdateSessionChannelSync = (
+  data: AgentSessionsUpdateSessionChannelSyncData
+): CancelablePromise<AgentSessionsUpdateSessionChannelSyncResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Session Channel Destinations
+ * Where the actor can open the thread of a session that has none. One bounded
+ * list, not paged: the picker filters it in the browser.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns AgentSessionChannelDestinationsRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsListSessionChannelDestinations = (
+  data: AgentSessionsListSessionChannelDestinationsData
+): CancelablePromise<AgentSessionsListSessionChannelDestinationsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync/destinations",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Fork Session
+ * Fork an existing session to continue conversation post-decision.
+ *
+ * Creates a new session linked to a history source, allowing users
+ * to ask the agent for context after making approval decisions.
+ *
+ * Set entity_type to 'approval' for inbox forks to hide from main chat list.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsForkSession = (
+  data: AgentSessionsForkSessionData
+): CancelablePromise<AgentSessionsForkSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/fork",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * @deprecated
+ * Cancel Session
+ * Request graceful cancellation for the active agent session turn.
+ *
+ * Deprecated: send a `cancel` control to `/control` instead.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionCancelResponse Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsCancelSession = (
+  data: AgentSessionsCancelSessionData
+): CancelablePromise<AgentSessionsCancelSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/cancel",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Control Session
+ * Steer, withdraw from, or cancel the active turn without waiting for it.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentControlReceipt Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsControlSession = (
+  data: AgentSessionsControlSessionData
+): CancelablePromise<AgentSessionsControlSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/sessions/{session_id}/control",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Skills
+ * List workspace skills for the current workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_SkillReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsListSkills = (
+  data: AgentSkillsListSkillsData
+): CancelablePromise<AgentSkillsListSkillsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Skill
+ * Create a new logical skill and seed its draft.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsCreateSkill = (
+  data: AgentSkillsCreateSkillData
+): CancelablePromise<AgentSkillsCreateSkillResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/skills",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Upload Skill
+ * Create a new skill by importing a full draft file tree.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsUploadSkill = (
+  data: AgentSkillsUploadSkillData
+): CancelablePromise<AgentSkillsUploadSkillResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/skills:upload",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Skill
+ * Return a skill summary including draft and current version status.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @returns SkillRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsGetSkill = (
+  data: AgentSkillsGetSkillData
+): CancelablePromise<AgentSkillsGetSkillResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Archive Skill
+ * Archive a logical skill.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsArchiveSkill = (
+  data: AgentSkillsArchiveSkillData
+): CancelablePromise<AgentSkillsArchiveSkillResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Move Skill
+ * Move a skill to a folder or the workspace root.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsMoveSkill = (
+  data: AgentSkillsMoveSkillData
+): CancelablePromise<AgentSkillsMoveSkillResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/move",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Skill Draft
+ * Return the mutable draft manifest for a skill.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @returns SkillDraftRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsGetSkillDraft = (
+  data: AgentSkillsGetSkillDraftData
+): CancelablePromise<AgentSkillsGetSkillDraftResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Patch Skill Draft
+ * Apply optimistic-concurrency mutations to a draft.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillDraftRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsPatchSkillDraft = (
+  data: AgentSkillsPatchSkillDraftData
+): CancelablePromise<AgentSkillsPatchSkillDraftResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Skill Draft File
+ * Return one draft file inline or as a presigned download.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @param data.path
+ * @returns SkillDraftFileRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsGetSkillDraftFile = (
+  data: AgentSkillsGetSkillDraftFileData
+): CancelablePromise<AgentSkillsGetSkillDraftFileResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/file",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      path: data.path,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Skill Draft Upload
+ * Create a staged upload session for a draft file blob.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillUploadSessionRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsCreateSkillDraftUpload = (
+  data: AgentSkillsCreateSkillDraftUploadData
+): CancelablePromise<AgentSkillsCreateSkillDraftUploadResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/uploads",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Publish Skill
+ * Publish the current draft into a new immutable version.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @returns SkillVersionRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsPublishSkill = (
+  data: AgentSkillsPublishSkillData
+): CancelablePromise<AgentSkillsPublishSkillResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/publish",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Skill Versions
+ * List immutable versions for a skill.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_SkillVersionReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsListSkillVersions = (
+  data: AgentSkillsListSkillVersionsData
+): CancelablePromise<AgentSkillsListSkillVersionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Skill Version
+ * Return one immutable skill version manifest.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.versionId
+ * @param data.workspaceId
+ * @returns SkillVersionRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsGetSkillVersion = (
+  data: AgentSkillsGetSkillVersionData
+): CancelablePromise<AgentSkillsGetSkillVersionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}",
+    path: {
+      skill_id: data.skillId,
+      version_id: data.versionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Skill Version File
+ * Return one published version file inline or as a presigned download.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.versionId
+ * @param data.workspaceId
+ * @param data.path
+ * @returns SkillDraftFileRead Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsGetSkillVersionFile = (
+  data: AgentSkillsGetSkillVersionFileData
+): CancelablePromise<AgentSkillsGetSkillVersionFileResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/file",
+    path: {
+      skill_id: data.skillId,
+      version_id: data.versionId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      path: data.path,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Restore Skill Version
+ * Restore a historical version as the current selected skill version.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.versionId
+ * @param data.workspaceId
+ * @returns SkillReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsRestoreSkillVersion = (
+  data: AgentSkillsRestoreSkillVersionData
+): CancelablePromise<AgentSkillsRestoreSkillVersionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/restore",
+    path: {
+      skill_id: data.skillId,
+      version_id: data.versionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Skill Tags
+ * List all tags for a skill.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_SkillTagRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsListSkillTags = (
+  data: AgentSkillsListSkillTagsData
+): CancelablePromise<AgentSkillsListSkillTagsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Add Skill Tag
+ * Add a tag to a skill.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsAddSkillTag = (
+  data: AgentSkillsAddSkillTagData
+): CancelablePromise<AgentSkillsAddSkillTagResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags",
+    path: {
+      skill_id: data.skillId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Remove Skill Tag
+ * Remove a tag from a skill.
+ * @param data The data for the request.
+ * @param data.skillId
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentSkillsRemoveSkillTag = (
+  data: AgentSkillsRemoveSkillTagData
+): CancelablePromise<AgentSkillsRemoveSkillTagResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags/{tag_id}",
+    path: {
+      skill_id: data.skillId,
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Tags
+ * List all agent tags in the workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_AgentTagRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentTagsListAgentTags = (
+  data: AgentTagsListAgentTagsData
+): CancelablePromise<AgentTagsListAgentTagsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Agent Tag
+ * Create a new agent tag definition.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentTagRead Successful Response
+ * @throws ApiError
+ */
+export const agentTagsCreateAgentTag = (
+  data: AgentTagsCreateAgentTagData
+): CancelablePromise<AgentTagsCreateAgentTagResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent-tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Tag
+ * Get an agent tag by ID.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns AgentTagRead Successful Response
+ * @throws ApiError
+ */
+export const agentTagsGetAgentTag = (
+  data: AgentTagsGetAgentTagData
+): CancelablePromise<AgentTagsGetAgentTagResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Agent Tag
+ * Update an agent tag definition.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentTagRead Successful Response
+ * @throws ApiError
+ */
+export const agentTagsUpdateAgentTag = (
+  data: AgentTagsUpdateAgentTagData
+): CancelablePromise<AgentTagsUpdateAgentTagResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Agent Tag
+ * Delete an agent tag definition.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentTagsDeleteAgentTag = (
+  data: AgentTagsDeleteAgentTagData
+): CancelablePromise<AgentTagsDeleteAgentTagResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Submit Approvals
+ * Submit approval decisions to a running agent workflow.
+ *
+ * This endpoint sends approval decisions back to an agent workflow
+ * that is waiting for human-in-the-loop approval on tool calls.
+ *
+ * Args:
+ * role: The authenticated user role.
+ * session_id: The agent session ID (used to lookup the workflow).
+ * payload: The approval decisions mapping tool_call_id to decision.
+ * session: Database session for workspace-scoped lookups.
+ *
+ * Raises:
+ * HTTPException 400: If the approval submission fails validation.
+ * HTTPException 403: If the agent's approver policy refuses the caller.
+ * HTTPException 404: If the agent session/workflow is not found.
+ * HTTPException 500: For unexpected errors.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const approvalsSubmitApprovals = (
+  data: ApprovalsSubmitApprovalsData
+): CancelablePromise<ApprovalsSubmitApprovalsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/approvals/{session_id}",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "The agent's approver policy refuses the decider",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Approval
+ * Dismiss all pending approvals for a session.
+ *
+ * If the Temporal workflow is alive, deny the approvals so it fails at the
+ * agent step. If the workflow is already gone, delete the approval records
+ * directly. The session itself is left intact in both cases.
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const approvalsDeleteApproval = (
+  data: ApprovalsDeleteApprovalData
+): CancelablePromise<ApprovalsDeleteApprovalResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/approvals/{session_id}",
+    path: {
+      session_id: data.sessionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "The agent's approver policy refuses the decider",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Auth:Database.Login
+ * @param data The data for the request.
  * @param data.formData
- * @returns FormFileRead Successful Response
+ * @returns unknown Successful Response
+ * @returns void No Content
  * @throws ApiError
  */
-export const formsUploadFormFile = (
-  data: FormsUploadFormFileData
-): CancelablePromise<FormsUploadFormFileResponse> => {
+export const authAuthDatabaseLogin = (
+  data: AuthAuthDatabaseLoginData
+): CancelablePromise<AuthAuthDatabaseLoginResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/files",
+    url: "/auth/login",
+    formData: data.formData,
+    mediaType: "application/x-www-form-urlencoded",
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Auth:Database.Logout
+ * @returns unknown Successful Response
+ * @returns void No Content
+ * @throws ApiError
+ */
+export const authAuthDatabaseLogout =
+  (): CancelablePromise<AuthAuthDatabaseLogoutResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/auth/logout",
+      errors: {
+        401: "Missing token or inactive user.",
+      },
+    })
+  }
+
+/**
+ * Register:Register
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns UserRead Successful Response
+ * @throws ApiError
+ */
+export const authRegisterRegister = (
+  data: AuthRegisterRegisterData
+): CancelablePromise<AuthRegisterRegisterResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/register",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Reset:Forgot Password
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const authResetForgotPassword = (
+  data: AuthResetForgotPasswordData
+): CancelablePromise<AuthResetForgotPasswordResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/forgot-password",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Reset:Reset Password
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const authResetResetPassword = (
+  data: AuthResetResetPasswordData
+): CancelablePromise<AuthResetResetPasswordResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/reset-password",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Verify:Request-Token
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const authVerifyRequestToken = (
+  data: AuthVerifyRequestTokenData
+): CancelablePromise<AuthVerifyRequestTokenResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/request-verify-token",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Verify:Verify
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns UserRead Successful Response
+ * @throws ApiError
+ */
+export const authVerifyVerify = (
+  data: AuthVerifyVerifyData
+): CancelablePromise<AuthVerifyVerifyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/verify",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Oauth:Oidc.Database.Authorize
+ * @param data The data for the request.
+ * @param data.scopes
+ * @returns OAuth2AuthorizeResponse Successful Response
+ * @throws ApiError
+ */
+export const authOauthOidcDatabaseAuthorize = (
+  data: AuthOauthOidcDatabaseAuthorizeData = {}
+): CancelablePromise<AuthOauthOidcDatabaseAuthorizeResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/auth/oauth/authorize",
+    query: {
+      scopes: data.scopes,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Oauth:Oidc.Database.Callback
+ * The response varies based on the authentication backend used.
+ * @param data The data for the request.
+ * @param data.code
+ * @param data.codeVerifier
+ * @param data.state
+ * @param data.error
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const authOauthOidcDatabaseCallback = (
+  data: AuthOauthOidcDatabaseCallbackData = {}
+): CancelablePromise<AuthOauthOidcDatabaseCallbackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/auth/oauth/callback",
+    query: {
+      code: data.code,
+      code_verifier: data.codeVerifier,
+      state: data.state,
+      error: data.error,
+    },
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Saml:Database.Login
+ * Initiate SAML login flow
+ * @returns SAMLDatabaseLoginResponse Successful Response
+ * @throws ApiError
+ */
+export const authSamlDatabaseLogin =
+  (): CancelablePromise<AuthSamlDatabaseLoginResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/auth/saml/login",
+    })
+  }
+
+/**
+ * Sso Acs
+ * Handle the SAML SSO response from the IdP post-authentication.
+ * @param data The data for the request.
+ * @param data.formData
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const authSsoAcs = (
+  data: AuthSsoAcsData
+): CancelablePromise<AuthSsoAcsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/saml/acs",
+    formData: data.formData,
+    mediaType: "application/x-www-form-urlencoded",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Mfa Status
+ * @returns MfaStatusRead Successful Response
+ * @throws ApiError
+ */
+export const authGetMfaStatus =
+  (): CancelablePromise<AuthGetMfaStatusResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/auth/mfa/status",
+    })
+  }
+
+/**
+ * Sign Out Pending Session
+ * End the current session, including one that is waiting on MFA.
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const authSignOutPendingSession =
+  (): CancelablePromise<AuthSignOutPendingSessionResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/auth/mfa/sign-out",
+    })
+  }
+
+/**
+ * Begin Registration
+ * @returns WebAuthnOptionsRead Successful Response
+ * @throws ApiError
+ */
+export const authBeginRegistration =
+  (): CancelablePromise<AuthBeginRegistrationResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/auth/mfa/webauthn/register/options",
+    })
+  }
+
+/**
+ * Complete Registration
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns WebAuthnRegistrationResult Successful Response
+ * @throws ApiError
+ */
+export const authCompleteRegistration = (
+  data: AuthCompleteRegistrationData
+): CancelablePromise<AuthCompleteRegistrationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/mfa/webauthn/register/verify",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Begin Authentication
+ * @returns WebAuthnOptionsRead Successful Response
+ * @throws ApiError
+ */
+export const authBeginAuthentication =
+  (): CancelablePromise<AuthBeginAuthenticationResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/auth/mfa/webauthn/authenticate/options",
+    })
+  }
+
+/**
+ * Complete Authentication
+ * Verify a security key. Satisfies both the sign-in challenge and step-up.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns MfaStatusRead Successful Response
+ * @throws ApiError
+ */
+export const authCompleteAuthentication = (
+  data: AuthCompleteAuthenticationData
+): CancelablePromise<AuthCompleteAuthenticationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/mfa/webauthn/authenticate/verify",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Verify Recovery Code
+ * Sign in with a one-time recovery code instead of a security key.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns MfaStatusRead Successful Response
+ * @throws ApiError
+ */
+export const authVerifyRecoveryCode = (
+  data: AuthVerifyRecoveryCodeData
+): CancelablePromise<AuthVerifyRecoveryCodeResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/mfa/recovery-codes/verify",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Regenerate Recovery Codes
+ * Replace all recovery codes. Previous codes stop working.
+ * @returns RecoveryCodesRead Successful Response
+ * @throws ApiError
+ */
+export const authRegenerateRecoveryCodes =
+  (): CancelablePromise<AuthRegenerateRecoveryCodesResponse> => {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/auth/mfa/recovery-codes",
+    })
+  }
+
+/**
+ * List Credentials
+ * @returns WebAuthnCredentialRead Successful Response
+ * @throws ApiError
+ */
+export const authListCredentials =
+  (): CancelablePromise<AuthListCredentialsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/auth/mfa/credentials",
+    })
+  }
+
+/**
+ * Rename Credential
+ * @param data The data for the request.
+ * @param data.credentialId
+ * @param data.requestBody
+ * @returns WebAuthnCredentialRead Successful Response
+ * @throws ApiError
+ */
+export const authRenameCredential = (
+  data: AuthRenameCredentialData
+): CancelablePromise<AuthRenameCredentialResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/auth/mfa/credentials/{credential_id}",
     path: {
-      form_id: data.formId,
+      credential_id: data.credentialId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Credential
+ * @param data The data for the request.
+ * @param data.credentialId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const authDeleteCredential = (
+  data: AuthDeleteCredentialData
+): CancelablePromise<AuthDeleteCredentialResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/auth/mfa/credentials/{credential_id}",
+    path: {
+      credential_id: data.credentialId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Discover Auth Method
+ * Return the next-step auth method for a given email.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns AuthDiscoverResponse Successful Response
+ * @throws ApiError
+ */
+export const authDiscoverAuthMethod = (
+  data: AuthDiscoverAuthMethodData
+): CancelablePromise<AuthDiscoverAuthMethodResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/auth/discover",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Public Branding
+ * Branding for the sign-in and sign-up pages.
+ *
+ * Multi-tenant deployments only brand pages opened with ``?org=<slug>``;
+ * single-tenant deployments use the default organization.
+ * @param data The data for the request.
+ * @param data.org
+ * @returns BrandingRead Successful Response
+ * @throws ApiError
+ */
+export const authGetPublicBranding = (
+  data: AuthGetPublicBrandingData = {}
+): CancelablePromise<AuthGetPublicBrandingResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/auth/branding",
+    query: {
+      org: data.org,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Attachments
+ * List all attachments for a case.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @returns CaseAttachmentRead Successful Response
+ * @throws ApiError
+ */
+export const caseAttachmentsListAttachments = (
+  data: CaseAttachmentsListAttachmentsData
+): CancelablePromise<CaseAttachmentsListAttachmentsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments",
+    path: {
+      case_id: data.caseId,
       workspace_id: data.workspaceId,
     },
-    query: {
-      field: data.field,
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Attachment
+ * Upload a new attachment to a case.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @param data.formData
+ * @returns CaseAttachmentRead Successful Response
+ * @throws ApiError
+ */
+export const caseAttachmentsCreateAttachment = (
+  data: CaseAttachmentsCreateAttachmentData
+): CancelablePromise<CaseAttachmentsCreateAttachmentResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
     },
     formData: data.formData,
     mediaType: "multipart/form-data",
     errors: {
-      400: "Bad Request",
-      409: "Conflict",
-      413: "Request Entity Too Large",
-      415: "Unsupported Media Type",
-      422: "Unprocessable Entity",
-      503: "Service Unavailable",
+      422: "Validation Error",
     },
   })
 }
 
 /**
- * Download Form File
- * Get a short-lived download URL for a file: one the caller uploaded, or
- * any with form:submission:read.
+ * Download Attachment
+ * Download an attachment.
  * @param data The data for the request.
- * @param data.formId
- * @param data.fileId
+ * @param data.caseId
+ * @param data.attachmentId
  * @param data.workspaceId
- * @returns FormFileDownload Successful Response
+ * @param data.preview If true, allows inline preview for safe image types
+ * @returns CaseAttachmentDownloadResponse Successful Response
  * @throws ApiError
  */
-export const formsDownloadFormFile = (
-  data: FormsDownloadFormFileData
-): CancelablePromise<FormsDownloadFormFileResponse> => {
+export const caseAttachmentsDownloadAttachment = (
+  data: CaseAttachmentsDownloadAttachmentData
+): CancelablePromise<CaseAttachmentsDownloadAttachmentResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/files/{file_id}/download",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments/{attachment_id}",
     path: {
-      form_id: data.formId,
-      file_id: data.fileId,
+      case_id: data.caseId,
+      attachment_id: data.attachmentId,
       workspace_id: data.workspaceId,
+    },
+    query: {
+      preview: data.preview,
     },
     errors: {
       422: "Validation Error",
@@ -14411,51 +7459,24 @@ export const formsDownloadFormFile = (
 }
 
 /**
- * Get Form Submission
- * Get a submission: the caller's own, or any with form:submission:read.
+ * Delete Attachment
+ * Delete an attachment (soft delete).
  * @param data The data for the request.
- * @param data.formId
- * @param data.submissionId
- * @param data.workspaceId
- * @returns FormSubmissionRead Successful Response
- * @throws ApiError
- */
-export const formsGetFormSubmission = (
-  data: FormsGetFormSubmissionData
-): CancelablePromise<FormsGetFormSubmissionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions/{submission_id}",
-    path: {
-      form_id: data.formId,
-      submission_id: data.submissionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Form Submission
- * Delete a submission. The workflow run it started is not affected.
- * @param data The data for the request.
- * @param data.formId
- * @param data.submissionId
+ * @param data.caseId
+ * @param data.attachmentId
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const formsDeleteFormSubmission = (
-  data: FormsDeleteFormSubmissionData
-): CancelablePromise<FormsDeleteFormSubmissionResponse> => {
+export const caseAttachmentsDeleteAttachment = (
+  data: CaseAttachmentsDeleteAttachmentData
+): CancelablePromise<CaseAttachmentsDeleteAttachmentResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions/{submission_id}",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments/{attachment_id}",
     path: {
-      form_id: data.formId,
-      submission_id: data.submissionId,
+      case_id: data.caseId,
+      attachment_id: data.attachmentId,
       workspace_id: data.workspaceId,
     },
     errors: {
@@ -14465,27 +7486,21 @@ export const formsDeleteFormSubmission = (
 }
 
 /**
- * List Event Sources
- * List event sources, newest first.
+ * List Dropdown Definitions
+ * List all dropdown definitions for the workspace.
  * @param data The data for the request.
  * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_EventSourceRead_ Successful Response
+ * @returns CaseDropdownDefinitionRead Successful Response
  * @throws ApiError
  */
-export const triggersListEventSources = (
-  data: TriggersListEventSourcesData
-): CancelablePromise<TriggersListEventSourcesResponse> => {
+export const caseDropdownsListDropdownDefinitions = (
+  data: CaseDropdownsListDropdownDefinitionsData
+): CancelablePromise<CaseDropdownsListDropdownDefinitionsResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/event-sources",
+    url: "/workspaces/{workspace_id}/case-dropdowns",
     path: {
       workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
     },
     errors: {
       422: "Validation Error",
@@ -14494,380 +7509,216 @@ export const triggersListEventSources = (
 }
 
 /**
- * Create Event Source
- * Create an event source. Its endpoint URL is fixed from now on.
+ * Create Dropdown Definition
+ * Create a new dropdown definition with initial options.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.requestBody
- * @returns EventSourceRead Successful Response
+ * @returns CaseDropdownDefinitionRead Successful Response
  * @throws ApiError
  */
-export const triggersCreateEventSource = (
-  data: TriggersCreateEventSourceData
-): CancelablePromise<TriggersCreateEventSourceResponse> => {
+export const caseDropdownsCreateDropdownDefinition = (
+  data: CaseDropdownsCreateDropdownDefinitionData
+): CancelablePromise<CaseDropdownsCreateDropdownDefinitionResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/event-sources",
+    url: "/workspaces/{workspace_id}/case-dropdowns",
     path: {
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
-      409: "See detail.code",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Get Event Source
- * Get an event source with its endpoint URL and subscription state.
+ * Get Dropdown Definition
+ * Get a single dropdown definition.
  * @param data The data for the request.
- * @param data.sourceId
+ * @param data.definitionId
  * @param data.workspaceId
- * @returns EventSourceRead Successful Response
+ * @returns CaseDropdownDefinitionRead Successful Response
  * @throws ApiError
  */
-export const triggersGetEventSource = (
-  data: TriggersGetEventSourceData
-): CancelablePromise<TriggersGetEventSourceResponse> => {
+export const caseDropdownsGetDropdownDefinition = (
+  data: CaseDropdownsGetDropdownDefinitionData
+): CancelablePromise<CaseDropdownsGetDropdownDefinitionResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/event-sources/{source_id}",
+    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}",
     path: {
-      source_id: data.sourceId,
+      definition_id: data.definitionId,
       workspace_id: data.workspaceId,
     },
     errors: {
-      404: "See detail.code",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Update Event Source
- * Rename a source, change its feed, or take it online or offline.
+ * Update Dropdown Definition
+ * Update a dropdown definition.
  * @param data The data for the request.
- * @param data.sourceId
+ * @param data.definitionId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns EventSourceRead Successful Response
+ * @returns CaseDropdownDefinitionRead Successful Response
  * @throws ApiError
  */
-export const triggersUpdateEventSource = (
-  data: TriggersUpdateEventSourceData
-): CancelablePromise<TriggersUpdateEventSourceResponse> => {
+export const caseDropdownsUpdateDropdownDefinition = (
+  data: CaseDropdownsUpdateDropdownDefinitionData
+): CancelablePromise<CaseDropdownsUpdateDropdownDefinitionResponse> => {
   return __request(OpenAPI, {
     method: "PATCH",
-    url: "/workspaces/{workspace_id}/event-sources/{source_id}",
+    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}",
     path: {
-      source_id: data.sourceId,
+      definition_id: data.definitionId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
-      400: "See detail.code",
-      404: "See detail.code",
-      409: "See detail.code",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * List Triggers
- * List triggers newest first, each with its config and bindings.
- *
- * ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
- * target. ``status`` keeps online or offline triggers, and ``search`` those
- * whose name contains it. ``locked`` counts the triggers left out because
- * the plan lacks their kind's feature; it follows every filter but
- * ``status`` and ``search``. ``counts`` holds the workspace's listable
- * triggers per kind, ignoring every filter.
+ * Delete Dropdown Definition
+ * Delete a dropdown definition and all its options/values.
  * @param data The data for the request.
- * @param data.workspaceId
- * @param data.kind
- * @param data.sourceId
- * @param data.agentPresetId
- * @param data.status
- * @param data.search
- * @param data.limit
- * @param data.cursor
- * @param data.workflowId
- * @returns TriggerListResponse Successful Response
- * @throws ApiError
- */
-export const triggersListTriggers = (
-  data: TriggersListTriggersData
-): CancelablePromise<TriggersListTriggersResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/triggers",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      kind: data.kind,
-      source_id: data.sourceId,
-      agent_preset_id: data.agentPresetId,
-      status: data.status,
-      search: data.search,
-      limit: data.limit,
-      cursor: data.cursor,
-      workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Trigger
- * Create a trigger.
- *
- * An ``object_storage`` trigger starts with no bindings. A ``schedule``
- * trigger creates the workflow's schedule (as ``POST /schedules`` does) and
- * comes bound to that workflow; it also needs ``schedule:create``,
- * ``schedule:read`` and ``workflow:execute``.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TriggerRead Successful Response
- * @throws ApiError
- */
-export const triggersCreateTrigger = (
-  data: TriggersCreateTriggerData
-): CancelablePromise<TriggersCreateTriggerResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/triggers",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "See detail.code",
-      404: "See detail.code",
-      409: "See detail.code",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Trigger
- * Get a trigger with its config and bindings.
- * @param data The data for the request.
- * @param data.triggerId
- * @param data.workspaceId
- * @returns TriggerRead Successful Response
- * @throws ApiError
- */
-export const triggersGetTrigger = (
-  data: TriggersGetTriggerData
-): CancelablePromise<TriggersGetTriggerResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}",
-    path: {
-      trigger_id: data.triggerId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      404: "See detail.code",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Trigger
- * Rename a trigger, replace its config, or take it online or offline.
- * @param data The data for the request.
- * @param data.triggerId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TriggerRead Successful Response
- * @throws ApiError
- */
-export const triggersUpdateTrigger = (
-  data: TriggersUpdateTriggerData
-): CancelablePromise<TriggersUpdateTriggerResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}",
-    path: {
-      trigger_id: data.triggerId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "See detail.code",
-      404: "See detail.code",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Trigger
- * Delete a trigger and its bindings.
- *
- * For a ``schedule`` trigger this deletes the schedule, and needs
- * ``schedule:delete``.
- * @param data The data for the request.
- * @param data.triggerId
+ * @param data.definitionId
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const triggersDeleteTrigger = (
-  data: TriggersDeleteTriggerData
-): CancelablePromise<TriggersDeleteTriggerResponse> => {
+export const caseDropdownsDeleteDropdownDefinition = (
+  data: CaseDropdownsDeleteDropdownDefinitionData
+): CancelablePromise<CaseDropdownsDeleteDropdownDefinitionResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}",
+    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}",
     path: {
-      trigger_id: data.triggerId,
+      definition_id: data.definitionId,
       workspace_id: data.workspaceId,
     },
     errors: {
-      404: "See detail.code",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Create Trigger Binding
- * Bind a trigger to a workflow or an agent preset.
- *
- * Also needs ``workflow:execute`` for a workflow or ``agent:execute`` for an
- * agent: every matching event will run the target.
+ * Add Dropdown Option
+ * Add a new option to a dropdown definition.
  * @param data The data for the request.
- * @param data.triggerId
+ * @param data.definitionId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns TriggerBindingRead Successful Response
+ * @returns CaseDropdownOptionRead Successful Response
  * @throws ApiError
  */
-export const triggersCreateTriggerBinding = (
-  data: TriggersCreateTriggerBindingData
-): CancelablePromise<TriggersCreateTriggerBindingResponse> => {
+export const caseDropdownsAddDropdownOption = (
+  data: CaseDropdownsAddDropdownOptionData
+): CancelablePromise<CaseDropdownsAddDropdownOptionResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings",
+    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options",
     path: {
-      trigger_id: data.triggerId,
+      definition_id: data.definitionId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
-      400: "See detail.code",
-      404: "See detail.code",
-      409: "See detail.code",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Update Trigger Binding
- * Take a binding online or offline, or change an agent's instruction.
- *
- * Turning it online or changing the instruction also needs the target's
- * execute scope, as for create.
+ * Update Dropdown Option
+ * Update an option within a dropdown definition.
  * @param data The data for the request.
- * @param data.triggerId
- * @param data.bindingId
+ * @param data.definitionId
+ * @param data.optionId
  * @param data.workspaceId
  * @param data.requestBody
- * @returns TriggerBindingRead Successful Response
+ * @returns CaseDropdownOptionRead Successful Response
  * @throws ApiError
  */
-export const triggersUpdateTriggerBinding = (
-  data: TriggersUpdateTriggerBindingData
-): CancelablePromise<TriggersUpdateTriggerBindingResponse> => {
+export const caseDropdownsUpdateDropdownOption = (
+  data: CaseDropdownsUpdateDropdownOptionData
+): CancelablePromise<CaseDropdownsUpdateDropdownOptionResponse> => {
   return __request(OpenAPI, {
     method: "PATCH",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings/{binding_id}",
+    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/{option_id}",
     path: {
-      trigger_id: data.triggerId,
-      binding_id: data.bindingId,
+      definition_id: data.definitionId,
+      option_id: data.optionId,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
-      400: "See detail.code",
-      404: "See detail.code",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Delete Trigger Binding
- * Delete one binding of a trigger.
+ * Delete Dropdown Option
+ * Delete an option from a dropdown definition.
  * @param data The data for the request.
- * @param data.triggerId
- * @param data.bindingId
+ * @param data.definitionId
+ * @param data.optionId
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const triggersDeleteTriggerBinding = (
-  data: TriggersDeleteTriggerBindingData
-): CancelablePromise<TriggersDeleteTriggerBindingResponse> => {
+export const caseDropdownsDeleteDropdownOption = (
+  data: CaseDropdownsDeleteDropdownOptionData
+): CancelablePromise<CaseDropdownsDeleteDropdownOptionResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings/{binding_id}",
+    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/{option_id}",
     path: {
-      trigger_id: data.triggerId,
-      binding_id: data.bindingId,
+      definition_id: data.definitionId,
+      option_id: data.optionId,
       workspace_id: data.workspaceId,
     },
     errors: {
-      400: "See detail.code",
-      404: "See detail.code",
       422: "Validation Error",
     },
   })
 }
 
 /**
- * Get Trigger Run Origin
- * The trigger that started a workflow run or an agent session, or null.
- *
- * Give exactly one of ``wf_exec_id`` (needs ``workflow:read``) and
- * ``session_id`` (needs ``agent:read``).
+ * Reorder Dropdown Options
+ * Reorder options within a dropdown definition.
  * @param data The data for the request.
+ * @param data.definitionId
  * @param data.workspaceId
- * @param data.wfExecId
- * @param data.sessionId
- * @returns unknown Successful Response
+ * @param data.requestBody
+ * @returns void Successful Response
  * @throws ApiError
  */
-export const triggersGetTriggerRunOrigin = (
-  data: TriggersGetTriggerRunOriginData
-): CancelablePromise<TriggersGetTriggerRunOriginResponse> => {
+export const caseDropdownsReorderDropdownOptions = (
+  data: CaseDropdownsReorderDropdownOptionsData
+): CancelablePromise<CaseDropdownsReorderDropdownOptionsResponse> => {
   return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/triggers/runs/origin",
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/reorder",
     path: {
+      definition_id: data.definitionId,
       workspace_id: data.workspaceId,
     },
-    query: {
-      wf_exec_id: data.wfExecId,
-      session_id: data.sessionId,
-    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },
@@ -14875,40 +7726,21 @@ export const triggersGetTriggerRunOrigin = (
 }
 
 /**
- * List Trigger Runs
- * The runs the trigger started, open runs first, then by close time.
- *
- * Workflow runs need ``workflow:read`` and agent runs ``agent:read``.
- * ``status`` (repeatable) keeps runs in any of those states,
- * ``workflow_id`` keeps that workflow's runs, and ``target_type`` keeps
- * workflow runs or agent runs.
+ * List Case Duration Definitions
+ * List all case duration definitions for the active workspace.
  * @param data The data for the request.
- * @param data.triggerId
  * @param data.workspaceId
- * @param data.limit Maximum items per page
- * @param data.cursor
- * @param data.status
- * @param data.targetType
- * @param data.workflowId
- * @returns TriggerRunsPage Successful Response
+ * @returns CaseDurationDefinitionRead Successful Response
  * @throws ApiError
  */
-export const triggersListTriggerRuns = (
-  data: TriggersListTriggerRunsData
-): CancelablePromise<TriggersListTriggerRunsResponse> => {
+export const caseDurationsListCaseDurationDefinitions = (
+  data: CaseDurationsListCaseDurationDefinitionsData
+): CancelablePromise<CaseDurationsListCaseDurationDefinitionsResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/runs",
+    url: "/workspaces/{workspace_id}/case-durations",
     path: {
-      trigger_id: data.triggerId,
       workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      status: data.status,
-      target_type: data.targetType,
-      workflow_id: data.workflowId,
     },
     errors: {
       422: "Validation Error",
@@ -14917,32 +7749,49 @@ export const triggersListTriggerRuns = (
 }
 
 /**
- * List Trigger Stopped Events
- * The trigger's events that stopped retrying, newest first.
- *
- * Only ``object_storage`` triggers queue events; other kinds list none.
- * Also needs ``workflow:read`` and ``agent:read``.
+ * Create Case Duration Definition
+ * Create a new case duration definition.
  * @param data The data for the request.
- * @param data.triggerId
  * @param data.workspaceId
- * @param data.limit Maximum items per page
- * @param data.cursor
- * @returns TriggerStoppedEventsPage Successful Response
+ * @param data.requestBody
+ * @returns CaseDurationDefinitionRead Successful Response
  * @throws ApiError
  */
-export const triggersListTriggerStoppedEvents = (
-  data: TriggersListTriggerStoppedEventsData
-): CancelablePromise<TriggersListTriggerStoppedEventsResponse> => {
+export const caseDurationsCreateCaseDurationDefinition = (
+  data: CaseDurationsCreateCaseDurationDefinitionData
+): CancelablePromise<CaseDurationsCreateCaseDurationDefinitionResponse> => {
   return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/stopped-events",
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-durations",
     path: {
-      trigger_id: data.triggerId,
       workspace_id: data.workspaceId,
     },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Duration Definition
+ * Retrieve a single case duration definition.
+ * @param data The data for the request.
+ * @param data.durationId
+ * @param data.workspaceId
+ * @returns CaseDurationDefinitionRead Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsGetCaseDurationDefinition = (
+  data: CaseDurationsGetCaseDurationDefinitionData
+): CancelablePromise<CaseDurationsGetCaseDurationDefinitionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-durations/{duration_id}",
+    path: {
+      duration_id: data.durationId,
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",
@@ -14951,49 +7800,346 @@ export const triggersListTriggerStoppedEvents = (
 }
 
 /**
- * List Intake Forms
- * List online forms across the caller's workspaces.
+ * Update Case Duration Definition
+ * Update an existing case duration definition.
  * @param data The data for the request.
+ * @param data.durationId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseDurationDefinitionRead Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsUpdateCaseDurationDefinition = (
+  data: CaseDurationsUpdateCaseDurationDefinitionData
+): CancelablePromise<CaseDurationsUpdateCaseDurationDefinitionResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/case-durations/{duration_id}",
+    path: {
+      duration_id: data.durationId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Case Duration Definition
+ * Delete a case duration definition.
+ * @param data The data for the request.
+ * @param data.durationId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsDeleteCaseDurationDefinition = (
+  data: CaseDurationsDeleteCaseDurationDefinitionData
+): CancelablePromise<CaseDurationsDeleteCaseDurationDefinitionResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/case-durations/{duration_id}",
+    path: {
+      duration_id: data.durationId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Case Durations
+ * List materialized case durations for the provided case.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @returns CaseDurationRead Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsListCaseDurations = (
+  data: CaseDurationsListCaseDurationsData
+): CancelablePromise<CaseDurationsListCaseDurationsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/durations",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Duration
+ * Create a persisted case duration.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseDurationRead Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsCreateCaseDuration = (
+  data: CaseDurationsCreateCaseDurationData
+): CancelablePromise<CaseDurationsCreateCaseDurationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/durations",
+    path: {
+      case_id: data.caseId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Duration
+ * Retrieve a persisted case duration.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.durationId
+ * @param data.workspaceId
+ * @returns CaseDurationRead Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsGetCaseDuration = (
+  data: CaseDurationsGetCaseDurationData
+): CancelablePromise<CaseDurationsGetCaseDurationResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
+    path: {
+      case_id: data.caseId,
+      duration_id: data.durationId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case Duration
+ * Update a persisted case duration.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.durationId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseDurationRead Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsUpdateCaseDuration = (
+  data: CaseDurationsUpdateCaseDurationData
+): CancelablePromise<CaseDurationsUpdateCaseDurationResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
+    path: {
+      case_id: data.caseId,
+      duration_id: data.durationId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Case Duration
+ * Delete a persisted case duration.
+ * @param data The data for the request.
+ * @param data.caseId
+ * @param data.durationId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const caseDurationsDeleteCaseDuration = (
+  data: CaseDurationsDeleteCaseDurationData
+): CancelablePromise<CaseDurationsDeleteCaseDurationResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
+    path: {
+      case_id: data.caseId,
+      duration_id: data.durationId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Case Tags
+ * List all case tags available in the current workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns CaseTagRead Successful Response
+ * @throws ApiError
+ */
+export const caseTagsListCaseTags = (
+  data: CaseTagsListCaseTagsData
+): CancelablePromise<CaseTagsListCaseTagsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Tag
+ * Create a new case tag definition.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTagRead Successful Response
+ * @throws ApiError
+ */
+export const caseTagsCreateCaseTag = (
+  data: CaseTagsCreateCaseTagData
+): CancelablePromise<CaseTagsCreateCaseTagResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Tag
+ * Retrieve a single case tag by ID.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns CaseTagRead Successful Response
+ * @throws ApiError
+ */
+export const caseTagsGetCaseTag = (
+  data: CaseTagsGetCaseTagData
+): CancelablePromise<CaseTagsGetCaseTagResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case Tag
+ * Update an existing case tag definition.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTagRead Successful Response
+ * @throws ApiError
+ */
+export const caseTagsUpdateCaseTag = (
+  data: CaseTagsUpdateCaseTagData
+): CancelablePromise<CaseTagsUpdateCaseTagResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/case-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Case Tag
+ * Delete a case tag definition.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const caseTagsDeleteCaseTag = (
+  data: CaseTagsDeleteCaseTagData
+): CancelablePromise<CaseTagsDeleteCaseTagResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/case-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Case Views
+ * List saved views: shared ones and the requesting user's personal ones.
+ * @param data The data for the request.
+ * @param data.workspaceId
  * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_FormIntakeRead_ Successful Response
+ * @param data.cursor Continuation cursor
+ * @param data.pinned Only views the requesting user pinned, in pin order
+ * @returns CursorPaginatedResponse_CaseViewRead_ Successful Response
  * @throws ApiError
  */
-export const formsListIntakeForms = (
-  data: FormsListIntakeFormsData = {}
-): CancelablePromise<FormsListIntakeFormsResponse> => {
+export const caseViewsListCaseViews = (
+  data: CaseViewsListCaseViewsData
+): CancelablePromise<CaseViewsListCaseViewsResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/intake/forms",
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Locate Intake Form
- * Find which workspace a form belongs to.
- *
- * Returns 404 for an unknown form, a form in another organization, and a
- * form in a workspace where the caller cannot read forms.
- * @param data The data for the request.
- * @param data.formId
- * @returns FormIntakeLocation Successful Response
- * @throws ApiError
- */
-export const formsLocateIntakeForm = (
-  data: FormsLocateIntakeFormData
-): CancelablePromise<FormsLocateIntakeFormResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/intake/forms/{form_id}",
+    url: "/workspaces/{workspace_id}/case-views",
     path: {
-      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      pinned: data.pinned,
     },
     errors: {
       422: "Validation Error",
@@ -15002,23 +8148,178 @@ export const formsLocateIntakeForm = (
 }
 
 /**
- * List Intake Submissions
- * List the caller's own submissions.
+ * Create Case View
+ * Save a view. Sharing it with the workspace requires case:update.
  * @param data The data for the request.
- * @param data.limit
- * @param data.cursor
- * @returns CursorPaginatedResponse_FormIntakeSubmissionRead_ Successful Response
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseViewRead Successful Response
  * @throws ApiError
  */
-export const formsListIntakeSubmissions = (
-  data: FormsListIntakeSubmissionsData = {}
-): CancelablePromise<FormsListIntakeSubmissionsResponse> => {
+export const caseViewsCreateCaseView = (
+  data: CaseViewsCreateCaseViewData
+): CancelablePromise<CaseViewsCreateCaseViewResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-views",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Builtin Case Views
+ * List the views every workspace has, such as Assigned to me.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns CaseViewRead Successful Response
+ * @throws ApiError
+ */
+export const caseViewsListBuiltinCaseViews = (
+  data: CaseViewsListBuiltinCaseViewsData
+): CancelablePromise<CaseViewsListBuiltinCaseViewsResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/intake/submissions",
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
+    url: "/workspaces/{workspace_id}/case-views/builtins",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case View
+ * Get a saved or built-in view, including references to deleted tags.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns CaseViewDetail Successful Response
+ * @throws ApiError
+ */
+export const caseViewsGetCaseView = (
+  data: CaseViewsGetCaseViewData
+): CancelablePromise<CaseViewsGetCaseViewResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case View
+ * Change a view you own, or a shared view if you have case:update.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseViewRead Successful Response
+ * @throws ApiError
+ */
+export const caseViewsUpdateCaseView = (
+  data: CaseViewsUpdateCaseViewData
+): CancelablePromise<CaseViewsUpdateCaseViewResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/case-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Case View
+ * Delete a view you own, or a shared view if you have case:update.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const caseViewsDeleteCaseView = (
+  data: CaseViewsDeleteCaseViewData
+): CancelablePromise<CaseViewsDeleteCaseViewResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/case-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Pin Case View
+ * Show a saved view in your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseViewRead Successful Response
+ * @throws ApiError
+ */
+export const caseViewsPinCaseView = (
+  data: CaseViewsPinCaseViewData
+): CancelablePromise<CaseViewsPinCaseViewResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/case-views/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Unpin Case View
+ * Remove a view from your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const caseViewsUnpinCaseView = (
+  data: CaseViewsUnpinCaseViewData
+): CancelablePromise<CaseViewsUnpinCaseViewResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/case-views/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",
@@ -16313,695 +9614,6 @@ export const casesRemoveTag = (
 }
 
 /**
- * List Case Tags
- * List all case tags available in the current workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns CaseTagRead Successful Response
- * @throws ApiError
- */
-export const caseTagsListCaseTags = (
-  data: CaseTagsListCaseTagsData
-): CancelablePromise<CaseTagsListCaseTagsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Case Tag
- * Create a new case tag definition.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseTagRead Successful Response
- * @throws ApiError
- */
-export const caseTagsCreateCaseTag = (
-  data: CaseTagsCreateCaseTagData
-): CancelablePromise<CaseTagsCreateCaseTagResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/case-tags",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Case Tag
- * Retrieve a single case tag by ID.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns CaseTagRead Successful Response
- * @throws ApiError
- */
-export const caseTagsGetCaseTag = (
-  data: CaseTagsGetCaseTagData
-): CancelablePromise<CaseTagsGetCaseTagResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Case Tag
- * Update an existing case tag definition.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseTagRead Successful Response
- * @throws ApiError
- */
-export const caseTagsUpdateCaseTag = (
-  data: CaseTagsUpdateCaseTagData
-): CancelablePromise<CaseTagsUpdateCaseTagResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/case-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Case Tag
- * Delete a case tag definition.
- * @param data The data for the request.
- * @param data.tagId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseTagsDeleteCaseTag = (
-  data: CaseTagsDeleteCaseTagData
-): CancelablePromise<CaseTagsDeleteCaseTagResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-tags/{tag_id}",
-    path: {
-      tag_id: data.tagId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Case Views
- * List saved views: shared ones and the requesting user's personal ones.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor Continuation cursor
- * @param data.pinned Only views the requesting user pinned, in pin order
- * @returns CursorPaginatedResponse_CaseViewRead_ Successful Response
- * @throws ApiError
- */
-export const caseViewsListCaseViews = (
-  data: CaseViewsListCaseViewsData
-): CancelablePromise<CaseViewsListCaseViewsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-views",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      pinned: data.pinned,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Case View
- * Save a view. Sharing it with the workspace requires case:update.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseViewRead Successful Response
- * @throws ApiError
- */
-export const caseViewsCreateCaseView = (
-  data: CaseViewsCreateCaseViewData
-): CancelablePromise<CaseViewsCreateCaseViewResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/case-views",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Builtin Case Views
- * List the views every workspace has, such as Assigned to me.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns CaseViewRead Successful Response
- * @throws ApiError
- */
-export const caseViewsListBuiltinCaseViews = (
-  data: CaseViewsListBuiltinCaseViewsData
-): CancelablePromise<CaseViewsListBuiltinCaseViewsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-views/builtins",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Case View
- * Get a saved or built-in view, including references to deleted tags.
- * @param data The data for the request.
- * @param data.viewId
- * @param data.workspaceId
- * @returns CaseViewDetail Successful Response
- * @throws ApiError
- */
-export const caseViewsGetCaseView = (
-  data: CaseViewsGetCaseViewData
-): CancelablePromise<CaseViewsGetCaseViewResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-views/{view_id}",
-    path: {
-      view_id: data.viewId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Case View
- * Change a view you own, or a shared view if you have case:update.
- * @param data The data for the request.
- * @param data.viewId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseViewRead Successful Response
- * @throws ApiError
- */
-export const caseViewsUpdateCaseView = (
-  data: CaseViewsUpdateCaseViewData
-): CancelablePromise<CaseViewsUpdateCaseViewResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/case-views/{view_id}",
-    path: {
-      view_id: data.viewId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Case View
- * Delete a view you own, or a shared view if you have case:update.
- * @param data The data for the request.
- * @param data.viewId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseViewsDeleteCaseView = (
-  data: CaseViewsDeleteCaseViewData
-): CancelablePromise<CaseViewsDeleteCaseViewResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-views/{view_id}",
-    path: {
-      view_id: data.viewId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Pin Case View
- * Show a saved view in your sidebar.
- * @param data The data for the request.
- * @param data.viewId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseViewRead Successful Response
- * @throws ApiError
- */
-export const caseViewsPinCaseView = (
-  data: CaseViewsPinCaseViewData
-): CancelablePromise<CaseViewsPinCaseViewResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/workspaces/{workspace_id}/case-views/{view_id}/pin",
-    path: {
-      view_id: data.viewId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Unpin Case View
- * Remove a view from your sidebar.
- * @param data The data for the request.
- * @param data.viewId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseViewsUnpinCaseView = (
-  data: CaseViewsUnpinCaseViewData
-): CancelablePromise<CaseViewsUnpinCaseViewResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-views/{view_id}/pin",
-    path: {
-      view_id: data.viewId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Attachments
- * List all attachments for a case.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.workspaceId
- * @returns CaseAttachmentRead Successful Response
- * @throws ApiError
- */
-export const caseAttachmentsListAttachments = (
-  data: CaseAttachmentsListAttachmentsData
-): CancelablePromise<CaseAttachmentsListAttachmentsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments",
-    path: {
-      case_id: data.caseId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Attachment
- * Upload a new attachment to a case.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.workspaceId
- * @param data.formData
- * @returns CaseAttachmentRead Successful Response
- * @throws ApiError
- */
-export const caseAttachmentsCreateAttachment = (
-  data: CaseAttachmentsCreateAttachmentData
-): CancelablePromise<CaseAttachmentsCreateAttachmentResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments",
-    path: {
-      case_id: data.caseId,
-      workspace_id: data.workspaceId,
-    },
-    formData: data.formData,
-    mediaType: "multipart/form-data",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Download Attachment
- * Download an attachment.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.attachmentId
- * @param data.workspaceId
- * @param data.preview If true, allows inline preview for safe image types
- * @returns CaseAttachmentDownloadResponse Successful Response
- * @throws ApiError
- */
-export const caseAttachmentsDownloadAttachment = (
-  data: CaseAttachmentsDownloadAttachmentData
-): CancelablePromise<CaseAttachmentsDownloadAttachmentResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments/{attachment_id}",
-    path: {
-      case_id: data.caseId,
-      attachment_id: data.attachmentId,
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      preview: data.preview,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Attachment
- * Delete an attachment (soft delete).
- * @param data The data for the request.
- * @param data.caseId
- * @param data.attachmentId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseAttachmentsDeleteAttachment = (
-  data: CaseAttachmentsDeleteAttachmentData
-): CancelablePromise<CaseAttachmentsDeleteAttachmentResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/attachments/{attachment_id}",
-    path: {
-      case_id: data.caseId,
-      attachment_id: data.attachmentId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Dropdown Definitions
- * List all dropdown definitions for the workspace.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns CaseDropdownDefinitionRead Successful Response
- * @throws ApiError
- */
-export const caseDropdownsListDropdownDefinitions = (
-  data: CaseDropdownsListDropdownDefinitionsData
-): CancelablePromise<CaseDropdownsListDropdownDefinitionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-dropdowns",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Dropdown Definition
- * Create a new dropdown definition with initial options.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDropdownDefinitionRead Successful Response
- * @throws ApiError
- */
-export const caseDropdownsCreateDropdownDefinition = (
-  data: CaseDropdownsCreateDropdownDefinitionData
-): CancelablePromise<CaseDropdownsCreateDropdownDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/case-dropdowns",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Dropdown Definition
- * Get a single dropdown definition.
- * @param data The data for the request.
- * @param data.definitionId
- * @param data.workspaceId
- * @returns CaseDropdownDefinitionRead Successful Response
- * @throws ApiError
- */
-export const caseDropdownsGetDropdownDefinition = (
-  data: CaseDropdownsGetDropdownDefinitionData
-): CancelablePromise<CaseDropdownsGetDropdownDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}",
-    path: {
-      definition_id: data.definitionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Dropdown Definition
- * Update a dropdown definition.
- * @param data The data for the request.
- * @param data.definitionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDropdownDefinitionRead Successful Response
- * @throws ApiError
- */
-export const caseDropdownsUpdateDropdownDefinition = (
-  data: CaseDropdownsUpdateDropdownDefinitionData
-): CancelablePromise<CaseDropdownsUpdateDropdownDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}",
-    path: {
-      definition_id: data.definitionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Dropdown Definition
- * Delete a dropdown definition and all its options/values.
- * @param data The data for the request.
- * @param data.definitionId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseDropdownsDeleteDropdownDefinition = (
-  data: CaseDropdownsDeleteDropdownDefinitionData
-): CancelablePromise<CaseDropdownsDeleteDropdownDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}",
-    path: {
-      definition_id: data.definitionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Add Dropdown Option
- * Add a new option to a dropdown definition.
- * @param data The data for the request.
- * @param data.definitionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDropdownOptionRead Successful Response
- * @throws ApiError
- */
-export const caseDropdownsAddDropdownOption = (
-  data: CaseDropdownsAddDropdownOptionData
-): CancelablePromise<CaseDropdownsAddDropdownOptionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options",
-    path: {
-      definition_id: data.definitionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Dropdown Option
- * Update an option within a dropdown definition.
- * @param data The data for the request.
- * @param data.definitionId
- * @param data.optionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDropdownOptionRead Successful Response
- * @throws ApiError
- */
-export const caseDropdownsUpdateDropdownOption = (
-  data: CaseDropdownsUpdateDropdownOptionData
-): CancelablePromise<CaseDropdownsUpdateDropdownOptionResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/{option_id}",
-    path: {
-      definition_id: data.definitionId,
-      option_id: data.optionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Dropdown Option
- * Delete an option from a dropdown definition.
- * @param data The data for the request.
- * @param data.definitionId
- * @param data.optionId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseDropdownsDeleteDropdownOption = (
-  data: CaseDropdownsDeleteDropdownOptionData
-): CancelablePromise<CaseDropdownsDeleteDropdownOptionResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/{option_id}",
-    path: {
-      definition_id: data.definitionId,
-      option_id: data.optionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Reorder Dropdown Options
- * Reorder options within a dropdown definition.
- * @param data The data for the request.
- * @param data.definitionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseDropdownsReorderDropdownOptions = (
-  data: CaseDropdownsReorderDropdownOptionsData
-): CancelablePromise<CaseDropdownsReorderDropdownOptionsResponse> => {
-  return __request(OpenAPI, {
-    method: "PUT",
-    url: "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/reorder",
-    path: {
-      definition_id: data.definitionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * List Case Dropdown Values
  * List all dropdown values for a case.
  * @param data The data for the request.
@@ -17057,19 +9669,18 @@ export const casesSetCaseDropdownValue = (
 }
 
 /**
- * List Case Duration Definitions
- * List all case duration definitions for the active workspace.
+ * List Functions
  * @param data The data for the request.
  * @param data.workspaceId
- * @returns CaseDurationDefinitionRead Successful Response
+ * @returns EditorFunctionRead Successful Response
  * @throws ApiError
  */
-export const caseDurationsListCaseDurationDefinitions = (
-  data: CaseDurationsListCaseDurationDefinitionsData
-): CancelablePromise<CaseDurationsListCaseDurationDefinitionsResponse> => {
+export const editorListFunctions = (
+  data: EditorListFunctionsData
+): CancelablePromise<EditorListFunctionsResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/case-durations",
+    url: "/workspaces/{workspace_id}/editor/functions",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -17080,20 +9691,49 @@ export const caseDurationsListCaseDurationDefinitions = (
 }
 
 /**
- * Create Case Duration Definition
- * Create a new case duration definition.
+ * List Actions
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns EditorActionRead Successful Response
+ * @throws ApiError
+ */
+export const editorListActions = (
+  data: EditorListActionsData
+): CancelablePromise<EditorListActionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/editor/actions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Validate Expression
+ * LSP endpoint for validating template expressions using the Lark grammar.
+ *
+ * This endpoint provides syntax validation and token information for syntax highlighting
+ * of template expressions like: ACTIONS.step1.result, SECRETS.api_key, etc.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.requestBody
- * @returns CaseDurationDefinitionRead Successful Response
+ * @returns ExpressionValidationResponse Successful Response
  * @throws ApiError
  */
-export const caseDurationsCreateCaseDurationDefinition = (
-  data: CaseDurationsCreateCaseDurationDefinitionData
-): CancelablePromise<CaseDurationsCreateCaseDurationDefinitionResponse> => {
+export const editorValidateExpression = (
+  data: EditorValidateExpressionData
+): CancelablePromise<EditorValidateExpressionResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/case-durations",
+    url: "/workspaces/{workspace_id}/editor/expressions/validate",
     path: {
       workspace_id: data.workspaceId,
     },
@@ -17106,22 +9746,19 @@ export const caseDurationsCreateCaseDurationDefinition = (
 }
 
 /**
- * Get Case Duration Definition
- * Retrieve a single case duration definition.
+ * Field Schema
  * @param data The data for the request.
- * @param data.durationId
  * @param data.workspaceId
- * @returns CaseDurationDefinitionRead Successful Response
+ * @returns EditorComponent Successful Response
  * @throws ApiError
  */
-export const caseDurationsGetCaseDurationDefinition = (
-  data: CaseDurationsGetCaseDurationDefinitionData
-): CancelablePromise<CaseDurationsGetCaseDurationDefinitionResponse> => {
+export const editorFieldSchema = (
+  data: EditorFieldSchemaData
+): CancelablePromise<EditorFieldSchemaResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/case-durations/{duration_id}",
+    url: "/workspaces/{workspace_id}/editor/field-schema",
     path: {
-      duration_id: data.durationId,
       workspace_id: data.workspaceId,
     },
     errors: {
@@ -17131,194 +9768,21 @@ export const caseDurationsGetCaseDurationDefinition = (
 }
 
 /**
- * Update Case Duration Definition
- * Update an existing case duration definition.
- * @param data The data for the request.
- * @param data.durationId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDurationDefinitionRead Successful Response
+ * Get Feature Flags
+ * Get the list of enabled feature flags.
+ *
+ * This endpoint is public and doesn't require authentication,
+ * as feature flags are not sensitive information.
+ * @returns FeatureFlagsRead Successful Response
  * @throws ApiError
  */
-export const caseDurationsUpdateCaseDurationDefinition = (
-  data: CaseDurationsUpdateCaseDurationDefinitionData
-): CancelablePromise<CaseDurationsUpdateCaseDurationDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/case-durations/{duration_id}",
-    path: {
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Case Duration Definition
- * Delete a case duration definition.
- * @param data The data for the request.
- * @param data.durationId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseDurationsDeleteCaseDurationDefinition = (
-  data: CaseDurationsDeleteCaseDurationDefinitionData
-): CancelablePromise<CaseDurationsDeleteCaseDurationDefinitionResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-durations/{duration_id}",
-    path: {
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Case Durations
- * List materialized case durations for the provided case.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.workspaceId
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsListCaseDurations = (
-  data: CaseDurationsListCaseDurationsData
-): CancelablePromise<CaseDurationsListCaseDurationsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations",
-    path: {
-      case_id: data.caseId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Case Duration
- * Create a persisted case duration.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsCreateCaseDuration = (
-  data: CaseDurationsCreateCaseDurationData
-): CancelablePromise<CaseDurationsCreateCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations",
-    path: {
-      case_id: data.caseId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Case Duration
- * Retrieve a persisted case duration.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.durationId
- * @param data.workspaceId
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsGetCaseDuration = (
-  data: CaseDurationsGetCaseDurationData
-): CancelablePromise<CaseDurationsGetCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
-    path: {
-      case_id: data.caseId,
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Case Duration
- * Update a persisted case duration.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.durationId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns CaseDurationRead Successful Response
- * @throws ApiError
- */
-export const caseDurationsUpdateCaseDuration = (
-  data: CaseDurationsUpdateCaseDurationData
-): CancelablePromise<CaseDurationsUpdateCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
-    path: {
-      case_id: data.caseId,
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Case Duration
- * Delete a persisted case duration.
- * @param data The data for the request.
- * @param data.caseId
- * @param data.durationId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const caseDurationsDeleteCaseDuration = (
-  data: CaseDurationsDeleteCaseDurationData
-): CancelablePromise<CaseDurationsDeleteCaseDurationResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}",
-    path: {
-      case_id: data.caseId,
-      duration_id: data.durationId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
+export const featureFlagsGetFeatureFlags =
+  (): CancelablePromise<FeatureFlagsGetFeatureFlagsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/feature-flags",
+    })
+  }
 
 /**
  * Get Directory
@@ -17514,6 +9978,675 @@ export const foldersMoveFolder = (
     },
   })
 }
+
+/**
+ * List Forms
+ * List forms. Callers without form:update only see online forms.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_FormReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const formsListForms = (
+  data: FormsListFormsData
+): CancelablePromise<FormsListFormsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/forms",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Form
+ * Create the form of a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns FormRead Successful Response
+ * @throws ApiError
+ */
+export const formsCreateForm = (
+  data: FormsCreateFormData
+): CancelablePromise<FormsCreateFormResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/forms",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      404: "Not Found",
+      409: "Conflict",
+      422: "Unprocessable Entity",
+    },
+  })
+}
+
+/**
+ * Get Form
+ * Get a form's config, its issues, its URL and its counts.
+ *
+ * Needs form:update or form:submission:read on top of form:read; other
+ * callers get 404.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @returns FormRead Successful Response
+ * @throws ApiError
+ */
+export const formsGetForm = (
+  data: FormsGetFormData
+): CancelablePromise<FormsGetFormResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/forms/{form_id}",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Form
+ * Update a form's status, config or both. The config is replaced whole.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns FormRead Successful Response
+ * @throws ApiError
+ */
+export const formsUpdateForm = (
+  data: FormsUpdateFormData
+): CancelablePromise<FormsUpdateFormResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/forms/{form_id}",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      409: "Conflict",
+      422: "Unprocessable Entity",
+    },
+  })
+}
+
+/**
+ * Delete Form
+ * Delete a form with its submissions, views and files.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const formsDeleteForm = (
+  data: FormsDeleteFormData
+): CancelablePromise<FormsDeleteFormResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/forms/{form_id}",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Validate Form
+ * Resolve a config, saved or not, against the inputs of a form's workflow.
+ *
+ * Needs form:update or form:submission:read on top of form:read; other
+ * callers get 404.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns FormValidateResponse Successful Response
+ * @throws ApiError
+ */
+export const formsValidateForm = (
+  data: FormsValidateFormData
+): CancelablePromise<FormsValidateFormResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/validate",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Render Form
+ * Get an online form as the blocks a client renders, and record the view.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @returns FormPreview Successful Response
+ * @throws ApiError
+ */
+export const formsRenderForm = (
+  data: FormsRenderFormData
+): CancelablePromise<FormsRenderFormResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/render",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Search Form Users
+ * Search organization members for a form's user field.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @param data.search
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_FormUserRead_ Successful Response
+ * @throws ApiError
+ */
+export const formsSearchFormUsers = (
+  data: FormsSearchFormUsersData
+): CancelablePromise<FormsSearchFormUsersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/users",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      search: data.search,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Submit Form
+ * Submit a form. Starts the form's workflow with the answers as inputs.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns FormSubmissionReceipt Successful Response
+ * @throws ApiError
+ */
+export const formsSubmitForm = (
+  data: FormsSubmitFormData
+): CancelablePromise<FormsSubmitFormResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      409: "Conflict",
+      422: "Unprocessable Entity",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * List Form Submissions
+ * List a form's submissions with answers, submitter and run status.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @param data.submittedAfter Only submissions at or after this time.
+ * @param data.submittedBefore Only submissions before this time.
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_FormSubmissionRead_ Successful Response
+ * @throws ApiError
+ */
+export const formsListFormSubmissions = (
+  data: FormsListFormSubmissionsData
+): CancelablePromise<FormsListFormSubmissionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      submitted_after: data.submittedAfter,
+      submitted_before: data.submittedBefore,
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Upload Form File
+ * Upload a file for one of an online form's file fields.
+ *
+ * Submit the returned ID as the field's value. A file that is not submitted
+ * within 24 hours is deleted.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.workspaceId
+ * @param data.field Name of the file field the upload is for.
+ * @param data.formData
+ * @returns FormFileRead Successful Response
+ * @throws ApiError
+ */
+export const formsUploadFormFile = (
+  data: FormsUploadFormFileData
+): CancelablePromise<FormsUploadFormFileResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/files",
+    path: {
+      form_id: data.formId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      field: data.field,
+    },
+    formData: data.formData,
+    mediaType: "multipart/form-data",
+    errors: {
+      400: "Bad Request",
+      409: "Conflict",
+      413: "Request Entity Too Large",
+      415: "Unsupported Media Type",
+      422: "Unprocessable Entity",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * Download Form File
+ * Get a short-lived download URL for a file: one the caller uploaded, or
+ * any with form:submission:read.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.fileId
+ * @param data.workspaceId
+ * @returns FormFileDownload Successful Response
+ * @throws ApiError
+ */
+export const formsDownloadFormFile = (
+  data: FormsDownloadFormFileData
+): CancelablePromise<FormsDownloadFormFileResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/files/{file_id}/download",
+    path: {
+      form_id: data.formId,
+      file_id: data.fileId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Form Submission
+ * Get a submission: the caller's own, or any with form:submission:read.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.submissionId
+ * @param data.workspaceId
+ * @returns FormSubmissionRead Successful Response
+ * @throws ApiError
+ */
+export const formsGetFormSubmission = (
+  data: FormsGetFormSubmissionData
+): CancelablePromise<FormsGetFormSubmissionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions/{submission_id}",
+    path: {
+      form_id: data.formId,
+      submission_id: data.submissionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Form Submission
+ * Delete a submission. The workflow run it started is not affected.
+ * @param data The data for the request.
+ * @param data.formId
+ * @param data.submissionId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const formsDeleteFormSubmission = (
+  data: FormsDeleteFormSubmissionData
+): CancelablePromise<FormsDeleteFormSubmissionResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/forms/{form_id}/submissions/{submission_id}",
+    path: {
+      form_id: data.formId,
+      submission_id: data.submissionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Intake Forms
+ * List online forms across the caller's workspaces.
+ * @param data The data for the request.
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_FormIntakeRead_ Successful Response
+ * @throws ApiError
+ */
+export const formsListIntakeForms = (
+  data: FormsListIntakeFormsData = {}
+): CancelablePromise<FormsListIntakeFormsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/intake/forms",
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Locate Intake Form
+ * Find which workspace a form belongs to.
+ *
+ * Returns 404 for an unknown form, a form in another organization, and a
+ * form in a workspace where the caller cannot read forms.
+ * @param data The data for the request.
+ * @param data.formId
+ * @returns FormIntakeLocation Successful Response
+ * @throws ApiError
+ */
+export const formsLocateIntakeForm = (
+  data: FormsLocateIntakeFormData
+): CancelablePromise<FormsLocateIntakeFormResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/intake/forms/{form_id}",
+    path: {
+      form_id: data.formId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Intake Submissions
+ * List the caller's own submissions.
+ * @param data The data for the request.
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_FormIntakeSubmissionRead_ Successful Response
+ * @throws ApiError
+ */
+export const formsListIntakeSubmissions = (
+  data: FormsListIntakeSubmissionsData = {}
+): CancelablePromise<FormsListIntakeSubmissionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/intake/submissions",
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Graph
+ * Get the canonical graph projection for a workflow.
+ *
+ * Returns the graph built from Actions (single source of truth),
+ * not from Workflow.object.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns GraphResponse Successful Response
+ * @throws ApiError
+ */
+export const graphGetGraph = (
+  data: GraphGetGraphData
+): CancelablePromise<GraphGetGraphResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/graph",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Apply Graph Operations
+ * Apply graph operations with optimistic concurrency.
+ *
+ * Validates base_version matches current graph_version.
+ * Returns 409 Conflict with latest graph if versions mismatch.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns GraphResponse Successful Response
+ * @throws ApiError
+ */
+export const graphApplyGraphOperations = (
+  data: GraphApplyGraphOperationsData
+): CancelablePromise<GraphApplyGraphOperationsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/graph",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Preview Auto Layout
+ * Get the graph with auto-layout positions applied, without saving them.
+ *
+ * Read-only users can tidy their own view of the canvas. Use the
+ * ``auto_layout`` graph operation to persist the layout.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns GraphResponse Successful Response
+ * @throws ApiError
+ */
+export const graphPreviewAutoLayout = (
+  data: GraphPreviewAutoLayoutData
+): CancelablePromise<GraphPreviewAutoLayoutResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/graph/auto-layout",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Pending Count
+ * Get the number of pending inbox items that require attention.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns InboxPendingCount Successful Response
+ * @throws ApiError
+ */
+export const inboxGetPendingCount = (
+  data: InboxGetPendingCountData
+): CancelablePromise<InboxGetPendingCountResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/inbox/items/pending-count",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Items
+ * List inbox items with cursor-based pagination.
+ *
+ * Supports sorting by created_at or updated_at.
+ * Default sort is by created_at descending.
+ * Filtering by case requires the case add-ons entitlement.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @param data.orderBy Column name to order by (created_at, updated_at)
+ * @param data.sort Sort direction (asc or desc)
+ * @param data.search Case-insensitive search on item title
+ * @param data.caseId Filter items to root sessions associated with this case
+ * @param data.group Filter items to a single display group
+ * @param data.entityType Filter items to a single entity type
+ * @param data.createdAfter Only items created at or after this time (ISO 8601)
+ * @param data.updatedAfter Only items updated at or after this time (ISO 8601)
+ * @returns CursorPaginatedResponse_InboxItemRead_ Successful Response
+ * @throws ApiError
+ */
+export const inboxListItems = (
+  data: InboxListItemsData
+): CancelablePromise<InboxListItemsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/inbox/items",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+      order_by: data.orderBy,
+      sort: data.sort,
+      search: data.search,
+      case_id: data.caseId,
+      group: data.group,
+      entity_type: data.entityType,
+      created_after: data.createdAfter,
+      updated_after: data.updatedAfter,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get App Version
+ * Platform version, for signed-in users only.
+ * @returns AppVersionRead Successful Response
+ * @throws ApiError
+ */
+export const infoGetAppVersion =
+  (): CancelablePromise<InfoGetAppVersionResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/version",
+    })
+  }
 
 /**
  * Oauth Callback
@@ -17739,22 +10872,19 @@ export const integrationsTestConnection = (
 }
 
 /**
- * Create Custom Provider
+ * Create Invitation
+ * Create an invitation carrying one or more role grants.
  * @param data The data for the request.
- * @param data.workspaceId
  * @param data.requestBody
- * @returns ProviderReadMinimal Successful Response
+ * @returns InvitationRead Successful Response
  * @throws ApiError
  */
-export const providersCreateCustomProvider = (
-  data: ProvidersCreateCustomProviderData
-): CancelablePromise<ProvidersCreateCustomProviderResponse> => {
+export const invitationsCreateInvitation = (
+  data: InvitationsCreateInvitationData
+): CancelablePromise<InvitationsCreateInvitationResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/providers",
-    path: {
-      workspace_id: data.workspaceId,
-    },
+    url: "/invitations",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
@@ -17764,20 +10894,64 @@ export const providersCreateCustomProvider = (
 }
 
 /**
- * List Providers
+ * Accept Invitation
+ * Accept an invitation and join the organization.
+ *
+ * This endpoint doesn't require organization context since the user
+ * may not belong to any organization yet. Uses AuthenticatedUserOnly
+ * which only requires an authenticated user (role.organization_id is None).
  * @param data The data for the request.
- * @param data.workspaceId
- * @returns ProviderReadMinimal Successful Response
+ * @param data.requestBody
+ * @returns string Successful Response
  * @throws ApiError
  */
-export const providersListProviders = (
-  data: ProvidersListProvidersData
-): CancelablePromise<ProvidersListProvidersResponse> => {
+export const invitationsAcceptInvitation = (
+  data: InvitationsAcceptInvitationData
+): CancelablePromise<InvitationsAcceptInvitationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/invitations/accept",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List My Pending Invitations
+ * List pending, unexpired invitations for the authenticated user.
+ * @returns PendingInvitationRead Successful Response
+ * @throws ApiError
+ */
+export const invitationsListMyPendingInvitations =
+  (): CancelablePromise<InvitationsListMyPendingInvitationsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/invitations/pending/me",
+    })
+  }
+
+/**
+ * Get Invitation By Token
+ * Get minimal invitation details by token (public endpoint for UI).
+ *
+ * Returns organization name and inviter info for the acceptance page.
+ * If user is authenticated, also returns whether their email matches the invitation.
+ * @param data The data for the request.
+ * @param data.token
+ * @returns InvitationReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const invitationsGetInvitationByToken = (
+  data: InvitationsGetInvitationByTokenData
+): CancelablePromise<InvitationsGetInvitationByTokenResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/providers",
+    url: "/invitations/token/{token}",
     path: {
-      workspace_id: data.workspaceId,
+      token: data.token,
     },
     errors: {
       422: "Validation Error",
@@ -17786,28 +10960,161 @@ export const providersListProviders = (
 }
 
 /**
- * Get Provider
- * Get provider metadata, scopes, and schema.
+ * Revoke Invitation
+ * Revoke a pending invitation.
  * @param data The data for the request.
- * @param data.workspaceId
- * @param data.providerId
- * @param data.grantType
- * @returns ProviderRead Successful Response
+ * @param data.invitationId
+ * @returns void Successful Response
  * @throws ApiError
  */
-export const providersGetProvider = (
-  data: ProvidersGetProviderData
-): CancelablePromise<ProvidersGetProviderResponse> => {
+export const invitationsRevokeInvitation = (
+  data: InvitationsRevokeInvitationData
+): CancelablePromise<InvitationsRevokeInvitationResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/invitations/{invitation_id}",
+    path: {
+      invitation_id: data.invitationId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Resend Invitation
+ * Queue another delivery of a pending invitation email.
+ * @param data The data for the request.
+ * @param data.invitationId
+ * @returns InvitationRead Successful Response
+ * @throws ApiError
+ */
+export const invitationsResendInvitation = (
+  data: InvitationsResendInvitationData
+): CancelablePromise<InvitationsResendInvitationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/invitations/{invitation_id}/resend",
+    path: {
+      invitation_id: data.invitationId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Invitation Token
+ * Get the token for a specific invitation (admin only).
+ *
+ * This endpoint is used to generate shareable invitation links.
+ * @param data The data for the request.
+ * @param data.invitationId
+ * @returns InvitationTokenRead Successful Response
+ * @throws ApiError
+ */
+export const invitationsGetInvitationToken = (
+  data: InvitationsGetInvitationTokenData
+): CancelablePromise<InvitationsGetInvitationTokenResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/providers/{provider_id}",
+    url: "/invitations/{invitation_id}/token",
+    path: {
+      invitation_id: data.invitationId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Managed Resources
+ * List the workspace's managed resources, optionally of one type.
+ *
+ * Only resources of types the caller can read are listed, so a workflow
+ * reader sees managed workflows without needing ``workspace:read``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.resourceType
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_ManagedResourceRead_ Successful Response
+ * @throws ApiError
+ */
+export const managedResourcesListManagedResources = (
+  data: ManagedResourcesListManagedResourcesData
+): CancelablePromise<ManagedResourcesListManagedResourcesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/managed-resources",
     path: {
       workspace_id: data.workspaceId,
-      provider_id: data.providerId,
     },
     query: {
-      grant_type: data.grantType,
+      resource_type: data.resourceType,
+      limit: data.limit,
+      cursor: data.cursor,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Detached Copies
+ * List copies made by detaching managed resources, for "detached from X".
+ *
+ * Only copies of types the caller can read are listed.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_DetachedCopyRead_ Successful Response
+ * @throws ApiError
+ */
+export const managedResourcesListDetachedCopies = (
+  data: ManagedResourcesListDetachedCopiesData
+): CancelablePromise<ManagedResourcesListDetachedCopiesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/managed-resources/detached",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Detach Managed Resource
+ * Copy a managed resource into an editable, customer-owned resource.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns DetachedCopy Successful Response
+ * @throws ApiError
+ */
+export const managedResourcesDetachManagedResource = (
+  data: ManagedResourcesDetachManagedResourceData
+): CancelablePromise<ManagedResourcesDetachManagedResourceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/managed-resources/detach",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },
@@ -18167,303 +11474,113 @@ export const mcpIntegrationsDisconnectMcpIntegration = (
 }
 
 /**
- * Get Feature Flags
- * Get the list of enabled feature flags.
+ * List Mcp Access Users
+ * List users with MCP credentials and their client connections.
  *
- * This endpoint is public and doesn't require authentication,
- * as feature flags are not sensitive information.
- * @returns FeatureFlagsRead Successful Response
- * @throws ApiError
- */
-export const featureFlagsGetFeatureFlags =
-  (): CancelablePromise<FeatureFlagsGetFeatureFlagsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/feature-flags",
-    })
-  }
-
-/**
- * Get Github App Manifest
- * Generate GitHub App manifest for enterprise installation.
- * @returns GitHubAppManifestResponse Successful Response
- * @throws ApiError
- */
-export const vcsGetGithubAppManifest =
-  (): CancelablePromise<VcsGetGithubAppManifestResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/vcs/github/manifest",
-    })
-  }
-
-/**
- * Github App Install Callback
- * Handle GitHub App installation flow.
- *
- * This endpoint handles two different flows:
- * 1. Code exchange: When GitHub redirects with a temporary code after manifest submission
- * 2. Installation callback: When GitHub redirects after app installation
- * @param data The data for the request.
- * @param data.code Temporary code from GitHub manifest flow
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const vcsGithubAppInstallCallback = (
-  data: VcsGithubAppInstallCallbackData
-): CancelablePromise<VcsGithubAppInstallCallbackResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/organization/vcs/github/install",
-    query: {
-      code: data.code,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Github Webhook
- * Handle GitHub webhook events.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns string Successful Response
- * @throws ApiError
- */
-export const vcsGithubWebhook = (
-  data: VcsGithubWebhookData
-): CancelablePromise<VcsGithubWebhookResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/vcs/github/webhook",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Save Github App Credentials
- * Save GitHub App credentials (register new or update existing).
- * @param data The data for the request.
- * @param data.requestBody
- * @returns GitHubAppCredentialsSaveResponse Successful Response
- * @throws ApiError
- */
-export const vcsSaveGithubAppCredentials = (
-  data: VcsSaveGithubAppCredentialsData
-): CancelablePromise<VcsSaveGithubAppCredentialsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/vcs/github/credentials",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Github App Credentials
- * Delete GitHub App credentials.
- * @returns void Successful Response
- * @throws ApiError
- */
-export const vcsDeleteGithubAppCredentials =
-  (): CancelablePromise<VcsDeleteGithubAppCredentialsResponse> => {
-    return __request(OpenAPI, {
-      method: "DELETE",
-      url: "/organization/vcs/github/credentials",
-    })
-  }
-
-/**
- * Get Github App Credentials Status
- * Get the status of GitHub App credentials.
- * @returns GitHubAppCredentialsStatus Successful Response
- * @throws ApiError
- */
-export const vcsGetGithubAppCredentialsStatus =
-  (): CancelablePromise<VcsGetGithubAppCredentialsStatusResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/vcs/github/credentials/status",
-    })
-  }
-
-/**
- * Save Gitlab Token Credentials
- * Save GitLab token credentials (create if new or update existing).
- * @param data The data for the request.
- * @param data.requestBody
- * @returns GitLabTokenCredentialsSaveResponse Successful Response
- * @throws ApiError
- */
-export const vcsSaveGitlabTokenCredentials = (
-  data: VcsSaveGitlabTokenCredentialsData
-): CancelablePromise<VcsSaveGitlabTokenCredentialsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/vcs/gitlab/credentials",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Gitlab Token Credentials
- * Delete GitLab token credentials.
- * @returns void Successful Response
- * @throws ApiError
- */
-export const vcsDeleteGitlabTokenCredentials =
-  (): CancelablePromise<VcsDeleteGitlabTokenCredentialsResponse> => {
-    return __request(OpenAPI, {
-      method: "DELETE",
-      url: "/organization/vcs/gitlab/credentials",
-    })
-  }
-
-/**
- * Get Gitlab Token Credentials Status
- * Get the status of GitLab token credentials.
- * @returns GitLabTokenCredentialsStatus Successful Response
- * @throws ApiError
- */
-export const vcsGetGitlabTokenCredentialsStatus =
-  (): CancelablePromise<VcsGetGitlabTokenCredentialsStatusResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/vcs/gitlab/credentials/status",
-    })
-  }
-
-/**
- * Save Bitbucket Token Credentials
- * Save Bitbucket token credentials (create if new or update existing).
- * @param data The data for the request.
- * @param data.requestBody
- * @returns BitbucketTokenCredentialsSaveResponse Successful Response
- * @throws ApiError
- */
-export const vcsSaveBitbucketTokenCredentials = (
-  data: VcsSaveBitbucketTokenCredentialsData
-): CancelablePromise<VcsSaveBitbucketTokenCredentialsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/vcs/bitbucket/credentials",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Bitbucket Token Credentials
- * Delete Bitbucket token credentials.
- * @returns void Successful Response
- * @throws ApiError
- */
-export const vcsDeleteBitbucketTokenCredentials =
-  (): CancelablePromise<VcsDeleteBitbucketTokenCredentialsResponse> => {
-    return __request(OpenAPI, {
-      method: "DELETE",
-      url: "/organization/vcs/bitbucket/credentials",
-    })
-  }
-
-/**
- * Get Bitbucket Token Credentials Status
- * Get the status of Bitbucket token credentials.
- * @returns BitbucketTokenCredentialsStatus Successful Response
- * @throws ApiError
- */
-export const vcsGetBitbucketTokenCredentialsStatus =
-  (): CancelablePromise<VcsGetBitbucketTokenCredentialsStatusResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/vcs/bitbucket/credentials/status",
-    })
-  }
-
-/**
- * Save Bitbucket Data Center Token Credentials
- * Save Bitbucket Data Center token credentials (create if new or update existing).
- * @param data The data for the request.
- * @param data.requestBody
- * @returns BitbucketDataCenterTokenCredentialsSaveResponse Successful Response
- * @throws ApiError
- */
-export const vcsSaveBitbucketDataCenterTokenCredentials = (
-  data: VcsSaveBitbucketDataCenterTokenCredentialsData
-): CancelablePromise<VcsSaveBitbucketDataCenterTokenCredentialsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/organization/vcs/bitbucket-data-center/credentials",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Bitbucket Data Center Token Credentials
- * Delete Bitbucket Data Center token credentials.
- * @returns void Successful Response
- * @throws ApiError
- */
-export const vcsDeleteBitbucketDataCenterTokenCredentials =
-  (): CancelablePromise<VcsDeleteBitbucketDataCenterTokenCredentialsResponse> => {
-    return __request(OpenAPI, {
-      method: "DELETE",
-      url: "/organization/vcs/bitbucket-data-center/credentials",
-    })
-  }
-
-/**
- * Get Bitbucket Data Center Token Credentials Status
- * Get the status of Bitbucket Data Center token credentials.
- * @returns BitbucketDataCenterTokenCredentialsStatus Successful Response
- * @throws ApiError
- */
-export const vcsGetBitbucketDataCenterTokenCredentialsStatus =
-  (): CancelablePromise<VcsGetBitbucketDataCenterTokenCredentialsStatusResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/organization/vcs/bitbucket-data-center/credentials/status",
-    })
-  }
-
-/**
- * Get My Scopes
- * Get the current user's effective scopes.
- *
- * Scopes are computed from DB-driven role assignments during auth
- * (UserRoleAssignment + GroupRoleAssignment → Role → RoleScope → Scope).
+ * Callers without `workspace:update` only see their own entry.
  * @param data The data for the request.
  * @param data.workspaceId
- * @returns UserScopesRead Successful Response
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @param data.status
+ * @param data.credentialType
+ * @returns CursorPaginatedResponse_MCPAccessUserRead_ Successful Response
  * @throws ApiError
  */
-export const usersGetMyScopes = (
-  data: UsersGetMyScopesData = {}
-): CancelablePromise<UsersGetMyScopesResponse> => {
+export const mcpAccessListMcpAccessUsers = (
+  data: McpAccessListMcpAccessUsersData
+): CancelablePromise<McpAccessListMcpAccessUsersResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/users/me/scopes",
+    url: "/workspaces/{workspace_id}/mcp-access/users",
+    path: {
+      workspace_id: data.workspaceId,
+    },
     query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+      status: data.status,
+      credential_type: data.credentialType,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Mcp Personal Access Tokens
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_MCPPersonalAccessTokenRead_ Successful Response
+ * @throws ApiError
+ */
+export const mcpPersonalAccessTokensListMcpPersonalAccessTokens = (
+  data: McpPersonalAccessTokensListMcpPersonalAccessTokensData
+): CancelablePromise<McpPersonalAccessTokensListMcpPersonalAccessTokensResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/mcp-personal-access-tokens",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Mcp Personal Access Token
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns MCPPersonalAccessTokenIssueResponse Successful Response
+ * @throws ApiError
+ */
+export const mcpPersonalAccessTokensCreateMcpPersonalAccessToken = (
+  data: McpPersonalAccessTokensCreateMcpPersonalAccessTokenData
+): CancelablePromise<McpPersonalAccessTokensCreateMcpPersonalAccessTokenResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/mcp-personal-access-tokens",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Revoke Mcp Personal Access Token
+ * @param data The data for the request.
+ * @param data.tokenId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const mcpPersonalAccessTokensRevokeMcpPersonalAccessToken = (
+  data: McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData
+): CancelablePromise<McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/mcp-personal-access-tokens/{token_id}/revoke",
+    path: {
+      token_id: data.tokenId,
       workspace_id: data.workspaceId,
     },
     errors: {
@@ -18471,6 +11588,866 @@ export const usersGetMyScopes = (
     },
   })
 }
+
+/**
+ * Get Organization
+ * Get the current organization.
+ *
+ * Returns basic information about the organization the authenticated user belongs to.
+ * @returns tracecat__organization__schemas__OrgRead Successful Response
+ * @throws ApiError
+ */
+export const organizationGetOrganization =
+  (): CancelablePromise<OrganizationGetOrganizationResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization",
+    })
+  }
+
+/**
+ * Delete Organization
+ * Delete the current organization.
+ *
+ * Restricted to organization owners/admins through tenant RBAC.
+ * @param data The data for the request.
+ * @param data.confirm Must exactly match the organization name.
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationDeleteOrganization = (
+  data: OrganizationDeleteOrganizationData = {}
+): CancelablePromise<OrganizationDeleteOrganizationResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization",
+    query: {
+      confirm: data.confirm,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Current User Organization Memberships
+ * List active organizations the current user belongs to.
+ * @returns tracecat__organization__schemas__OrgRead Successful Response
+ * @throws ApiError
+ */
+export const organizationListCurrentUserOrganizationMemberships =
+  (): CancelablePromise<OrganizationListCurrentUserOrganizationMembershipsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/memberships",
+    })
+  }
+
+/**
+ * List Organization Domains
+ * List domains assigned to the current organization.
+ * @returns tracecat__organization__schemas__OrgDomainRead Successful Response
+ * @throws ApiError
+ */
+export const organizationListOrganizationDomains =
+  (): CancelablePromise<OrganizationListOrganizationDomainsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/domains",
+    })
+  }
+
+/**
+ * Get Organization Entitlements
+ * Get the effective entitlements for the current organization.
+ * @returns EffectiveEntitlements Successful Response
+ * @throws ApiError
+ */
+export const organizationGetOrganizationEntitlements =
+  (): CancelablePromise<OrganizationGetOrganizationEntitlementsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/entitlements",
+    })
+  }
+
+/**
+ * Get Organization Limits
+ * Get the current organization's concurrency limits and observed usage.
+ * @returns OrganizationLimitsRead Successful Response
+ * @throws ApiError
+ */
+export const organizationGetOrganizationLimits =
+  (): CancelablePromise<OrganizationGetOrganizationLimitsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/limits",
+    })
+  }
+
+/**
+ * Get Current Org Member
+ * Get the current user's organization membership.
+ *
+ * Returns the organization membership details for the authenticated user,
+ * including their org role (member, admin, or owner).
+ *
+ * This endpoint doesn't require admin access - any authenticated org member
+ * can view their own membership details.
+ * @returns OrgMemberDetail Successful Response
+ * @throws ApiError
+ */
+export const organizationGetCurrentOrgMember =
+  (): CancelablePromise<OrganizationGetCurrentOrgMemberResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/members/me",
+    })
+  }
+
+/**
+ * List Org Members
+ * @returns OrgMemberRead Successful Response
+ * @throws ApiError
+ */
+export const organizationListOrgMembers =
+  (): CancelablePromise<OrganizationListOrgMembersResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/members",
+    })
+  }
+
+/**
+ * Trace Org Member Access
+ * Trace a member's roles to their direct and group sources.
+ * @param data The data for the request.
+ * @param data.userId
+ * @returns MemberAccessTrace Successful Response
+ * @throws ApiError
+ */
+export const organizationTraceOrgMemberAccess = (
+  data: OrganizationTraceOrgMemberAccessData
+): CancelablePromise<OrganizationTraceOrgMemberAccessResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/members/{user_id}/access",
+    path: {
+      user_id: data.userId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Org Member
+ * @param data The data for the request.
+ * @param data.userId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationDeleteOrgMember = (
+  data: OrganizationDeleteOrgMemberData
+): CancelablePromise<OrganizationDeleteOrgMemberResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/members/{user_id}",
+    path: {
+      user_id: data.userId,
+    },
+    errors: {
+      409: "The member is managed by the identity provider.",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Org Member
+ * @param data The data for the request.
+ * @param data.userId
+ * @param data.requestBody
+ * @returns OrgMemberDetail Successful Response
+ * @throws ApiError
+ */
+export const organizationUpdateOrgMember = (
+  data: OrganizationUpdateOrgMemberData
+): CancelablePromise<OrganizationUpdateOrgMemberResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/organization/members/{user_id}",
+    path: {
+      user_id: data.userId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Change Org Member Email
+ * Change a member's sign-in email and sign them out of every session.
+ * @param data The data for the request.
+ * @param data.userId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationChangeOrgMemberEmail = (
+  data: OrganizationChangeOrgMemberEmailData
+): CancelablePromise<OrganizationChangeOrgMemberEmailResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/organization/members/{user_id}/email",
+    path: {
+      user_id: data.userId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "The email can't be used.",
+      403: "The member is a superuser or belongs to another organization.",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Sessions
+ * @returns SessionRead Successful Response
+ * @throws ApiError
+ */
+export const organizationListSessions =
+  (): CancelablePromise<OrganizationListSessionsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/sessions",
+    })
+  }
+
+/**
+ * Delete Session
+ * @param data The data for the request.
+ * @param data.sessionId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationDeleteSession = (
+  data: OrganizationDeleteSessionData
+): CancelablePromise<OrganizationDeleteSessionResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/sessions/{session_id}",
+    path: {
+      session_id: data.sessionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Organization Branding
+ * Branding for the current organization, for any member.
+ * @returns BrandingRead Successful Response
+ * @throws ApiError
+ */
+export const organizationGetOrganizationBranding =
+  (): CancelablePromise<OrganizationGetOrganizationBrandingResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/branding",
+    })
+  }
+
+/**
+ * List Secret Stores
+ * List external secret stores owned by the organization.
+ * @param data The data for the request.
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_SecretStoreRead_ Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretStoresListSecretStores = (
+  data: OrganizationSecretStoresListSecretStoresData = {}
+): CancelablePromise<OrganizationSecretStoresListSecretStoresResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/secret-stores",
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Secret Store
+ * Create a store. The AssumeRole external ID is generated server-side.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns SecretStoreRead Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretStoresCreateSecretStore = (
+  data: OrganizationSecretStoresCreateSecretStoreData
+): CancelablePromise<OrganizationSecretStoresCreateSecretStoreResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/secret-stores",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Unprocessable Entity",
+    },
+  })
+}
+
+/**
+ * Get Secret Store
+ * Get a store, including its persisted trust-policy inputs.
+ * @param data The data for the request.
+ * @param data.storeId
+ * @returns SecretStoreRead Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretStoresGetSecretStore = (
+  data: OrganizationSecretStoresGetSecretStoreData
+): CancelablePromise<OrganizationSecretStoresGetSecretStoreResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/secret-stores/{store_id}",
+    path: {
+      store_id: data.storeId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Secret Store
+ * Update store metadata. The external ID never changes.
+ * @param data The data for the request.
+ * @param data.storeId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretStoresUpdateSecretStore = (
+  data: OrganizationSecretStoresUpdateSecretStoreData
+): CancelablePromise<OrganizationSecretStoresUpdateSecretStoreResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/organization/secret-stores/{store_id}",
+    path: {
+      store_id: data.storeId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Unprocessable Entity",
+    },
+  })
+}
+
+/**
+ * Delete Secret Store
+ * Delete a store. Rejected while workspace secrets still reference it.
+ * @param data The data for the request.
+ * @param data.storeId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretStoresDeleteSecretStore = (
+  data: OrganizationSecretStoresDeleteSecretStoreData
+): CancelablePromise<OrganizationSecretStoresDeleteSecretStoreResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/secret-stores/{store_id}",
+    path: {
+      store_id: data.storeId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Authorize Secret Store Workspace
+ * Authorize a workspace to reference this store.
+ * @param data The data for the request.
+ * @param data.storeId
+ * @param data.requestBody
+ * @returns SecretStoreAuthorizationRead Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretStoresAuthorizeSecretStoreWorkspace = (
+  data: OrganizationSecretStoresAuthorizeSecretStoreWorkspaceData
+): CancelablePromise<OrganizationSecretStoresAuthorizeSecretStoreWorkspaceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/secret-stores/{store_id}/authorizations",
+    path: {
+      store_id: data.storeId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Revoke Secret Store Workspace
+ * Revoke a workspace authorization. Rejected while references remain.
+ * @param data The data for the request.
+ * @param data.storeId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretStoresRevokeSecretStoreWorkspace = (
+  data: OrganizationSecretStoresRevokeSecretStoreWorkspaceData
+): CancelablePromise<OrganizationSecretStoresRevokeSecretStoreWorkspaceResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/secret-stores/{store_id}/authorizations/{workspace_id}",
+    path: {
+      store_id: data.storeId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Org Secrets
+ * List organization secrets.
+ * @param data The data for the request.
+ * @param data.type Filter by secret type
+ * @returns SecretReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretsListOrgSecrets = (
+  data: OrganizationSecretsListOrgSecretsData = {}
+): CancelablePromise<OrganizationSecretsListOrgSecretsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/secrets",
+    query: {
+      type: data.type,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Org Secret
+ * Create an organization secret.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns SecretReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretsCreateOrgSecret = (
+  data: OrganizationSecretsCreateOrgSecretData
+): CancelablePromise<OrganizationSecretsCreateOrgSecretResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/secrets",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Org Secret By Name
+ * Get an organization secret by name.
+ * @param data The data for the request.
+ * @param data.secretName
+ * @param data.environment
+ * @returns OrganizationSecretRead Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretsGetOrgSecretByName = (
+  data: OrganizationSecretsGetOrgSecretByNameData
+): CancelablePromise<OrganizationSecretsGetOrgSecretByNameResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/secrets/{secret_name}",
+    path: {
+      secret_name: data.secretName,
+    },
+    query: {
+      environment: data.environment,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Org Secret By Id
+ * Update an organization secret by ID.
+ * @param data The data for the request.
+ * @param data.secretId
+ * @param data.requestBody
+ * @returns SecretReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretsUpdateOrgSecretById = (
+  data: OrganizationSecretsUpdateOrgSecretByIdData
+): CancelablePromise<OrganizationSecretsUpdateOrgSecretByIdResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/secrets/{secret_id}",
+    path: {
+      secret_id: data.secretId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Org Secret By Id
+ * Delete an organization secret by ID.
+ * @param data The data for the request.
+ * @param data.secretId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const organizationSecretsDeleteOrgSecretById = (
+  data: OrganizationSecretsDeleteOrgSecretByIdData
+): CancelablePromise<OrganizationSecretsDeleteOrgSecretByIdResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/organization/secrets/{secret_id}",
+    path: {
+      secret_id: data.secretId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Custom Provider
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ProviderReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const providersCreateCustomProvider = (
+  data: ProvidersCreateCustomProviderData
+): CancelablePromise<ProvidersCreateCustomProviderResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/providers",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Providers
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ProviderReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const providersListProviders = (
+  data: ProvidersListProvidersData
+): CancelablePromise<ProvidersListProvidersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/providers",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Provider
+ * Get provider metadata, scopes, and schema.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.providerId
+ * @param data.grantType
+ * @returns ProviderRead Successful Response
+ * @throws ApiError
+ */
+export const providersGetProvider = (
+  data: ProvidersGetProviderData
+): CancelablePromise<ProvidersGetProviderResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/providers/{provider_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      provider_id: data.providerId,
+    },
+    query: {
+      grant_type: data.grantType,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Incoming Webhook Post
+ * Webhook endpoint to trigger a workflow.
+ *
+ * This is an external facing endpoint is used to trigger a workflow by sending a webhook request.
+ * The workflow is identified by the `path` parameter, which is equivalent to the workflow id.
+ * @param data The data for the request.
+ * @param data.secret
+ * @param data.workflowId
+ * @param data.echo Echo back to the caller
+ * @param data.emptyEcho Return an empty response. Assumes `echo` to be `True`.
+ * @param data.vendor Vendor specific webhook verification. Supported vendors: `okta`.
+ * @param data.contentType
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const publicIncomingWebhookPost = (
+  data: PublicIncomingWebhookPostData
+): CancelablePromise<PublicIncomingWebhookPostResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/webhooks/{workflow_id}/{secret}",
+    path: {
+      secret: data.secret,
+      workflow_id: data.workflowId,
+    },
+    headers: {
+      "content-type": data.contentType,
+    },
+    query: {
+      echo: data.echo,
+      empty_echo: data.emptyEcho,
+      vendor: data.vendor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Incoming Webhook Get
+ * Webhook endpoint to trigger a workflow.
+ *
+ * This is an external facing endpoint is used to trigger a workflow by sending a webhook request.
+ * The workflow is identified by the `path` parameter, which is equivalent to the workflow id.
+ * @param data The data for the request.
+ * @param data.secret
+ * @param data.workflowId
+ * @param data.echo Echo back to the caller
+ * @param data.emptyEcho Return an empty response. Assumes `echo` to be `True`.
+ * @param data.vendor Vendor specific webhook verification. Supported vendors: `okta`.
+ * @param data.contentType
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const publicIncomingWebhookGet = (
+  data: PublicIncomingWebhookGetData
+): CancelablePromise<PublicIncomingWebhookGetResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/webhooks/{workflow_id}/{secret}",
+    path: {
+      secret: data.secret,
+      workflow_id: data.workflowId,
+    },
+    headers: {
+      "content-type": data.contentType,
+    },
+    query: {
+      echo: data.echo,
+      empty_echo: data.emptyEcho,
+      vendor: data.vendor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Incoming Webhook Wait
+ * Webhook endpoint to trigger a workflow.
+ *
+ * This is an external facing endpoint is used to trigger a workflow by sending a webhook request.
+ * The workflow is identified by the `path` parameter, which is equivalent to the workflow id.
+ * @param data The data for the request.
+ * @param data.secret
+ * @param data.workflowId
+ * @param data.unwrap Return the workflow result directly as the response body, without the `{kind, value}` envelope. Requires the result to fit inline. If the result was externalized, returns 413 with the download envelope in `detail`.
+ * @param data.contentType
+ * @returns WaitResultOutput Successful Response
+ * @throws ApiError
+ */
+export const publicIncomingWebhookWait = (
+  data: PublicIncomingWebhookWaitData
+): CancelablePromise<PublicIncomingWebhookWaitResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/webhooks/{workflow_id}/{secret}/wait",
+    path: {
+      secret: data.secret,
+      workflow_id: data.workflowId,
+    },
+    headers: {
+      "content-type": data.contentType,
+    },
+    query: {
+      unwrap: data.unwrap,
+    },
+    errors: {
+      413: "Unwrapped workflow result exceeded inline response limits. Use `detail.download_url` to fetch the externalized result.",
+      422: "Invalid request parameters or a user-owned workflow failure.",
+    },
+  })
+}
+
+/**
+ * Incoming Webhook Draft
+ * Draft webhook endpoint to trigger a workflow execution using the draft workflow graph.
+ *
+ * This endpoint runs the current (uncommitted) workflow graph rather than the committed definition.
+ * Child workflows using aliases will resolve to the latest draft aliases, not committed aliases.
+ * @param data The data for the request.
+ * @param data.secret
+ * @param data.workflowId
+ * @param data.contentType
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const publicIncomingWebhookDraft = (
+  data: PublicIncomingWebhookDraftData
+): CancelablePromise<PublicIncomingWebhookDraftResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/webhooks/{workflow_id}/{secret}/draft",
+    path: {
+      secret: data.secret,
+      workflow_id: data.workflowId,
+    },
+    headers: {
+      "content-type": data.contentType,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Handle Channel Event
+ * Receive public external channel events.
+ * @param data The data for the request.
+ * @param data.channelType
+ * @param data.token
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const publicHandleChannelEvent = (
+  data: PublicHandleChannelEventData
+): CancelablePromise<PublicHandleChannelEventResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/agent/channels/{channel_type}/{token}",
+    path: {
+      channel_type: data.channelType,
+      token: data.token,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Handle Slack Oauth Callback
+ * @param data The data for the request.
+ * @param data.state
+ * @param data.code
+ * @param data.error
+ * @param data.errorDescription
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const publicHandleSlackOauthCallback = (
+  data: PublicHandleSlackOauthCallbackData
+): CancelablePromise<PublicHandleSlackOauthCallbackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/agent/channels/slack/oauth/callback",
+    query: {
+      code: data.code,
+      state: data.state,
+      error: data.error,
+      error_description: data.errorDescription,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Check Health
+ * @returns HealthResponse Successful Response
+ * @throws ApiError
+ */
+export const publicCheckHealth =
+  (): CancelablePromise<PublicCheckHealthResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/health",
+    })
+  }
 
 /**
  * List Roles
@@ -19173,6 +13150,554 @@ export const rbacDeleteAssignment = (
 }
 
 /**
+ * List Registry Actions
+ * List all actions from registry index.
+ * @param data The data for the request.
+ * @param data.includeLocked Include actions locked by missing entitlements
+ * @returns RegistryActionReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const registryActionsListRegistryActions = (
+  data: RegistryActionsListRegistryActionsData = {}
+): CancelablePromise<RegistryActionsListRegistryActionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/actions",
+    query: {
+      include_locked: data.includeLocked,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Registry Action
+ * Get a specific registry action.
+ * @param data The data for the request.
+ * @param data.actionName
+ * @returns RegistryActionRead Successful Response
+ * @throws ApiError
+ */
+export const registryActionsGetRegistryAction = (
+  data: RegistryActionsGetRegistryActionData
+): CancelablePromise<RegistryActionsGetRegistryActionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/actions/{action_name}",
+    path: {
+      action_name: data.actionName,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Sync Registry Repository
+ * Sync an org-scoped registry repository.
+ *
+ * For platform registries (base registry), use the admin API at /admin/registry/sync.
+ *
+ * Args:
+ * repository_id: The ID of the repository to sync
+ * sync_params: Optional sync parameters, including target commit SHA and force flag
+ *
+ * Raises:
+ * 422: If there is an error syncing the repository (validation error)
+ * 404: If the repository is not found
+ * 400: If there is an error syncing the repository
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @param data.requestBody
+ * @returns tracecat__registry__repositories__schemas__RegistrySyncResponse Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesSyncRegistryRepository = (
+  data: RegistryRepositoriesSyncRegistryRepositoryData
+): CancelablePromise<RegistryRepositoriesSyncRegistryRepositoryResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/registry/repos/{repository_id}/sync",
+    path: {
+      repository_id: data.repositoryId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Cannot sync repository",
+      404: "Registry repository not found",
+      422: "Registry sync validation error",
+    },
+  })
+}
+
+/**
+ * List Repository Versions
+ * List all versions for an org-scoped registry repository.
+ *
+ * For platform registry versions, use the admin API at /admin/registry/versions.
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @returns tracecat__registry__repositories__schemas__RegistryVersionRead Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesListRepositoryVersions = (
+  data: RegistryRepositoriesListRepositoryVersionsData
+): CancelablePromise<RegistryRepositoriesListRepositoryVersionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/repos/{repository_id}/versions",
+    path: {
+      repository_id: data.repositoryId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Registry Repositories
+ * List org-scoped registry repositories.
+ *
+ * This endpoint ensures org-scoped repositories (local, custom git) exist
+ * before returning the list. Platform registry is handled separately at startup.
+ *
+ * For platform registries (base registry), use the admin API at /admin/registry/repos.
+ * @returns RegistryRepositoryReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesListRegistryRepositories =
+  (): CancelablePromise<RegistryRepositoriesListRegistryRepositoriesResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/registry/repos",
+    })
+  }
+
+/**
+ * Create Registry Repository
+ * Create a new registry repository.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns RegistryRepositoryRead Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesCreateRegistryRepository = (
+  data: RegistryRepositoriesCreateRegistryRepositoryData
+): CancelablePromise<RegistryRepositoriesCreateRegistryRepositoryResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/registry/repos",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Registry Repository
+ * Get a specific org-scoped registry repository by ID.
+ *
+ * For platform registries, use the admin API at /admin/registry/repos/{repository_id}.
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @returns RegistryRepositoryRead Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesGetRegistryRepository = (
+  data: RegistryRepositoriesGetRegistryRepositoryData
+): CancelablePromise<RegistryRepositoriesGetRegistryRepositoryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/repos/{repository_id}",
+    path: {
+      repository_id: data.repositoryId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Registry Repository
+ * Update an existing registry repository.
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @param data.requestBody
+ * @returns RegistryRepositoryRead Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesUpdateRegistryRepository = (
+  data: RegistryRepositoriesUpdateRegistryRepositoryData
+): CancelablePromise<RegistryRepositoriesUpdateRegistryRepositoryResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/registry/repos/{repository_id}",
+    path: {
+      repository_id: data.repositoryId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Registry Repository
+ * Delete a registry repository.
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesDeleteRegistryRepository = (
+  data: RegistryRepositoriesDeleteRegistryRepositoryData
+): CancelablePromise<RegistryRepositoriesDeleteRegistryRepositoryResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/registry/repos/{repository_id}",
+    path: {
+      repository_id: data.repositoryId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Repository Commits
+ * List commits from a specific registry repository.
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @param data.branch
+ * @param data.limit
+ * @returns GitCommitInfo Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesListRepositoryCommits = (
+  data: RegistryRepositoriesListRepositoryCommitsData
+): CancelablePromise<RegistryRepositoriesListRepositoryCommitsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/repos/{repository_id}/commits",
+    path: {
+      repository_id: data.repositoryId,
+    },
+    query: {
+      branch: data.branch,
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Promote Registry Version
+ * Promote a specific version to be the current version of an org-scoped repository.
+ *
+ * This endpoint allows administrators to manually promote or rollback to a
+ * specific registry version, overriding the auto-promotion that happens during sync.
+ *
+ * For platform registries, use the admin API at
+ * /admin/registry/{repository_id}/versions/{version_id}/promote.
+ *
+ * Args:
+ * repository_id: The ID of the repository
+ * version_id: The ID of the version to promote
+ *
+ * Returns:
+ * RegistryVersionPromoteResponse with previous and current version info
+ *
+ * Raises:
+ * 404: If repository or version not found
+ * 400: If version doesn't belong to repository or has no tarball
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @param data.versionId
+ * @returns tracecat__registry__repositories__schemas__RegistryVersionPromoteResponse Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesPromoteRegistryVersion = (
+  data: RegistryRepositoriesPromoteRegistryVersionData
+): CancelablePromise<RegistryRepositoriesPromoteRegistryVersionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/registry/repos/{repository_id}/versions/{version_id}/promote",
+    path: {
+      repository_id: data.repositoryId,
+      version_id: data.versionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Registry Version
+ * Delete a specific registry version.
+ *
+ * Safety checks:
+ * - Cannot delete the currently promoted version
+ * - Cannot delete versions referenced by published workflow definitions
+ *
+ * For platform registries, use the admin API.
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @param data.versionId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesDeleteRegistryVersion = (
+  data: RegistryRepositoriesDeleteRegistryVersionData
+): CancelablePromise<RegistryRepositoriesDeleteRegistryVersionResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/registry/repos/{repository_id}/versions/{version_id}",
+    path: {
+      repository_id: data.repositoryId,
+      version_id: data.versionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Compare Registry Versions
+ * Compare two registry versions and return the diff.
+ *
+ * Args:
+ * repository_id: The repository ID
+ * version_id: The base version ID (typically older)
+ * compare_to: The version ID to compare against (typically newer)
+ *
+ * Returns:
+ * VersionDiff with added, removed, and modified actions
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @param data.versionId
+ * @param data.compareTo
+ * @returns VersionDiff Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesCompareRegistryVersions = (
+  data: RegistryRepositoriesCompareRegistryVersionsData
+): CancelablePromise<RegistryRepositoriesCompareRegistryVersionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/repos/{repository_id}/versions/{version_id}/diff",
+    path: {
+      repository_id: data.repositoryId,
+      version_id: data.versionId,
+    },
+    query: {
+      compare_to: data.compareTo,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Previous Registry Version
+ * Get the previous version before the specified version.
+ *
+ * Useful for quick rollback UX - returns the version to rollback to.
+ * Returns null if there is no previous version.
+ * @param data The data for the request.
+ * @param data.repositoryId
+ * @param data.versionId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const registryRepositoriesGetPreviousRegistryVersion = (
+  data: RegistryRepositoriesGetPreviousRegistryVersionData
+): CancelablePromise<RegistryRepositoriesGetPreviousRegistryVersionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/registry/repos/{repository_id}/versions/{version_id}/previous",
+    path: {
+      repository_id: data.repositoryId,
+      version_id: data.versionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Schedules
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns ScheduleRead Successful Response
+ * @throws ApiError
+ */
+export const schedulesListSchedules = (
+  data: SchedulesListSchedulesData
+): CancelablePromise<SchedulesListSchedulesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/schedules",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Schedule
+ * Create a schedule for a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ScheduleRead Successful Response
+ * @throws ApiError
+ */
+export const schedulesCreateSchedule = (
+  data: SchedulesCreateScheduleData
+): CancelablePromise<SchedulesCreateScheduleResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/schedules",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Schedule
+ * Get a schedule from a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.scheduleId
+ * @returns ScheduleRead Successful Response
+ * @throws ApiError
+ */
+export const schedulesGetSchedule = (
+  data: SchedulesGetScheduleData
+): CancelablePromise<SchedulesGetScheduleResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/schedules/{schedule_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      schedule_id: data.scheduleId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Schedule
+ * Update a schedule from a workflow. You cannot update the Workflow Definition, but you can update other fields.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.scheduleId
+ * @param data.requestBody
+ * @returns ScheduleRead Successful Response
+ * @throws ApiError
+ */
+export const schedulesUpdateSchedule = (
+  data: SchedulesUpdateScheduleData
+): CancelablePromise<SchedulesUpdateScheduleResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/schedules/{schedule_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      schedule_id: data.scheduleId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Schedule
+ * Delete a schedule from a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.scheduleId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const schedulesDeleteSchedule = (
+  data: SchedulesDeleteScheduleData
+): CancelablePromise<SchedulesDeleteScheduleResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/schedules/{schedule_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      schedule_id: data.scheduleId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Search Schedules
+ * **[WORK IN PROGRESS]** Search for schedules.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ScheduleRead Successful Response
+ * @throws ApiError
+ */
+export const schedulesSearchSchedules = (
+  data: SchedulesSearchSchedulesData
+): CancelablePromise<SchedulesSearchSchedulesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/schedules/search",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Get Scim Connection
  * Read the SCIM connection status. Never returns the token.
  * @returns ScimConnectionRead Successful Response
@@ -19751,6 +14276,3890 @@ export const scimSchemasDocument =
   }
 
 /**
+ * Get Embedding Configuration
+ * Read automatic embedding availability without credential metadata.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns EmbeddingConfigurationRead Successful Response
+ * @throws ApiError
+ */
+export const searchGetEmbeddingConfiguration = (
+  data: SearchGetEmbeddingConfigurationData
+): CancelablePromise<SearchGetEmbeddingConfigurationResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/search/configuration",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "Bad Request",
+      409: "Conflict",
+      422: "Validation Error",
+      429: "Too Many Requests",
+      502: "Bad Gateway",
+      504: "Gateway Timeout",
+    },
+  })
+}
+
+/**
+ * Create Secret Reference
+ * Create a custom secret whose values live in an external secret store.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const secretsCreateSecretReference = (
+  data: SecretsCreateSecretReferenceData
+): CancelablePromise<SecretsCreateSecretReferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets/references",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Secret Reference
+ * Update the reference or key mapping of an externally backed secret.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.secretId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const secretsUpdateSecretReference = (
+  data: SecretsUpdateSecretReferenceData
+): CancelablePromise<SecretsUpdateSecretReferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets/references/{secret_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      secret_id: data.secretId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Check Secret Reference
+ * Verify a saved external reference resolves. Values are never returned.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.secretId
+ * @returns SecretReferenceCheckResult Successful Response
+ * @throws ApiError
+ */
+export const secretsCheckSecretReference = (
+  data: SecretsCheckSecretReferenceData
+): CancelablePromise<SecretsCheckSecretReferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets/references/{secret_id}/check",
+    path: {
+      workspace_id: data.workspaceId,
+      secret_id: data.secretId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * @deprecated
+ * Create Aws Secret Reference
+ * Create a custom secret whose values live in AWS Secrets Manager.
+ *
+ * Deprecated: use ``POST /secrets/references``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const secretsCreateAwsSecretReference = (
+  data: SecretsCreateAwsSecretReferenceData
+): CancelablePromise<SecretsCreateAwsSecretReferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets/aws",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * @deprecated
+ * Update Aws Secret Reference
+ * Update the reference or key mapping of an AWS-backed secret.
+ *
+ * Deprecated: use ``POST /secrets/references/{secret_id}``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.secretId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const secretsUpdateAwsSecretReference = (
+  data: SecretsUpdateAwsSecretReferenceData
+): CancelablePromise<SecretsUpdateAwsSecretReferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets/aws/{secret_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      secret_id: data.secretId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * @deprecated
+ * Check Aws Secret Reference
+ * Verify a saved AWS-backed reference resolves. Values are never returned.
+ *
+ * Deprecated: use ``POST /secrets/references/{secret_id}/check``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.secretId
+ * @returns SecretReferenceCheckResult Successful Response
+ * @throws ApiError
+ */
+export const secretsCheckAwsSecretReference = (
+  data: SecretsCheckAwsSecretReferenceData
+): CancelablePromise<SecretsCheckAwsSecretReferenceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets/aws/{secret_id}/check",
+    path: {
+      workspace_id: data.workspaceId,
+      secret_id: data.secretId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Authorized Secret Stores
+ * List external secret stores this workspace is authorized to reference.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_WorkspaceSecretStoreRead_ Successful Response
+ * @throws ApiError
+ */
+export const secretsListAuthorizedSecretStores = (
+  data: SecretsListAuthorizedSecretStoresData
+): CancelablePromise<SecretsListAuthorizedSecretStoresResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/secret-stores",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Search Secrets
+ * Search secrets.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.environment
+ * @param data.name Filter by secret name
+ * @param data.id Filter by secret ID
+ * @param data.type Filter by secret type
+ * @returns SecretRead Successful Response
+ * @throws ApiError
+ */
+export const secretsSearchSecrets = (
+  data: SecretsSearchSecretsData
+): CancelablePromise<SecretsSearchSecretsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/secrets/search",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      environment: data.environment,
+      name: data.name,
+      id: data.id,
+      type: data.type,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Secrets
+ * List user secrets.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.type Filter by secret type
+ * @returns SecretReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const secretsListSecrets = (
+  data: SecretsListSecretsData
+): CancelablePromise<SecretsListSecretsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/secrets",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      type: data.type,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Secret
+ * Create a secret.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SecretReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const secretsCreateSecret = (
+  data: SecretsCreateSecretData
+): CancelablePromise<SecretsCreateSecretResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Secret Definitions
+ * List aggregated secret definitions from the registry.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns SecretDefinition Successful Response
+ * @throws ApiError
+ */
+export const secretsListSecretDefinitions = (
+  data: SecretsListSecretDefinitionsData
+): CancelablePromise<SecretsListSecretDefinitionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/secrets/definitions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Aws Assume Role Access
+ * Get workspace-scoped AWS AssumeRole details for credential setup.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns AwsAssumeRoleAccessRead Successful Response
+ * @throws ApiError
+ */
+export const secretsGetAwsAssumeRoleAccess = (
+  data: SecretsGetAwsAssumeRoleAccessData
+): CancelablePromise<SecretsGetAwsAssumeRoleAccessResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/secrets/aws-assume-role",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Secret By Name
+ * Get a secret.
+ * @param data The data for the request.
+ * @param data.secretName
+ * @param data.workspaceId
+ * @returns SecretRead Successful Response
+ * @throws ApiError
+ */
+export const secretsGetSecretByName = (
+  data: SecretsGetSecretByNameData
+): CancelablePromise<SecretsGetSecretByNameResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/secrets/{secret_name}",
+    path: {
+      secret_name: data.secretName,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Secret By Id
+ * Update a secret by ID.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.secretId
+ * @param data.requestBody
+ * @returns SecretReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const secretsUpdateSecretById = (
+  data: SecretsUpdateSecretByIdData
+): CancelablePromise<SecretsUpdateSecretByIdResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/secrets/{secret_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      secret_id: data.secretId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Secret By Id
+ * Delete a secret by ID.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.secretId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const secretsDeleteSecretById = (
+  data: SecretsDeleteSecretByIdData
+): CancelablePromise<SecretsDeleteSecretByIdResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/secrets/{secret_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      secret_id: data.secretId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Service Accounts
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_ServiceAccountRead_ Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsListWorkspaceServiceAccounts = (
+  data: ServiceAccountsListWorkspaceServiceAccountsData
+): CancelablePromise<ServiceAccountsListWorkspaceServiceAccountsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/service-accounts",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Workspace Service Account
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ServiceAccountApiKeyIssueResponse Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsCreateWorkspaceServiceAccount = (
+  data: ServiceAccountsCreateWorkspaceServiceAccountData
+): CancelablePromise<ServiceAccountsCreateWorkspaceServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/service-accounts",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Service Account Scopes
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ServiceAccountScopeList Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsListWorkspaceServiceAccountScopes = (
+  data: ServiceAccountsListWorkspaceServiceAccountScopesData
+): CancelablePromise<ServiceAccountsListWorkspaceServiceAccountScopesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/service-accounts/scopes",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workspace Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.workspaceId
+ * @returns ServiceAccountRead Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsGetWorkspaceServiceAccount = (
+  data: ServiceAccountsGetWorkspaceServiceAccountData
+): CancelablePromise<ServiceAccountsGetWorkspaceServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}",
+    path: {
+      service_account_id: data.serviceAccountId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Workspace Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ServiceAccountRead Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsUpdateWorkspaceServiceAccount = (
+  data: ServiceAccountsUpdateWorkspaceServiceAccountData
+): CancelablePromise<ServiceAccountsUpdateWorkspaceServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}",
+    path: {
+      service_account_id: data.serviceAccountId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Service Account Api Keys
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_ServiceAccountApiKeyRead_ Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsListWorkspaceServiceAccountApiKeys = (
+  data: ServiceAccountsListWorkspaceServiceAccountApiKeysData
+): CancelablePromise<ServiceAccountsListWorkspaceServiceAccountApiKeysResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys",
+    path: {
+      service_account_id: data.serviceAccountId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Workspace Service Account Api Key
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ServiceAccountApiKeyIssueResponse Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsCreateWorkspaceServiceAccountApiKey = (
+  data: ServiceAccountsCreateWorkspaceServiceAccountApiKeyData
+): CancelablePromise<ServiceAccountsCreateWorkspaceServiceAccountApiKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys",
+    path: {
+      service_account_id: data.serviceAccountId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Disable Workspace Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsDisableWorkspaceServiceAccount = (
+  data: ServiceAccountsDisableWorkspaceServiceAccountData
+): CancelablePromise<ServiceAccountsDisableWorkspaceServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/disable",
+    path: {
+      service_account_id: data.serviceAccountId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Enable Workspace Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsEnableWorkspaceServiceAccount = (
+  data: ServiceAccountsEnableWorkspaceServiceAccountData
+): CancelablePromise<ServiceAccountsEnableWorkspaceServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/enable",
+    path: {
+      service_account_id: data.serviceAccountId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Revoke Workspace Service Account Api Key
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.apiKeyId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsRevokeWorkspaceServiceAccountApiKey = (
+  data: ServiceAccountsRevokeWorkspaceServiceAccountApiKeyData
+): CancelablePromise<ServiceAccountsRevokeWorkspaceServiceAccountApiKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke",
+    path: {
+      service_account_id: data.serviceAccountId,
+      api_key_id: data.apiKeyId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Organization Service Accounts
+ * @param data The data for the request.
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_ServiceAccountRead_ Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsListOrganizationServiceAccounts = (
+  data: ServiceAccountsListOrganizationServiceAccountsData = {}
+): CancelablePromise<ServiceAccountsListOrganizationServiceAccountsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/service-accounts",
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Organization Service Account
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns ServiceAccountApiKeyIssueResponse Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsCreateOrganizationServiceAccount = (
+  data: ServiceAccountsCreateOrganizationServiceAccountData
+): CancelablePromise<ServiceAccountsCreateOrganizationServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/service-accounts",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Organization Service Account Scopes
+ * @returns ServiceAccountScopeList Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsListOrganizationServiceAccountScopes =
+  (): CancelablePromise<ServiceAccountsListOrganizationServiceAccountScopesResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/service-accounts/scopes",
+    })
+  }
+
+/**
+ * Get Organization Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @returns ServiceAccountRead Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsGetOrganizationServiceAccount = (
+  data: ServiceAccountsGetOrganizationServiceAccountData
+): CancelablePromise<ServiceAccountsGetOrganizationServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/service-accounts/{service_account_id}",
+    path: {
+      service_account_id: data.serviceAccountId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Organization Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.requestBody
+ * @returns ServiceAccountRead Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsUpdateOrganizationServiceAccount = (
+  data: ServiceAccountsUpdateOrganizationServiceAccountData
+): CancelablePromise<ServiceAccountsUpdateOrganizationServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/organization/service-accounts/{service_account_id}",
+    path: {
+      service_account_id: data.serviceAccountId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Organization Service Account Api Keys
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_ServiceAccountApiKeyRead_ Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsListOrganizationServiceAccountApiKeys = (
+  data: ServiceAccountsListOrganizationServiceAccountApiKeysData
+): CancelablePromise<ServiceAccountsListOrganizationServiceAccountApiKeysResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/service-accounts/{service_account_id}/api-keys",
+    path: {
+      service_account_id: data.serviceAccountId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Organization Service Account Api Key
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.requestBody
+ * @returns ServiceAccountApiKeyIssueResponse Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsCreateOrganizationServiceAccountApiKey = (
+  data: ServiceAccountsCreateOrganizationServiceAccountApiKeyData
+): CancelablePromise<ServiceAccountsCreateOrganizationServiceAccountApiKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/service-accounts/{service_account_id}/api-keys",
+    path: {
+      service_account_id: data.serviceAccountId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Disable Organization Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsDisableOrganizationServiceAccount = (
+  data: ServiceAccountsDisableOrganizationServiceAccountData
+): CancelablePromise<ServiceAccountsDisableOrganizationServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/service-accounts/{service_account_id}/disable",
+    path: {
+      service_account_id: data.serviceAccountId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Enable Organization Service Account
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsEnableOrganizationServiceAccount = (
+  data: ServiceAccountsEnableOrganizationServiceAccountData
+): CancelablePromise<ServiceAccountsEnableOrganizationServiceAccountResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/service-accounts/{service_account_id}/enable",
+    path: {
+      service_account_id: data.serviceAccountId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Revoke Organization Service Account Api Key
+ * @param data The data for the request.
+ * @param data.serviceAccountId
+ * @param data.apiKeyId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const serviceAccountsRevokeOrganizationServiceAccountApiKey = (
+  data: ServiceAccountsRevokeOrganizationServiceAccountApiKeyData
+): CancelablePromise<ServiceAccountsRevokeOrganizationServiceAccountApiKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke",
+    path: {
+      service_account_id: data.serviceAccountId,
+      api_key_id: data.apiKeyId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Git Settings
+ * @returns GitSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetGitSettings =
+  (): CancelablePromise<SettingsGetGitSettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/git",
+    })
+  }
+
+/**
+ * Update Git Settings
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateGitSettings = (
+  data: SettingsUpdateGitSettingsData
+): CancelablePromise<SettingsUpdateGitSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/git",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Saml Settings
+ * @returns SAMLSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetSamlSettings =
+  (): CancelablePromise<SettingsGetSamlSettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/saml",
+    })
+  }
+
+/**
+ * Update Saml Settings
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateSamlSettings = (
+  data: SettingsUpdateSamlSettingsData
+): CancelablePromise<SettingsUpdateSamlSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/saml",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get App Settings
+ * @returns AppSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetAppSettings =
+  (): CancelablePromise<SettingsGetAppSettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/app",
+    })
+  }
+
+/**
+ * Update App Settings
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateAppSettings = (
+  data: SettingsUpdateAppSettingsData
+): CancelablePromise<SettingsUpdateAppSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/app",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Branding Settings
+ * @returns BrandingSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetBrandingSettings =
+  (): CancelablePromise<SettingsGetBrandingSettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/branding",
+    })
+  }
+
+/**
+ * Update Branding Settings
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateBrandingSettings = (
+  data: SettingsUpdateBrandingSettingsData
+): CancelablePromise<SettingsUpdateBrandingSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/branding",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Audit Settings
+ * @returns AuditSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetAuditSettings =
+  (): CancelablePromise<SettingsGetAuditSettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/audit",
+    })
+  }
+
+/**
+ * Update Audit Settings
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateAuditSettings = (
+  data: SettingsUpdateAuditSettingsData
+): CancelablePromise<SettingsUpdateAuditSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/audit",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Security Settings
+ * @returns SecuritySettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetSecuritySettings =
+  (): CancelablePromise<SettingsGetSecuritySettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/security",
+    })
+  }
+
+/**
+ * Update Security Settings
+ * Update the organization IP allowlist.
+ *
+ * Enabling a non-empty allowlist that excludes the caller's own IP is
+ * rejected so an admin cannot lock themselves out of the organization.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateSecuritySettings = (
+  data: SettingsUpdateSecuritySettingsData
+): CancelablePromise<SettingsUpdateSecuritySettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/security",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Mfa Policy
+ * Whether members must sign in with a security key.
+ * @returns MfaPolicyRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetMfaPolicy =
+  (): CancelablePromise<SettingsGetMfaPolicyResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/security/mfa",
+    })
+  }
+
+/**
+ * Update Mfa Policy
+ * Require (or stop requiring) a security key at sign-in for all members.
+ *
+ * Applies to password, OIDC, and SAML sign-in. Members without a key must
+ * register one before they can continue. The caller must already have one.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns MfaPolicyRead Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateMfaPolicy = (
+  data: SettingsUpdateMfaPolicyData
+): CancelablePromise<SettingsUpdateMfaPolicyResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/security/mfa",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Check Ip Allowlist
+ * Report whether an IP address is admitted by the saved allowlist.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns IPAllowlistCheckResult Successful Response
+ * @throws ApiError
+ */
+export const settingsCheckIpAllowlist = (
+  data: SettingsCheckIpAllowlistData
+): CancelablePromise<SettingsCheckIpAllowlistResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/settings/security/ip-allowlist/check",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Test Audit Webhook
+ * Probe the submitted audit webhook configuration with a marked test event.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns AuditWebhookTestResult Successful Response
+ * @throws ApiError
+ */
+export const settingsTestAuditWebhook = (
+  data: SettingsTestAuditWebhookData
+): CancelablePromise<SettingsTestAuditWebhookResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/settings/audit/test",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Settings
+ * @returns AgentSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetAgentSettings =
+  (): CancelablePromise<SettingsGetAgentSettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/agent",
+    })
+  }
+
+/**
+ * Update Agent Settings
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateAgentSettings = (
+  data: SettingsUpdateAgentSettingsData
+): CancelablePromise<SettingsUpdateAgentSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/agent",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Otel Settings
+ * @returns AgentOtelSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const settingsGetAgentOtelSettings =
+  (): CancelablePromise<SettingsGetAgentOtelSettingsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/settings/agent-otel",
+    })
+  }
+
+/**
+ * Update Agent Otel Settings
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const settingsUpdateAgentOtelSettings = (
+  data: SettingsUpdateAgentOtelSettingsData
+): CancelablePromise<SettingsUpdateAgentOtelSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/settings/agent-otel",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Directory
+ * Get directory items (skills and folders) in the given path.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.path Folder path
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const skillFoldersGetDirectory = (
+  data: SkillFoldersGetDirectoryData
+): CancelablePromise<SkillFoldersGetDirectoryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/skill-folders/directory",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      path: data.path,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Folders
+ * List folders under the specified parent path.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.parentPath Parent folder path
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_SkillFolderRead_ Successful Response
+ * @throws ApiError
+ */
+export const skillFoldersListFolders = (
+  data: SkillFoldersListFoldersData
+): CancelablePromise<SkillFoldersListFoldersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/skill-folders",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      parent_path: data.parentPath,
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Folder
+ * Create a new skill folder.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillFolderRead Successful Response
+ * @throws ApiError
+ */
+export const skillFoldersCreateFolder = (
+  data: SkillFoldersCreateFolderData
+): CancelablePromise<SkillFoldersCreateFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/skill-folders",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Folder
+ * Get folder details by ID.
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @returns SkillFolderRead Successful Response
+ * @throws ApiError
+ */
+export const skillFoldersGetFolder = (
+  data: SkillFoldersGetFolderData
+): CancelablePromise<SkillFoldersGetFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Folder
+ * Update a folder (rename).
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillFolderRead Successful Response
+ * @throws ApiError
+ */
+export const skillFoldersUpdateFolder = (
+  data: SkillFoldersUpdateFolderData
+): CancelablePromise<SkillFoldersUpdateFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Folder
+ * Delete a skill folder.
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const skillFoldersDeleteFolder = (
+  data: SkillFoldersDeleteFolderData
+): CancelablePromise<SkillFoldersDeleteFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Move Folder
+ * Move a folder to a new parent folder.
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillFolderRead Successful Response
+ * @throws ApiError
+ */
+export const skillFoldersMoveFolder = (
+  data: SkillFoldersMoveFolderData
+): CancelablePromise<SkillFoldersMoveFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/skill-folders/{folder_id}/move",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Library Skills
+ * List library skills with this workspace's install state.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_LibrarySkillRead_ Successful Response
+ * @throws ApiError
+ */
+export const skillLibraryListLibrarySkills = (
+  data: SkillLibraryListLibrarySkillsData
+): CancelablePromise<SkillLibraryListLibrarySkillsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/skill-library",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      400: "Invalid cursor",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Batch Install Library Skills
+ * Install every selected library skill in one transaction.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns LibrarySkillRead Successful Response
+ * @throws ApiError
+ */
+export const skillLibraryBatchInstallLibrarySkills = (
+  data: SkillLibraryBatchInstallLibrarySkillsData
+): CancelablePromise<SkillLibraryBatchInstallLibrarySkillsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/skill-library/batch-install",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      404: "Unknown library skill",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Batch Uninstall Library Skills
+ * Uninstall every selected library skill in one transaction.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const skillLibraryBatchUninstallLibrarySkills = (
+  data: SkillLibraryBatchUninstallLibrarySkillsData
+): CancelablePromise<SkillLibraryBatchUninstallLibrarySkillsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/skill-library/batch-uninstall",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      404: "A library skill is not installed",
+      409: "A preset head binds a selected skill",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Library Skill
+ * Return a library skill's files for the read-only preview.
+ * @param data The data for the request.
+ * @param data.slug
+ * @param data.workspaceId
+ * @returns LibrarySkillDetailRead Successful Response
+ * @throws ApiError
+ */
+export const skillLibraryGetLibrarySkill = (
+  data: SkillLibraryGetLibrarySkillData
+): CancelablePromise<SkillLibraryGetLibrarySkillResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/skill-library/{slug}",
+    path: {
+      slug: data.slug,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "Unknown library skill",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Install Library Skill
+ * Install a library skill into this workspace.
+ * @param data The data for the request.
+ * @param data.slug
+ * @param data.workspaceId
+ * @returns LibrarySkillRead Successful Response
+ * @throws ApiError
+ */
+export const skillLibraryInstallLibrarySkill = (
+  data: SkillLibraryInstallLibrarySkillData
+): CancelablePromise<SkillLibraryInstallLibrarySkillResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/skill-library/{slug}/install",
+    path: {
+      slug: data.slug,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "Unknown library skill",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Uninstall Library Skill
+ * Uninstall a library skill that no preset binds.
+ * @param data The data for the request.
+ * @param data.slug
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const skillLibraryUninstallLibrarySkill = (
+  data: SkillLibraryUninstallLibrarySkillData
+): CancelablePromise<SkillLibraryUninstallLibrarySkillResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/skill-library/{slug}/install",
+    path: {
+      slug: data.slug,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "Library skill is not installed",
+      409: "A preset head binds the skill",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Fork Library Skill
+ * Copy a library skill into an editable workspace skill.
+ * @param data The data for the request.
+ * @param data.slug
+ * @param data.workspaceId
+ * @returns SkillRead Successful Response
+ * @throws ApiError
+ */
+export const skillLibraryForkLibrarySkill = (
+  data: SkillLibraryForkLibrarySkillData
+): CancelablePromise<SkillLibraryForkLibrarySkillResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/skill-library/{slug}/fork",
+    path: {
+      slug: data.slug,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "Forked skill is invalid",
+      404: "Unknown library skill",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Skill Tags
+ * List all skill tags in the workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_SkillTagRead_ Successful Response
+ * @throws ApiError
+ */
+export const skillTagsListSkillTags = (
+  data: SkillTagsListSkillTagsData
+): CancelablePromise<SkillTagsListSkillTagsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/skill-tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Skill Tag
+ * Create a new skill tag definition.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillTagRead Successful Response
+ * @throws ApiError
+ */
+export const skillTagsCreateSkillTag = (
+  data: SkillTagsCreateSkillTagData
+): CancelablePromise<SkillTagsCreateSkillTagResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/skill-tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Skill Tag
+ * Get a skill tag by ID.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns SkillTagRead Successful Response
+ * @throws ApiError
+ */
+export const skillTagsGetSkillTag = (
+  data: SkillTagsGetSkillTagData
+): CancelablePromise<SkillTagsGetSkillTagResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/skill-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Skill Tag
+ * Update a skill tag definition.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SkillTagRead Successful Response
+ * @throws ApiError
+ */
+export const skillTagsUpdateSkillTag = (
+  data: SkillTagsUpdateSkillTagData
+): CancelablePromise<SkillTagsUpdateSkillTagResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/skill-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Skill Tag
+ * Delete a skill tag definition.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const skillTagsDeleteSkillTag = (
+  data: SkillTagsDeleteSkillTagData
+): CancelablePromise<SkillTagsDeleteSkillTagResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/skill-tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Directory
+ * Get directory items (tables and folders) in the given path.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.path Folder path
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const tableFoldersGetDirectory = (
+  data: TableFoldersGetDirectoryData
+): CancelablePromise<TableFoldersGetDirectoryResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/table-folders/directory",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      path: data.path,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Folders
+ * List folders under the specified parent path.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.parentPath Parent folder path
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_TableFolderRead_ Successful Response
+ * @throws ApiError
+ */
+export const tableFoldersListFolders = (
+  data: TableFoldersListFoldersData
+): CancelablePromise<TableFoldersListFoldersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/table-folders",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      parent_path: data.parentPath,
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Folder
+ * Create a new table folder.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableFolderRead Successful Response
+ * @throws ApiError
+ */
+export const tableFoldersCreateFolder = (
+  data: TableFoldersCreateFolderData
+): CancelablePromise<TableFoldersCreateFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/table-folders",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Folder
+ * Get folder details by ID.
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @returns TableFolderRead Successful Response
+ * @throws ApiError
+ */
+export const tableFoldersGetFolder = (
+  data: TableFoldersGetFolderData
+): CancelablePromise<TableFoldersGetFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/table-folders/{folder_id}",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Folder
+ * Update a folder (rename).
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableFolderRead Successful Response
+ * @throws ApiError
+ */
+export const tableFoldersUpdateFolder = (
+  data: TableFoldersUpdateFolderData
+): CancelablePromise<TableFoldersUpdateFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/table-folders/{folder_id}",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Folder
+ * Delete a table folder.
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const tableFoldersDeleteFolder = (
+  data: TableFoldersDeleteFolderData
+): CancelablePromise<TableFoldersDeleteFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/table-folders/{folder_id}",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Move Folder
+ * Move a folder to a new parent folder.
+ * @param data The data for the request.
+ * @param data.folderId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableFolderRead Successful Response
+ * @throws ApiError
+ */
+export const tableFoldersMoveFolder = (
+  data: TableFoldersMoveFolderData
+): CancelablePromise<TableFoldersMoveFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/table-folders/{folder_id}/move",
+    path: {
+      folder_id: data.folderId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Tables
+ * List all tables.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns TableReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const tablesListTables = (
+  data: TablesListTablesData
+): CancelablePromise<TablesListTablesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Table
+ * Create a new table.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableRead Successful Response
+ * @throws ApiError
+ */
+export const tablesCreateTable = (
+  data: TablesCreateTableData
+): CancelablePromise<TablesCreateTableResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Table
+ * Get a table by ID.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @returns TableRead Successful Response
+ * @throws ApiError
+ */
+export const tablesGetTable = (
+  data: TablesGetTableData
+): CancelablePromise<TablesGetTableResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Table
+ * Update table metadata.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableRead Successful Response
+ * @throws ApiError
+ */
+export const tablesUpdateTable = (
+  data: TablesUpdateTableData
+): CancelablePromise<TablesUpdateTableResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/tables/{table_id}",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Table
+ * Delete a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const tablesDeleteTable = (
+  data: TablesDeleteTableData
+): CancelablePromise<TablesDeleteTableResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/tables/{table_id}",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Move Table
+ * Move a table to a folder or the workspace root.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const tablesMoveTable = (
+  data: TablesMoveTableData
+): CancelablePromise<TablesMoveTableResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/move",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Column
+ * Add a column to a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableColumnRead Successful Response
+ * @throws ApiError
+ */
+export const tablesCreateColumn = (
+  data: TablesCreateColumnData
+): CancelablePromise<TablesCreateColumnResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/columns",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Column
+ * Update a column.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.columnId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableColumnRead Successful Response
+ * @throws ApiError
+ */
+export const tablesUpdateColumn = (
+  data: TablesUpdateColumnData
+): CancelablePromise<TablesUpdateColumnResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/columns/{column_id}",
+    path: {
+      table_id: data.tableId,
+      column_id: data.columnId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Column
+ * Delete a column from a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.columnId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const tablesDeleteColumn = (
+  data: TablesDeleteColumnData
+): CancelablePromise<TablesDeleteColumnResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/columns/{column_id}",
+    path: {
+      table_id: data.tableId,
+      column_id: data.columnId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Rows
+ * List table rows with cursor-based pagination, sorting and text search.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @param data.orderBy Column name to order by
+ * @param data.sort Sort direction (asc or desc)
+ * @param data.searchTerm Text to search for in text-searchable columns
+ * @param data.searchColumn Restrict search_term to this column
+ * @returns CursorPaginatedResponse_TableRowRead_ Successful Response
+ * @throws ApiError
+ */
+export const tablesListRows = (
+  data: TablesListRowsData
+): CancelablePromise<TablesListRowsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+      order_by: data.orderBy,
+      sort: data.sort,
+      search_term: data.searchTerm,
+      search_column: data.searchColumn,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Insert Row
+ * Create a new row in a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableRowRead Successful Response
+ * @throws ApiError
+ */
+export const tablesInsertRow = (
+  data: TablesInsertRowData
+): CancelablePromise<TablesInsertRowResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Row
+ * Get a row by ID.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @returns TableRowRead Successful Response
+ * @throws ApiError
+ */
+export const tablesGetRow = (
+  data: TablesGetRowData
+): CancelablePromise<TablesGetRowResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Row
+ * Delete a row from a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const tablesDeleteRow = (
+  data: TablesDeleteRowData
+): CancelablePromise<TablesDeleteRowResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Row
+ * Update a row in a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.rowId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableRowRead Successful Response
+ * @throws ApiError
+ */
+export const tablesUpdateRow = (
+  data: TablesUpdateRowData
+): CancelablePromise<TablesUpdateRowResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}",
+    path: {
+      table_id: data.tableId,
+      row_id: data.rowId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Batch Insert Rows
+ * Insert multiple rows into a table atomically.
+ *
+ * All rows will be inserted in a single transaction. If any row fails,
+ * the entire batch will be rolled back.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableRowInsertBatchResponse Successful Response
+ * @throws ApiError
+ */
+export const tablesBatchInsertRows = (
+  data: TablesBatchInsertRowsData
+): CancelablePromise<TablesBatchInsertRowsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/batch",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Batch Delete Rows
+ * Delete multiple rows from a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableRowBatchDeleteResponse Successful Response
+ * @throws ApiError
+ */
+export const tablesBatchDeleteRows = (
+  data: TablesBatchDeleteRowsData
+): CancelablePromise<TablesBatchDeleteRowsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-delete",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Batch Update Rows
+ * Update multiple rows in a table with the same data.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableRowBatchUpdateResponse Successful Response
+ * @throws ApiError
+ */
+export const tablesBatchUpdateRows = (
+  data: TablesBatchUpdateRowsData
+): CancelablePromise<TablesBatchUpdateRowsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-update",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Import Table From Csv
+ * Create a new table by importing a CSV file.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.formData
+ * @returns TableImportResponse Successful Response
+ * @throws ApiError
+ */
+export const tablesImportTableFromCsv = (
+  data: TablesImportTableFromCsvData
+): CancelablePromise<TablesImportTableFromCsvResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/import",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    formData: data.formData,
+    mediaType: "multipart/form-data",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Import Csv
+ * Import data from a CSV file into a table.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.formData
+ * @returns TableRowInsertBatchResponse Successful Response
+ * @throws ApiError
+ */
+export const tablesImportCsv = (
+  data: TablesImportCsvData
+): CancelablePromise<TablesImportCsvResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/import",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    formData: data.formData,
+    mediaType: "multipart/form-data",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Table Search
+ * Read settings and provider availability; requires table:read and workspace:read.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @returns TableSearchConfiguration Successful Response
+ * @throws ApiError
+ */
+export const tablesGetTableSearch = (
+  data: TablesGetTableSearchData
+): CancelablePromise<TablesGetTableSearchResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/search",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Select Table Search Column
+ * Persist selection and backfill marker together, even without a provider.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TableSearchConfiguration Successful Response
+ * @throws ApiError
+ */
+export const tablesSelectTableSearchColumn = (
+  data: TablesSelectTableSearchColumnData
+): CancelablePromise<TablesSelectTableSearchColumnResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/search/selection",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      404: "Not Found",
+      409: "Conflict",
+      422: "Unprocessable Entity",
+    },
+  })
+}
+
+/**
+ * Retry Table Search
+ * Record retry intent for a bounded explicit list of failed documents.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const tablesRetryTableSearch = (
+  data: TablesRetryTableSearchData
+): CancelablePromise<TablesRetryTableSearchResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/search/retry",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Table Search Progress
+ * Read bounded per-document progress and safe retry references.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @param data.generation
+ * @param data.limit
+ * @param data.cursor
+ * @returns TableSearchProgressPage Successful Response
+ * @throws ApiError
+ */
+export const tablesGetTableSearchProgress = (
+  data: TablesGetTableSearchProgressData
+): CancelablePromise<TablesGetTableSearchProgressResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/search/documents",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      generation: data.generation,
+    },
+    errors: {
+      400: "Bad Request",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Tags
+ * List all tags for the current workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns TagRead Successful Response
+ * @throws ApiError
+ */
+export const tagsListTags = (
+  data: TagsListTagsData
+): CancelablePromise<TagsListTagsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Tag
+ * Create a new tag.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TagRead Successful Response
+ * @throws ApiError
+ */
+export const tagsCreateTag = (
+  data: TagsCreateTagData
+): CancelablePromise<TagsCreateTagResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tags",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Tag
+ * Get a specific tag by ID.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns TagRead Successful Response
+ * @throws ApiError
+ */
+export const tagsGetTag = (
+  data: TagsGetTagData
+): CancelablePromise<TagsGetTagResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Tag
+ * Update an existing tag.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TagRead Successful Response
+ * @throws ApiError
+ */
+export const tagsUpdateTag = (
+  data: TagsUpdateTagData
+): CancelablePromise<TagsUpdateTagResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Tag
+ * Delete a tag.
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const tagsDeleteTag = (
+  data: TagsDeleteTagData
+): CancelablePromise<TagsDeleteTagResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Webhook
+ * Create a webhook for a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns WebhookRead Successful Response
+ * @throws ApiError
+ */
+export const triggersCreateWebhook = (
+  data: TriggersCreateWebhookData
+): CancelablePromise<TriggersCreateWebhookResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Webhook
+ * Get the webhook from a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WebhookRead Successful Response
+ * @throws ApiError
+ */
+export const triggersGetWebhook = (
+  data: TriggersGetWebhookData
+): CancelablePromise<TriggersGetWebhookResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Webhook
+ * Update the webhook for a workflow. We currently supprt only one webhook per workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns WebhookRead Successful Response
+ * @throws ApiError
+ */
+export const triggersUpdateWebhook = (
+  data: TriggersUpdateWebhookData
+): CancelablePromise<TriggersUpdateWebhookResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Trigger
+ * Create or replace the case trigger configuration for a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns CaseTriggerRead Successful Response
+ * @throws ApiError
+ */
+export const triggersCreateCaseTrigger = (
+  data: TriggersCreateCaseTriggerData
+): CancelablePromise<TriggersCreateCaseTriggerResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Trigger
+ * Get the case trigger configuration for a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns CaseTriggerRead Successful Response
+ * @throws ApiError
+ */
+export const triggersGetCaseTrigger = (
+  data: TriggersGetCaseTriggerData
+): CancelablePromise<TriggersGetCaseTriggerResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case Trigger
+ * Update the case trigger configuration for a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns CaseTriggerRead Successful Response
+ * @throws ApiError
+ */
+export const triggersUpdateCaseTrigger = (
+  data: TriggersUpdateCaseTriggerData
+): CancelablePromise<TriggersUpdateCaseTriggerResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Generate Webhook Api Key
+ * Create or rotate the API key for a webhook.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WebhookApiKeyGenerateResponse Successful Response
+ * @throws ApiError
+ */
+export const triggersGenerateWebhookApiKey = (
+  data: TriggersGenerateWebhookApiKeyData
+): CancelablePromise<TriggersGenerateWebhookApiKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Webhook Api Key
+ * Delete the current API key for a webhook.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const triggersDeleteWebhookApiKey = (
+  data: TriggersDeleteWebhookApiKeyData
+): CancelablePromise<TriggersDeleteWebhookApiKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Revoke Webhook Api Key
+ * Revoke the current API key for a webhook.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const triggersRevokeWebhookApiKey = (
+  data: TriggersRevokeWebhookApiKeyData
+): CancelablePromise<TriggersRevokeWebhookApiKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key/revoke",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Event Sources
+ * List event sources, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns CursorPaginatedResponse_EventSourceRead_ Successful Response
+ * @throws ApiError
+ */
+export const triggersListEventSources = (
+  data: TriggersListEventSourcesData
+): CancelablePromise<TriggersListEventSourcesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/event-sources",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Event Source
+ * Create an event source. Its endpoint URL is fixed from now on.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns EventSourceRead Successful Response
+ * @throws ApiError
+ */
+export const triggersCreateEventSource = (
+  data: TriggersCreateEventSourceData
+): CancelablePromise<TriggersCreateEventSourceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/event-sources",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      409: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Event Source
+ * Get an event source with its endpoint URL and subscription state.
+ * @param data The data for the request.
+ * @param data.sourceId
+ * @param data.workspaceId
+ * @returns EventSourceRead Successful Response
+ * @throws ApiError
+ */
+export const triggersGetEventSource = (
+  data: TriggersGetEventSourceData
+): CancelablePromise<TriggersGetEventSourceResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/event-sources/{source_id}",
+    path: {
+      source_id: data.sourceId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Event Source
+ * Rename a source, change its feed, or take it online or offline.
+ * @param data The data for the request.
+ * @param data.sourceId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns EventSourceRead Successful Response
+ * @throws ApiError
+ */
+export const triggersUpdateEventSource = (
+  data: TriggersUpdateEventSourceData
+): CancelablePromise<TriggersUpdateEventSourceResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/event-sources/{source_id}",
+    path: {
+      source_id: data.sourceId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "See detail.code",
+      404: "See detail.code",
+      409: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Triggers
+ * List triggers newest first, each with its config and bindings.
+ *
+ * ``order_by`` and ``sort`` sort by another field; ties keep newest first.
+ * A cursor only continues the order it came from (400 otherwise).
+ *
+ * ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
+ * target. ``status`` keeps online or offline triggers, and ``search`` those
+ * whose name contains it. ``locked`` counts the triggers left out because
+ * the plan lacks their kind's feature; it follows every filter but
+ * ``status`` and ``search``. ``counts`` holds the workspace's listable
+ * triggers per kind, ignoring every filter.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.kind
+ * @param data.sourceId
+ * @param data.agentPresetId
+ * @param data.status
+ * @param data.search
+ * @param data.orderBy Field to sort by: created_at (default), name, kind or status
+ * @param data.sort asc or desc. Default: desc for created_at, asc otherwise
+ * @param data.limit
+ * @param data.cursor
+ * @param data.workflowId
+ * @returns TriggerListResponse Successful Response
+ * @throws ApiError
+ */
+export const triggersListTriggers = (
+  data: TriggersListTriggersData
+): CancelablePromise<TriggersListTriggersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/triggers",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      kind: data.kind,
+      source_id: data.sourceId,
+      agent_preset_id: data.agentPresetId,
+      status: data.status,
+      search: data.search,
+      order_by: data.orderBy,
+      sort: data.sort,
+      limit: data.limit,
+      cursor: data.cursor,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Trigger
+ * Create a trigger.
+ *
+ * An ``object_storage`` trigger starts with no bindings. A ``schedule``
+ * trigger creates the workflow's schedule (as ``POST /schedules`` does) and
+ * comes bound to that workflow; it also needs ``schedule:create``,
+ * ``schedule:read`` and ``workflow:execute``.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TriggerRead Successful Response
+ * @throws ApiError
+ */
+export const triggersCreateTrigger = (
+  data: TriggersCreateTriggerData
+): CancelablePromise<TriggersCreateTriggerResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/triggers",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "See detail.code",
+      404: "See detail.code",
+      409: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Trigger
+ * Get a trigger with its config and bindings.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.workspaceId
+ * @returns TriggerRead Successful Response
+ * @throws ApiError
+ */
+export const triggersGetTrigger = (
+  data: TriggersGetTriggerData
+): CancelablePromise<TriggersGetTriggerResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}",
+    path: {
+      trigger_id: data.triggerId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Trigger
+ * Rename a trigger, replace its config, or take it online or offline.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TriggerRead Successful Response
+ * @throws ApiError
+ */
+export const triggersUpdateTrigger = (
+  data: TriggersUpdateTriggerData
+): CancelablePromise<TriggersUpdateTriggerResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}",
+    path: {
+      trigger_id: data.triggerId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "See detail.code",
+      404: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Trigger
+ * Delete a trigger and its bindings.
+ *
+ * For a ``schedule`` trigger this deletes the schedule, and needs
+ * ``schedule:delete``.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const triggersDeleteTrigger = (
+  data: TriggersDeleteTriggerData
+): CancelablePromise<TriggersDeleteTriggerResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}",
+    path: {
+      trigger_id: data.triggerId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      404: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Trigger Binding
+ * Bind a trigger to a workflow or an agent preset.
+ *
+ * Also needs ``workflow:execute`` for a workflow or ``agent:execute`` for an
+ * agent: every matching event will run the target.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TriggerBindingRead Successful Response
+ * @throws ApiError
+ */
+export const triggersCreateTriggerBinding = (
+  data: TriggersCreateTriggerBindingData
+): CancelablePromise<TriggersCreateTriggerBindingResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings",
+    path: {
+      trigger_id: data.triggerId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "See detail.code",
+      404: "See detail.code",
+      409: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Trigger Binding
+ * Take a binding online or offline, or change an agent's instruction.
+ *
+ * Turning it online or changing the instruction also needs the target's
+ * execute scope, as for create.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.bindingId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TriggerBindingRead Successful Response
+ * @throws ApiError
+ */
+export const triggersUpdateTriggerBinding = (
+  data: TriggersUpdateTriggerBindingData
+): CancelablePromise<TriggersUpdateTriggerBindingResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings/{binding_id}",
+    path: {
+      trigger_id: data.triggerId,
+      binding_id: data.bindingId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "See detail.code",
+      404: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Trigger Binding
+ * Delete one binding of a trigger.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.bindingId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const triggersDeleteTriggerBinding = (
+  data: TriggersDeleteTriggerBindingData
+): CancelablePromise<TriggersDeleteTriggerBindingResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings/{binding_id}",
+    path: {
+      trigger_id: data.triggerId,
+      binding_id: data.bindingId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      400: "See detail.code",
+      404: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Trigger Run Origin
+ * The trigger that started a workflow run or an agent session, or null.
+ *
+ * Give exactly one of ``wf_exec_id`` (needs ``workflow:read``) and
+ * ``session_id`` (needs ``agent:read``).
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.wfExecId
+ * @param data.sessionId
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const triggersGetTriggerRunOrigin = (
+  data: TriggersGetTriggerRunOriginData
+): CancelablePromise<TriggersGetTriggerRunOriginResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/triggers/runs/origin",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      wf_exec_id: data.wfExecId,
+      session_id: data.sessionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Trigger Runs
+ * The runs the trigger started, open runs first, then by close time.
+ *
+ * Workflow runs need ``workflow:read`` and agent runs ``agent:read``.
+ * ``status`` (repeatable) keeps runs in any of those states,
+ * ``workflow_id`` keeps that workflow's runs, and ``target_type`` keeps
+ * workflow runs or agent runs.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor
+ * @param data.status
+ * @param data.targetType
+ * @param data.workflowId
+ * @returns TriggerRunsPage Successful Response
+ * @throws ApiError
+ */
+export const triggersListTriggerRuns = (
+  data: TriggersListTriggerRunsData
+): CancelablePromise<TriggersListTriggerRunsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/runs",
+    path: {
+      trigger_id: data.triggerId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      status: data.status,
+      target_type: data.targetType,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Trigger Stopped Events
+ * The trigger's events that stopped retrying, newest first.
+ *
+ * Only ``object_storage`` triggers queue events; other kinds list none.
+ * Also needs ``workflow:read`` and ``agent:read``.
+ * @param data The data for the request.
+ * @param data.triggerId
+ * @param data.workspaceId
+ * @param data.limit Maximum items per page
+ * @param data.cursor
+ * @returns TriggerStoppedEventsPage Successful Response
+ * @throws ApiError
+ */
+export const triggersListTriggerStoppedEvents = (
+  data: TriggersListTriggerStoppedEventsData
+): CancelablePromise<TriggersListTriggerStoppedEventsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/triggers/{trigger_id}/stopped-events",
+    path: {
+      trigger_id: data.triggerId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Tunnels
+ * List tunnels in the workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_TunnelRead_ Successful Response
+ * @throws ApiError
+ */
+export const tunnelsListTunnels = (
+  data: TunnelsListTunnelsData
+): CancelablePromise<TunnelsListTunnelsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tunnels",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Tunnel
+ * Create a tunnel in the workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TunnelRead Successful Response
+ * @throws ApiError
+ */
+export const tunnelsCreateTunnel = (
+  data: TunnelsCreateTunnelData
+): CancelablePromise<TunnelsCreateTunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tunnels",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Tunnel Availability
+ * Report whether this deployment can run tunnel gateways.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns TunnelAvailabilityRead Successful Response
+ * @throws ApiError
+ */
+export const tunnelsGetTunnelAvailability = (
+  data: TunnelsGetTunnelAvailabilityData
+): CancelablePromise<TunnelsGetTunnelAvailabilityResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tunnels/availability",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Managed Tunnel
+ * Create a tunnel whose Pangolin site, machine client, and resources Tracecat provisions.
+ *
+ * The site credentials and install command are returned only in this response.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ManagedTunnelCreated Successful Response
+ * @throws ApiError
+ */
+export const tunnelsCreateManagedTunnel = (
+  data: TunnelsCreateManagedTunnelData
+): CancelablePromise<TunnelsCreateManagedTunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tunnels/managed",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Tunnel Status
+ * Get whether a managed tunnel's on-prem site is connected.
+ * @param data The data for the request.
+ * @param data.tunnelId
+ * @param data.workspaceId
+ * @returns TunnelStatusRead Successful Response
+ * @throws ApiError
+ */
+export const tunnelsGetTunnelStatus = (
+  data: TunnelsGetTunnelStatusData
+): CancelablePromise<TunnelsGetTunnelStatusResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}/status",
+    path: {
+      tunnel_id: data.tunnelId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Tunnel
+ * Get a tunnel in the workspace and the resources that reference it.
+ * @param data The data for the request.
+ * @param data.tunnelId
+ * @param data.workspaceId
+ * @returns TunnelDetailRead Successful Response
+ * @throws ApiError
+ */
+export const tunnelsGetTunnel = (
+  data: TunnelsGetTunnelData
+): CancelablePromise<TunnelsGetTunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}",
+    path: {
+      tunnel_id: data.tunnelId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Tunnel
+ * Update a tunnel. Sending `client_secret` rotates the stored secret.
+ * @param data The data for the request.
+ * @param data.tunnelId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns TunnelRead Successful Response
+ * @throws ApiError
+ */
+export const tunnelsUpdateTunnel = (
+  data: TunnelsUpdateTunnelData
+): CancelablePromise<TunnelsUpdateTunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}",
+    path: {
+      tunnel_id: data.tunnelId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Tunnel
+ * Delete a tunnel from the workspace.
+ * @param data The data for the request.
+ * @param data.tunnelId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const tunnelsDeleteTunnel = (
+  data: TunnelsDeleteTunnelData
+): CancelablePromise<TunnelsDeleteTunnelResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}",
+    path: {
+      tunnel_id: data.tunnelId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Issue Tunnel Gateway Key
+ * Issue a gateway key for the tunnel, revoking the previous key.
+ *
+ * The key is returned only in this response.
+ * @param data The data for the request.
+ * @param data.tunnelId
+ * @param data.workspaceId
+ * @returns TunnelGatewayKeyRead Successful Response
+ * @throws ApiError
+ */
+export const tunnelsIssueTunnelGatewayKey = (
+  data: TunnelsIssueTunnelGatewayKeyData
+): CancelablePromise<TunnelsIssueTunnelGatewayKeyResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/tunnels/{tunnel_id}/gateway-key",
+    path: {
+      tunnel_id: data.tunnelId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Users:Current User
+ * @returns UserRead Successful Response
+ * @throws ApiError
+ */
+export const usersUsersCurrentUser =
+  (): CancelablePromise<UsersUsersCurrentUserResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/users/me",
+      errors: {
+        401: "Missing token or inactive user.",
+      },
+    })
+  }
+
+/**
+ * Users:Patch Current User
+ * Update the current user's profile.
+ *
+ * Replaces the fastapi-users route, which also accepted email and password
+ * without the current password.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns UserRead Successful Response
+ * @throws ApiError
+ */
+export const usersUsersPatchCurrentUser = (
+  data: UsersUsersPatchCurrentUserData
+): CancelablePromise<UsersUsersPatchCurrentUserResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/users/me",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Current User Login Methods
+ * Report which sign-in credentials the current user can change.
+ * @returns LoginMethodsRead Successful Response
+ * @throws ApiError
+ */
+export const usersGetCurrentUserLoginMethods =
+  (): CancelablePromise<UsersGetCurrentUserLoginMethodsResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/users/me/login-methods",
+    })
+  }
+
+/**
+ * Change Current User Password
+ * Change the current user's password and sign out their other sessions.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const usersChangeCurrentUserPassword = (
+  data: UsersChangeCurrentUserPasswordData
+): CancelablePromise<UsersChangeCurrentUserPasswordResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/users/me/password",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Search User
+ * Find a member of the caller's organization by email.
+ *
+ * Users outside the caller's organization return 404, the same as an unknown
+ * email, so the route cannot be used to enumerate accounts. Platform admins
+ * are scoped the same way; platform-wide lookups go through ``/admin/users``.
+ * @param data The data for the request.
+ * @param data.email
+ * @param data.workspaceId
+ * @returns UserSearchRead Successful Response
+ * @throws ApiError
+ */
+export const usersSearchUser = (
+  data: UsersSearchUserData = {}
+): CancelablePromise<UsersSearchUserResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/users/search",
+    query: {
+      email: data.email,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get My Scopes
+ * Get the current user's effective scopes.
+ *
+ * Scopes are computed from DB-driven role assignments during auth
+ * (UserRoleAssignment + GroupRoleAssignment → Role → RoleScope → Scope).
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns UserScopesRead Successful Response
+ * @throws ApiError
+ */
+export const usersGetMyScopes = (
+  data: UsersGetMyScopesData = {}
+): CancelablePromise<UsersGetMyScopesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/users/me/scopes",
+    query: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Users:User
  * @param data The data for the request.
  * @param data.id
@@ -19830,402 +18239,77 @@ export const usersUsersDeleteUser = (
 }
 
 /**
- * Auth:Database.Login
+ * Search Variables
  * @param data The data for the request.
- * @param data.formData
- * @returns unknown Successful Response
- * @returns void No Content
+ * @param data.workspaceId
+ * @param data.environment
+ * @param data.name Filter by variable name
+ * @param data.id Filter by variable ID
+ * @returns VariableRead Successful Response
  * @throws ApiError
  */
-export const authAuthDatabaseLogin = (
-  data: AuthAuthDatabaseLoginData
-): CancelablePromise<AuthAuthDatabaseLoginResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/login",
-    formData: data.formData,
-    mediaType: "application/x-www-form-urlencoded",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Auth:Database.Logout
- * @returns unknown Successful Response
- * @returns void No Content
- * @throws ApiError
- */
-export const authAuthDatabaseLogout =
-  (): CancelablePromise<AuthAuthDatabaseLogoutResponse> => {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/auth/logout",
-      errors: {
-        401: "Missing token or inactive user.",
-      },
-    })
-  }
-
-/**
- * Register:Register
- * @param data The data for the request.
- * @param data.requestBody
- * @returns UserRead Successful Response
- * @throws ApiError
- */
-export const authRegisterRegister = (
-  data: AuthRegisterRegisterData
-): CancelablePromise<AuthRegisterRegisterResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/register",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Reset:Forgot Password
- * @param data The data for the request.
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const authResetForgotPassword = (
-  data: AuthResetForgotPasswordData
-): CancelablePromise<AuthResetForgotPasswordResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/forgot-password",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Reset:Reset Password
- * @param data The data for the request.
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const authResetResetPassword = (
-  data: AuthResetResetPasswordData
-): CancelablePromise<AuthResetResetPasswordResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/reset-password",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Verify:Request-Token
- * @param data The data for the request.
- * @param data.requestBody
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const authVerifyRequestToken = (
-  data: AuthVerifyRequestTokenData
-): CancelablePromise<AuthVerifyRequestTokenResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/request-verify-token",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Verify:Verify
- * @param data The data for the request.
- * @param data.requestBody
- * @returns UserRead Successful Response
- * @throws ApiError
- */
-export const authVerifyVerify = (
-  data: AuthVerifyVerifyData
-): CancelablePromise<AuthVerifyVerifyResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/verify",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Oauth:Oidc.Database.Authorize
- * @param data The data for the request.
- * @param data.scopes
- * @returns OAuth2AuthorizeResponse Successful Response
- * @throws ApiError
- */
-export const authOauthOidcDatabaseAuthorize = (
-  data: AuthOauthOidcDatabaseAuthorizeData = {}
-): CancelablePromise<AuthOauthOidcDatabaseAuthorizeResponse> => {
+export const variablesSearchVariables = (
+  data: VariablesSearchVariablesData
+): CancelablePromise<VariablesSearchVariablesResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/auth/oauth/authorize",
-    query: {
-      scopes: data.scopes,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Oauth:Oidc.Database.Callback
- * The response varies based on the authentication backend used.
- * @param data The data for the request.
- * @param data.code
- * @param data.codeVerifier
- * @param data.state
- * @param data.error
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const authOauthOidcDatabaseCallback = (
-  data: AuthOauthOidcDatabaseCallbackData = {}
-): CancelablePromise<AuthOauthOidcDatabaseCallbackResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/auth/oauth/callback",
-    query: {
-      code: data.code,
-      code_verifier: data.codeVerifier,
-      state: data.state,
-      error: data.error,
-    },
-    errors: {
-      400: "Bad Request",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Saml:Database.Login
- * Initiate SAML login flow
- * @returns SAMLDatabaseLoginResponse Successful Response
- * @throws ApiError
- */
-export const authSamlDatabaseLogin =
-  (): CancelablePromise<AuthSamlDatabaseLoginResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/auth/saml/login",
-    })
-  }
-
-/**
- * Sso Acs
- * Handle the SAML SSO response from the IdP post-authentication.
- * @param data The data for the request.
- * @param data.formData
- * @returns unknown Successful Response
- * @throws ApiError
- */
-export const authSsoAcs = (
-  data: AuthSsoAcsData
-): CancelablePromise<AuthSsoAcsResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/saml/acs",
-    formData: data.formData,
-    mediaType: "application/x-www-form-urlencoded",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Mfa Status
- * @returns MfaStatusRead Successful Response
- * @throws ApiError
- */
-export const authGetMfaStatus =
-  (): CancelablePromise<AuthGetMfaStatusResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/auth/mfa/status",
-    })
-  }
-
-/**
- * Sign Out Pending Session
- * End the current session, including one that is waiting on MFA.
- * @returns void Successful Response
- * @throws ApiError
- */
-export const authSignOutPendingSession =
-  (): CancelablePromise<AuthSignOutPendingSessionResponse> => {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/auth/mfa/sign-out",
-    })
-  }
-
-/**
- * Begin Registration
- * @returns WebAuthnOptionsRead Successful Response
- * @throws ApiError
- */
-export const authBeginRegistration =
-  (): CancelablePromise<AuthBeginRegistrationResponse> => {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/auth/mfa/webauthn/register/options",
-    })
-  }
-
-/**
- * Complete Registration
- * @param data The data for the request.
- * @param data.requestBody
- * @returns WebAuthnRegistrationResult Successful Response
- * @throws ApiError
- */
-export const authCompleteRegistration = (
-  data: AuthCompleteRegistrationData
-): CancelablePromise<AuthCompleteRegistrationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/mfa/webauthn/register/verify",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Begin Authentication
- * @returns WebAuthnOptionsRead Successful Response
- * @throws ApiError
- */
-export const authBeginAuthentication =
-  (): CancelablePromise<AuthBeginAuthenticationResponse> => {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/auth/mfa/webauthn/authenticate/options",
-    })
-  }
-
-/**
- * Complete Authentication
- * Verify a security key. Satisfies both the sign-in challenge and step-up.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns MfaStatusRead Successful Response
- * @throws ApiError
- */
-export const authCompleteAuthentication = (
-  data: AuthCompleteAuthenticationData
-): CancelablePromise<AuthCompleteAuthenticationResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/mfa/webauthn/authenticate/verify",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Verify Recovery Code
- * Sign in with a one-time recovery code instead of a security key.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns MfaStatusRead Successful Response
- * @throws ApiError
- */
-export const authVerifyRecoveryCode = (
-  data: AuthVerifyRecoveryCodeData
-): CancelablePromise<AuthVerifyRecoveryCodeResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/auth/mfa/recovery-codes/verify",
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Regenerate Recovery Codes
- * Replace all recovery codes. Previous codes stop working.
- * @returns RecoveryCodesRead Successful Response
- * @throws ApiError
- */
-export const authRegenerateRecoveryCodes =
-  (): CancelablePromise<AuthRegenerateRecoveryCodesResponse> => {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/auth/mfa/recovery-codes",
-    })
-  }
-
-/**
- * List Credentials
- * @returns WebAuthnCredentialRead Successful Response
- * @throws ApiError
- */
-export const authListCredentials =
-  (): CancelablePromise<AuthListCredentialsResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/auth/mfa/credentials",
-    })
-  }
-
-/**
- * Rename Credential
- * @param data The data for the request.
- * @param data.credentialId
- * @param data.requestBody
- * @returns WebAuthnCredentialRead Successful Response
- * @throws ApiError
- */
-export const authRenameCredential = (
-  data: AuthRenameCredentialData
-): CancelablePromise<AuthRenameCredentialResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/auth/mfa/credentials/{credential_id}",
+    url: "/workspaces/{workspace_id}/variables/search",
     path: {
-      credential_id: data.credentialId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      environment: data.environment,
+      name: data.name,
+      id: data.id,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Variables
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.environment
+ * @returns VariableReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const variablesListVariables = (
+  data: VariablesListVariablesData
+): CancelablePromise<VariablesListVariablesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/variables",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      environment: data.environment,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Variable
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns VariableRead Successful Response
+ * @throws ApiError
+ */
+export const variablesCreateVariable = (
+  data: VariablesCreateVariableData
+): CancelablePromise<VariablesCreateVariableResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/variables",
+    path: {
+      workspace_id: data.workspaceId,
     },
     body: data.requestBody,
     mediaType: "application/json",
@@ -20236,20 +18320,77 @@ export const authRenameCredential = (
 }
 
 /**
- * Delete Credential
+ * Get Variable By Name
  * @param data The data for the request.
- * @param data.credentialId
+ * @param data.variableName
+ * @param data.workspaceId
+ * @param data.environment
+ * @returns VariableRead Successful Response
+ * @throws ApiError
+ */
+export const variablesGetVariableByName = (
+  data: VariablesGetVariableByNameData
+): CancelablePromise<VariablesGetVariableByNameResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/variables/{variable_name}",
+    path: {
+      variable_name: data.variableName,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      environment: data.environment,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Variable By Id
+ * @param data The data for the request.
+ * @param data.variableId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns VariableRead Successful Response
+ * @throws ApiError
+ */
+export const variablesUpdateVariableById = (
+  data: VariablesUpdateVariableByIdData
+): CancelablePromise<VariablesUpdateVariableByIdResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/variables/{variable_id}",
+    path: {
+      variable_id: data.variableId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Variable By Id
+ * @param data The data for the request.
+ * @param data.variableId
+ * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
  */
-export const authDeleteCredential = (
-  data: AuthDeleteCredentialData
-): CancelablePromise<AuthDeleteCredentialResponse> => {
+export const variablesDeleteVariableById = (
+  data: VariablesDeleteVariableByIdData
+): CancelablePromise<VariablesDeleteVariableByIdResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/auth/mfa/credentials/{credential_id}",
+    url: "/workspaces/{workspace_id}/variables/{variable_id}",
     path: {
-      credential_id: data.credentialId,
+      variable_id: data.variableId,
+      workspace_id: data.workspaceId,
     },
     errors: {
       422: "Validation Error",
@@ -20258,19 +18399,60 @@ export const authDeleteCredential = (
 }
 
 /**
- * Discover Auth Method
- * Return the next-step auth method for a given email.
- * @param data The data for the request.
- * @param data.requestBody
- * @returns AuthDiscoverResponse Successful Response
+ * Get Github App Manifest
+ * Generate GitHub App manifest for enterprise installation.
+ * @returns GitHubAppManifestResponse Successful Response
  * @throws ApiError
  */
-export const authDiscoverAuthMethod = (
-  data: AuthDiscoverAuthMethodData
-): CancelablePromise<AuthDiscoverAuthMethodResponse> => {
+export const vcsGetGithubAppManifest =
+  (): CancelablePromise<VcsGetGithubAppManifestResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/vcs/github/manifest",
+    })
+  }
+
+/**
+ * Github App Install Callback
+ * Handle GitHub App installation flow.
+ *
+ * This endpoint handles two different flows:
+ * 1. Code exchange: When GitHub redirects with a temporary code after manifest submission
+ * 2. Installation callback: When GitHub redirects after app installation
+ * @param data The data for the request.
+ * @param data.code Temporary code from GitHub manifest flow
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const vcsGithubAppInstallCallback = (
+  data: VcsGithubAppInstallCallbackData
+): CancelablePromise<VcsGithubAppInstallCallbackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/organization/vcs/github/install",
+    query: {
+      code: data.code,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Github Webhook
+ * Handle GitHub webhook events.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns string Successful Response
+ * @throws ApiError
+ */
+export const vcsGithubWebhook = (
+  data: VcsGithubWebhookData
+): CancelablePromise<VcsGithubWebhookResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/auth/discover",
+    url: "/organization/vcs/github/webhook",
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
@@ -20280,24 +18462,225 @@ export const authDiscoverAuthMethod = (
 }
 
 /**
- * Get Public Branding
- * Branding for the sign-in and sign-up pages.
- *
- * Multi-tenant deployments only brand pages opened with ``?org=<slug>``;
- * single-tenant deployments use the default organization.
+ * Save Github App Credentials
+ * Save GitHub App credentials (register new or update existing).
  * @param data The data for the request.
- * @param data.org
- * @returns BrandingRead Successful Response
+ * @param data.requestBody
+ * @returns GitHubAppCredentialsSaveResponse Successful Response
  * @throws ApiError
  */
-export const authGetPublicBranding = (
-  data: AuthGetPublicBrandingData = {}
-): CancelablePromise<AuthGetPublicBrandingResponse> => {
+export const vcsSaveGithubAppCredentials = (
+  data: VcsSaveGithubAppCredentialsData
+): CancelablePromise<VcsSaveGithubAppCredentialsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/vcs/github/credentials",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Github App Credentials
+ * Delete GitHub App credentials.
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const vcsDeleteGithubAppCredentials =
+  (): CancelablePromise<VcsDeleteGithubAppCredentialsResponse> => {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: "/organization/vcs/github/credentials",
+    })
+  }
+
+/**
+ * Get Github App Credentials Status
+ * Get the status of GitHub App credentials.
+ * @returns GitHubAppCredentialsStatus Successful Response
+ * @throws ApiError
+ */
+export const vcsGetGithubAppCredentialsStatus =
+  (): CancelablePromise<VcsGetGithubAppCredentialsStatusResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/vcs/github/credentials/status",
+    })
+  }
+
+/**
+ * Save Gitlab Token Credentials
+ * Save GitLab token credentials (create if new or update existing).
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns GitLabTokenCredentialsSaveResponse Successful Response
+ * @throws ApiError
+ */
+export const vcsSaveGitlabTokenCredentials = (
+  data: VcsSaveGitlabTokenCredentialsData
+): CancelablePromise<VcsSaveGitlabTokenCredentialsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/vcs/gitlab/credentials",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Gitlab Token Credentials
+ * Delete GitLab token credentials.
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const vcsDeleteGitlabTokenCredentials =
+  (): CancelablePromise<VcsDeleteGitlabTokenCredentialsResponse> => {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: "/organization/vcs/gitlab/credentials",
+    })
+  }
+
+/**
+ * Get Gitlab Token Credentials Status
+ * Get the status of GitLab token credentials.
+ * @returns GitLabTokenCredentialsStatus Successful Response
+ * @throws ApiError
+ */
+export const vcsGetGitlabTokenCredentialsStatus =
+  (): CancelablePromise<VcsGetGitlabTokenCredentialsStatusResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/vcs/gitlab/credentials/status",
+    })
+  }
+
+/**
+ * Save Bitbucket Token Credentials
+ * Save Bitbucket token credentials (create if new or update existing).
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns BitbucketTokenCredentialsSaveResponse Successful Response
+ * @throws ApiError
+ */
+export const vcsSaveBitbucketTokenCredentials = (
+  data: VcsSaveBitbucketTokenCredentialsData
+): CancelablePromise<VcsSaveBitbucketTokenCredentialsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/vcs/bitbucket/credentials",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Bitbucket Token Credentials
+ * Delete Bitbucket token credentials.
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const vcsDeleteBitbucketTokenCredentials =
+  (): CancelablePromise<VcsDeleteBitbucketTokenCredentialsResponse> => {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: "/organization/vcs/bitbucket/credentials",
+    })
+  }
+
+/**
+ * Get Bitbucket Token Credentials Status
+ * Get the status of Bitbucket token credentials.
+ * @returns BitbucketTokenCredentialsStatus Successful Response
+ * @throws ApiError
+ */
+export const vcsGetBitbucketTokenCredentialsStatus =
+  (): CancelablePromise<VcsGetBitbucketTokenCredentialsStatusResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/vcs/bitbucket/credentials/status",
+    })
+  }
+
+/**
+ * Save Bitbucket Data Center Token Credentials
+ * Save Bitbucket Data Center token credentials (create if new or update existing).
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns BitbucketDataCenterTokenCredentialsSaveResponse Successful Response
+ * @throws ApiError
+ */
+export const vcsSaveBitbucketDataCenterTokenCredentials = (
+  data: VcsSaveBitbucketDataCenterTokenCredentialsData
+): CancelablePromise<VcsSaveBitbucketDataCenterTokenCredentialsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/organization/vcs/bitbucket-data-center/credentials",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Bitbucket Data Center Token Credentials
+ * Delete Bitbucket Data Center token credentials.
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const vcsDeleteBitbucketDataCenterTokenCredentials =
+  (): CancelablePromise<VcsDeleteBitbucketDataCenterTokenCredentialsResponse> => {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: "/organization/vcs/bitbucket-data-center/credentials",
+    })
+  }
+
+/**
+ * Get Bitbucket Data Center Token Credentials Status
+ * Get the status of Bitbucket Data Center token credentials.
+ * @returns BitbucketDataCenterTokenCredentialsStatus Successful Response
+ * @throws ApiError
+ */
+export const vcsGetBitbucketDataCenterTokenCredentialsStatus =
+  (): CancelablePromise<VcsGetBitbucketDataCenterTokenCredentialsStatusResponse> => {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/organization/vcs/bitbucket-data-center/credentials/status",
+    })
+  }
+
+/**
+ * Get Workflow Execution By Workflow Id
+ * Get a workflow execution by workflow ID and execution suffix.
+ * @param data The data for the request.
+ * @param data.executionId
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WorkflowExecutionRead Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsGetWorkflowExecutionByWorkflowId = (
+  data: WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData
+): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionByWorkflowIdResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/auth/branding",
-    query: {
-      org: data.org,
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/executions/{execution_id}",
+    path: {
+      execution_id: data.executionId,
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
     },
     errors: {
       422: "Validation Error",
@@ -20306,42 +18689,1666 @@ export const authGetPublicBranding = (
 }
 
 /**
- * Get Organization Branding
- * Branding for the current organization, for any member.
- * @returns BrandingRead Successful Response
+ * List Workflow Executions
+ * List all workflow executions.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.trigger
+ * @param data.limit
+ * @param data.workflowId
+ * @param data.userId
+ * @returns WorkflowExecutionReadMinimal Successful Response
  * @throws ApiError
  */
-export const organizationGetOrganizationBranding =
-  (): CancelablePromise<OrganizationGetOrganizationBrandingResponse> => {
+export const workflowExecutionsListWorkflowExecutions = (
+  data: WorkflowExecutionsListWorkflowExecutionsData
+): CancelablePromise<WorkflowExecutionsListWorkflowExecutionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflow-executions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      trigger: data.trigger,
+      limit: data.limit,
+      workflow_id: data.workflowId,
+      user_id: data.userId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Workflow Execution
+ * Create and schedule a workflow execution.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsCreateWorkflowExecution = (
+  data: WorkflowExecutionsCreateWorkflowExecutionData
+): CancelablePromise<WorkflowExecutionsCreateWorkflowExecutionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Search Workflow Executions
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.trigger
+ * @param data.status
+ * @param data.statusMode
+ * @param data.startTimeFrom
+ * @param data.startTimeTo
+ * @param data.closeTimeFrom
+ * @param data.closeTimeTo
+ * @param data.durationGteSeconds
+ * @param data.durationLteSeconds
+ * @param data.searchTerm Filter by workflow title or alias.
+ * @param data.relation
+ * @param data.caseTaskId Filter by the case task that started the run.
+ * @param data.workflowId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @param data.userId
+ * @returns CursorPaginatedResponse_WorkflowRunReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsSearchWorkflowExecutions = (
+  data: WorkflowExecutionsSearchWorkflowExecutionsData
+): CancelablePromise<WorkflowExecutionsSearchWorkflowExecutionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflow-executions/search",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      trigger: data.trigger,
+      status: data.status,
+      status_mode: data.statusMode,
+      start_time_from: data.startTimeFrom,
+      start_time_to: data.startTimeTo,
+      close_time_from: data.closeTimeFrom,
+      close_time_to: data.closeTimeTo,
+      duration_gte_seconds: data.durationGteSeconds,
+      duration_lte_seconds: data.durationLteSeconds,
+      search_term: data.searchTerm,
+      relation: data.relation,
+      case_task_id: data.caseTaskId,
+      workflow_id: data.workflowId,
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+      user_id: data.userId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workflow Execution Reset Points
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.limit
+ * @returns WorkflowExecutionResetPointRead Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsListWorkflowExecutionResetPoints = (
+  data: WorkflowExecutionsListWorkflowExecutionResetPointsData
+): CancelablePromise<WorkflowExecutionsListWorkflowExecutionResetPointsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset-points",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    query: {
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Reset Workflow Execution
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.requestBody
+ * @returns WorkflowExecutionResetResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsResetWorkflowExecution = (
+  data: WorkflowExecutionsResetWorkflowExecutionData
+): CancelablePromise<WorkflowExecutionsResetWorkflowExecutionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Preview Workflow Execution Rerun
+ * Match a past run's successful action results against a rerun target.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.requestBody
+ * @returns WorkflowRerunPlan Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsPreviewWorkflowExecutionRerun = (
+  data: WorkflowExecutionsPreviewWorkflowExecutionRerunData
+): CancelablePromise<WorkflowExecutionsPreviewWorkflowExecutionRerunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun/preview",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Rerun Workflow Execution
+ * Rerun a past run, reusing results of its successful actions.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.requestBody
+ * @returns WorkflowRerunResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsRerunWorkflowExecution = (
+  data: WorkflowExecutionsRerunWorkflowExecutionData
+): CancelablePromise<WorkflowExecutionsRerunWorkflowExecutionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Bulk Reset Workflow Executions
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionBulkResetResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsBulkResetWorkflowExecutions = (
+  data: WorkflowExecutionsBulkResetWorkflowExecutionsData
+): CancelablePromise<WorkflowExecutionsBulkResetWorkflowExecutionsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/reset/bulk",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Execution
+ * Get a workflow execution.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @returns WorkflowExecutionRead Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsGetWorkflowExecution = (
+  data: WorkflowExecutionsGetWorkflowExecutionData
+): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Execution Compact
+ * Get a workflow execution.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @returns WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_ Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsGetWorkflowExecutionCompact = (
+  data: WorkflowExecutionsGetWorkflowExecutionCompactData
+): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionCompactResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/compact",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Execution Object Download
+ * Generate a presigned download URL for a workflow execution result object.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.requestBody
+ * @returns WorkflowExecutionObjectDownloadResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsGetWorkflowExecutionObjectDownload = (
+  data: WorkflowExecutionsGetWorkflowExecutionObjectDownloadData
+): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionObjectDownloadResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/download",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Execution Object Preview
+ * Fetch a bounded text preview for a workflow execution result object.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.requestBody
+ * @returns WorkflowExecutionObjectPreviewResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsGetWorkflowExecutionObjectPreview = (
+  data: WorkflowExecutionsGetWorkflowExecutionObjectPreviewData
+): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionObjectPreviewResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/preview",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Execution Collection Page
+ * Fetch a bounded page of collection item descriptors.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCollectionPageResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsGetWorkflowExecutionCollectionPage = (
+  data: WorkflowExecutionsGetWorkflowExecutionCollectionPageData
+): CancelablePromise<WorkflowExecutionsGetWorkflowExecutionCollectionPageResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/collection/page",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Draft Workflow Execution
+ * Create and schedule a draft workflow execution.
+ *
+ * Draft executions run the current draft workflow graph (not the committed definition).
+ * Child workflows using aliases will resolve to the latest draft aliases, not committed aliases.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsCreateDraftWorkflowExecution = (
+  data: WorkflowExecutionsCreateDraftWorkflowExecutionData
+): CancelablePromise<WorkflowExecutionsCreateDraftWorkflowExecutionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/draft",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Cancel Workflow Execution
+ * Get a workflow execution.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsCancelWorkflowExecution = (
+  data: WorkflowExecutionsCancelWorkflowExecutionData
+): CancelablePromise<WorkflowExecutionsCancelWorkflowExecutionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/cancel",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Terminate Workflow Execution
+ * Get a workflow execution.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsTerminateWorkflowExecution = (
+  data: WorkflowExecutionsTerminateWorkflowExecutionData
+): CancelablePromise<WorkflowExecutionsTerminateWorkflowExecutionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/terminate",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workflows
+ * List workflows.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.tag Filter workflows by tags
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @returns CursorPaginatedResponse_WorkflowReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const workflowsListWorkflows = (
+  data: WorkflowsListWorkflowsData
+): CancelablePromise<WorkflowsListWorkflowsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      tag: data.tag,
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Workflow
+ * Create a new Workflow.
+ *
+ * Optionally, you can provide a YAML file to create a workflow.
+ * You can also provide a title and description to create a blank workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.formData
+ * @returns WorkflowReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const workflowsCreateWorkflow = (
+  data: WorkflowsCreateWorkflowData
+): CancelablePromise<WorkflowsCreateWorkflowResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    formData: data.formData,
+    mediaType: "multipart/form-data",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Validate Workflow Entrypoint
+ * Validate a workflow entrypoint expects definition.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowEntrypointValidationResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowsValidateWorkflowEntrypoint = (
+  data: WorkflowsValidateWorkflowEntrypointData
+): CancelablePromise<WorkflowsValidateWorkflowEntrypointResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/validate-entrypoint",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow
+ * Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WorkflowRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetWorkflow = (
+  data: WorkflowsGetWorkflowData
+): CancelablePromise<WorkflowsGetWorkflowResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Workflow
+ * Update a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns WorkflowRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsUpdateWorkflow = (
+  data: WorkflowsUpdateWorkflowData
+): CancelablePromise<WorkflowsUpdateWorkflowResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Workflow
+ * Delete a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowsDeleteWorkflow = (
+  data: WorkflowsDeleteWorkflowData
+): CancelablePromise<WorkflowsDeleteWorkflowResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Commit Workflow
+ * Commit a workflow.
+ *
+ * This deploys the workflow and updates its version, delegating to the shared
+ * ``WorkflowsManagementService.publish_workflow`` so the build/validate/lock/
+ * commit orchestration lives in one place (also used by the MCP publish tool
+ * and the internal publish route).
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WorkflowCommitResponse Successful Response
+ * @throws ApiError
+ */
+export const workflowsCommitWorkflow = (
+  data: WorkflowsCommitWorkflowData
+): CancelablePromise<WorkflowsCommitWorkflowResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/commit",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Export Workflow
+ * Export a workflow's current state and optionally its definitions and logs.
+ *
+ * Supported formats are JSON and YAML.
+ *
+ * When `draft=True`, exports the current draft state from the workflow canvas
+ * without requiring a saved definition. When `draft=False` (default), exports
+ * from a saved workflow definition version.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.format Export format: 'json' or 'yaml'
+ * @param data.version Workflow definition version. If not provided, the latest version is exported.
+ * @param data.draft Export current draft state instead of saved definition.
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const workflowsExportWorkflow = (
+  data: WorkflowsExportWorkflowData
+): CancelablePromise<WorkflowsExportWorkflowResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/export",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    query: {
+      format: data.format,
+      version: data.version,
+      draft: data.draft,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workflow Definitions
+ * List all workflow definitions for a Workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WorkflowDefinitionRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsListWorkflowDefinitions = (
+  data: WorkflowsListWorkflowDefinitionsData
+): CancelablePromise<WorkflowsListWorkflowDefinitionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Restore Workflow Definition
+ * Restore a saved workflow definition as the current published version.
+ * @param data The data for the request.
+ * @param data.version
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WorkflowRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsRestoreWorkflowDefinition = (
+  data: WorkflowsRestoreWorkflowDefinitionData
+): CancelablePromise<WorkflowsRestoreWorkflowDefinitionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions/{version}/restore",
+    path: {
+      version: data.version,
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Definition
+ * Get the latest version of a workflow definition.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.version
+ * @returns WorkflowDefinitionRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetWorkflowDefinition = (
+  data: WorkflowsGetWorkflowDefinitionData
+): CancelablePromise<WorkflowsGetWorkflowDefinitionResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/definition",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    query: {
+      version: data.version,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Draft
+ * Return the workflow's current draft as a canonical editable document.
+ *
+ * The document has the same shape accepted by ``PUT /workflows/{id}/draft``
+ * (metadata, definition, layout, schedules, case trigger), and
+ * ``draft_revision`` is a content hash suitable for optimistic concurrency.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WorkflowDraftRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetWorkflowDraft = (
+  data: WorkflowsGetWorkflowDraftData
+): CancelablePromise<WorkflowsGetWorkflowDraftResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/draft",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Replace Workflow Draft
+ * Replace the workflow's draft with the supplied document.
+ *
+ * Validates the definition, then rewrites the action graph, layout,
+ * schedules, and case trigger in one transaction. Omit ``schedules`` from
+ * the document to leave the workflow's schedules untouched (they can be
+ * managed independently via ``/schedules``). Publishing is separate: call
+ * ``POST /workflows/{id}/commit`` afterwards to create a new version.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns WorkflowDraftRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsReplaceWorkflowDraft = (
+  data: WorkflowsReplaceWorkflowDraftData
+): CancelablePromise<WorkflowsReplaceWorkflowDraftResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/draft",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Move Workflow To Folder
+ * Move a workflow to a different folder.
+ *
+ * If folder_id is null, the workflow will be moved to the root (no folder).
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowsMoveWorkflowToFolder = (
+  data: WorkflowsMoveWorkflowToFolderData
+): CancelablePromise<WorkflowsMoveWorkflowToFolderResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/move",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Tags
+ * List all tags for a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns TagRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsListTags = (
+  data: WorkflowsListTagsData
+): CancelablePromise<WorkflowsListTagsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/tags",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Add Tag
+ * Add a tag to a workflow.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns unknown Successful Response
+ * @throws ApiError
+ */
+export const workflowsAddTag = (
+  data: WorkflowsAddTagData
+): CancelablePromise<WorkflowsAddTagResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/tags",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Remove Tag
+ * @param data The data for the request.
+ * @param data.tagId
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowsRemoveTag = (
+  data: WorkflowsRemoveTagData
+): CancelablePromise<WorkflowsRemoveTagResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/tags/{tag_id}",
+    path: {
+      tag_id: data.tagId,
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Publish Workflow
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @param data.requestBody
+ * @returns WorkflowDslPublishResult Successful Response
+ * @throws ApiError
+ */
+export const workflowsPublishWorkflow = (
+  data: WorkflowsPublishWorkflowData
+): CancelablePromise<WorkflowsPublishWorkflowResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/publish",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workflow Repositories
+ * List repositories granted to the configured GitHub App installation.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns GitHubAppRepository Successful Response
+ * @throws ApiError
+ */
+export const workflowsListWorkflowRepositories = (
+  data: WorkflowsListWorkflowRepositoriesData
+): CancelablePromise<WorkflowsListWorkflowRepositoriesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/repositories",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workflow Commits
+ * Get commit list for the configured workspace repository.
+ *
+ * Returns a list of commits from the repository configured in workspace settings,
+ * suitable for use in workflow pull operations.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.branch Branch name to fetch commits from
+ * @param data.limit Maximum number of commits to return
+ * @returns GitCommitInfo Successful Response
+ * @throws ApiError
+ */
+export const workflowsListWorkflowCommits = (
+  data: WorkflowsListWorkflowCommitsData
+): CancelablePromise<WorkflowsListWorkflowCommitsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/commits",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      branch: data.branch,
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workflow Branches
+ * Get branch list for the configured workspace repository.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit Maximum number of branches to return
+ * @returns GitBranchInfo Successful Response
+ * @throws ApiError
+ */
+export const workflowsListWorkflowBranches = (
+  data: WorkflowsListWorkflowBranchesData
+): CancelablePromise<WorkflowsListWorkflowBranchesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/branches",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Export Workspace Sync
+ * Export workspace workflow specs to a Git branch and optional PR.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkspaceSyncExportResult Successful Response
+ * @throws ApiError
+ */
+export const workflowsExportWorkspaceSync = (
+  data: WorkflowsExportWorkspaceSyncData
+): CancelablePromise<WorkflowsExportWorkspaceSyncResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/sync/export",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workspace Sync Package
+ * Read the managed resources package selection of the source workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.ref
+ * @returns WorkspacePackageRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetWorkspaceSyncPackage = (
+  data: WorkflowsGetWorkspaceSyncPackageData
+): CancelablePromise<WorkflowsGetWorkspaceSyncPackageResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/package",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      ref: data.ref,
+    },
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Preview Export Workspace Sync
+ * Project which resources an export would commit, without writing to Git.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkspaceSyncExportPreview Successful Response
+ * @throws ApiError
+ */
+export const workflowsPreviewExportWorkspaceSync = (
+  data: WorkflowsPreviewExportWorkspaceSyncData
+): CancelablePromise<WorkflowsPreviewExportWorkspaceSyncResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/sync/export/preview",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Bad Request",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Pull Workflows
+ * Pull workflows from Git repository at specific commit.
+ *
+ * Imports workflow definitions from the specified repository and commit,
+ * with configurable conflict resolution strategy. Repository URL is retrieved
+ * from workspace settings.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns PullResult Successful Response
+ * @throws ApiError
+ */
+export const workflowsPullWorkflows = (
+  data: WorkflowsPullWorkflowsData
+): CancelablePromise<WorkflowsPullWorkflowsResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/sync/pull",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Sync Operation
+ * Accept a preview and return before any Git or resource work begins.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SyncOperationRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsCreateSyncOperation = (
+  data: WorkflowsCreateSyncOperationData
+): CancelablePromise<WorkflowsCreateSyncOperationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/sync/operations",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      400: "Bad Request",
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * List Sync Operations
+ * Recover the initiating actor's operations after a reload or reconnect.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @returns Page_SyncOperationRead_ Successful Response
+ * @throws ApiError
+ */
+export const workflowsListSyncOperations = (
+  data: WorkflowsListSyncOperationsData
+): CancelablePromise<WorkflowsListSyncOperationsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/operations",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+    },
+    errors: {
+      400: "Bad Request",
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Sync Operation
+ * Poll durable progress without starting or mutating the operation.
+ * @param data The data for the request.
+ * @param data.operationId
+ * @param data.workspaceId
+ * @returns SyncOperationRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetSyncOperation = (
+  data: WorkflowsGetSyncOperationData
+): CancelablePromise<WorkflowsGetSyncOperationResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}",
+    path: {
+      operation_id: data.operationId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * Apply Sync Operation
+ * Send a stable apply command to the existing lifecycle workflow.
+ * @param data The data for the request.
+ * @param data.operationId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SyncOperationRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsApplySyncOperation = (
+  data: WorkflowsApplySyncOperationData
+): CancelablePromise<WorkflowsApplySyncOperationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/apply",
+    path: {
+      operation_id: data.operationId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * Retry Sync Operation
+ * Send a stable retry command to the existing lifecycle workflow.
+ * @param data The data for the request.
+ * @param data.operationId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns SyncOperationRead Successful Response
+ * @throws ApiError
+ */
+export const workflowsRetrySyncOperation = (
+  data: WorkflowsRetrySyncOperationData
+): CancelablePromise<WorkflowsRetrySyncOperationResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/retry",
+    path: {
+      operation_id: data.operationId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      409: "Conflict",
+      422: "Validation Error",
+      503: "Service Unavailable",
+    },
+  })
+}
+
+/**
+ * List Sync Diffs
+ * Read one bounded page of diff metadata, without loading file contents.
+ * @param data The data for the request.
+ * @param data.operationId
+ * @param data.workspaceId
+ * @param data.cursor
+ * @returns SyncDiffPage Successful Response
+ * @throws ApiError
+ */
+export const workflowsListSyncDiffs = (
+  data: WorkflowsListSyncDiffsData
+): CancelablePromise<WorkflowsListSyncDiffsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs",
+    path: {
+      operation_id: data.operationId,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      cursor: data.cursor,
+    },
+    errors: {
+      400: "Bad Request",
+      403: "Forbidden",
+      404: "Not Found",
+      410: "Gone",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Sync Diff
+ * Load one selected file diff on demand.
+ * @param data The data for the request.
+ * @param data.operationId
+ * @param data.index
+ * @param data.workspaceId
+ * @returns PullResourceDiff Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetSyncDiff = (
+  data: WorkflowsGetSyncDiffData
+): CancelablePromise<WorkflowsGetSyncDiffResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs/{index}",
+    path: {
+      operation_id: data.operationId,
+      index: data.index,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      403: "Forbidden",
+      404: "Not Found",
+      410: "Gone",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspaces
+ * List workspaces the user has access to.
+ *
+ * Access
+ * ------
+ * - Org owners/admins (have `org:workspace:read` scope): See all workspaces in the org.
+ * - Org members (have `org:read` scope): See only workspaces where they are a member.
+ * - Workspace-bound service accounts: See only their bound workspace.
+ *
+ * Membership limits workspace-scoped access to the actor's workspaces.
+ * @returns WorkspaceReadMinimal Successful Response
+ * @throws ApiError
+ */
+export const workspacesListWorkspaces =
+  (): CancelablePromise<WorkspacesListWorkspacesResponse> => {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/organization/branding",
+      url: "/workspaces",
     })
   }
 
 /**
- * Check Health
- * @returns HealthResponse Successful Response
+ * Create Workspace
+ * Create a new workspace.
+ *
+ * Authorization
+ * -------------
+ * - Admin: Can create a workspace for any user.
+ * @param data The data for the request.
+ * @param data.requestBody
+ * @returns WorkspaceReadMinimal Successful Response
  * @throws ApiError
  */
-export const publicCheckHealth =
-  (): CancelablePromise<PublicCheckHealthResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/health",
-    })
-  }
+export const workspacesCreateWorkspace = (
+  data: WorkspacesCreateWorkspaceData
+): CancelablePromise<WorkspacesCreateWorkspaceResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces",
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
 
 /**
- * Get App Version
- * Platform version, for signed-in users only.
- * @returns AppVersionRead Successful Response
+ * Search Workspaces
+ * Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs.
+ * @param data The data for the request.
+ * @param data.name
+ * @returns WorkspaceReadMinimal Successful Response
  * @throws ApiError
  */
-export const infoGetAppVersion =
-  (): CancelablePromise<InfoGetAppVersionResponse> => {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/version",
-    })
-  }
+export const workspacesSearchWorkspaces = (
+  data: WorkspacesSearchWorkspacesData = {}
+): CancelablePromise<WorkspacesSearchWorkspacesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/search",
+    query: {
+      name: data.name,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workspace
+ * Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns WorkspaceRead Successful Response
+ * @throws ApiError
+ */
+export const workspacesGetWorkspace = (
+  data: WorkspacesGetWorkspaceData
+): CancelablePromise<WorkspacesGetWorkspaceResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Workspace
+ * Update a workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkspaceRead Successful Response
+ * @throws ApiError
+ */
+export const workspacesUpdateWorkspace = (
+  data: WorkspacesUpdateWorkspaceData
+): CancelablePromise<WorkspacesUpdateWorkspaceResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Workspace
+ * Delete a workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workspacesDeleteWorkspace = (
+  data: WorkspacesDeleteWorkspaceData
+): CancelablePromise<WorkspacesDeleteWorkspaceResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Members
+ * List members of a workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns WorkspaceMember Successful Response
+ * @throws ApiError
+ */
+export const workspacesListWorkspaceMembers = (
+  data: WorkspacesListWorkspaceMembersData
+): CancelablePromise<WorkspacesListWorkspaceMembersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/members",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workspace Memberships
+ * List memberships of a workspace.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns WorkspaceMembershipRead Successful Response
+ * @throws ApiError
+ */
+export const workspacesListWorkspaceMemberships = (
+  data: WorkspacesListWorkspaceMembershipsData
+): CancelablePromise<WorkspacesListWorkspaceMembershipsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/memberships",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Workspace Membership
+ * Create a workspace membership for a user.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkspaceMembershipRead Successful Response
+ * @throws ApiError
+ */
+export const workspacesCreateWorkspaceMembership = (
+  data: WorkspacesCreateWorkspaceMembershipData
+): CancelablePromise<WorkspacesCreateWorkspaceMembershipResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/memberships",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      404: "User is not a member of the organization.",
+      409: "User is already a member of the workspace.",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workspace Membership
+ * Get a workspace membership for a user.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.userId
+ * @returns WorkspaceMembershipRead Successful Response
+ * @throws ApiError
+ */
+export const workspacesGetWorkspaceMembership = (
+  data: WorkspacesGetWorkspaceMembershipData
+): CancelablePromise<WorkspacesGetWorkspaceMembershipResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/memberships/{user_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      user_id: data.userId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Workspace Membership
+ * Delete a workspace membership.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.userId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workspacesDeleteWorkspaceMembership = (
+  data: WorkspacesDeleteWorkspaceMembershipData
+): CancelablePromise<WorkspacesDeleteWorkspaceMembershipResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/memberships/{user_id}",
+    path: {
+      workspace_id: data.workspaceId,
+      user_id: data.userId,
+    },
+    errors: {
+      409: "User remains a member through a group.",
+      422: "Validation Error",
+    },
+  })
+}

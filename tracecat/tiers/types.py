@@ -132,6 +132,14 @@ class EntitlementsDict(TypedDict, total=False):
             " SNS) may start workflows and agents",
         ),
     ]
+    trigger_targets: Annotated[
+        bool,
+        Field(
+            title="Trigger targets",
+            description="Whether a schedule, webhook or case trigger may start"
+            " targets other than its own workflow, and exist without one",
+        ),
+    ]
     custom_branding: Annotated[
         bool,
         Field(

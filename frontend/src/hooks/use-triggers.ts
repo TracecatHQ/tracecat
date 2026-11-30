@@ -11,6 +11,7 @@ import {
   type TriggerKind,
   type TriggerRead,
   type TriggerStatus,
+  type TriggersListTriggersData,
   type TriggerUpdate,
   triggersCreateEventSource,
   triggersCreateTrigger,
@@ -57,7 +58,19 @@ export interface TriggerListFilters {
   /** One target at most: a workflow (any ID form) or an agent preset. */
   workflowId?: string
   agentPresetId?: string
+  /** Sort by this field instead of newest first; ties stay newest first. */
+  orderBy?: TriggerOrderBy
+  /** Default: ascending for `orderBy`, newest first without it. */
+  sort?: TriggerSortDirection
 }
+
+/** A field the list sorts by besides creation time (the default). */
+export type TriggerOrderBy = Exclude<
+  NonNullable<TriggersListTriggersData["orderBy"]>,
+  "created_at"
+>
+/** Which way `TriggerOrderBy` sorts. */
+export type TriggerSortDirection = NonNullable<TriggersListTriggersData["sort"]>
 
 /** The kind a list query key's filters (its 4th part) ask for. */
 function kindOf(filters: unknown): TriggerKind | undefined {
@@ -68,8 +81,8 @@ function kindOf(filters: unknown): TriggerKind | undefined {
 }
 
 /**
- * Lists a workspace's triggers newest first, each with its config and
- * targets, one page at a time. `counts` is the workspace's listable triggers
+ * Lists a workspace's triggers newest first (or as `filters.orderBy` says),
+ * each with its config and targets, one page at a time. `counts` is the workspace's listable triggers
  * per kind, whatever the filters.
  */
 export function useTriggers(
@@ -79,12 +92,13 @@ export function useTriggers(
     filters = {},
   }: { enabled?: boolean; filters?: TriggerListFilters } = {}
 ) {
-  const { kind, status, search, workflowId, agentPresetId } = filters
+  const { kind, status, search, workflowId, agentPresetId, orderBy, sort } =
+    filters
   const query = useInfiniteQuery({
     queryKey: [
       ...triggersQueryKey(workspaceId),
       "list",
-      { kind, status, search, workflowId, agentPresetId },
+      { kind, status, search, workflowId, agentPresetId, orderBy, sort },
     ],
     queryFn: async ({ pageParam }) =>
       await triggersListTriggers({
@@ -96,6 +110,8 @@ export function useTriggers(
         search: search || undefined,
         workflowId,
         agentPresetId,
+        orderBy,
+        sort,
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (page) =>
