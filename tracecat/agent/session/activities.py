@@ -212,9 +212,6 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     invalid_agent_configuration()
                 )
 
-            if not created:
-                await service.adopt_trigger_chain(agent_session, input.trigger_chain)
-
             # Legacy workflows reconcile bindings on pre-existing sessions.
             # New turns bypass this session-wide contract. Chat-created
             # sessions may be inserted before the durable workflow resolves the
@@ -258,6 +255,11 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     )
                     service.session.add(agent_session)
                     await service.session.commit()
+
+            # Only once every check above passed, so a refused continuation
+            # never rewrites the session's chain.
+            if not created:
+                await service.adopt_trigger_chain(agent_session, input.trigger_chain)
 
             # Set curr_run_id if provided (for workflow-initiated sessions) and
             # clear any prior error. Clearing last_error here is what makes the

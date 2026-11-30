@@ -1565,6 +1565,42 @@ class TestCreateSessionActivity:
             )
 
     @pytest.mark.anyio
+    async def test_a_refused_continuation_keeps_the_session_chain(
+        self,
+        session_service: AsyncMock,
+        mock_role: Role,
+        mock_session_id: uuid.UUID,
+    ):
+        """A binding mismatch refuses the turn before the chain is adopted."""
+        input = CreateSessionInput(
+            role=mock_role,
+            session_id=mock_session_id,
+            entity_type=AgentSessionEntity.AGENT_PRESET,
+            entity_id=uuid.uuid4(),
+            agents_binding=ResolvedAgentsConfig(
+                subagents=[
+                    ResolvedAttachedSubagentRef(
+                        preset="analyst",
+                        preset_id=uuid.uuid4(),
+                        preset_version_id=uuid.uuid4(),
+                    )
+                ]
+            ),
+            trigger_chain=[uuid.uuid4()],
+        )
+        session_service.get_or_create_session.return_value = (
+            _agent_session(agents_binding={"subagents": []}),
+            False,
+        )
+        session_service.session = MagicMock()
+        session_service.session.commit = AsyncMock()
+
+        with pytest.raises(ApplicationError):
+            await create_session_activity(input)
+
+        session_service.adopt_trigger_chain.assert_not_awaited()
+
+    @pytest.mark.anyio
     async def test_announces_the_run_once_the_workflow_owns_it(
         self,
         session_service: AsyncMock,
