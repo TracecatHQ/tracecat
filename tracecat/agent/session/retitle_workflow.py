@@ -31,9 +31,19 @@ RETITLE_CONCURRENCY = 4
 _RPC_TIMEOUT = timedelta(seconds=5)
 
 
-def retitle_workflow_id(workspace_id: uuid.UUID) -> str:
-    """Deterministic Temporal workflow ID for a workspace's retitle job."""
-    return f"agent-session-retitle/{workspace_id}"
+def retitle_workflow_id(role: Role) -> str:
+    """Deterministic Temporal workflow ID scoped to a workspace and caller."""
+    workspace_id = role.workspace_id
+    if workspace_id is None:
+        raise ValueError("Workspace context is required for retitle workflow ID")
+    actor_id: str
+    if role.user_id is not None:
+        actor_id = f"user-{role.user_id}"
+    elif role.service_account_id is not None:
+        actor_id = f"sa-{role.service_account_id}"
+    else:
+        actor_id = "workspace"
+    return f"agent-session-retitle/{workspace_id}/{actor_id}"
 
 
 class BrokenSessionCandidate(BaseModel):
@@ -163,11 +173,11 @@ class RetitleBrokenSessionsWorkflow:
 
 
 async def get_retitle_broken_sessions_status(
-    workspace_id: uuid.UUID,
+    role: Role,
 ) -> RetitleBrokenSessionsProgress:
-    """Read the live or last completed retitle job status for a workspace."""
+    """Read the live or last completed retitle job status for the caller in this workspace."""
     client = await get_temporal_client()
-    handle = client.get_workflow_handle(retitle_workflow_id(workspace_id))
+    handle = client.get_workflow_handle(retitle_workflow_id(role))
     try:
         desc = await handle.describe(rpc_timeout=_RPC_TIMEOUT)
     except RPCError as exc:
@@ -204,7 +214,7 @@ async def start_retitle_broken_sessions_job(
     if role.workspace_id is None:
         raise ValueError("Role must be bound to a workspace")
     client = await get_temporal_client()
-    wf_id = retitle_workflow_id(role.workspace_id)
+    wf_id = retitle_workflow_id(role)
     try:
         await client.start_workflow(
             RetitleBrokenSessionsWorkflow.run,
@@ -222,4 +232,4 @@ async def start_retitle_broken_sessions_job(
             workspace_id=str(role.workspace_id),
             workflow_id=wf_id,
         )
-    return await get_retitle_broken_sessions_status(role.workspace_id)
+    return await get_retitle_broken_sessions_status(role)

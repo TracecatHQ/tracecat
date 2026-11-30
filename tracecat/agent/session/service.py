@@ -1891,35 +1891,66 @@ class AgentSessionService(BaseWorkspaceService):
             reason="compare_and_set_guard_failed",
         )
 
+    def _can_edit_builder_sessions(self) -> bool:
+        """Return whether the caller holds ``agent:update`` to edit builder chats."""
+        return self.role.scopes is not None and has_scope(
+            self.role.scopes, "agent:update"
+        )
+
+    async def _can_retitle_session(self, agent_session: AgentSession) -> bool:
+        """Enforce the same ownership, builder-scope, and entitlement checks as manual rename."""
+        if not is_session_owner(self.role, agent_session.created_by):
+            return False
+        if (
+            agent_session.entity_type == AgentSessionEntity.AGENT_PRESET_BUILDER.value
+            and not self._can_edit_builder_sessions()
+        ):
+            return False
+        if agent_session.entity_type == AgentSessionEntity.WORKSPACE_CHAT.value:
+            return await is_workspace_chat_entitled(self.session, self.role)
+        return True
+
     async def list_broken_title_sessions(
         self,
         *,
         limit: int = 500,
     ) -> list[tuple[uuid.UUID, str]]:
-        """Return ``(session_id, title)`` pairs for user-visible sessions with broken titles.
+        """Return ``(session_id, title)`` pairs for caller-owned sessions with broken titles.
 
-        Skips spawned child sessions, internal workflow/approval sessions, and
-        sessions with no persisted history rows.
+        Skips teammates' sessions, spawned child sessions, internal
+        workflow/approval sessions, builder sessions when the caller lacks
+        ``agent:update``, workspace-chat sessions when unentitled, and sessions
+        with no persisted history rows.
         """
+        excluded_entity_types = [
+            AgentSessionEntity.WORKFLOW.value,
+            AgentSessionEntity.APPROVAL.value,
+        ]
+        if not self._can_edit_builder_sessions():
+            excluded_entity_types.append(AgentSessionEntity.AGENT_PRESET_BUILDER.value)
+        if not await is_workspace_chat_entitled(self.session, self.role):
+            excluded_entity_types.append(AgentSessionEntity.WORKSPACE_CHAT.value)
+
         has_history = exists(
             select(1).where(
                 AgentSessionHistory.session_id == AgentSession.id,
                 AgentSessionHistory.workspace_id == self.workspace_id,
             )
         )
+        filters = [
+            AgentSession.workspace_id == self.workspace_id,
+            AgentSession.spawned_by_session_id.is_(None),
+            AgentSession.entity_type.notin_(excluded_entity_types),
+            has_history,
+        ]
+        if self.role.type == "service_account":
+            filters.append(AgentSession.created_by.is_(None))
+        elif self.role.user_id is not None:
+            filters.append(AgentSession.created_by == self.role.user_id)
+
         stmt = (
             select(AgentSession.id, AgentSession.title)
-            .where(
-                AgentSession.workspace_id == self.workspace_id,
-                AgentSession.spawned_by_session_id.is_(None),
-                AgentSession.entity_type.notin_(
-                    [
-                        AgentSessionEntity.WORKFLOW.value,
-                        AgentSessionEntity.APPROVAL.value,
-                    ]
-                ),
-                has_history,
-            )
+            .where(*filters)
             .order_by(AgentSession.created_at.desc())
         )
         result = await self.session.execute(stmt)
@@ -1951,7 +1982,7 @@ class AgentSessionService(BaseWorkspaceService):
         prompts: list[str] = []
         for chat_message in messages:
             if chat_message.channel_message is not None:
-                text = chat_message.channel_message.text.strip()
+                text = chat_message.channel_message.summary_text().strip()
                 if text:
                     prompts.append(text)
             elif isinstance(chat_message.message, UserMessage):
@@ -1991,6 +2022,8 @@ class AgentSessionService(BaseWorkspaceService):
         """
         agent_session = await self.get_session(session_id)
         if agent_session is None:
+            return "skipped"
+        if not await self._can_retitle_session(agent_session):
             return "skipped"
         if agent_session.title != expected_title or not is_broken_session_title(
             agent_session.title

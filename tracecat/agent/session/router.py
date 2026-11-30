@@ -264,7 +264,7 @@ async def get_retitle_broken_sessions(
             detail="Workspace context is required.",
         )
     try:
-        progress = await get_retitle_broken_sessions_status(role.workspace_id)
+        progress = await get_retitle_broken_sessions_status(role)
     except RPCError as exc:
         logger.warning(
             "Failed to query retitle broken sessions job status",
