@@ -18,7 +18,6 @@ _FALSE_BY_DEFAULT = {
     "case_addons": False,
     "service_accounts": False,
     "multi_workspace": False,
-    "watchtower": False,
     "agent_channels": False,
     "semantic_search": False,
     "forms": False,
@@ -122,7 +121,6 @@ def test_resolve_oss_default_entitlements_normalizes_and_ignores_unknown() -> No
     assert entitlements.service_accounts is False
     assert entitlements.workspace_chat is True
     assert entitlements.multi_workspace is False
-    assert entitlements.watchtower is False
     assert entitlements.agent_channels is False
     assert entitlements.semantic_search is False
     assert entitlements.forms is False

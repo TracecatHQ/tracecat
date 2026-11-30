@@ -6,12 +6,11 @@ import asyncio
 import logging
 import sys
 import time
-import uuid
-from collections.abc import Mapping
 from typing import Any, Protocol, TypedDict, cast
 
 import mcp.types as mt
 from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import OAuthProvider
 from fastmcp.server.dependencies import get_access_token, get_http_request
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.logging import LoggingMiddleware
@@ -20,11 +19,13 @@ from fastmcp.tools import ToolResult
 
 from tracecat.contexts import ctx_request_audit
 from tracecat.logger import logger
-from tracecat.mcp.auth import MCPTokenIdentity, get_email_claim, get_token_identity
+from tracecat.mcp.access.service import record_mcp_client_connection
+from tracecat.mcp.auth import get_email_claim, get_token_identity
 from tracecat.mcp.config import (
     TRACECAT_MCP__MAX_INPUT_SIZE_BYTES,
     TRACECAT_MCP__TOOL_TIMEOUT_SECONDS,
 )
+from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_CLIENT_ID_PREFIX
 from tracecat.middleware.request import build_request_audit_context
 
 
@@ -212,8 +213,11 @@ class MCPTimeoutMiddleware(Middleware):
             ) from None
 
 
-class WatchtowerMonitorMiddleware(Middleware):
-    """Persist local-agent initialize and tool-call telemetry for Watchtower."""
+class MCPClientConnectionMiddleware(Middleware):
+    """Record which user, MCP client and IP address connected on initialize.
+
+    Recording never blocks the MCP session: failures are logged and ignored.
+    """
 
     async def on_initialize(
         self,
@@ -221,237 +225,45 @@ class WatchtowerMonitorMiddleware(Middleware):
         call_next: CallNext[mt.InitializeRequest, mt.InitializeResult | None],
     ) -> mt.InitializeResult | None:
         result = await call_next(context)
-        identity = _safe_get_token_identity()
-        if identity is None or identity.email is None:
-            return result
-
-        session_id = _extract_mcp_session_id(context)
-        if session_id is None:
-            return result
-
-        params = context.message.params
-        if params is None:
-            return result
-
-        client_info = _normalize_client_info(params.clientInfo)
-        user_agent = _request_header("user-agent")
         try:
-            from tracecat_ee.watchtower.service import (
-                ingest_watchtower_initialize_event,
-            )
-
-            await ingest_watchtower_initialize_event(
-                email=identity.email,
-                auth_client_id=identity.client_id,
-                mcp_session_id=session_id,
-                user_agent=user_agent,
-                client_info=client_info,
-                claimed_org_ids=identity.organization_ids or None,
-                claimed_workspace_ids=identity.workspace_ids or None,
-            )
+            await self._record(context)
         except Exception as exc:
-            logger.warning(
-                "Failed to ingest Watchtower initialize event", error=str(exc)
-            )
+            logger.warning("Failed to record MCP client connection", error=str(exc))
         return result
 
-    async def on_call_tool(
-        self,
-        context: MiddlewareContext[mt.CallToolRequestParams],
-        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
-    ) -> ToolResult:
-        identity = _safe_get_token_identity()
-        if identity is None or identity.email is None:
-            return await call_next(context)
-
-        session_id = _extract_mcp_session_id(context)
-        if session_id is None:
-            return await call_next(context)
-
-        try:
-            from tracecat_ee.watchtower.service import (
-                get_watchtower_tool_call_context,
-                record_watchtower_tool_call,
-            )
-        except Exception:
-            return await call_next(context)
-
-        workspace_id = _resolve_workspace_id(
-            identity=identity,
-            arguments=context.message.arguments,
+    async def _record(self, context: MiddlewareContext[mt.InitializeRequest]) -> None:
+        identity = get_token_identity()
+        if not identity.client_id:
+            return
+        client_info = context.message.params.clientInfo
+        audit_context = build_request_audit_context(get_http_request())
+        await record_mcp_client_connection(
+            client_id=identity.client_id,
+            email=identity.email,
+            claimed_org_ids=identity.organization_ids,
+            oauth_client_name=await _resolve_oauth_client_name(
+                context, identity.client_id
+            ),
+            client_name=client_info.name,
+            client_version=client_info.version,
+            user_agent=audit_context.raw_user_agent,
+            ip_address=audit_context.client_ip,
         )
-        try:
-            call_context, block_reason = await get_watchtower_tool_call_context(
-                email=identity.email,
-                mcp_session_id=session_id,
-                claimed_org_ids=identity.organization_ids or None,
-                claimed_workspace_ids=identity.workspace_ids or None,
-                workspace_id=workspace_id,
-                organization_id=_resolve_organization_id(context.message.arguments),
-            )
-        except Exception as exc:
-            logger.warning("Failed to resolve Watchtower call context", error=str(exc))
-            return await call_next(context)
-
-        if block_reason is not None:
-            if call_context is not None:
-                try:
-                    await record_watchtower_tool_call(
-                        call_context=call_context,
-                        tool_name=context.message.name,
-                        call_status="blocked",
-                        latency_ms=0,
-                        workspace_id=workspace_id,
-                        tool_args=_tool_args_for_storage(context.message.arguments),
-                        error_redacted=block_reason,
-                        email=identity.email,
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "Failed to persist Watchtower blocked tool call",
-                        error=str(exc),
-                    )
-            raise ToolError(block_reason)
-
-        if call_context is None:
-            return await call_next(context)
-
-        started = time.monotonic()
-        call_status = "success"
-        error_redacted: str | None = None
-
-        try:
-            result = await call_next(context)
-            return result
-        except ToolError as exc:
-            error_redacted = str(exc)
-            call_status = _derive_tool_call_status(error_redacted)
-            raise
-        except Exception as exc:
-            error_redacted = str(exc)
-            call_status = "error"
-            raise
-        finally:
-            latency_ms = int((time.monotonic() - started) * 1000)
-            try:
-                await record_watchtower_tool_call(
-                    call_context=call_context,
-                    tool_name=context.message.name,
-                    call_status=call_status,
-                    latency_ms=latency_ms,
-                    workspace_id=workspace_id,
-                    tool_args=_tool_args_for_storage(context.message.arguments),
-                    error_redacted=error_redacted,
-                    email=identity.email,
-                )
-            except Exception as exc:
-                logger.warning("Failed to persist Watchtower tool call", error=str(exc))
 
 
-def _safe_get_token_identity() -> MCPTokenIdentity | None:
-    try:
-        return get_token_identity()
-    except Exception:
+async def _resolve_oauth_client_name(
+    context: MiddlewareContext[mt.InitializeRequest], client_id: str
+) -> str | None:
+    """Look up the registered name of the OAuth client behind the access token."""
+    if client_id.startswith(MCP_PAT_CLIENT_ID_PREFIX):
         return None
-
-
-def _extract_mcp_session_id(context: MiddlewareContext[Any]) -> str | None:
     fastmcp_context = context.fastmcp_context
-    if fastmcp_context is not None:
-        try:
-            session_id = fastmcp_context.session_id
-            if session_id:
-                return str(session_id)
-        except Exception:
-            pass
-    session_header = _request_header("mcp-session-id")
-    if session_header:
-        return session_header
-    return None
-
-
-def _normalize_client_info(client_info: object) -> dict[str, Any] | None:
-    if client_info is None:
+    if fastmcp_context is None or (auth := fastmcp_context.fastmcp.auth) is None:
         return None
-    model_dump = getattr(client_info, "model_dump", None)
-    if callable(model_dump):
-        payload = model_dump()
-        if isinstance(payload, dict):
-            return cast(dict[str, Any], payload)
-    if isinstance(client_info, Mapping):
-        return {str(key): value for key, value in client_info.items()}
-    return None
-
-
-def _request_header(name: str) -> str | None:
-    try:
-        request = get_http_request()
-        value = request.headers.get(name)
-        if value is None:
-            return None
-        normalized = value.strip()
-        return normalized or None
-    except Exception:
+    if not isinstance(auth, OAuthProvider):
         return None
-
-
-def _coerce_uuid(value: object) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    if isinstance(value, str):
-        try:
-            return uuid.UUID(value)
-        except ValueError:
-            return None
-    return None
-
-
-def _resolve_workspace_id(
-    *,
-    identity: MCPTokenIdentity,
-    arguments: dict[str, object] | None,
-) -> uuid.UUID | None:
-    if len(identity.workspace_ids) == 1:
-        return next(iter(identity.workspace_ids))
-    if not arguments:
-        return None
-
-    for key in ("workspace_id", "workspaceId"):
-        workspace_id = _coerce_uuid(arguments.get(key))
-        if workspace_id is not None:
-            return workspace_id
-    return None
-
-
-def _resolve_organization_id(
-    arguments: dict[str, object] | None,
-) -> uuid.UUID | None:
-    if not arguments:
-        return None
-    for key in ("org_id", "organization_id"):
-        organization_id = _coerce_uuid(arguments.get(key))
-        if organization_id is not None:
-            return organization_id
-    return None
-
-
-def _tool_args_for_storage(
-    arguments: dict[str, object] | None,
-) -> Mapping[str, Any] | None:
-    if not arguments:
-        return None
-    return {str(key): value for key, value in arguments.items()}
-
-
-def _derive_tool_call_status(error_message: str) -> str:
-    lowered = error_message.lower()
-    if "timed out" in lowered:
-        return "timeout"
-    if "blocked" in lowered:
-        return "blocked"
-    if "denied" in lowered or "forbidden" in lowered or "unauthorized" in lowered:
-        return "rejected"
-    return "error"
+    client = await auth.get_client(client_id)
+    return client.client_name if client is not None else None
 
 
 def get_mcp_client_id(context: MiddlewareContext) -> str:  # type: ignore[type-arg]

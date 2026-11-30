@@ -109,11 +109,6 @@ class EffectiveEntitlements(Schema):
         title="Multi-workspace",
         description="Whether multiple workspaces per organization are enabled",
     )
-    watchtower: bool = Field(
-        default=False,
-        description="Whether Watchtower agent monitoring is enabled"
-        " (agent sessions, tool-call telemetry, and controls)",
-    )
     external_secret_stores: bool = Field(
         default=False,
         title="External secret stores",

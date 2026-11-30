@@ -11,7 +11,7 @@ from base64 import urlsafe_b64decode
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 import httpx
 from cryptography.fernet import Fernet
@@ -66,7 +66,10 @@ from tracecat.mcp.oidc.features import (
     OFFLINE_ACCESS_SCOPE,
     get_supported_scopes,
 )
-from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
+from tracecat.mcp.personal_access_tokens.constants import (
+    MCP_PAT_CLIENT_ID_PREFIX,
+    MCP_PAT_PREFIX,
+)
 from tracecat.mcp.personal_access_tokens.service import verify_mcp_personal_access_token
 from tracecat.redis.auth import create_redis_client
 from tracecat.redis.client import resolve_redis_url
@@ -349,7 +352,7 @@ class MCPPATTokenVerifier(TokenVerifier):
         if identity is None:
             return None
 
-        client_id = f"mcp_pat:{identity.key_id}"
+        client_id = f"{MCP_PAT_CLIENT_ID_PREFIX}{identity.key_id}"
         claims: dict[str, object] = {
             "sub": str(identity.user_id),
             "email": identity.email,
@@ -900,64 +903,7 @@ def _create_oidc_auth() -> OIDCProxy:
             ):
                 return denied_response
 
-            response = await super()._handle_idp_callback(request)
-            if not isinstance(response, RedirectResponse):
-                return response
-
-            if not config.TRACECAT__EE_MULTI_TENANT:
-                return response
-
-            location = response.headers.get("location")
-            if location is None:
-                return response
-
-            parsed = urlparse(location)
-            callback_codes = parse_qs(parsed.query).get("code")
-            if not callback_codes:
-                return response
-
-            auth_code = callback_codes[0]
-            if not auth_code:
-                return response
-
-            try:
-                code_model = await self._code_store.get(key=auth_code)
-                if code_model is None:
-                    return response
-
-                payload = code_model.model_dump()
-                idp_tokens = payload.get("idp_tokens")
-                if not isinstance(idp_tokens, dict):
-                    return response
-
-                email = await self._resolve_idp_email(idp_tokens)
-                if email is None:
-                    return response
-
-                from tracecat_ee.watchtower.service import (
-                    maybe_create_oauth_provisional_session,
-                )
-
-                raw_client_id = payload.get("client_id")
-                auth_client_id = (
-                    raw_client_id.strip()
-                    if isinstance(raw_client_id, str) and raw_client_id.strip()
-                    else None
-                )
-
-                await maybe_create_oauth_provisional_session(
-                    email=email,
-                    auth_client_id=auth_client_id,
-                    auth_transaction_id=request.query_params.get("state"),
-                    user_agent=request.headers.get("user-agent"),
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Failed to record Watchtower OAuth callback",
-                    error=str(exc),
-                )
-
-            return response
+            return await super()._handle_idp_callback(request)
 
         async def _resolve_idp_email(
             self, idp_tokens: Mapping[str, object]

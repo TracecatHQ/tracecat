@@ -34,9 +34,6 @@ from tracecat.db.models import (
     RegistryRepository,
     RegistryVersion,
     UserRoleAssignment,
-    WatchtowerAgent,
-    WatchtowerAgentSession,
-    WatchtowerAgentToolCall,
     Workspace,
 )
 from tracecat.db.models import Role as DBRole
@@ -282,21 +279,6 @@ async def delete_organization_with_cleanup(
     await session.execute(
         delete(MCPRefreshToken).where(
             MCPRefreshToken.organization_id == organization.id
-        )
-    )
-    await session.execute(
-        delete(WatchtowerAgentToolCall).where(
-            WatchtowerAgentToolCall.organization_id == organization.id
-        )
-    )
-    await session.execute(
-        delete(WatchtowerAgentSession).where(
-            WatchtowerAgentSession.organization_id == organization.id
-        )
-    )
-    await session.execute(
-        delete(WatchtowerAgent).where(
-            WatchtowerAgent.organization_id == organization.id
         )
     )
 

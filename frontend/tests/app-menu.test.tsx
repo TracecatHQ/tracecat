@@ -219,7 +219,7 @@ describe("AppMenu workspace creation", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("shows the app version below Watchtower", () => {
+  it("shows the app version", () => {
     renderAppMenu()
 
     expect(screen.getByText("Tracecat v1.2.3")).toBeInTheDocument()

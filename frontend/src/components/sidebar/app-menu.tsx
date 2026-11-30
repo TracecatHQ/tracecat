@@ -1,13 +1,7 @@
 "use client"
 
 import Cookies from "js-cookie"
-import {
-  BuildingIcon,
-  ChevronsUpDown,
-  CircleCheck,
-  Plus,
-  RadarIcon,
-} from "lucide-react"
+import { BuildingIcon, ChevronsUpDown, CircleCheck, Plus } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
@@ -273,19 +267,6 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
                     <BuildingIcon className="size-4" />
                   </div>
                   <span>Organization</span>
-                </Link>
-              </DropdownMenuItem>
-            )}
-            {canAdministerOrg && (
-              <DropdownMenuItem asChild>
-                <Link
-                  href="/watchtower"
-                  className="flex items-center gap-2 py-1 px-2 cursor-default"
-                >
-                  <div className="flex size-6 items-center justify-center">
-                    <RadarIcon className="size-4" />
-                  </div>
-                  <span>Watchtower</span>
                 </Link>
               </DropdownMenuItem>
             )}

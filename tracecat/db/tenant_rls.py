@@ -119,7 +119,6 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
-    "watchtower_agent",
     "mcp_refresh_token",
     "agent_custom_provider",
     "organization_secret_store",
@@ -134,10 +133,9 @@ POST_RLS_ORG_SCOPED_TABLES = (
 
 POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "invitation_grant",
-    "watchtower_agent_session",
-    "watchtower_agent_tool_call",
     "service_account",
     "mcp_personal_access_token",
+    "mcp_client_connection",
     "agent_model_access",
     "workspace_secret_store_authorization",
 )

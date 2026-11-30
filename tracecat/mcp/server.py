@@ -247,13 +247,13 @@ from tracecat.mcp.config import (
 )
 from tracecat.mcp.json_patch import apply_json_patch_operations
 from tracecat.mcp.middleware import (
+    MCPClientConnectionMiddleware,
     MCPErrorHandlingMiddleware,
     MCPInputSizeLimitMiddleware,
     MCPLoggingMiddleware,
     MCPRequestAuditMiddleware,
     MCPTimeoutMiddleware,
     ToolRefusalLogFilter,
-    WatchtowerMonitorMiddleware,
     get_mcp_client_id,
 )
 from tracecat.mcp.schemas import (
@@ -2796,7 +2796,7 @@ mcp.add_middleware(
 )
 mcp.add_middleware(MCPInputSizeLimitMiddleware())
 mcp.add_middleware(MCPRequestAuditMiddleware())
-mcp.add_middleware(WatchtowerMonitorMiddleware())
+mcp.add_middleware(MCPClientConnectionMiddleware())
 mcp.add_middleware(MCPTimeoutMiddleware())
 mcp.add_middleware(
     MCPErrorHandlingMiddleware(include_traceback=False, transform_errors=True)
