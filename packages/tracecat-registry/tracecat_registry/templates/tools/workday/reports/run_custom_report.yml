@@ -34,10 +34,12 @@ definition:
   - ref: request
     action: core.http_request
     args:
-      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/service/customreport2/${{ inputs.tenant || VARS.workday.tenant }}/${{ FN.url_encode(inputs.report_owner) }}/${{ FN.url_encode(inputs.report_name) }}?format=json
+      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/service/customreport2/${{ inputs.tenant || VARS.workday.tenant }}/${{ FN.url_encode(inputs.report_owner) }}/${{ FN.url_encode(inputs.report_name) }}
       method: GET
       headers:
         Authorization: Bearer ${{ SECRETS.workday_oauth.WORKDAY_USER_TOKEN }}
         Accept: application/json
-      params: ${{ inputs.prompts }}
+      # Prompt keys are tenant-defined, so a literal map is impossible. format=json goes
+      # last so prompts cannot override it; httpx drops a query string set in the URL.
+      params: '${{ FN.merge(FN.compact([inputs.prompts, {"format": "json"}])) }}'
   returns: ${{ steps.request.result }}
