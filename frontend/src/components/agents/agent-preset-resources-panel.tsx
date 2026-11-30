@@ -55,7 +55,7 @@ type ResourcePickerProps = {
 
 const ACCESS_LABELS: Record<ResourceAccess, string> = {
   read: "Read",
-  write: "Write",
+  write: "Read & write",
 }
 
 function TablePicker({
@@ -194,7 +194,7 @@ export function AgentPresetResourcesPanel({
           disabled={isSaving}
         >
           <SelectTrigger
-            className="h-7 w-[84px] shrink-0 text-xs"
+            className="h-7 w-[112px] shrink-0 text-xs"
             aria-label={`Access to ${label}`}
           >
             <SelectValue />
@@ -225,8 +225,8 @@ export function AgentPresetResourcesPanel({
   return (
     <div className="flex flex-col gap-6">
       <p className="px-2 text-[12.5px] text-muted-foreground">
-        The agent gets tools fixed to each table and case. Write adds tools that
-        change them.
+        The agent gets tools fixed to each table and case. Read &amp; write also
+        adds tools that change them.
       </p>
       {$ResourceKind.enum.map((kind) => {
         const ui = RESOURCE_KIND_UI[kind]
