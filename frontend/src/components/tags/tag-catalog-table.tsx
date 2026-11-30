@@ -402,7 +402,7 @@ function EditTagDialogContent({
                 const displayColor =
                   field.value && field.value.length > 0
                     ? field.value
-                    : "#000000"
+                    : DEFAULT_TAG_COLOR
                 return (
                   <FormItem>
                     <FormLabel className="text-sm">Color</FormLabel>
@@ -410,7 +410,7 @@ function EditTagDialogContent({
                       <FormControl>
                         <Input
                           className="max-w-24 font-mono text-sm"
-                          placeholder="#000000"
+                          placeholder={DEFAULT_TAG_COLOR}
                           {...field}
                           value={field.value ?? ""}
                         />
