@@ -1,5 +1,6 @@
 "use client"
 
+import * as ScrollAreaPrimitive from "@radix-ui/react-scroll-area"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
 import {
@@ -20,6 +21,7 @@ import type {
 } from "@/client"
 import { CaseItem } from "@/components/cases/case-item"
 import type { CaseSortField, CaseSortValue } from "@/components/cases/case-sort"
+import { ScrollBar } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
 const CHECKBOX_WIDTH = 28
@@ -84,6 +86,7 @@ interface CasesTableProps {
  * Flat case table with a header row, in the order the server returns.
  *
  * Rows are virtualized and more pages load as the end scrolls into view.
+ * Columns keep their minimum widths, so narrow containers scroll sideways.
  */
 export function CasesTable({
   cases,
@@ -263,63 +266,71 @@ export function CasesTable({
   ]
 
   return (
-    <div
-      ref={scrollContainerRef}
-      className="relative h-full overflow-auto"
-      role="grid"
-      aria-label="Cases"
+    <ScrollAreaPrimitive.Root
+      type="auto"
+      className="relative h-full overflow-hidden"
     >
-      <div style={{ minWidth }}>
-        <div
-          role="row"
-          className="sticky top-0 z-10 grid h-8 items-center border-b bg-background pl-3 pr-3 text-xs font-medium text-muted-foreground"
-          style={{ gridTemplateColumns }}
-        >
-          {headerCells}
-        </div>
-        {exactMatch && (
-          <section aria-label="Exact match" className="border-b">
-            {exactMatchLabel}
-            {renderRow(exactMatch)}
-          </section>
-        )}
-        <div
-          ref={rowsRef}
-          className="relative w-full"
-          style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
-        >
-          {rowVirtualizer.getVirtualItems().map((virtualItem) => {
-            const caseData = cases[virtualItem.index]
-            if (!caseData) {
-              return null
-            }
-            return (
-              <div
-                key={virtualItem.key}
-                data-index={virtualItem.index}
-                ref={rowVirtualizer.measureElement}
-                className="absolute left-0 top-0 w-full"
-                style={{
-                  transform: `translateY(${virtualItem.start - scrollMargin}px)`,
-                }}
-              >
-                {renderRow(caseData)}
-              </div>
-            )
-          })}
-        </div>
-        {(hasNextPage || isFetchingNextPage) && (
+      <ScrollAreaPrimitive.Viewport
+        ref={scrollContainerRef}
+        className="size-full"
+        role="grid"
+        aria-label="Cases"
+      >
+        <div style={{ minWidth }}>
           <div
-            ref={loadMoreRef}
-            className="flex h-10 items-center justify-center text-xs text-muted-foreground"
+            role="row"
+            className="sticky top-0 z-10 grid h-8 items-center border-b bg-background pl-3 pr-3 text-xs font-medium text-muted-foreground"
+            style={{ gridTemplateColumns }}
           >
-            {isFetchingNextPage
-              ? "Loading more cases..."
-              : "Scroll to load more"}
+            {headerCells}
           </div>
-        )}
-      </div>
-    </div>
+          {exactMatch && (
+            <section aria-label="Exact match" className="border-b">
+              {exactMatchLabel}
+              {renderRow(exactMatch)}
+            </section>
+          )}
+          <div
+            ref={rowsRef}
+            className="relative w-full"
+            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+          >
+            {rowVirtualizer.getVirtualItems().map((virtualItem) => {
+              const caseData = cases[virtualItem.index]
+              if (!caseData) {
+                return null
+              }
+              return (
+                <div
+                  key={virtualItem.key}
+                  data-index={virtualItem.index}
+                  ref={rowVirtualizer.measureElement}
+                  className="absolute left-0 top-0 w-full"
+                  style={{
+                    transform: `translateY(${virtualItem.start - scrollMargin}px)`,
+                  }}
+                >
+                  {renderRow(caseData)}
+                </div>
+              )
+            })}
+          </div>
+          {(hasNextPage || isFetchingNextPage) && (
+            <div
+              ref={loadMoreRef}
+              className="flex h-10 items-center justify-center text-xs text-muted-foreground"
+            >
+              {isFetchingNextPage
+                ? "Loading more cases..."
+                : "Scroll to load more"}
+            </div>
+          )}
+        </div>
+      </ScrollAreaPrimitive.Viewport>
+      <ScrollBar orientation="vertical" />
+      <ScrollBar orientation="horizontal" />
+      <ScrollAreaPrimitive.Corner />
+    </ScrollAreaPrimitive.Root>
   )
 }
 
