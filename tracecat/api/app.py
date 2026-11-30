@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import (
     APIRouter,
@@ -99,6 +100,7 @@ from tracecat.api.common import (
     query_overflow_exception_handler,
     query_timeout_exception_handler,
     serialize_validation_errors,
+    sort_openapi_paths_by_tag,
     table_row_exception_handler,
     temporal_rpc_exception_handler,
     tracecat_exception_handler,
@@ -1088,6 +1090,15 @@ def create_app(**kwargs) -> FastAPI:
         CancelOnDisconnectMiddleware, path_suffixes=CASE_SEARCH_PATH_SUFFIXES
     )
     instrument_fastapi_app(app, service_name="tracecat-api")
+
+    def openapi() -> dict[str, Any]:
+        if (schema := app.openapi_schema) is None:
+            schema = FastAPI.openapi(app)
+            schema["paths"] = sort_openapi_paths_by_tag(schema.get("paths", {}))
+            app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi
 
     logger.info(
         "App started",

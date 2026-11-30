@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.sql.elements import ColumnElement
 
 from tracecat.authz.controls import has_scope
-from tracecat.cases.enums import CaseViewVisibility
+from tracecat.cases.enums import CaseListLayout, CaseViewVisibility
 from tracecat.cases.query import DROPDOWN_PREFIX
 from tracecat.cases.search_adapters import (
     format_dropdown_entry,
@@ -246,6 +246,7 @@ class CaseViewsService(BaseWorkspaceService):
             order_by=params.order_by,
             sort=params.sort,
             columns=params.columns,
+            layout=params.layout,
         )
         self.session.add(view)
         await self.session.commit()
@@ -273,6 +274,8 @@ class CaseViewsService(BaseWorkspaceService):
             view.sort = params.sort
         if "columns" in changes:
             view.columns = params.columns
+        if "layout" in changes:
+            view.layout = params.layout
         try:
             validate_view_order(self._stored_query(view), view.order_by, view.sort)
         except ValueError as exc:
@@ -483,6 +486,7 @@ class CaseViewsService(BaseWorkspaceService):
             order_by=cast(CaseSearchOrder | None, view.order_by),
             sort=cast(Literal["asc", "desc"] | None, view.sort),
             columns=view.columns,
+            layout=CaseListLayout(view.layout) if view.layout else None,
             can_edit=self._can_edit(view),
             pinned=pin_position is not None,
             pin_position=pin_position,

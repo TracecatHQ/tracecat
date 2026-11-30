@@ -145,6 +145,7 @@ from tracecat.cases.dropdowns.service import (
 from tracecat.cases.enums import (
     CaseEventType,
     CaseFieldKind,
+    CaseListLayout,
     CasePriority,
     CaseSeverity,
     CaseStatus,
@@ -8082,6 +8083,7 @@ async def create_case_view(
     order_by: CaseSearchOrder | None = None,
     sort: CaseViewSort | None = None,
     columns: list[str] | None = None,
+    layout: CaseListLayout | None = None,
 ) -> CaseViewRead:
     """Save a case search as a named view, to run with search_cases(view_id=...).
 
@@ -8097,6 +8099,8 @@ async def create_case_view(
         order_by: The saved sort field, such as "created_at" or "priority".
         sort: The saved sort direction.
         columns: Column IDs the cases page shows for this view.
+        layout: "minimal" (rows grouped by status) or "columns" (a flat table
+            with column headers). Omit to use each viewer's own layout.
 
     Returns the saved view, including its ``id``.
     """
@@ -8111,6 +8115,7 @@ async def create_case_view(
                 "order_by": order_by,
                 "sort": sort,
                 "columns": columns,
+                "layout": layout,
             }
         )
         async with CaseViewsService.with_session(role=role) as svc:
@@ -8131,9 +8136,9 @@ async def update_case_view(
         workspace_id: The workspace ID.
         view_id: The saved view's ID. Built-in views cannot be changed.
         changes: Only the fields to change: name, visibility ("personal" or
-            "workspace"), query, order_by, sort, and columns. query replaces
-            the whole saved query. order_by, sort, and columns accept null to
-            clear them. Sharing with the workspace requires case:update.
+            "workspace"), query, order_by, sort, columns, and layout
+            ("minimal" or "columns"). query replaces the whole saved query.
+            order_by, sort, columns, and layout accept null to clear them. Sharing with the workspace requires case:update.
 
     Returns the updated view.
     """

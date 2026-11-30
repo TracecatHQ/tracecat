@@ -13,11 +13,23 @@ import {
   FormItem,
   FormLabel,
 } from "@/components/ui/form"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import {
+  DEFAULT_CASE_LIST_LAYOUT,
+  isCaseListLayout,
+} from "@/hooks/use-case-list-layout"
 import { useWorkspaceSettings } from "@/lib/hooks"
 
 const caseSettingsSchema = z.object({
   close_sub_cases_with_parent: z.boolean(),
+  default_case_layout: z.enum(["minimal", "columns"]),
 })
 
 type CaseSettingsForm = z.infer<typeof caseSettingsSchema>
@@ -36,11 +48,26 @@ export function WorkspaceCaseSettings({
     defaultValues: {
       close_sub_cases_with_parent:
         workspace.settings?.close_sub_cases_with_parent ?? true,
+      default_case_layout: isCaseListLayout(
+        workspace.settings?.default_case_layout
+      )
+        ? workspace.settings.default_case_layout
+        : DEFAULT_CASE_LIST_LAYOUT,
     },
   })
 
   async function onSubmit(values: CaseSettingsForm) {
-    await updateWorkspace({ settings: values })
+    // Send only changed settings so a stale form never overwrites another edit.
+    const { dirtyFields } = form.formState
+    const settings: Partial<CaseSettingsForm> = {}
+    if (dirtyFields.close_sub_cases_with_parent) {
+      settings.close_sub_cases_with_parent = values.close_sub_cases_with_parent
+    }
+    if (dirtyFields.default_case_layout) {
+      settings.default_case_layout = values.default_case_layout
+    }
+    await updateWorkspace({ settings })
+    form.reset(values)
   }
 
   return (
@@ -65,6 +92,33 @@ export function WorkspaceCaseSettings({
                   onCheckedChange={field.onChange}
                 />
               </FormControl>
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="default_case_layout"
+          render={({ field }) => (
+            <FormItem className="flex flex-row items-center justify-between rounded-lg border p-4">
+              <div className="space-y-0.5">
+                <FormLabel>Default case layout</FormLabel>
+                <FormDescription>
+                  The cases list layout members see until they pick their own in
+                  Display.
+                </FormDescription>
+              </div>
+              <Select value={field.value} onValueChange={field.onChange}>
+                <FormControl>
+                  <SelectTrigger className="w-40">
+                    <SelectValue />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  <SelectItem value="minimal">Minimal</SelectItem>
+                  <SelectItem value="columns">Columns</SelectItem>
+                </SelectContent>
+              </Select>
             </FormItem>
           )}
         />

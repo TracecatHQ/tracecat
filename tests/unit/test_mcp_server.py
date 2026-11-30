@@ -57,7 +57,12 @@ from tracecat.agent.skill.schemas import (
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.auth.types import Role
-from tracecat.cases.enums import CaseFieldReadType, CaseVerdict, CaseViewVisibility
+from tracecat.cases.enums import (
+    CaseFieldReadType,
+    CaseListLayout,
+    CaseVerdict,
+    CaseViewVisibility,
+)
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
@@ -4469,6 +4474,7 @@ async def test_create_case_view_validates_and_saves(
         visibility="workspace",
         order_by="created_at",
         sort="asc",
+        layout="columns",
     )
 
     assert result == _TOOL_VIEW
@@ -4477,6 +4483,7 @@ async def test_create_case_view_validates_and_saves(
     assert params.visibility == CaseViewVisibility.WORKSPACE
     assert params.query.tags == ["phishing"]
     assert (params.order_by, params.sort) == ("created_at", "asc")
+    assert params.layout == CaseListLayout.COLUMNS
 
 
 @pytest.mark.anyio
@@ -4516,6 +4523,32 @@ async def test_update_case_view_sends_only_the_changes(
     assert view_id == _TOOL_VIEW.id
     assert isinstance(params, CaseViewUpdate)
     assert params.model_fields_set == {"visibility", "order_by"}
+
+
+@pytest.mark.anyio
+async def test_update_case_view_sets_and_rejects_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    update_view = AsyncMock(return_value=_TOOL_VIEW)
+    workspace_id = _case_view_tool_env(
+        monkeypatch, SimpleNamespace(update_view=update_view)
+    )
+
+    await _tool(mcp_server.update_case_view)(
+        workspace_id=workspace_id,
+        view_id=_TOOL_VIEW.id,
+        changes={"layout": "columns"},
+    )
+    _, params = update_view.await_args_list[0].args
+    assert params.layout == CaseListLayout.COLUMNS
+
+    with pytest.raises(ToolError, match="layout"):
+        await _tool(mcp_server.update_case_view)(
+            workspace_id=workspace_id,
+            view_id=_TOOL_VIEW.id,
+            changes={"layout": "grid"},
+        )
+    assert update_view.await_count == 1
 
 
 @pytest.mark.anyio
