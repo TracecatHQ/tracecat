@@ -329,7 +329,11 @@ export function CasesTable({
         </div>
       </ScrollAreaPrimitive.Viewport>
       {/* Start below the sticky header so it never covers the thumb. */}
-      <ScrollBar orientation="vertical" style={{ top: HEADER_HEIGHT }} />
+      <ScrollBar
+        orientation="vertical"
+        className="h-auto"
+        style={{ top: HEADER_HEIGHT }}
+      />
       <ScrollBar orientation="horizontal" />
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
