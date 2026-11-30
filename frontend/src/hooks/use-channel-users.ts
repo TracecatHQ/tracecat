@@ -1,6 +1,5 @@
 "use client"
 
-import { useEffect } from "react"
 import {
   type AgentChannelUserRead,
   agentChannelUsersListMyChannelUsers,
@@ -8,7 +7,6 @@ import {
   agentChannelUsersUnlinkMyChannelUser,
   type ChannelLinkSignInRead,
 } from "@/client"
-import { useSettingsModal } from "@/components/settings/settings-modal-context"
 import { toast } from "@/components/ui/use-toast"
 import { linkFailureMessage } from "@/lib/channel-link-failures"
 import { getApiErrorDetail, type TracecatApiError } from "@/lib/errors"
@@ -77,26 +75,19 @@ export function useMyChannelUsers() {
   }
 }
 
-/** Toast the outcome of a sign-in started from Settings, handed over by its deep link. */
-export function useChannelLinkResultToast() {
-  const { takeSectionParams } = useSettingsModal()
-  useEffect(() => {
-    const params = takeSectionParams()
-    const result = params?.get("result")
-    const url = new URL(window.location.href)
-    if (url.searchParams.has("result")) {
-      url.searchParams.delete("result")
-      url.searchParams.delete("error")
-      window.history.replaceState(window.history.state, "", url.toString())
-    }
-    if (result === "linked") {
-      toast({ title: "Slack account linked" })
-    } else if (result === "error") {
-      toast({
-        title: "Couldn't link your Slack account",
-        description: linkFailureMessage(params?.get("error") ?? ""),
-        variant: "destructive",
-      })
-    }
-  }, [takeSectionParams])
+/** The outcome of a Slack sign-in started from Settings, from its return deep link. */
+export type ChannelLinkResult =
+  | { result: "linked" }
+  | { result: "error"; error: string }
+
+export function toastChannelLinkResult(linkResult: ChannelLinkResult) {
+  if (linkResult.result === "linked") {
+    toast({ title: "Slack account linked" })
+    return
+  }
+  toast({
+    title: "Couldn't link your Slack account",
+    description: linkFailureMessage(linkResult.error),
+    variant: "destructive",
+  })
 }

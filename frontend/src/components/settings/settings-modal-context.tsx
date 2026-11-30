@@ -8,6 +8,10 @@ import {
   useRef,
   useState,
 } from "react"
+import {
+  type ChannelLinkResult,
+  toastChannelLinkResult,
+} from "@/hooks/use-channel-users"
 
 const SETTINGS_SECTIONS = [
   "profile",
@@ -32,9 +36,6 @@ interface SettingsModalContextValue {
   setOpen: (open: boolean) => void
   activeSection: SettingsSection
   setActiveSection: (section: SettingsSection) => void
-  /** Open at `section`, handing it `params` once through `takeSectionParams`. */
-  openAt: (section: SettingsSection, params?: URLSearchParams) => void
-  takeSectionParams: () => URLSearchParams | null
 }
 
 const SettingsModalContext = createContext<SettingsModalContextValue | null>(
@@ -49,41 +50,16 @@ export function SettingsModalProvider({
   const [open, setOpenRaw] = useState(false)
   const [activeSection, setActiveSection] = useState<SettingsSection>("profile")
 
-  const sectionParams = useRef<URLSearchParams | null>(null)
-
   const setOpen = useCallback((value: boolean) => {
     setOpenRaw(value)
     if (!value) {
       setActiveSection("profile")
-      sectionParams.current = null
     }
-  }, [])
-
-  const openAt = useCallback(
-    (section: SettingsSection, params?: URLSearchParams) => {
-      sectionParams.current = params ?? null
-      setActiveSection(section)
-      setOpenRaw(true)
-    },
-    []
-  )
-
-  const takeSectionParams = useCallback(() => {
-    const params = sectionParams.current
-    sectionParams.current = null
-    return params
   }, [])
 
   return (
     <SettingsModalContext.Provider
-      value={{
-        open,
-        setOpen,
-        activeSection,
-        setActiveSection,
-        openAt,
-        takeSectionParams,
-      }}
+      value={{ open, setOpen, activeSection, setActiveSection }}
     >
       {children}
     </SettingsModalContext.Provider>
@@ -100,35 +76,49 @@ export function useSettingsModal() {
   return ctx
 }
 
+interface SettingsDeepLink {
+  section: SettingsSection
+  linkResult?: ChannelLinkResult
+}
+
+function readSettingsDeepLink(): SettingsDeepLink | null {
+  const params = new URLSearchParams(window.location.search)
+  const section = params.get("settings")
+  if (!isSettingsSection(section)) return null
+  const result = section === "linked-accounts" ? params.get("result") : null
+  if (result === "linked") return { section, linkResult: { result } }
+  if (result === "error") {
+    return { section, linkResult: { result, error: params.get("error") ?? "" } }
+  }
+  return { section }
+}
+
 /**
- * Open Settings from `?settings=<section>` once `signedIn`, handing that section a copy
- * of the query. Captured on mount, before any landing redirect drops it.
+ * Open Settings from `?settings=<section>` once `signedIn`, toasting a Slack sign-in's
+ * result. Captured on mount, before any landing redirect drops it.
  */
 export function useSettingsDeepLink(signedIn: boolean) {
-  const { openAt } = useSettingsModal()
-  const pending = useRef<{
-    section: SettingsSection
-    params: URLSearchParams
-  } | null>(null)
+  const { setOpen, setActiveSection } = useSettingsModal()
+  const pending = useRef<SettingsDeepLink | null>(null)
 
   useEffect(() => {
-    const url = new URL(window.location.href)
-    const section = url.searchParams.get("settings")
-    if (!isSettingsSection(section)) return
-    url.searchParams.delete("settings")
-    pending.current = { section, params: new URLSearchParams(url.searchParams) }
+    pending.current = readSettingsDeepLink()
   }, [])
 
   useEffect(() => {
     if (!signedIn || !pending.current) return
-    const { section, params } = pending.current
+    const { section, linkResult } = pending.current
     pending.current = null
     // Strip only once signed in, so a sign-in redirect's return URL keeps it.
     const url = new URL(window.location.href)
-    if (url.searchParams.has("settings")) {
-      url.searchParams.delete("settings")
-      window.history.replaceState(window.history.state, "", url.toString())
+    url.searchParams.delete("settings")
+    if (linkResult) {
+      url.searchParams.delete("result")
+      url.searchParams.delete("error")
     }
-    openAt(section, params)
-  }, [signedIn, openAt])
+    window.history.replaceState(window.history.state, "", url.toString())
+    setActiveSection(section)
+    setOpen(true)
+    if (linkResult) toastChannelLinkResult(linkResult)
+  }, [signedIn, setOpen, setActiveSection])
 }
