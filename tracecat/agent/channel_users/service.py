@@ -491,35 +491,28 @@ async def complete_channel_link(
     Raises:
         ChannelLinkInvalid: If another user started the sign-in, the user left the
             org, the link or state was used, the provider user differs from the
-            link token's, or (from Settings) the signed-in tenant has no active bot
-            in the org.
+            link token's, or the signed-in tenant has no active bot in the org.
     """
     _ensure_started_by(sign_in, user_id)
     await _ensure_channels_member(
         session, organization_id=sign_in.organization_id, user_id=user_id
     )
-    if (link := sign_in.link) is not None:
-        await _ensure_unused(sign_in.jti)
-        signed_in = await _verify_sign_in(session, sign_in, code=code)
-        if signed_in.identity != link.claims.identity:
-            raise ChannelLinkInvalid(
-                "You signed in as a different provider user",
-                error=ChannelLinkError.WRONG_ACCOUNT,
-            )
-        # Claimed only after a matching sign-in, so a failed attempt can be retried.
-        async with _claimed_once(sign_in):
-            await _store_link(session, sign_in, signed_in)
-        return
-    # Nothing pins the provider user, so the state is claimed before the code exchange.
+    await _ensure_unused(sign_in.jti)
+    signed_in = await _verify_sign_in(session, sign_in, code=code)
+    if sign_in.link is not None and signed_in.identity != sign_in.link.claims.identity:
+        raise ChannelLinkInvalid(
+            "You signed in as a different provider user",
+            error=ChannelLinkError.WRONG_ACCOUNT,
+        )
+    if not await _has_active_bot(
+        bots_session, sign_in.organization_id, signed_in.identity
+    ):
+        raise ChannelLinkInvalid(
+            "Your organization has no active bot in that provider tenant",
+            error=ChannelLinkError.NO_BOT,
+        )
+    # Claimed only after every check, so a failed attempt can be retried.
     async with _claimed_once(sign_in):
-        signed_in = await _verify_sign_in(session, sign_in, code=code)
-        if not await _has_active_bot(
-            bots_session, sign_in.organization_id, signed_in.identity
-        ):
-            raise ChannelLinkInvalid(
-                "Your organization has no active bot in that provider tenant",
-                error=ChannelLinkError.NO_BOT,
-            )
         await _store_link(session, sign_in, signed_in)
 
 

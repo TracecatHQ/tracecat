@@ -346,6 +346,7 @@ async def test_challenge_links_once_and_replaces_an_earlier_link(
     monkeypatch.setattr(
         channel_users_service, "require_channel_bot_admin", lambda: admin
     )
+    await _bot(session, org)
     sign_in = read_sign_in_state(_sign_in(org, "U6", user))
 
     await complete_channel_link(
@@ -403,6 +404,7 @@ async def test_a_wrong_account_sign_in_leaves_the_link_usable(
     monkeypatch.setattr(
         channel_users_service, "require_channel_bot_admin", lambda: admin
     )
+    await _bot(session, org)
     sign_in = read_sign_in_state(_sign_in(org, "U11", user))
 
     with pytest.raises(ChannelLinkInvalid, match="different provider user"):
@@ -429,6 +431,7 @@ async def test_a_failed_link_write_leaves_the_link_usable(
     monkeypatch.setattr(
         channel_users_service, "require_channel_bot_admin", lambda: admin
     )
+    await _bot(session, org)
     sign_in = read_sign_in_state(_sign_in(org, "U12", user))
     upsert_link = channel_users_service._upsert_link
 
@@ -449,6 +452,26 @@ async def test_a_failed_link_write_leaves_the_link_usable(
         session, organization_id=org.organization_id, identity=_identity("U12")
     )
     assert actor.user_id == user.id
+
+
+async def test_a_link_through_a_deactivated_bot_is_refused(
+    session: AsyncSession, org: _Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _entitle(session, org.organization_id, monkeypatch)
+    await _bot(session, org, status="paused")
+    user = await _user(session, org)
+    admin = _SignedInAs(_identity("U15"))
+    monkeypatch.setattr(
+        channel_users_service, "require_channel_bot_admin", lambda: admin
+    )
+    sign_in = read_sign_in_state(_sign_in(org, "U15", user))
+
+    with pytest.raises(ChannelLinkInvalid) as exc_info:
+        await complete_channel_link(
+            session, bots_session=session, sign_in=sign_in, code="c", user_id=user.id
+        )
+    assert exc_info.value.error == ChannelLinkError.NO_BOT
+    assert await session.scalar(select(AgentChannelUser.id)) is None
 
 
 async def test_challenge_needs_the_channels_preview(
