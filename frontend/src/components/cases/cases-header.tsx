@@ -55,6 +55,7 @@ import {
   type CaseSortValue,
   DEFAULT_CASE_SORT,
 } from "@/components/cases/case-sort"
+import { CaseClearFiltersButton } from "@/components/cases/case-view-switcher"
 import type {
   FilterMode,
   FilterOption,
@@ -851,16 +852,7 @@ export function CasesHeader({
           />
           {viewBar
             ? viewBar.renderActions({ hasFilters, clearFilters: handleReset })
-            : hasFilters && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-xs"
-                  onClick={handleReset}
-                >
-                  Clear
-                </Button>
-              )}
+            : hasFilters && <CaseClearFiltersButton onClick={handleReset} />}
         </div>
       </div>
     </div>

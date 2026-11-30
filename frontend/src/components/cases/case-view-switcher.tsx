@@ -4,6 +4,7 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   CopyPlusIcon,
+  FunnelXIcon,
   LayersIcon,
   LayersPlusIcon,
   LinkIcon,
@@ -56,6 +57,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { Separator } from "@/components/ui/separator"
 import {
   Tooltip,
   TooltipContent,
@@ -612,17 +614,13 @@ export function CaseViewActions({
   const cannotSave = isSaving || saveBlockedReason !== null
   const blockedTitle = saveBlockedReason ?? undefined
 
+  const showViewButtons = view ? isModified : hasFilters
+
   return (
     <>
-      {hasFilters && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 px-2 text-xs"
-          onClick={clearFilters}
-        >
-          Clear
-        </Button>
+      {hasFilters && <CaseClearFiltersButton onClick={clearFilters} />}
+      {hasFilters && showViewButtons && (
+        <Separator orientation="vertical" className="mx-0.5 h-4" />
       )}
       {!view && hasFilters && (
         <Button
@@ -664,6 +662,17 @@ export function CaseViewActions({
         </>
       )}
     </>
+  )
+}
+
+/** Icon button that clears the applied case filters. */
+export function CaseClearFiltersButton({ onClick }: { onClick: () => void }) {
+  return (
+    <ViewActionIconButton
+      label="Clear filters"
+      icon={<FunnelXIcon className="size-3.5" />}
+      onClick={onClick}
+    />
   )
 }
 
