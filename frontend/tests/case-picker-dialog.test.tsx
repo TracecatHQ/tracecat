@@ -121,4 +121,31 @@ describe("CasePickerDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add 1" }))
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith([result]))
   })
+
+  it("highlights the first enabled case by default", async () => {
+    const onConfirm = jest.fn().mockResolvedValue({ close: true })
+    render(
+      <TooltipProvider>
+        <CasePickerDialog
+          open
+          onOpenChange={jest.fn()}
+          workspaceId="ws-1"
+          title="Add sub-cases"
+          placeholder="Search..."
+          hierarchy="all"
+          multiple
+          isDisabled={(item) => item.id === cases[0].id}
+          confirmLabel={(items) => `Add ${items.length}`}
+          onConfirm={onConfirm}
+        />
+      </TooltipProvider>
+    )
+
+    fireEvent.keyDown(screen.getByPlaceholderText("Search..."), {
+      key: "Enter",
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Add 1" }))
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith([cases[1]]))
+  })
 })

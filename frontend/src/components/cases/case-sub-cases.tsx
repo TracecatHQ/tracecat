@@ -373,10 +373,11 @@ export function CasePickerDialog({
   const highlightIsVisible =
     candidates.some((item) => item.id === highlighted) ||
     (highlighted === LOAD_MORE_VALUE && picker.hasNextPage)
-  // New search results replace the rows, so fall back to the first one.
+  // New search results replace the rows, so fall back to the first enabled one.
+  const firstEnabled = candidates.find((item) => !isDisabled?.(item))
   const activeValue = highlightIsVisible
     ? highlighted
-    : (candidates[0]?.id ?? "")
+    : (firstEnabled?.id ?? "")
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
