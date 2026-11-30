@@ -63,6 +63,7 @@ import { cn } from "@/lib/utils"
 
 const SUB_CASES_PAGE_SIZE = 25
 const PICKER_PAGE_SIZE = 20
+const LOAD_MORE_VALUE = "__load_more__"
 
 /** "Sub-case of CASE-0001" link shown above a sub-case's title. */
 export function CaseParentBreadcrumb({
@@ -368,6 +369,14 @@ export function CasePickerDialog({
     : picker.items
   const selectedItems = [...selected.values()]
   const canConfirm = selected.size > 0 && !isSubmitting
+  const [highlighted, setHighlighted] = useState("")
+  const highlightIsVisible =
+    candidates.some((item) => item.id === highlighted) ||
+    (highlighted === LOAD_MORE_VALUE && picker.hasNextPage)
+  // New search results replace the rows, so fall back to the first one.
+  const activeValue = highlightIsVisible
+    ? highlighted
+    : (candidates[0]?.id ?? "")
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -426,6 +435,8 @@ export function CasePickerDialog({
         <Command
           shouldFilter={false}
           loop
+          value={activeValue}
+          onValueChange={setHighlighted}
           onKeyDown={handleKeyDown}
           className="min-h-0 flex-1 rounded-none bg-background"
         >
@@ -459,7 +470,7 @@ export function CasePickerDialog({
             ))}
             {picker.hasNextPage && (
               <CommandItem
-                value="__load_more__"
+                value={LOAD_MORE_VALUE}
                 onSelect={() => picker.fetchNextPage()}
                 disabled={picker.isFetchingNextPage}
                 className="h-9 justify-center gap-2 px-3 text-xs text-muted-foreground"

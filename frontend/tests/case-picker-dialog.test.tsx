@@ -85,4 +85,40 @@ describe("CasePickerDialog", () => {
       expect(onConfirm).toHaveBeenCalledWith([cases[0], cases[2]])
     )
   })
+
+  it("highlights the first result when new results replace the highlighted row", async () => {
+    const onConfirm = jest.fn().mockResolvedValue({ close: true })
+    const picker = () => (
+      <TooltipProvider>
+        <CasePickerDialog
+          open
+          onOpenChange={jest.fn()}
+          workspaceId="ws-1"
+          title="Add sub-cases"
+          placeholder="Search..."
+          hierarchy="all"
+          multiple
+          confirmLabel={(items) => `Add ${items.length}`}
+          onConfirm={onConfirm}
+        />
+      </TooltipProvider>
+    )
+    const { rerender } = render(picker())
+    const input = screen.getByPlaceholderText("Search...")
+    fireEvent.keyDown(input, { key: "ArrowDown" })
+
+    const result = makeCase("case-9", "CASE-0009", "Search result")
+    mockUseCaseSearchInfinite.mockReturnValue({
+      items: [result],
+      isLoading: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: jest.fn(),
+    } as unknown as ReturnType<typeof useCaseSearchInfinite>)
+    rerender(picker())
+    fireEvent.keyDown(input, { key: "Enter" })
+
+    fireEvent.click(screen.getByRole("button", { name: "Add 1" }))
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith([result]))
+  })
 })
