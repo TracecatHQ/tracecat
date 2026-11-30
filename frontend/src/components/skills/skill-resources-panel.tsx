@@ -14,6 +14,12 @@ import {
   TOOL_LIST_INSET,
 } from "@/components/tools/tool-selection-list"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { useGetCase } from "@/lib/hooks"
 import {
   MAX_SKILL_RESOURCES,
@@ -61,25 +67,27 @@ function ResourceRow({
   const Icon = RESOURCE_KIND_UI[kind].icon
   return (
     <div className={ROW}>
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate font-mono text-xs" title={label}>
+      <span className="flex size-6 shrink-0 items-center justify-center rounded border text-muted-foreground">
+        <Icon className="size-3.5" />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-xs" title={label}>
         {display}
       </span>
-      <ResourceAccessSelect
-        value={access}
-        label={label}
-        onChange={onAccessChange}
-      />
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+        className="size-6 shrink-0 text-muted-foreground opacity-0 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
         onClick={onRemove}
         aria-label={`Remove ${label}`}
       >
         <X className="size-3" />
       </Button>
+      <ResourceAccessSelect
+        value={access}
+        label={label}
+        onChange={onAccessChange}
+      />
     </div>
   )
 }
@@ -188,20 +196,35 @@ export function SkillResourcesPanel({
             setQuery("")
           }}
         />
-        {(["table", "case"] as const).map((kind) => (
-          <Button
-            key={kind}
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1.5 text-xs shadow-none"
-            disabled={declared[kind] >= MAX_SKILL_RESOURCES}
-            onClick={() => setPickerKind(kind)}
-          >
-            <Plus className="size-3.5" />
-            {RESOURCE_KIND_UI[kind].addLabel}
-          </Button>
-        ))}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 text-xs shadow-none"
+            >
+              <Plus className="size-3.5" />
+              Add
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {(["table", "case"] as const).map((kind) => {
+              const Icon = RESOURCE_KIND_UI[kind].icon
+              return (
+                <DropdownMenuItem
+                  key={kind}
+                  className="gap-2 text-xs"
+                  disabled={declared[kind] >= MAX_SKILL_RESOURCES}
+                  onSelect={() => setPickerKind(kind)}
+                >
+                  <Icon className="size-3.5" />
+                  {RESOURCE_KIND_UI[kind].addLabel}
+                </DropdownMenuItem>
+              )
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       {searchOpen && (
         <ListSearchField

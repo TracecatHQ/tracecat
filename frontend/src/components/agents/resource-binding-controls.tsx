@@ -164,7 +164,7 @@ export function ResourceAccessSelect({
       disabled={disabled}
     >
       <SelectTrigger
-        className="h-7 w-[112px] shrink-0 text-xs"
+        className="h-6 w-auto shrink-0 gap-1 border-0 bg-muted/60 px-2 text-[11px] shadow-none hover:bg-muted"
         aria-label={`Access to ${label}`}
       >
         <SelectValue />

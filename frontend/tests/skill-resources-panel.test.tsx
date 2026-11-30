@@ -135,7 +135,7 @@ describe("SkillResourcesPanel", () => {
     })
   })
 
-  it("adds a picked table with read access", () => {
+  it("adds a picked table with read access", async () => {
     const onChange = jest.fn()
     render(
       <SkillResourcesPanel
@@ -144,7 +144,10 @@ describe("SkillResourcesPanel", () => {
         onChange={onChange}
       />
     )
-    fireEvent.click(screen.getByRole("button", { name: "Add table" }))
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add" }), {
+      key: "Enter",
+    })
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add table" }))
     // Already declared tables are not offered again.
     expect(screen.queryByRole("option", { name: "alerts" })).toBeNull()
     fireEvent.click(screen.getByRole("option", { name: "assets" }))
