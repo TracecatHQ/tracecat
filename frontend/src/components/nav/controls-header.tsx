@@ -2883,6 +2883,7 @@ function getPageConfig(
   if (pagePath === "/tunnels") {
     return {
       title: "Tunnels",
+      documentTitle: formatDocumentTitle("Workspace", "Tunnels"),
       actions: <CreateTunnelButton />,
     }
   }

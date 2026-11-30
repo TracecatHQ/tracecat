@@ -10,10 +10,15 @@ import {
   GitSyncHeader,
   GitSyncView,
 } from "@/components/workspace-sync/git-sync-view"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 
 export default function WorkspaceGitSyncPage() {
+  useDocumentTitle(formatDocumentTitle("Workspace", "Git sync"))
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
   const {
     hasEntitlement,
