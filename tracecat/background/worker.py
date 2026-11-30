@@ -40,7 +40,7 @@ from tracecat.storage.blob import close_storage_client_cache
 from tracecat.temporal.worker_lifecycle import run_worker_entrypoint
 from tracecat.triggers.dispatcher import (
     TriggerEventDispatcher,
-    dispatch_trigger_event_batch,
+    dispatch_trigger_events,
     trigger_event_dispatcher_lifespan,
     wait_for_trigger_events,
 )
@@ -104,7 +104,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     wait_for_case_trigger_outbox,
                     dispatch_case_trigger_outbox_batch,
                     wait_for_trigger_events,
-                    dispatch_trigger_event_batch,
+                    dispatch_trigger_events,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
                 disable_eager_activity_execution=True,
