@@ -32,16 +32,30 @@ const GRANT_LABELS: Record<OAuthConnectionRef["grant_type"], string> = {
   client_credentials: "Client credentials",
 }
 
-// Microsoft Graph templates filter tokens by `auth_mode` after the pick; `auto` accepts either.
-const AUTH_MODE_GRANTS: Record<string, OAuthConnectionRef["grant_type"]> = {
-  application: "client_credentials",
-  delegated: "authorization_code",
-}
+// Microsoft Graph actions filter tokens after the pick: `auth_mode` by grant
+// (`auto` takes either), `oauth_provider` by product (Graph tokens always fit).
+const GRAPH_AUTH_MODE_GRANTS: Record<string, OAuthConnectionRef["grant_type"]> =
+  {
+    application: "client_credentials",
+    delegated: "authorization_code",
+  }
 
-const AUTH_MODE_FOR_GRANT: Record<OAuthConnectionRef["grant_type"], string> = {
+const GRAPH_AUTH_MODE_FOR_GRANT: Record<
+  OAuthConnectionRef["grant_type"],
+  string
+> = {
   authorization_code: "delegated",
   client_credentials: "application",
 }
+
+const GRAPH_PROVIDER_IDS = new Set([
+  "microsoft_graph",
+  "microsoft_graph_security",
+  "microsoft_outlook",
+])
+
+/** The action's Microsoft Graph token filters, as set or defaulted. */
+export type GraphTokenFilters = { authMode?: string; oauthProvider?: string }
 
 type OAuthConnectionForm = { oauth_connection?: OAuthConnectionRef }
 
@@ -54,34 +68,46 @@ function sameConnection(a: OAuthConnectionRef, b: OAuthConnectionRef) {
 }
 
 /**
- * The action's effective `auth_mode`: the set input, else the template default.
- * Undefined when the action has no `auth_mode` input.
+ * An action input's literal value: the set input, else the template default.
+ * Undefined when the action lacks the input or the value isn't a string.
  */
-export function resolveAuthMode(
+export function resolveActionInput(
   properties: Record<string, unknown>,
-  inputs: Record<string, unknown>
-): unknown {
-  const property = properties.auth_mode
+  inputs: Record<string, unknown>,
+  name: string
+): string | undefined {
+  const property = properties[name]
   if (typeof property !== "object" || property === null) {
     return undefined
   }
-  return inputs.auth_mode ?? (property as { default?: unknown }).default
+  const value = inputs[name] ?? (property as { default?: unknown }).default
+  return typeof value === "string" ? value : undefined
 }
 
 /**
- * Warning when the action's `auth_mode` excludes the picked grant, else null.
- * Expressions and `auto` never conflict.
+ * Warning when the action's Graph token filters exclude the pick, else null.
+ * Expressions, `auto`, and non-Graph values never conflict.
  */
-export function authModeConflict(
-  authMode: unknown,
-  pick: OAuthConnectionRef | undefined
+export function graphTokenConflict(
+  pick: OAuthConnectionRef | undefined,
+  { authMode, oauthProvider }: GraphTokenFilters
 ): string | null {
-  const grant =
-    typeof authMode === "string" ? AUTH_MODE_GRANTS[authMode] : undefined
-  if (!pick || !grant || grant === pick.grant_type) {
+  if (!pick) {
     return null
   }
-  return `auth_mode is ${authMode}, which only uses ${GRANT_LABELS[grant]} tokens. Set auth_mode to ${AUTH_MODE_FOR_GRANT[pick.grant_type]} or auto, or this action will fail.`
+  const grant = authMode ? GRAPH_AUTH_MODE_GRANTS[authMode] : undefined
+  if (grant && grant !== pick.grant_type) {
+    return `auth_mode is ${authMode}, which only uses ${GRANT_LABELS[grant]} tokens. Set auth_mode to ${GRAPH_AUTH_MODE_FOR_GRANT[pick.grant_type]} or auto to use this connection.`
+  }
+  if (
+    oauthProvider &&
+    GRAPH_PROVIDER_IDS.has(oauthProvider) &&
+    pick.provider_id !== oauthProvider &&
+    pick.provider_id !== "microsoft_graph"
+  ) {
+    return `oauth_provider is ${oauthProvider}, which can't use ${pick.provider_id} tokens. Set oauth_provider to ${pick.provider_id} to use this connection.`
+  }
+  return null
 }
 
 /**
@@ -90,10 +116,10 @@ export function authModeConflict(
  */
 export function OAuthConnectionField({
   secrets,
-  authMode,
+  graphFilters = {},
 }: {
   secrets: RegistrySecretType[]
-  authMode?: unknown
+  graphFilters?: GraphTokenFilters
 }) {
   const { control } = useFormContext<OAuthConnectionForm>()
   const value = useWatch({ control, name: "oauth_connection" })
@@ -103,7 +129,7 @@ export function OAuthConnectionField({
   if (oauthSecrets.length < 2 && !value) {
     return null
   }
-  const conflict = authModeConflict(authMode, value)
+  const conflict = graphTokenConflict(value, graphFilters)
   return (
     <ControlFlowField
       label="OAuth connection"

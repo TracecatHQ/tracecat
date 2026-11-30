@@ -1,47 +1,77 @@
 import {
-  authModeConflict,
-  resolveAuthMode,
+  graphTokenConflict,
+  resolveActionInput,
 } from "@/components/builder/panel/oauth-connection-select"
 
-const delegated = {
-  provider_id: "microsoft_outlook",
-  grant_type: "authorization_code" as const,
-}
-const service = {
-  provider_id: "microsoft_outlook",
-  grant_type: "client_credentials" as const,
+function pick(
+  provider_id: string,
+  grant_type: "authorization_code" | "client_credentials"
+) {
+  return { provider_id, grant_type }
 }
 
-describe("resolveAuthMode", () => {
+describe("resolveActionInput", () => {
   const properties = { auth_mode: { default: "application" } }
 
   it("uses the set input over the template default", () => {
-    expect(resolveAuthMode(properties, { auth_mode: "delegated" })).toBe(
-      "delegated"
-    )
-    expect(resolveAuthMode(properties, {})).toBe("application")
+    expect(
+      resolveActionInput(properties, { auth_mode: "delegated" }, "auth_mode")
+    ).toBe("delegated")
+    expect(resolveActionInput(properties, {}, "auth_mode")).toBe("application")
   })
 
-  it("is undefined for actions without auth_mode", () => {
-    expect(resolveAuthMode({}, { auth_mode: "delegated" })).toBeUndefined()
+  it("is undefined for a missing input or a non-string value", () => {
+    expect(
+      resolveActionInput({}, { auth_mode: "delegated" }, "auth_mode")
+    ).toBeUndefined()
+    expect(
+      resolveActionInput(properties, { auth_mode: 1 }, "auth_mode")
+    ).toBeUndefined()
   })
 })
 
-describe("authModeConflict", () => {
+describe("graphTokenConflict", () => {
+  const outlookUser = pick("microsoft_outlook", "authorization_code")
+  const outlookService = pick("microsoft_outlook", "client_credentials")
+
   it("warns when auth_mode excludes the picked grant", () => {
-    expect(authModeConflict("application", delegated)).toContain(
-      "Set auth_mode to delegated or auto"
-    )
-    expect(authModeConflict("delegated", service)).toContain(
-      "Set auth_mode to application or auto"
-    )
+    expect(
+      graphTokenConflict(outlookUser, { authMode: "application" })
+    ).toContain("Set auth_mode to delegated or auto")
+    expect(
+      graphTokenConflict(outlookService, { authMode: "delegated" })
+    ).toContain("Set auth_mode to application or auto")
   })
 
-  it("stays quiet on a match, auto, an expression, or no pick", () => {
-    expect(authModeConflict("application", service)).toBeNull()
-    expect(authModeConflict("auto", delegated)).toBeNull()
-    expect(authModeConflict("${{ inputs.mode }}", delegated)).toBeNull()
-    expect(authModeConflict("application", undefined)).toBeNull()
-    expect(authModeConflict(undefined, delegated)).toBeNull()
+  it("warns when oauth_provider excludes the picked provider", () => {
+    expect(
+      graphTokenConflict(outlookService, { oauthProvider: "microsoft_graph" })
+    ).toContain("Set oauth_provider to microsoft_outlook")
+    expect(
+      graphTokenConflict(outlookService, {
+        oauthProvider: "microsoft_graph_security",
+      })
+    ).toContain("Set oauth_provider to microsoft_outlook")
+  })
+
+  it("stays quiet when the filters admit the pick", () => {
+    const graphService = pick("microsoft_graph", "client_credentials")
+    expect(
+      graphTokenConflict(outlookService, {
+        authMode: "application",
+        oauthProvider: "microsoft_outlook",
+      })
+    ).toBeNull()
+    expect(
+      graphTokenConflict(graphService, { oauthProvider: "microsoft_outlook" })
+    ).toBeNull()
+    expect(graphTokenConflict(outlookUser, { authMode: "auto" })).toBeNull()
+    expect(
+      graphTokenConflict(outlookUser, { authMode: "${{ inputs.mode }}" })
+    ).toBeNull()
+    expect(
+      graphTokenConflict(undefined, { authMode: "application" })
+    ).toBeNull()
+    expect(graphTokenConflict(outlookUser, {})).toBeNull()
   })
 })

@@ -56,7 +56,7 @@ import {
 import { ControlFlowField } from "@/components/builder/panel/control-flow-fields"
 import {
   OAuthConnectionField,
-  resolveAuthMode,
+  resolveActionInput,
 } from "@/components/builder/panel/oauth-connection-select"
 import { YamlViewOnlyEditor } from "@/components/editor/codemirror/yaml-editor"
 import { ExpressionInput } from "@/components/editor/expression-input"
@@ -1455,10 +1455,18 @@ function ActionPanelContent({
 
                         <OAuthConnectionField
                           secrets={registryAction.secrets ?? []}
-                          authMode={resolveAuthMode(
-                            actionProperties,
-                            currentInputs
-                          )}
+                          graphFilters={{
+                            authMode: resolveActionInput(
+                              actionProperties,
+                              currentInputs,
+                              "auth_mode"
+                            ),
+                            oauthProvider: resolveActionInput(
+                              actionProperties,
+                              currentInputs,
+                              "oauth_provider"
+                            ),
+                          }}
                         />
 
                         <ControlFlowField
