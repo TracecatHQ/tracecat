@@ -76,17 +76,12 @@ class ChannelLinkSignIn(BaseModel):
 
 
 class _SignInStateClaims(BaseModel):
-    """A state confirming a link token carries only it; the token holds the rest."""
+    """What tells a state's two shapes apart; older link token states carry only these."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    jti: str
-    exp: int
     user_id: uuid.UUID
     link_token: str | None = None
-    organization_id: uuid.UUID | None = None
-    workspace_id: uuid.UUID | None = None
-    bot_id: uuid.UUID | None = None
 
 
 def _encode(*, audience: str, iat: datetime, claims: dict[str, Any]) -> str:
@@ -173,23 +168,11 @@ def link_token_sign_in(link_token: str, user_id: uuid.UUID) -> ChannelLinkSignIn
 
 def mint_sign_in_state(sign_in: ChannelLinkSignIn) -> str:
     """Sign a sign-in state for the provider to hand back to the callback."""
+    claims = sign_in.model_dump(mode="json", exclude={"link"})
     if sign_in.link is not None:
-        bound: dict[str, Any] = {"link_token": sign_in.link.token}
-    else:
-        bound = {
-            "organization_id": str(sign_in.organization_id),
-            "workspace_id": str(sign_in.workspace_id),
-            "bot_id": str(sign_in.bot_id),
-        }
+        claims["link_token"] = sign_in.link.token
     return _encode(
-        audience=_SIGN_IN_STATE_AUDIENCE,
-        iat=datetime.now(UTC),
-        claims={
-            "exp": sign_in.exp,
-            "jti": sign_in.jti,
-            "user_id": str(sign_in.user_id),
-            **bound,
-        },
+        audience=_SIGN_IN_STATE_AUDIENCE, iat=datetime.now(UTC), claims=claims
     )
 
 
@@ -213,17 +196,4 @@ def read_sign_in_state(state: str) -> ChannelLinkSignIn:
     signed = _decode(state, _SIGN_IN_STATE_AUDIENCE, _SignInStateClaims)
     if signed.link_token is not None:
         return link_token_sign_in(signed.link_token, signed.user_id)
-    if (
-        signed.organization_id is None
-        or signed.workspace_id is None
-        or signed.bot_id is None
-    ):
-        raise ChannelLinkInvalid("This link is invalid or has expired")
-    return ChannelLinkSignIn(
-        jti=signed.jti,
-        exp=signed.exp,
-        organization_id=signed.organization_id,
-        workspace_id=signed.workspace_id,
-        bot_id=signed.bot_id,
-        user_id=signed.user_id,
-    )
+    return _decode(state, _SIGN_IN_STATE_AUDIENCE, ChannelLinkSignIn)
