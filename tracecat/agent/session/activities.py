@@ -256,17 +256,16 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     service.session.add(agent_session)
                     await service.session.commit()
 
-            # Only once every check above passed, so a refused continuation
-            # never rewrites the session's chain.
-            if not created:
-                await service.adopt_trigger_chain(agent_session, input.trigger_chain)
-
             # Set curr_run_id if provided (for workflow-initiated sessions) and
             # clear any prior error. Clearing last_error here is what makes the
             # previous run's error irrelevant once a new turn starts.
             if input.curr_run_id is not None:
                 agent_session.curr_run_id = input.curr_run_id
                 agent_session.last_error = None
+                # A continued session takes the run's chain in the same commit
+                # as the turn claim, after every check above passed.
+                if not created:
+                    service.stage_trigger_chain(agent_session, input.trigger_chain)
                 service.session.add(agent_session)
                 await service.session.commit()
                 started = (agent_session.workspace_id, agent_session.active_stream_id)

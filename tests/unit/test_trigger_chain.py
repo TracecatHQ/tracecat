@@ -24,6 +24,8 @@ from tracecat.auth.executor_tokens import (
     verify_executor_token,
 )
 from tracecat.auth.types import Role
+from tracecat.cases import internal_router as cases_internal_router
+from tracecat.cases.internal_router import CaseTaskRunRequest
 from tracecat.contexts import ctx_agent_session_id, ctx_run, ctx_trigger_chain
 from tracecat.db.models import AgentSession
 from tracecat.dsl.common import DSLRunArgs
@@ -493,3 +495,74 @@ async def test_run_workflow_passes_the_chain_to_both_start_paths(
     )
     assert start.await_args is not None
     assert start.await_args.kwargs["trigger_chain"] == chain
+
+
+@pytest.mark.anyio
+async def test_case_task_run_continues_the_request_chain() -> None:
+    """``core.cases.run_task`` from an action or agent starts a chained run."""
+    chain = _ids(2)
+    case_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+    wf_id = WorkflowUUID.new_uuid4()
+    role = Role(
+        type="service",
+        service_id="tracecat-executor",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"case:read", "workflow:execute"}),
+    )
+    task = SimpleNamespace(
+        case_id=case_id, workflow_id=wf_id, default_trigger_values=None
+    )
+    definition = SimpleNamespace(
+        content={
+            "title": "t",
+            "description": "d",
+            "entrypoint": {"ref": "a"},
+            "actions": [{"ref": "a", "action": "core.transform.reshape", "args": {}}],
+        },
+        registry_lock=None,
+    )
+    start = AsyncMock(
+        return_value={
+            "wf_id": wf_id,
+            "wf_exec_id": generate_exec_id(wf_id),
+            "message": "ok",
+        }
+    )
+    reset = ctx_trigger_chain.set(tuple(chain))
+    try:
+        with (
+            patch.object(
+                cases_internal_router,
+                "CaseTasksService",
+                return_value=SimpleNamespace(get_task=AsyncMock(return_value=task)),
+            ),
+            patch.object(
+                cases_internal_router,
+                "WorkflowDefinitionsService",
+                return_value=SimpleNamespace(
+                    get_definition_by_workflow_id=AsyncMock(return_value=definition)
+                ),
+            ),
+            patch.object(
+                cases_internal_router.WorkflowExecutionsService,
+                "connect",
+                AsyncMock(
+                    return_value=SimpleNamespace(
+                        create_workflow_execution_wait_for_start=start
+                    )
+                ),
+            ),
+        ):
+            await cases_internal_router.run_task(
+                role=role,
+                session=MagicMock(),
+                case_id=case_id,
+                task_id=task_id,
+                params=CaseTaskRunRequest(),
+            )
+    finally:
+        ctx_trigger_chain.reset(reset)
+    assert start.await_args is not None
+    assert start.await_args.kwargs["trigger_chain"] == tuple(chain)

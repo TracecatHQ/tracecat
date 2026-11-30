@@ -1016,13 +1016,21 @@ class AgentSessionService(BaseWorkspaceService):
         the row as it is, which errs toward suppressing a trigger rather than
         firing it.
         """
+        if self.stage_trigger_chain(agent_session, trigger_chain):
+            await self.session.commit()
+
+    def stage_trigger_chain(
+        self, agent_session: AgentSession, trigger_chain: Sequence[uuid.UUID]
+    ) -> bool:
+        """``adopt_trigger_chain`` without the commit, for a caller that commits
+        it together with the turn claim. Returns whether the row changed."""
         if not trigger_chain or list(agent_session.trigger_chain) == list(
             trigger_chain
         ):
-            return
+            return False
         agent_session.trigger_chain = list(trigger_chain)
         self.session.add(agent_session)
-        await self.session.commit()
+        return True
 
     async def list_sessions(
         self,

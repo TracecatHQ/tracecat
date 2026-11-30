@@ -1534,7 +1534,8 @@ class TestCreateSessionActivity:
         mock_session_id: uuid.UUID,
         created: bool,
     ):
-        """A new session gets the chain at creation; an existing one adopts it."""
+        """A new session gets the chain at creation; an existing one takes it
+        in the same commit as the turn claim."""
         chain = [uuid.uuid4(), uuid.uuid4()]
         input = CreateSessionInput(
             role=mock_role,
@@ -1542,14 +1543,19 @@ class TestCreateSessionActivity:
             entity_type=AgentSessionEntity.WORKFLOW,
             entity_id=uuid.uuid4(),
             trigger_chain=chain,
+            curr_run_id=uuid.uuid4(),
         )
         mock_agent_session = _agent_session()
         session_service.get_or_create_session.return_value = (
             mock_agent_session,
             created,
         )
+        session_service.stage_trigger_chain = MagicMock(return_value=True)
+        calls = MagicMock()
         session_service.session = MagicMock()
         session_service.session.commit = AsyncMock()
+        calls.attach_mock(session_service.stage_trigger_chain, "stage")
+        calls.attach_mock(session_service.session.commit, "commit")
 
         result = await create_session_activity(input)
 
@@ -1557,12 +1563,16 @@ class TestCreateSessionActivity:
         create_call = session_service.get_or_create_session.await_args
         assert create_call is not None
         assert create_call.kwargs["trigger_chain"] == chain
+        assert mock_agent_session.curr_run_id == input.curr_run_id
         if created:
-            session_service.adopt_trigger_chain.assert_not_awaited()
+            session_service.stage_trigger_chain.assert_not_called()
         else:
-            session_service.adopt_trigger_chain.assert_awaited_once_with(
+            session_service.stage_trigger_chain.assert_called_once_with(
                 mock_agent_session, chain
             )
+            # Staged, then committed with the turn claim.
+            names = [c[0] for c in calls.mock_calls]
+            assert names.index("stage") < names.index("commit")
 
     @pytest.mark.anyio
     async def test_a_refused_continuation_keeps_the_session_chain(
@@ -1587,17 +1597,20 @@ class TestCreateSessionActivity:
                 ]
             ),
             trigger_chain=[uuid.uuid4()],
+            curr_run_id=uuid.uuid4(),
         )
         session_service.get_or_create_session.return_value = (
             _agent_session(agents_binding={"subagents": []}),
             False,
         )
+        session_service.stage_trigger_chain = MagicMock(return_value=True)
         session_service.session = MagicMock()
         session_service.session.commit = AsyncMock()
 
         with pytest.raises(ApplicationError):
             await create_session_activity(input)
 
+        session_service.stage_trigger_chain.assert_not_called()
         session_service.adopt_trigger_chain.assert_not_awaited()
 
     @pytest.mark.anyio
