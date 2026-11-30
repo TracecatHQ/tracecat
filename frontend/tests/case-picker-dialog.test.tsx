@@ -148,4 +148,29 @@ describe("CasePickerDialog", () => {
 
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith([cases[1]]))
   })
+
+  it("points aria-activedescendant at the default highlighted case", () => {
+    render(
+      <TooltipProvider>
+        <CasePickerDialog
+          open
+          onOpenChange={jest.fn()}
+          workspaceId="ws-1"
+          title="Add sub-cases"
+          placeholder="Search..."
+          hierarchy="all"
+          multiple
+          confirmLabel={(items) => `Add ${items.length}`}
+          onConfirm={jest.fn()}
+        />
+      </TooltipProvider>
+    )
+
+    const firstRow = screen.getByText(cases[0].summary).closest("[cmdk-item]")
+    expect(firstRow?.id).toBeTruthy()
+    expect(screen.getByPlaceholderText("Search...")).toHaveAttribute(
+      "aria-activedescendant",
+      firstRow?.id
+    )
+  })
 })

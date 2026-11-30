@@ -10,7 +10,7 @@ import {
   X,
 } from "lucide-react"
 import Link from "next/link"
-import { useState } from "react"
+import { useLayoutEffect, useState } from "react"
 import type { CaseParentRead, CaseRead, CaseReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CaseBadge } from "@/components/cases/case-badge"
@@ -378,6 +378,24 @@ export function CasePickerDialog({
   const activeValue = highlightIsVisible
     ? highlighted
     : (firstEnabled?.id ?? "")
+  const [commandEl, setCommandEl] = useState<HTMLDivElement | null>(null)
+
+  // cmdk only updates aria-activedescendant on its own selection changes, so
+  // keep it in sync with the fallback highlight.
+  useLayoutEffect(() => {
+    const input = commandEl?.querySelector("[cmdk-input]")
+    if (!commandEl || !input) {
+      return
+    }
+    const row = Array.from(commandEl.querySelectorAll("[cmdk-item]")).find(
+      (el) => el.getAttribute("data-value") === activeValue
+    )
+    if (row?.id) {
+      input.setAttribute("aria-activedescendant", row.id)
+    } else {
+      input.removeAttribute("aria-activedescendant")
+    }
+  })
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -434,6 +452,7 @@ export function CasePickerDialog({
         className="max-w-2xl"
       >
         <Command
+          ref={setCommandEl}
           shouldFilter={false}
           loop
           value={activeValue}
