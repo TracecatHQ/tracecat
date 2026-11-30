@@ -190,3 +190,27 @@ test("a Settings deep link waits until signed in", async () => {
   expect(toast).toHaveBeenCalledWith({ title: "Slack account linked" })
   expect(window.location.search).toBe("")
 })
+
+test("a Settings deep link toasts the result after a landing redirect drops the query", async () => {
+  window.history.replaceState(
+    {},
+    "",
+    "/workspaces?settings=linked-accounts&result=error&error=no_bot"
+  )
+  listLinks.mockResolvedValue({ items: [] })
+  const { rerender } = renderDeepLink(false)
+  // The workspaces landing page replaces the URL before sign-in resolves.
+  window.history.replaceState(null, "", "/workspaces/abc")
+
+  rerender(deepLinkTree(true))
+  expect(await screen.findByText("No linked accounts.")).toBeInTheDocument()
+  expect(toast).toHaveBeenCalledTimes(1)
+  expect(toast).toHaveBeenCalledWith({
+    title: "Couldn't link your Slack account",
+    description:
+      "Your organization has no active Tracecat bot in that Slack workspace.",
+    variant: "destructive",
+  })
+  expect(window.location.pathname).toBe("/workspaces/abc")
+  expect(window.location.search).toBe("")
+})
