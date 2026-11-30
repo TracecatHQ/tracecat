@@ -3285,6 +3285,11 @@ class CaseView(WorkspaceModel):
     order_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     sort: Mapped[str | None] = mapped_column(String(4), nullable=True)
     columns: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    layout: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="A ``CaseListLayout`` value, or null to use the viewer's own layout.",
+    )
 
 
 class CaseViewPin(WorkspaceModel):

@@ -65,7 +65,6 @@ import {
 } from "@/components/cases/case-categories"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
 import { CreateCaseDialog } from "@/components/cases/case-create-dialog"
-import { CaseDurationMetrics } from "@/components/cases/case-duration-metrics"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
 import { useCaseSelection } from "@/components/cases/case-selection-context"
 import { CasePickerDialog } from "@/components/cases/case-sub-cases"
@@ -205,8 +204,6 @@ import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import { getFormErrorDetail } from "@/lib/forms/errors"
 import {
   useCaseDropdownDefinitions,
-  useCaseDurationDefinitions,
-  useCaseDurations,
   useCaseFields,
   useCaseTagCatalog,
   useGetCase,
@@ -2197,41 +2194,6 @@ function CaseTimestamp({
   )
 }
 
-function CaseStatusControl({
-  caseId,
-  workspaceId,
-}: {
-  caseId: string
-  workspaceId: string
-}) {
-  const { hasEntitlement } = useEntitlements()
-  const caseAddonsEnabled = hasEntitlement("case_addons")
-  const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
-    caseId,
-    workspaceId,
-    enabled: caseAddonsEnabled,
-  })
-  const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
-    useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)
-
-  return (
-    <div className="flex min-w-0 items-center">
-      {caseAddonsEnabled ? (
-        <div className="no-scrollbar max-w-[min(48vw,36rem)] overflow-x-auto">
-          <CaseDurationMetrics
-            durations={caseDurations}
-            definitions={caseDurationDefinitions}
-            isLoading={
-              caseDurationsIsLoading || caseDurationDefinitionsIsLoading
-            }
-            variant="inline"
-          />
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 function CaseDetailActions({
   caseId,
   workspaceId,
@@ -2241,17 +2203,14 @@ function CaseDetailActions({
 }) {
   const { caseData } = useGetCase({ caseId, workspaceId })
 
+  if (!caseData) return null
+
   return (
-    <>
-      <CaseStatusControl caseId={caseId} workspaceId={workspaceId} />
-      {caseData ? (
-        <CaseVersionHistory
-          workspaceId={workspaceId}
-          caseId={caseId}
-          caseLabel={caseData.short_id}
-        />
-      ) : null}
-    </>
+    <CaseVersionHistory
+      workspaceId={workspaceId}
+      caseId={caseId}
+      caseLabel={caseData.short_id}
+    />
   )
 }
 
