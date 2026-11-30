@@ -443,6 +443,12 @@ export function CasePickerDialog({
           <CommandPrimitive.Input
             value={search}
             onValueChange={setSearch}
+            onKeyDown={(event) => {
+              // Keep Home/End for the caret instead of jumping the highlight.
+              if (event.key === "Home" || event.key === "End") {
+                event.stopPropagation()
+              }
+            }}
             placeholder={placeholder}
             aria-label="Search cases"
             autoFocus
