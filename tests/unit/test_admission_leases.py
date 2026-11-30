@@ -201,7 +201,34 @@ async def test_busy_registers_a_run_once_and_keeps_its_place(
 
 
 @pytest.mark.anyio
-async def test_admission_leaves_a_queued_run_in_place(
+async def test_admission_takes_the_run_off_the_queue(
+    store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
+) -> None:
+    """A run admitted on its own timer is gone, so the next release wakes a real waiter."""
+    stale, waiting = _waiter("stale"), _waiter("waiting")
+    await _fill(store, org_id, "held")
+    for lease_id, waiter in [("probe", stale), ("other", waiting)]:
+        await store.try_acquire(
+            org_id, ACTIONS, lease_id, units=1, limit=1, ttl_seconds=30, waiter=waiter
+        )
+    # The slot frees without a wake (a plain release), and the stale run's
+    # timer probe gets in.
+    await store.release(org_id, ACTIONS, "held", units=1)
+
+    admitted = await store.try_acquire(
+        org_id, ACTIONS, "probe-2", units=1, limit=1, ttl_seconds=30, waiter=stale
+    )
+
+    assert admitted == Admitted(in_use=1, limit=1)
+    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [waiting.member()]
+    assert (
+        await store.release_and_pop_waiter(org_id, ACTIONS, "probe-2", units=1)
+        == waiting
+    )
+
+
+@pytest.mark.anyio
+async def test_admission_without_a_waiter_leaves_the_queue_alone(
     store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
 ) -> None:
     waiter = _waiter("w")
@@ -211,12 +238,77 @@ async def test_admission_leaves_a_queued_run_in_place(
     )
     await store.release(org_id, ACTIONS, "held", units=1)
 
-    admitted = await store.try_acquire(
-        org_id, ACTIONS, "probe-2", units=1, limit=1, ttl_seconds=30, waiter=waiter
+    await store.try_acquire(org_id, ACTIONS, "plain", units=1, limit=1, ttl_seconds=30)
+
+    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [waiter.member()]
+
+
+@pytest.mark.anyio
+async def test_wide_acquire_without_a_waiter_never_joins_the_queue(
+    store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
+) -> None:
+    """How the executor sends a multi-unit for_each: it waits on its own timer."""
+    await _fill(store, org_id, "a", "b", "c", "d")
+    await store.release(org_id, ACTIONS, "a", units=1)
+
+    for attempt in range(3):
+        assert await store.try_acquire(
+            org_id, ACTIONS, f"wide-{attempt}", units=4, limit=4, ttl_seconds=30
+        ) == Busy(in_use=3, limit=4)
+
+    assert await client.exists(waiter_key(org_id, ACTIONS)) == 0
+    # Once the slots drain, its timer probe gets in.
+    for lease_id in ("b", "c", "d"):
+        assert (
+            await store.release_and_pop_waiter(org_id, ACTIONS, lease_id, units=1)
+            is None
+        )
+    assert await store.try_acquire(
+        org_id, ACTIONS, "wide-3", units=4, limit=4, ttl_seconds=30
+    ) == Admitted(in_use=4, limit=4)
+
+
+def _crc16(data: bytes) -> int:
+    """CRC16-XMODEM, the checksum Redis Cluster hashes keys with."""
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if crc & 0x8000 else crc << 1
+            crc &= 0xFFFF
+    return crc
+
+
+def _cluster_slot(key: str) -> int:
+    """Redis Cluster slot of a key, honouring a ``{...}`` hash tag."""
+    if (start := key.find("{")) != -1:
+        end = key.find("}", start + 1)
+        if end > start + 1:
+            key = key[start + 1 : end]
+    return _crc16(key.encode()) % 16384
+
+
+def test_cluster_slot_matches_the_redis_reference_vector() -> None:
+    # From the Redis Cluster spec: "123456789" hashes to 0x31C3.
+    assert _crc16(b"123456789") == 0x31C3
+    assert _cluster_slot("{user1000}.following") == _cluster_slot(
+        "{user1000}.followers"
     )
 
-    assert admitted == Admitted(in_use=1, limit=1)
-    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [waiter.member()]
+
+@pytest.mark.parametrize("resource", list(ConcurrencyResource))
+def test_lease_and_waiter_keys_share_a_cluster_slot(
+    resource: ConcurrencyResource,
+) -> None:
+    org_id = uuid.UUID("00000000-0000-4000-8000-000000000222")
+    lease, waiters = lease_key(org_id, resource), waiter_key(org_id, resource)
+
+    assert lease == f"concurrency:{{{org_id}:{resource.value}}}"
+    assert waiters == f"{lease}:waiters"
+    assert _cluster_slot(lease) == _cluster_slot(waiters)
+    # The tag holds the org and resource, so orgs still spread across slots.
+    other = lease_key(uuid.UUID("00000000-0000-4000-8000-000000000333"), resource)
+    assert _cluster_slot(other) != _cluster_slot(lease)
 
 
 @pytest.mark.anyio
