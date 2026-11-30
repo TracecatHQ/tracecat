@@ -51,6 +51,7 @@ from tracecat.logger import logger
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.chain import extend_trigger_chain
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
     Backlog,
@@ -271,6 +272,7 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             EventOutbox.payload,
             EventOutbox.attempts,
             EventOutbox.next_attempt_at,
+            EventOutbox.chain,
         )
     )
     claimed = {
@@ -282,6 +284,7 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             payload=row.payload,
             attempts=row.attempts,
             lease_until=row.next_attempt_at,
+            chain=tuple(row.chain),
         )
         for row in result
     }
@@ -608,6 +611,7 @@ class TriggerOutboxDispatcher:
             ),
             payload=row.payload,
             trigger_type=TriggerType.OBJECT_STORAGE,
+            trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
         )
 
     async def _start_agent(
@@ -635,6 +639,7 @@ class TriggerOutboxDispatcher:
                 target=target,
                 occurrence_key=row.occurrence_key,
                 message=message,
+                trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
             )
 
     async def _finish(

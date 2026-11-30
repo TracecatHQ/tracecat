@@ -17,6 +17,7 @@ done. The caller reads what the starts need once (``published_workflows``,
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from html import escape
 from typing import Any
 
@@ -213,6 +214,7 @@ async def start_workflow_target(
     wf_exec_id: WorkflowExecutionID,
     payload: dict[str, Any],
     trigger_type: TriggerType,
+    trigger_chain: Sequence[uuid.UUID] = (),
 ) -> StartOutcome:
     """Start one workflow target with a fixed execution ID.
 
@@ -226,6 +228,8 @@ async def start_workflow_target(
             A kind that already gives its runs another fixed ID passes that.
         payload: The run's trigger input.
         trigger_type: The trigger type recorded on the run.
+        trigger_chain: The run's trigger chain (``tracecat.triggers.chain``),
+            the firing trigger last; empty for a kind that starts no chain.
 
     Returns:
         ``started``, or ``already_started`` if Temporal already has a run
@@ -240,6 +244,7 @@ async def start_workflow_target(
             trigger_type=trigger_type,
             registry_lock=published.registry_lock,
             trigger_id=target.trigger_id,
+            trigger_chain=trigger_chain,
         )
     except WorkflowAlreadyStartedError:
         return "already_started"
@@ -252,6 +257,7 @@ async def start_agent_target(
     target: AgentTarget,
     occurrence_key: str,
     message: str,
+    trigger_chain: Sequence[uuid.UUID] = (),
 ) -> StartOutcome:
     """Start one agent target: a turn in the binding's own session for the event.
 
@@ -264,6 +270,8 @@ async def start_agent_target(
         target: The binding to start.
         occurrence_key: The event's identity for this trigger.
         message: The turn's text, usually ``build_agent_message``.
+        trigger_chain: The chain a new session is created with
+            (``tracecat.triggers.chain``); empty for a kind that starts no chain.
 
     The caller checks first that the preset still exists (``live_presets``)
     and builds the message, refusing one that passes for a channel envelope.
@@ -285,7 +293,8 @@ async def start_agent_target(
             # Unpinned: each turn runs the preset's current version, so a
             # retry after the preset was fixed uses the fix.
             agent_preset_id=target.agent_preset_id,
-        )
+        ),
+        trigger_chain=trigger_chain,
     )
     # A session someone else created under this ID would get the event and
     # the instruction instead of the preset's own session.

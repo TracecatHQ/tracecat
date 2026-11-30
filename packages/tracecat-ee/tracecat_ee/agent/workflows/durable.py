@@ -1453,6 +1453,7 @@ class DurableAgentWorkflow:
                 harness_type=HarnessType(self.harness_type),
                 curr_run_id=curr_run_id,
                 prompt_run_id=args.prompt_run_id,
+                trigger_chain=args.trigger_chain,
                 initial_user_prompt=(
                     args.agent_args.user_prompt
                     if isinstance(args.agent_args.user_prompt, str)

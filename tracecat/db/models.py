@@ -2505,6 +2505,16 @@ class EventOutbox(Base):
         Integer, default=0, server_default="0", nullable=False
     )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chain: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc=(
+            "IDs of the triggers whose runs led to this event, oldest first "
+            "(tracecat.triggers.chain). Empty for an event from outside Tracecat."
+        ),
+    )
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
     )
@@ -4605,6 +4615,17 @@ class AgentSession(WorkspaceModel):
         default=list,
         server_default=text("'[]'::jsonb"),
         doc="Durable artifact panel projection for artifact-capable sessions",
+    )
+    trigger_chain: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc=(
+            "IDs of the triggers that led to this session, oldest first "
+            "(tracecat.triggers.chain). Set at creation and replaced when a "
+            "triggered run's turn is admitted; empty when none did."
+        ),
     )
     # Legacy fork source. Dual-written until the compatibility window closes.
     parent_session_id: Mapped[uuid.UUID | None] = mapped_column(

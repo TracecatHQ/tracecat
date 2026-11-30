@@ -325,6 +325,7 @@ async def prepare_workflow_agent_turn_activity(
             config = await _with_gateway_provider_config(
                 args.role, await _turn_config(service, args)
             )
+            created = False
             if agent_session is None:
                 agent_session, created = await service.get_or_create_session(
                     AgentSessionCreate(
@@ -337,7 +338,8 @@ async def prepare_workflow_agent_turn_activity(
                         agent_preset_id=args.agent_preset_id,
                         agent_preset_version_id=args.agent_preset_version_id,
                         backend_id=backend_id,
-                    )
+                    ),
+                    trigger_chain=args.trigger_chain,
                 )
                 if created:
                     await service.auto_title_session_on_first_prompt(
@@ -362,6 +364,11 @@ async def prepare_workflow_agent_turn_activity(
                 caller_run_id=input.run_id,
                 holder_ended=_holder_ended(admitting),
             )
+            if not created:
+                # Only once this run holds the session, so a refused
+                # continuation never rewrites the running turn's chain. The
+                # turn starts after this activity, so its tool calls see it.
+                await service.adopt_trigger_chain(agent_session, args.trigger_chain)
         except EntitlementRequired as e:
             # Retrying cannot help until the entitlement is restored.
             raise ApplicationError(

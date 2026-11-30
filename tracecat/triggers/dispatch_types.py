@@ -37,6 +37,9 @@ class ClaimedRow:
     """The ``next_attempt_at`` this claim set. It fences the finish: no later
     claim, release or retry can set the same value again, unlike ``attempts``,
     which a release gives back."""
+    chain: tuple[uuid.UUID, ...] = ()
+    """The triggers that led to the event (``tracecat.triggers.chain``). Each
+    target starts with this chain plus its own trigger."""
 
 
 @dataclass(frozen=True, slots=True)

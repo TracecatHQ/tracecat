@@ -101,7 +101,37 @@ async def test_a_workflow_start_sends_its_fixed_id_and_trigger() -> None:
         trigger_type=TriggerType.WEBHOOK,
         registry_lock=None,
         trigger_id=target.trigger_id,
+        # A kind that starts no chain passes none.
+        trigger_chain=(),
     )
+
+
+async def test_starts_pass_the_trigger_chain_through() -> None:
+    chain = [uuid.uuid4(), uuid.uuid4()]
+    executions = MagicMock()
+    executions.create_workflow_execution_wait_for_start = AsyncMock()
+    target = _workflow_target()
+    await start_workflow_target(
+        executions,
+        target=target,
+        published=_published(),
+        wf_exec_id=trigger_exec_id(target.binding_id, KEY, target.workflow_id),
+        payload={},
+        trigger_type=TriggerType.OBJECT_STORAGE,
+        trigger_chain=chain,
+    )
+    call = executions.create_workflow_execution_wait_for_start.await_args
+    assert call.kwargs["trigger_chain"] == chain
+
+    sessions = _sessions(object(), created=True)
+    await start_agent_target(
+        sessions,
+        target=_agent_target(),
+        occurrence_key=KEY,
+        message="hello",
+        trigger_chain=chain,
+    )
+    assert sessions.get_or_create_session.await_args.kwargs["trigger_chain"] == chain
 
 
 async def test_a_repeated_workflow_start_counts_as_done() -> None:

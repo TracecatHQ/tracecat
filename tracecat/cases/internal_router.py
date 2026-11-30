@@ -102,6 +102,7 @@ from tracecat.query.errors import TracecatQueryOverflowError, TracecatQueryTimeo
 from tracecat.query.lexical_types import LexicalSearchError, SearchMode
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.chain_context import current_trigger_chain
 from tracecat.validation.schemas import ValidationDetail
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.service import WorkflowExecutionsService
@@ -1241,6 +1242,8 @@ async def run_task(
                 else None
             ),
             correlation_id=build_case_task_correlation_id(task_id),
+            # A run started by an action or agent tool call continues its chain.
+            trigger_chain=await current_trigger_chain(session, role.workspace_id),
         )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e

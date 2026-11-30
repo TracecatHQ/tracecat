@@ -173,6 +173,7 @@ def _mint_action_executor_token(input: RunActionInput, role: Role) -> str:
         wf_id=str(input.run_context.wf_id),
         wf_exec_id=str(input.run_context.wf_run_id),
         ttl_seconds=_action_token_ttl_seconds(input),
+        trigger_chain=input.run_context.trigger_chain,
     )
 
 

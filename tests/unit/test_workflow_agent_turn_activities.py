@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -143,6 +143,7 @@ def _args(
     continue_existing_session: bool = False,
     config: AgentConfig | None = None,
     preset_slug: str | None = None,
+    trigger_chain: list[uuid.UUID] | None = None,
 ) -> AgentWorkflowArgs:
     return AgentWorkflowArgs(
         role=_role(),
@@ -166,6 +167,7 @@ def _args(
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=entity_id,
         continue_existing_session=continue_existing_session,
+        trigger_chain=trigger_chain or [],
     )
 
 
@@ -175,7 +177,10 @@ def _service(
     role = _role()
     created = SimpleNamespace(id=None, title="Alert triage", backend_id=backend_id)
 
-    async def get_or_create_session(args: AgentSessionCreate):
+    async def get_or_create_session(
+        args: AgentSessionCreate, *, trigger_chain: Sequence[uuid.UUID] = ()
+    ):
+        del trigger_chain
         if existing is not None:
             return existing, False
         created.id = args.id
@@ -215,6 +220,7 @@ def _service(
         get_or_create_session=AsyncMock(side_effect=get_or_create_session),
         auto_title_session_on_first_prompt=AsyncMock(),
         prepare_new_turn=AsyncMock(side_effect=prepare_new_turn),
+        adopt_trigger_chain=AsyncMock(),
     )
 
 
@@ -252,8 +258,14 @@ def _existing(**overrides: Any) -> SimpleNamespace:
     return SimpleNamespace(**(fields | overrides))
 
 
-def _continuing(existing: SimpleNamespace) -> AgentWorkflowArgs:
-    return _args(session_id=existing.id, continue_existing_session=True)
+def _continuing(
+    existing: SimpleNamespace, trigger_chain: list[uuid.UUID] | None = None
+) -> AgentWorkflowArgs:
+    return _args(
+        session_id=existing.id,
+        continue_existing_session=True,
+        trigger_chain=trigger_chain,
+    )
 
 
 async def _select(args: AgentWorkflowArgs) -> str | None:
@@ -284,7 +296,8 @@ async def test_builtin_backend_keeps_the_durable_workflow_path() -> None:
 @pytest.mark.anyio
 async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
     service = _service()
-    args = _args()
+    chain = [uuid.uuid4()]
+    args = _args(trigger_chain=chain)
     with _activity_env(service, selected="external"):
         assert await _select(args) == "external"
         # Selection writes nothing; the turn's parent prepares it.
@@ -292,6 +305,8 @@ async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
         turn = await _prepare(args)
 
     created = service.get_or_create_session.await_args.args[0]
+    # The session keeps the calling run's trigger chain for its tool calls.
+    assert service.get_or_create_session.await_args.kwargs["trigger_chain"] == chain
     assert created.id == args.agent_args.session_id
     assert created.backend_id == "external"
     assert created.entity_type is AgentSessionEntity.WORKFLOW
@@ -333,6 +348,29 @@ async def test_existing_session_keeps_its_own_backend() -> None:
     service.get_or_create_session.assert_not_awaited()
     service.auto_title_session_on_first_prompt.assert_not_awaited()
     assert turn.session_id == existing.id
+
+
+@pytest.mark.anyio
+async def test_a_triggered_run_continuing_a_session_hands_it_its_chain() -> None:
+    """The turn's tool calls read the chain from the session row."""
+    existing = _existing()
+    service = _service(existing=existing)
+    chain = [uuid.uuid4(), uuid.uuid4()]
+    with _activity_env(service, selected="oss"):
+        await _prepare(_continuing(existing, trigger_chain=chain))
+    service.adopt_trigger_chain.assert_awaited_once_with(existing, chain)
+
+
+@pytest.mark.anyio
+async def test_a_refused_continuation_leaves_the_running_turn_chain() -> None:
+    """Another run holds the session: its turn keeps its own chain."""
+    existing = _existing()
+    service = _service(existing=existing)
+    service.prepare_new_turn.side_effect = TracecatConflictError("session busy")
+    with _activity_env(service, selected="oss"):
+        with pytest.raises(ApplicationError):
+            await _prepare(_continuing(existing, trigger_chain=[uuid.uuid4()]))
+    service.adopt_trigger_chain.assert_not_awaited()
 
 
 @pytest.mark.anyio
