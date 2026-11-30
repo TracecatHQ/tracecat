@@ -280,14 +280,27 @@ async def _ensure_member(
     return user
 
 
-def _used_key(claims: ChannelLinkClaims) -> str:
-    return f"agent-channel-link:{claims.jti}"
+def _used_key(jti: str) -> str:
+    return f"agent-channel-link:{jti}"
 
 
 async def _ensure_unused(claims: ChannelLinkClaims) -> None:
     redis = await get_redis_client()
-    if await redis.exists(_used_key(claims)):
+    if await redis.exists(_used_key(claims.jti)):
         raise ChannelLinkInvalid("This link was already used")
+
+
+async def _claim_once(jti: str, exp: int) -> None:
+    """Mark a link token or sign-in state used until it expires."""
+    ttl = max(1, exp - int(datetime.now(UTC).timestamp()))
+    redis = await get_redis_client()
+    if not await redis.set_if_not_exists(_used_key(jti), "1", expire_seconds=ttl):
+        raise ChannelLinkInvalid("This link was already used")
+
+
+async def _release_claim(jti: str) -> None:
+    redis = await get_redis_client()
+    await redis.delete(_used_key(jti))
 
 
 async def _ensure_channels_member(
@@ -381,10 +394,7 @@ async def complete_channel_link(
             error=ChannelLinkError.WRONG_ACCOUNT,
         )
     # Claimed only after a matching sign-in, so a failed attempt can be retried.
-    ttl = max(1, claims.exp - int(datetime.now(UTC).timestamp()))
-    redis = await get_redis_client()
-    if not await redis.set_if_not_exists(_used_key(claims), "1", expire_seconds=ttl):
-        raise ChannelLinkInvalid("This link was already used")
+    await _claim_once(claims.jti, claims.exp)
     try:
         await _upsert_link(
             session,
@@ -396,7 +406,7 @@ async def complete_channel_link(
         await session.commit()
     except BaseException:
         # The link was not stored (or the request was cancelled); a retry must find it unused.
-        await redis.delete(_used_key(claims))
+        await _release_claim(claims.jti)
         raise
 
 
@@ -490,33 +500,40 @@ async def complete_settings_link(
 
     Raises:
         ChannelLinkInvalid: If another user started the sign-in, the user left the
-            org, or the signed-in tenant has no active bot in the org.
+            org, the state was used, or the signed-in tenant has no active bot in
+            the org.
     """
     _ensure_started_by(sign_in, user_id)
     organization_id = sign_in.organization_id
     await _ensure_channels_member(
         session, organization_id=organization_id, user_id=user_id
     )
-    signed_in = await require_channel_bot_admin().verify_provider_sign_in(
-        session,
-        _bot_service_role(organization_id, sign_in.workspace_id),
-        sign_in.bot_id,
-        code=code,
-        redirect_uri=channel_link_callback_url(),
-    )
-    if not await _has_active_bot(organization_id, signed_in.identity):
-        raise ChannelLinkInvalid(
-            "Your organization has no active bot in that provider tenant",
-            error=ChannelLinkError.NO_BOT,
+    # Nothing pins the provider user, so the state signs in once; a failure frees it.
+    await _claim_once(sign_in.jti, sign_in.exp)
+    try:
+        signed_in = await require_channel_bot_admin().verify_provider_sign_in(
+            session,
+            _bot_service_role(organization_id, sign_in.workspace_id),
+            sign_in.bot_id,
+            code=code,
+            redirect_uri=channel_link_callback_url(),
         )
-    await _upsert_link(
-        session,
-        organization_id=organization_id,
-        identity=signed_in.identity,
-        user_id=user_id,
-        provider_email=signed_in.email,
-    )
-    await session.commit()
+        if not await _has_active_bot(organization_id, signed_in.identity):
+            raise ChannelLinkInvalid(
+                "Your organization has no active bot in that provider tenant",
+                error=ChannelLinkError.NO_BOT,
+            )
+        await _upsert_link(
+            session,
+            organization_id=organization_id,
+            identity=signed_in.identity,
+            user_id=user_id,
+            provider_email=signed_in.email,
+        )
+        await session.commit()
+    except BaseException:
+        await _release_claim(sign_in.jti)
+        raise
 
 
 async def complete_sign_in(

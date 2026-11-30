@@ -790,6 +790,32 @@ async def test_settings_sign_in_links_only_a_tenant_with_an_active_bot(
     assert actor.user_id == user.id
 
 
+async def test_a_settings_sign_in_state_links_once(
+    session: AsyncSession, org: _Org, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _entitle(session, org.organization_id, monkeypatch)
+    _bots_read_in(session, monkeypatch)
+    bot = await _bot(session, org)
+    user = await _user(session, org)
+    admin = _SignedInAs(_identity("U22"))
+    monkeypatch.setattr(
+        channel_users_service, "require_channel_bot_admin", lambda: admin
+    )
+    sign_in = read_settings_sign_in_state(_settings_sign_in(org, user, bot.id))
+    await complete_settings_link(session, sign_in=sign_in, code="c", user_id=user.id)
+
+    # A replayed state is refused, even for another provider user.
+    admin.identity = _identity("U23")
+    with pytest.raises(ChannelLinkInvalid, match="already used"):
+        await complete_settings_link(
+            session, sign_in=sign_in, code="c", user_id=user.id
+        )
+    actor = await resolve_channel_actor(
+        session, organization_id=org.organization_id, identity=_identity("U23")
+    )
+    assert actor.user_id is None
+
+
 @pytest.mark.parametrize(
     ("refusal", "error"),
     [
