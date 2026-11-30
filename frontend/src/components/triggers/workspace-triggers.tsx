@@ -45,6 +45,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useDebounce } from "@/hooks/use-debounce"
 import { type TriggerListFilters, useTriggers } from "@/hooks/use-triggers"
@@ -335,7 +336,9 @@ export function WorkspaceTriggers() {
           error={showFormsError ? forms.error : null}
           kindColumn={kindColumn}
         />
-        {noRows && !hasNextPage && !error && !showFormsError ? (
+        {noRows &&
+        !(tab !== "form" && (hasNextPage || error)) &&
+        !showFormsError ? (
           <div className="px-4 py-9 text-center text-xs text-muted-foreground">
             {filtered ? (
               <>
@@ -365,33 +368,28 @@ export function WorkspaceTriggers() {
   return (
     <div className="flex size-full flex-col overflow-hidden">
       {showTabs ? (
-        <div
-          role="tablist"
-          aria-label="Trigger kinds"
-          className="flex h-10 shrink-0 items-stretch gap-0.5 overflow-x-auto border-b px-2"
-        >
-          <KindTabButton
-            selected={tab === "all"}
-            onSelect={() => selectTab("all")}
-            label="All"
-            count={allCount}
-          />
-          {kindTabs.map(({ tab: kindTab, count }) => (
-            <KindTabButton
-              key={kindTab}
-              selected={tab === kindTab}
-              onSelect={() => selectTab(kindTab)}
-              label={kindTabLabel(kindTab)}
-              count={count}
-              icon={
-                <KindTabIcon
-                  tab={kindTab}
-                  className="size-3.5 text-muted-foreground"
-                />
-              }
-            />
-          ))}
-        </div>
+        <Tabs value={tab} onValueChange={selectTab}>
+          <TabsList
+            aria-label="Trigger kinds"
+            className="flex h-10 w-full shrink-0 items-stretch justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0 px-2"
+          >
+            <KindTab value="all" label="All" count={allCount} />
+            {kindTabs.map(({ tab: kindTab, count }) => (
+              <KindTab
+                key={kindTab}
+                value={kindTab}
+                label={kindTabLabel(kindTab)}
+                count={count}
+                icon={
+                  <KindTabIcon
+                    tab={kindTab}
+                    className="size-3.5 text-muted-foreground"
+                  />
+                }
+              />
+            ))}
+          </TabsList>
+        </Tabs>
       ) : null}
       <div className="flex h-10 shrink-0 items-center gap-2 border-b pl-2.5 pr-4">
         <ListHeaderSearch
@@ -466,38 +464,29 @@ function useTargetOptions(workspaceId: string): FilterOption<TargetValue>[] {
   )
 }
 
-function KindTabButton({
-  selected,
-  onSelect,
+function KindTab({
+  value,
   label,
   count,
   icon,
 }: {
-  selected: boolean
-  onSelect: () => void
+  value: ListTab
   label: string
   count: number
   icon?: React.ReactNode
 }) {
   return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={selected}
-      onClick={onSelect}
-      className={cn(
-        "-mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-xs font-medium transition-colors",
-        selected
-          ? "border-foreground text-foreground"
-          : "border-transparent text-muted-foreground hover:text-foreground"
-      )}
+    <TabsTrigger
+      value={value}
+      disableUnderline
+      className="h-full shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-2.5 text-xs text-muted-foreground hover:text-foreground data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground"
     >
       {icon}
       {label}
       <span className="text-[10px] font-normal text-muted-foreground">
         {count}
       </span>
-    </button>
+    </TabsTrigger>
   )
 }
 

@@ -335,6 +335,7 @@ from tracecat.triggers.runs.schemas import (
 )
 from tracecat.triggers.runs.service import TriggerRunsService
 from tracecat.triggers.schemas import (
+    TRIGGER_SEARCH_MAX_LENGTH,
     BindingTarget,
     EventSourceConfig,
     EventSourceCreate,
@@ -7117,7 +7118,7 @@ async def list_triggers(
     workflow_id: MCPWorkflowUUID | None = None,
     agent_preset_id: uuid.UUID | None = None,
     status: Literal["online", "offline"] | None = None,
-    search: str | None = None,
+    search: Annotated[str, Field(max_length=TRIGGER_SEARCH_MAX_LENGTH)] | None = None,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPTriggerListResponse:

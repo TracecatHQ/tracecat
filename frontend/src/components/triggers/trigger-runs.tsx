@@ -201,7 +201,8 @@ function RunRow({
           <span className="block truncate text-xs font-medium">{name}</span>
         )}
       </div>
-      <span className="w-14 shrink-0 text-xs text-muted-foreground">
+      {/* The icon says the same; narrow screens give the name the room. */}
+      <span className="hidden w-14 shrink-0 text-xs text-muted-foreground sm:inline">
         {isAgent ? "Agent" : "Workflow"}
       </span>
       <span

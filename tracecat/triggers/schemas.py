@@ -481,6 +481,10 @@ class LockedTriggerCount(Schema):
     count: int = Field(description="How many such triggers match the list's filters")
 
 
+TRIGGER_SEARCH_MAX_LENGTH = 255
+"""The longest name search a trigger list takes: a trigger name's own cap."""
+
+
 class TriggerKindCount(Schema):
     """How many triggers of one kind the workspace has that a list can show."""
 

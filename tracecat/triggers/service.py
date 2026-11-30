@@ -374,7 +374,8 @@ class TriggersService(BaseWorkspaceService):
         Kinds the caller may not read (``_check_kind_readable``) and kinds
         this version does not know are left out. Those left out because the
         plan lacks their feature are counted in ``locked``, so the tab can say
-        they exist. ``source_id`` keeps triggers that read that source.
+        they exist; that count follows every filter but ``status`` and
+        ``search``. ``source_id`` keeps triggers that read that source.
         ``workflow_id`` and ``agent_preset_id`` keep triggers with a binding
         to that target; every binding of a kept trigger is still returned.
         ``status`` keeps online or offline triggers, and ``search`` those
@@ -409,13 +410,16 @@ class TriggersService(BaseWorkspaceService):
             filters.append(
                 _has_binding(TriggerBinding.agent_preset_id == agent_preset_id)
             )
+        # Status and name narrow the page only: the locked count never answers
+        # them, so it can't reveal a hidden trigger's name or state.
+        listed = list(filters)
         if status is not None:
-            filters.append(Trigger.status == status.value)
+            listed.append(Trigger.status == status.value)
         if search:
-            filters.append(Trigger.name.icontains(search, autoescape=True))
+            listed.append(Trigger.name.icontains(search, autoescape=True))
         result = await paginate(
             self.session,
-            select(Trigger).where(*filters, Trigger.kind.in_(readable)),
+            select(Trigger).where(*listed, Trigger.kind.in_(readable)),
             page=page,
             order_by=(Trigger.created_at.desc(), Trigger.surrogate_id.desc()),
         )

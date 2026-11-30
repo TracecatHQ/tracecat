@@ -899,6 +899,13 @@ async def test_reads_hide_object_storage_triggers_without_the_plan(
     # Kind counts ignore the filters and leave out the kind the plan hides.
     assert [(c.kind, c.count) for c in page.counts] == [(TriggerKind.SCHEDULE, 1)]
     assert schedules_only.counts == page.counts
+    # Name and status never reach the locked count, so it can't be used to
+    # guess a hidden trigger's name or state.
+    searched = await triggers.list_triggers(
+        PageParams(limit=10), search="no such name", status=TriggerStatus.ONLINE
+    )
+    assert searched.items == []
+    assert searched.locked == page.locked
     with pytest.raises(EntitlementRequired):
         await triggers.get_trigger(uploads_id)
 

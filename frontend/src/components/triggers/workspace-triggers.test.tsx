@@ -406,6 +406,25 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
     )
   })
 
+  it("moves between kind tabs with the arrow keys", async () => {
+    const user = userEvent.setup()
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [TRIGGER, SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.click(await screen.findByRole("tab", { name: /All/ }))
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getByRole("tab", { name: /Schedule/ })).toHaveFocus()
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers?kind=schedule",
+      { scroll: false }
+    )
+  })
+
   it("hides the tab row with fewer than two kinds", async () => {
     jest.mocked(triggersListTriggers).mockResolvedValue({
       items: [SCHEDULE_TRIGGER],

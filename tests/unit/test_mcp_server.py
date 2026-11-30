@@ -10599,6 +10599,14 @@ async def test_list_triggers_passes_its_filters_to_the_service(
 
 
 @pytest.mark.anyio
+async def test_list_triggers_caps_search_as_the_route_does() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    search = tools["list_triggers"].parameters["properties"]["search"]
+
+    assert {"type": "string", "maxLength": 255} in search["anyOf"]
+
+
+@pytest.mark.anyio
 async def test_update_trigger_builds_the_update_and_reads_it_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

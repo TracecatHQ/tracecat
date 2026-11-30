@@ -18,6 +18,7 @@ from tracecat.pagination import CursorPaginatedResponse, PageParams, PaginationE
 from tracecat.triggers.dependencies import require_event_sources_enabled
 from tracecat.triggers.enums import TriggerKind, TriggerStatus
 from tracecat.triggers.schemas import (
+    TRIGGER_SEARCH_MAX_LENGTH,
     EventSourceCreate,
     EventSourceRead,
     EventSourceUpdate,
@@ -40,7 +41,6 @@ event_sources_router = APIRouter(
 triggers_router = APIRouter(prefix="/triggers", tags=["triggers"])
 
 PageQuery = Annotated[PageParams, Depends()]
-TRIGGER_SEARCH_MAX_LENGTH = 255
 
 
 def _errors(*codes: int) -> dict[int | str, dict[str, Any]]:

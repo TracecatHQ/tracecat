@@ -233,6 +233,32 @@ describe("Forms in the Triggers tab", () => {
     ).toBeInTheDocument()
   })
 
+  it("says no forms match on the Form tab, whatever the trigger list holds", async () => {
+    const user = userEvent.setup()
+    searchParams = new URLSearchParams("kind=form")
+    // More trigger pages, and a failed one: neither belongs to the Form tab.
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE],
+      has_more: true,
+      next_cursor: "next",
+      counts: [{ kind: "schedule", count: 60 }],
+    })
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Search triggers" }),
+      "no such form"
+    )
+    expect(
+      await screen.findByText("No triggers match these filters.")
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull()
+  })
+
   it("lists a form below a case trigger", async () => {
     jest
       .mocked(triggersListTriggers)

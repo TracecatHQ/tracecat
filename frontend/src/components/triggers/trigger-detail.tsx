@@ -224,7 +224,7 @@ function TriggerDetailBody({
       </div>
 
       <Tabs value={tab} onValueChange={selectTab} className="space-y-8">
-        <TabsList className="flex h-auto w-full justify-start gap-5 overflow-x-auto rounded-none border-b bg-transparent p-0">
+        <TabsList className="flex h-auto w-full justify-start gap-5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0">
           <TriggerTab value="overview" label="Overview" />
           <TriggerTab value="runs" label="Runs" />
           {isObjectStorage ? (
@@ -367,7 +367,7 @@ function TriggerTab({
     <TabsTrigger
       value={value}
       disableUnderline
-      className="-mb-px h-9 gap-1.5 rounded-none border-b-2 border-transparent px-0 text-xs data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+      className="h-9 gap-1.5 rounded-none border-b-2 border-transparent px-0 text-xs data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground"
     >
       {label}
       {count !== undefined ? (
@@ -465,7 +465,8 @@ function TargetRow({
           </p>
         ) : null}
       </div>
-      <span className="w-14 shrink-0 text-xs text-muted-foreground">
+      {/* The icon says the same; narrow screens give the name the room. */}
+      <span className="hidden w-14 shrink-0 text-xs text-muted-foreground sm:inline">
         {isAgent ? "Agent" : "Workflow"}
       </span>
       <span className="w-16 shrink-0">
