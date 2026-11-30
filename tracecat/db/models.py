@@ -4595,7 +4595,8 @@ class AgentSession(WorkspaceModel):
         server_default="{}",
         doc=(
             "IDs of the triggers that led to this session, oldest first "
-            "(tracecat.triggers.chain). Set at creation; empty when none did."
+            "(tracecat.triggers.chain). Set at creation and replaced when a "
+            "triggered run's turn is admitted; empty when none did."
         ),
     )
     # Legacy fork source. Dual-written until the compatibility window closes.

@@ -76,6 +76,7 @@ from tracecat.storage.object import (
     retrieve_stored_object,
 )
 from tracecat.temporal.fairness import org_priority
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH, TriggerChainTooLongError
 from tracecat.workflow.executions.common import (
     HISTORY_TO_WF_EVENT_TYPE,
     build_query,
@@ -2171,6 +2172,11 @@ class WorkflowExecutionsService:
         """Start a DSL workflow run, paced by the org's start rate."""
         if self.role is None:
             raise ValueError("Role is required to dispatch a workflow")
+        # Refuse before reserving a start slot or storing the inputs.
+        if len(trigger_chain) > TRIGGER_CHAIN_MAX_LENGTH:
+            raise TriggerChainTooLongError(
+                f"A trigger chain holds at most {TRIGGER_CHAIN_MAX_LENGTH} triggers"
+            )
         if rpc_timeout := config.TEMPORAL__CLIENT_RPC_TIMEOUT:
             kwargs["rpc_timeout"] = datetime.timedelta(seconds=float(rpc_timeout))
         if task_timeout := config.TEMPORAL__TASK_TIMEOUT:

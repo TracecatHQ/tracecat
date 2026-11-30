@@ -566,3 +566,35 @@ async def test_case_task_run_continues_the_request_chain() -> None:
         ctx_trigger_chain.reset(reset)
     assert start.await_args is not None
     assert start.await_args.kwargs["trigger_chain"] == tuple(chain)
+
+
+@pytest.mark.anyio
+async def test_current_chain_without_a_workspace_ignores_the_run_context() -> None:
+    """An agent's request with no workspace never falls back to a run's chain."""
+    reset_session = ctx_agent_session_id.set(uuid.uuid4())
+    reset_run = ctx_run.set(_run_context(_ids(2)))
+    try:
+        assert await current_trigger_chain(AsyncMock(), None) == ()
+    finally:
+        ctx_run.reset(reset_run)
+        ctx_agent_session_id.reset(reset_session)
+
+
+@pytest.mark.anyio
+async def test_a_too_long_chain_is_refused_before_a_start_slot() -> None:
+    role = Role(
+        type="service",
+        service_id="tracecat-runner",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+    service = WorkflowExecutionsService(client=MagicMock(), role=role)
+    reserve = AsyncMock()
+    with patch.object(service, "_reserve_start", reserve):
+        with pytest.raises(TriggerChainTooLongError):
+            await service.create_workflow_execution_wait_for_start(
+                MagicMock(),
+                wf_id=WorkflowUUID.new_uuid4(),
+                trigger_chain=_ids(TRIGGER_CHAIN_MAX_LENGTH + 1),
+            )
+    reserve.assert_not_awaited()

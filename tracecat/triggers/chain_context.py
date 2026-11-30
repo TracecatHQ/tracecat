@@ -43,8 +43,9 @@ async def current_trigger_chain(
     """
     if chain := ctx_trigger_chain.get():
         return chain
-    agent_session_id = ctx_agent_session_id.get()
-    if agent_session_id is not None and workspace_id is not None:
+    if (agent_session_id := ctx_agent_session_id.get()) is not None:
+        if workspace_id is None:
+            return ()
         stored = await session.scalar(
             select(AgentSession.trigger_chain).where(
                 AgentSession.id == agent_session_id,

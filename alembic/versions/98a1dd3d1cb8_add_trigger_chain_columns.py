@@ -50,5 +50,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.drop_column("agent_session", "trigger_chain")
     op.drop_column("event_outbox", "chain")
