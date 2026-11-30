@@ -206,11 +206,12 @@ export function CaseDurationMetrics({
               <span className="min-w-0 truncate text-sm text-muted-foreground">
                 {metric.name}
               </span>
-              {/* pr-6 matches the select triggers' inset, so values end on
-                  the same edge as the Properties values below. */}
+              {/* Trailing indicator keeps the dot and check in one column;
+                  pr-6 matches the select triggers' inset, so it ends on the
+                  same edge as the Properties values below. */}
               <span className="ml-auto flex shrink-0 items-center gap-1.5 pr-6 text-sm tabular-nums text-foreground">
-                <MetricStateIndicator state={metric.state} />
                 {metric.displayValue}
+                <MetricStateIndicator state={metric.state} />
               </span>
             </div>
           </MetricHoverCard>
