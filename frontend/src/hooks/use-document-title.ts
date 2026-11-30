@@ -30,6 +30,8 @@ type TitleClaim = { title: string }
 
 // The most recently mounted claim owns the tab title.
 const claims: TitleClaim[] = []
+// `document.title` strips and collapses ASCII whitespace when read.
+const TITLE_WHITESPACE = /[\t\n\f\r ]+/g
 let headObserver: MutationObserver | null = null
 
 function applyTitle() {
@@ -49,10 +51,13 @@ function applyTitle() {
  */
 export function useDocumentTitle(title: string | null | undefined) {
   useEffect(() => {
-    if (!title || typeof document === "undefined") {
+    // Store the title as the browser reads it back, or `applyTitle` would
+    // rewrite it on every `<head>` mutation it causes.
+    const normalizedTitle = title?.replace(TITLE_WHITESPACE, " ").trim()
+    if (!normalizedTitle || typeof document === "undefined") {
       return
     }
-    const claim: TitleClaim = { title }
+    const claim: TitleClaim = { title: normalizedTitle }
     claims.push(claim)
     if (!headObserver && typeof MutationObserver !== "undefined") {
       headObserver = new MutationObserver(applyTitle)

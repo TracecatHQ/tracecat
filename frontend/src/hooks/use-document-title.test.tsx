@@ -60,4 +60,13 @@ describe("useDocumentTitle", () => {
     expect(document.title).toBe("Skills › Triage")
     unmount()
   })
+
+  it("settles on titles with repeated whitespace", async () => {
+    const { unmount } = render(
+      <TitleClaim title={"CASE-1  Phishing\n email"} />
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.title).toBe("CASE-1 Phishing email")
+    unmount()
+  })
 })
