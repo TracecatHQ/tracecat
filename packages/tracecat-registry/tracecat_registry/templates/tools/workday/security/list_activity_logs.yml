@@ -1,0 +1,70 @@
+type: action
+definition:
+  title: List user activity logs
+  description: "Retrieve a collection of user activity log entries in a specified time frame. Requires user activity logging to be enabled in the tenant."
+  display_group: Workday
+  doc_url: https://developer.workday.com/rest-api-explorer/docs/privacy/v1#get-/activityLogging
+  namespace: tools.workday
+  name: list_activity_logs
+  secrets:
+  - type: oauth
+    provider_id: workday
+    grant_type: authorization_code
+  expects:
+    from:
+      type: str
+      description: "The date and time of the earliest log entry. The default timezone is UTC/GMT. The time format is \"{yyyy}-{mm}-{dd}T{hh}:{mm}:{ss}Z\"."
+    to:
+      type: str
+      description: "The date and time of the latest log entry. The default timezone is UTC/GMT. The time format is \"{yyyy}-{mm}-{dd}T{hh}:{mm}:{ss}Z\"."
+    instancesReturned:
+      type: int | None
+      description: "This number multiplied by 10,000 determines the total number of requested user activity instances."
+      default: null
+    returnUserActivityEntryCount:
+      type: bool | None
+      description: "If true, returns only the total count of user activity instances for the specified parameters."
+      default: null
+    systemAccount:
+      type: str | None
+      description: "The system account to filter user activity entries by."
+      default: null
+    taskId:
+      type: str | None
+      description: "The Workday ID of the task to filter user activity entries by."
+      default: null
+    limit:
+      type: int | None
+      description: "The maximum number of objects in a single response. The default is 20. The maximum is 100."
+      default: null
+    offset:
+      type: int | None
+      description: "The zero-based index of the first object in a response collection. The default is 0. Use offset with the limit parameter to control paging of a response collection."
+      default: null
+    base_url:
+      type: str | None
+      description: Workday services host, e.g. https://wd2-impl-services1.workday.com. Defaults to the `workday.base_url` workspace variable.
+      default: null
+    tenant:
+      type: str | None
+      description: Workday tenant name. Defaults to the `workday.tenant` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/api/privacy/v1/${{ inputs.tenant || VARS.workday.tenant }}/activityLogging
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.workday_oauth.WORKDAY_USER_TOKEN }}
+        Accept: application/json
+      params:
+        from: ${{ inputs.from }}
+        to: ${{ inputs.to }}
+        instancesReturned: ${{ inputs.instancesReturned }}
+        returnUserActivityEntryCount: ${{ inputs.returnUserActivityEntryCount }}
+        systemAccount: ${{ inputs.systemAccount }}
+        taskId: ${{ inputs.taskId }}
+        limit: ${{ inputs.limit }}
+        offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}

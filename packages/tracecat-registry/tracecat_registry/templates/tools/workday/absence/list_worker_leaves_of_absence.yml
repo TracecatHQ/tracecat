@@ -1,0 +1,65 @@
+type: action
+definition:
+  title: List worker leaves of absence
+  description: "Retrieve the leaves of absence for a specified worker ID."
+  display_group: Workday
+  doc_url: https://developer.workday.com/rest-api-explorer/docs/absenceManagement/v5#get-/workers/-ID-/leavesOfAbsence
+  namespace: tools.workday
+  name: list_worker_leaves_of_absence
+  secrets:
+  - type: oauth
+    provider_id: workday
+    grant_type: authorization_code
+  expects:
+    ID:
+      type: str
+      description: "The Workday ID of the resource."
+    fromDate:
+      type: str | None
+      description: "The start of a date range filter using the yyyy-mm-dd format."
+      default: null
+    leaveType:
+      type: list[str] | None
+      description: "The Workday ID of the type of leave of absence. You can specify multiple leaveType query parameters."
+      default: null
+    status:
+      type: list[str] | None
+      description: "The Workday ID of the status of the leave of absence. The valid statuses are Successfully Completed, In Progress, Canceled, Rescinded, and Process Terminated."
+      default: null
+    toDate:
+      type: str | None
+      description: "The end of a date range filter using the yyyy-mm-dd format."
+      default: null
+    limit:
+      type: int | None
+      description: "The maximum number of objects in a single response. The default is 20. The maximum is 100."
+      default: null
+    offset:
+      type: int | None
+      description: "The zero-based index of the first object in a response collection. The default is 0. Use offset with the limit parameter to control paging of a response collection."
+      default: null
+    base_url:
+      type: str | None
+      description: Workday services host, e.g. https://wd2-impl-services1.workday.com. Defaults to the `workday.base_url` workspace variable.
+      default: null
+    tenant:
+      type: str | None
+      description: Workday tenant name. Defaults to the `workday.tenant` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/api/absenceManagement/v5/${{ inputs.tenant || VARS.workday.tenant }}/workers/${{ FN.url_encode(inputs.ID) }}/leavesOfAbsence
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.workday_oauth.WORKDAY_USER_TOKEN }}
+        Accept: application/json
+      params:
+        fromDate: ${{ inputs.fromDate }}
+        leaveType: ${{ inputs.leaveType }}
+        status: ${{ inputs.status }}
+        toDate: ${{ inputs.toDate }}
+        limit: ${{ inputs.limit }}
+        offset: ${{ inputs.offset }}
+  returns: ${{ steps.request.result }}
