@@ -11,7 +11,6 @@ import type {
   CaseVerdict,
 } from "@/client"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
-import { CommentSection } from "@/components/cases/case-comments-section"
 import { CaseDurationMetrics } from "@/components/cases/case-duration-metrics"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
 import { CasePanelContent } from "@/components/cases/case-panel-content"
@@ -93,7 +92,7 @@ interface CasePanelViewProps {
   onTabChange?: (tab: string) => void
 }
 
-/** Full case details view: panel tabs, title, tags, active panel, comments, and the properties rail. */
+/** Full case details view: panel tabs, title, tags, active panel, and the properties rail. */
 export function CasePanelView({
   caseId,
   embedded = false,
@@ -172,12 +171,6 @@ export function CasePanelView({
   const [rootNode, setRootNode] = useState<HTMLDivElement | null>(null)
   const canDock = useIsAtLeastWidth(rootNode, CASE_DETAILS_DOCK_MIN_WIDTH)
   const isSessionsPanel = activePanel === "agent-sessions"
-  // Comments stay mounted (hidden) on Agent sessions so a draft survives, but
-  // a case opened straight on that tab does not load them until they show.
-  const [commentsShown, setCommentsShown] = useState(!isSessionsPanel)
-  if (!isSessionsPanel && !commentsShown) {
-    setCommentsShown(true)
-  }
   const showDockedDetails = !embedded && canDock && !isSessionsPanel
   const showInlineDetails = !embedded && !canDock
 
@@ -643,8 +636,7 @@ export function CasePanelView({
             </div>
           )}
           {/* One tree for every panel: Agent sessions hides the body below
-              the header instead of swapping layouts, so the tab keeps focus
-              and a comment draft survives the visit. */}
+              the header instead of swapping layouts, so the tab keeps focus. */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {/* The viewport override neutralizes Radix's `display: table`
                 sizing div, whose intrinsic sizing lets any nowrap text (a
@@ -712,29 +704,10 @@ export function CasePanelView({
                     />
                   </div>
                 )}
-
-                {/* Comments are not a panel: they always render below whichever
-                  panel is active, separated by whitespace only — no rule, no
-                  heading. The section landmark hands AT the boundary that the
-                  missing heading would have marked. Nothing pins over the top
-                  of the scroll viewport anymore, so anchored scrolls need no
-                  offset. */}
-                <section
-                  aria-label="Comments"
-                  className={cn(
-                    embedded ? "mt-10" : "mt-16",
-                    isSessionsPanel && "hidden"
-                  )}
-                >
-                  {commentsShown && (
-                    <CommentSection caseId={caseId} workspaceId={workspaceId} />
-                  )}
-                </section>
               </div>
             </ScrollArea>
             {/* Agent sessions takes the whole panel below the header: no
-                  properties, no comments, and the transcript owns its
-                  scroll. */}
+                  properties, and the transcript owns its scroll. */}
             {isSessionsPanel && (
               <div
                 role="tabpanel"
