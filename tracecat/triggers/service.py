@@ -1105,6 +1105,7 @@ class TriggersService(BaseWorkspaceService):
                 ``invalid`` for a ``schedule``, ``webhook`` or ``case_trigger``
                 trigger, whose one target is fixed.
         """
+        await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
         trigger = await self._get_trigger_row(trigger_id)
         await self._check_bindings_editable(trigger)
@@ -1186,10 +1187,10 @@ class TriggersService(BaseWorkspaceService):
             TriggerError: ``invalid`` for a change to the own workflow's binding.
             EntitlementRequired: Without ``trigger_targets``.
         """
-        if (
-            entitlement := TARGETS_ENTITLEMENT_BY_TRIGGER_KIND.get(change.kind)
-        ) is None:
+        if change.kind == TriggerKind.OBJECT_STORAGE:
             return
+        # Subscripted, so a kind added without an entry fails closed.
+        entitlement = TARGETS_ENTITLEMENT_BY_TRIGGER_KIND[change.kind]
         if change.change != BindingChange.CREATED and (
             change.target_type == TriggerTargetType.WORKFLOW
             and change.workflow_id is not None
