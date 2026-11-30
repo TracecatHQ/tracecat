@@ -2834,6 +2834,7 @@ function getPageConfig(
   if (pagePath.startsWith("/credentials")) {
     return {
       title: "Credentials",
+      documentTitle: formatDocumentTitle("Workspace", "Credentials"),
       actions: <CredentialsActions />,
     }
   }
@@ -2848,6 +2849,7 @@ function getPageConfig(
   if (pagePath.startsWith("/service-accounts")) {
     return {
       title: "Service accounts",
+      documentTitle: formatDocumentTitle("Workspace", "Service accounts"),
       actions: <ServiceAccountsActions />,
     }
   }
@@ -2855,6 +2857,7 @@ function getPageConfig(
   if (pagePath.startsWith("/mcp")) {
     return {
       title: "MCP access",
+      documentTitle: formatDocumentTitle("Workspace", "MCP access"),
       actions: <McpAccessActions />,
     }
   }
@@ -2894,6 +2897,7 @@ function getPageConfig(
   if (pagePath === "/members") {
     return {
       title: "Members",
+      documentTitle: formatDocumentTitle("Workspace", "Members"),
       actions: <MembersActions />,
     }
   }
