@@ -537,12 +537,16 @@ class AgentSessionService(BaseWorkspaceService):
         channel_context: dict[str, Any] | None = None,
         agents_binding: ResolvedAgentsConfig | None = None,
         persist_agents_binding: bool = True,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> AgentSession:
         """Create a new agent session.
 
         Args:
             args: Session creation parameters.
             channel_context: Trusted external channel metadata to bind to session.
+            trigger_chain: The triggers that led to the session
+                (``tracecat.triggers.chain``). Internal; never taken from a
+                request body.
             agents_binding: Already-resolved internal subagent binding from the
                 workflow.
             persist_agents_binding: Store legacy session topology. New durable
@@ -623,6 +627,7 @@ class AgentSessionService(BaseWorkspaceService):
             backend_id=args.backend_id,
             harness_type=args.harness_type or backend.default_harness,
             spawned_by_session_id=args.spawned_by_session_id,
+            trigger_chain=list(trigger_chain),
         )
         # Use provided ID if given, otherwise DB default generates one
         if args.id:
@@ -972,6 +977,7 @@ class AgentSessionService(BaseWorkspaceService):
         *,
         agents_binding: ResolvedAgentsConfig | None = None,
         persist_agents_binding: bool = True,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> tuple[AgentSession, bool]:
         """Get an existing session or create a new one.
 
@@ -979,6 +985,8 @@ class AgentSessionService(BaseWorkspaceService):
 
         Args:
             args: Session creation parameters.
+            trigger_chain: The chain a new session is created with. An existing
+                session keeps its own.
 
         Returns:
             Tuple of (AgentSession, created) where created is True if new.
@@ -991,6 +999,7 @@ class AgentSessionService(BaseWorkspaceService):
             args,
             agents_binding=agents_binding,
             persist_agents_binding=persist_agents_binding,
+            trigger_chain=trigger_chain,
         )
         return new_session, True
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
@@ -143,6 +143,7 @@ def _args(
     continue_existing_session: bool = False,
     config: AgentConfig | None = None,
     preset_slug: str | None = None,
+    trigger_chain: list[uuid.UUID] | None = None,
 ) -> AgentWorkflowArgs:
     return AgentWorkflowArgs(
         role=_role(),
@@ -166,6 +167,7 @@ def _args(
         entity_type=AgentSessionEntity.WORKFLOW,
         entity_id=entity_id,
         continue_existing_session=continue_existing_session,
+        trigger_chain=trigger_chain or [],
     )
 
 
@@ -175,7 +177,10 @@ def _service(
     role = _role()
     created = SimpleNamespace(id=None, title="Alert triage", backend_id=backend_id)
 
-    async def get_or_create_session(args: AgentSessionCreate):
+    async def get_or_create_session(
+        args: AgentSessionCreate, *, trigger_chain: Sequence[uuid.UUID] = ()
+    ):
+        del trigger_chain
         if existing is not None:
             return existing, False
         created.id = args.id
@@ -284,7 +289,8 @@ async def test_builtin_backend_keeps_the_durable_workflow_path() -> None:
 @pytest.mark.anyio
 async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
     service = _service()
-    args = _args()
+    chain = [uuid.uuid4()]
+    args = _args(trigger_chain=chain)
     with _activity_env(service, selected="external"):
         assert await _select(args) == "external"
         # Selection writes nothing; the turn's parent prepares it.
@@ -292,6 +298,8 @@ async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
         turn = await _prepare(args)
 
     created = service.get_or_create_session.await_args.args[0]
+    # The session keeps the calling run's trigger chain for its tool calls.
+    assert service.get_or_create_session.await_args.kwargs["trigger_chain"] == chain
     assert created.id == args.agent_args.session_id
     assert created.backend_id == "external"
     assert created.entity_type is AgentSessionEntity.WORKFLOW

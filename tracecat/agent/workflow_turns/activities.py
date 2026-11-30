@@ -337,7 +337,8 @@ async def prepare_workflow_agent_turn_activity(
                         agent_preset_id=args.agent_preset_id,
                         agent_preset_version_id=args.agent_preset_version_id,
                         backend_id=backend_id,
-                    )
+                    ),
+                    trigger_chain=args.trigger_chain,
                 )
                 if created:
                     await service.auto_title_session_on_first_prompt(

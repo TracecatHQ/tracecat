@@ -80,6 +80,7 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.chain import extend_trigger_chain
 from tracecat.triggers.dispatch_types import (
     AgentTarget,
     Backlog,
@@ -362,6 +363,7 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             EventOutbox.payload,
             EventOutbox.attempts,
             EventOutbox.next_attempt_at,
+            EventOutbox.chain,
         )
     )
     claimed = {
@@ -373,6 +375,7 @@ async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[Clai
             payload=row.payload,
             attempts=row.attempts,
             lease_until=row.next_attempt_at,
+            chain=tuple(row.chain),
         )
         for row in result
     }
@@ -781,6 +784,7 @@ class TriggerOutboxDispatcher:
                 trigger_type=TriggerType.OBJECT_STORAGE,
                 registry_lock=published.registry_lock,
                 trigger_id=target.trigger_id,
+                trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
             )
         except WorkflowAlreadyStartedError:
             return "already_started"
@@ -816,7 +820,8 @@ class TriggerOutboxDispatcher:
                     # Unpinned: each turn runs the preset's current version, so a
                     # retry after the preset was fixed uses the fix.
                     agent_preset_id=target.agent_preset_id,
-                )
+                ),
+                trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
             )
             # A session someone else created under this ID would get the event
             # and the instruction instead of the preset's own session.

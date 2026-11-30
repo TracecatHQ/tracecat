@@ -44,6 +44,7 @@ from tracecat.exceptions import TracecatValidationError
 from tracecat.logger import logger
 from tracecat.storage.object import StoredObject, retrieve_stored_object
 from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.triggers.chain import TriggerChain
 
 
 class CreateSessionInput(BaseModel):
@@ -72,6 +73,8 @@ class CreateSessionInput(BaseModel):
     initial_user_prompt: str | None = None
     # The run that first sent a retried prompt; its channel mirror keeps that id.
     prompt_run_id: uuid.UUID | None = None
+    # The calling workflow run's trigger chain, for a session this creates.
+    trigger_chain: TriggerChain = Field(default_factory=list)
 
 
 class CreateSessionResult(BaseModel):
@@ -194,6 +197,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     ),
                     agents_binding=input.agents_binding,
                     persist_agents_binding=input.enforce_session_agents_binding,
+                    trigger_chain=input.trigger_chain,
                 )
 
             # This activity belongs to the built-in durable workflow. Never let

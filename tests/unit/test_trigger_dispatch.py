@@ -44,6 +44,7 @@ from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import AgentProviderCredentialsNotFoundError
 from tracecat.triggers import dispatch
 from tracecat.triggers import dispatcher as dispatcher_module
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH
 from tracecat.triggers.dispatch import (
     AGENT_EVENT_NOTICE,
     LEASE_EXPIRED_ERROR,
@@ -525,7 +526,11 @@ async def test_starts_every_target_with_fixed_ids_then_deletes_the_row(
     assert wf_call.kwargs["trigger_type"] is TriggerType.OBJECT_STORAGE
     # Links the run to its trigger (TracecatTriggerId).
     assert wf_call.kwargs["trigger_id"] == fx.trigger.id
+    # An outside event has an empty chain; the run's chain is its trigger.
+    assert row.chain == []
+    assert wf_call.kwargs["trigger_chain"] == [fx.trigger.id]
     (session_call,) = starts.create_session.await_args_list
+    assert session_call.kwargs["trigger_chain"] == [fx.trigger.id]
     create = session_call.args[0]
     assert create.id == trigger_run_uuid(agent_binding.id, row.occurrence_key)
     assert create.entity_type is AgentSessionEntity.AGENT_PRESET
@@ -540,6 +545,46 @@ async def test_starts_every_target_with_fixed_ids_then_deletes_the_row(
     assert agent_call.kwargs["text"] == build_agent_message(
         "Summarize the new file.", row.payload
     )
+
+
+async def test_targets_start_with_the_event_chain_plus_their_trigger(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    earlier = [uuid.uuid4(), uuid.uuid4()]
+    row = await _enqueue(outbox, fx, chain=earlier)
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert result.delivered == 1
+    assert await _row(outbox, row.id) is None
+    expected = [*earlier, fx.trigger.id]
+    (wf_call,) = starts.workflow.await_args_list
+    assert wf_call.kwargs["trigger_chain"] == expected
+    (session_call,) = starts.create_session.await_args_list
+    assert session_call.kwargs["trigger_chain"] == expected
+
+
+async def test_a_full_chain_cannot_grow_so_its_targets_are_dropped(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """The size bound on every carried chain. No writer queues such a row yet."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    full = [uuid.uuid4() for _ in range(TRIGGER_CHAIN_MAX_LENGTH)]
+    row = await _enqueue(outbox, fx, chain=full)
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.retrying) == (1, 0)
+    assert await _row(outbox, row.id) is None
+    starts.workflow.assert_not_awaited()
+    starts.create_session.assert_not_awaited()
 
 
 async def test_an_already_started_run_counts_as_started(

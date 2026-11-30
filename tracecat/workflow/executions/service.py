@@ -1709,11 +1709,14 @@ class WorkflowExecutionsService:
         fixed_action_results: dict[str, FixedActionResult] | None = None,
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
         """Create a workflow execution and wait until Temporal acknowledges start.
 
         ``trigger_id`` is the trigger row that started the run, set as
-        ``TracecatTriggerId`` once the namespace has it.
+        ``TracecatTriggerId`` once the namespace has it. ``trigger_chain`` is
+        the run's trigger chain (``tracecat.triggers.chain``), the firing
+        trigger last; empty when no trigger led to the run.
         """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
@@ -1731,6 +1734,7 @@ class WorkflowExecutionsService:
             fixed_action_results=fixed_action_results,
             correlation_id=correlation_id,
             trigger_id=trigger_id,
+            trigger_chain=trigger_chain,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -2152,6 +2156,7 @@ class WorkflowExecutionsService:
         fixed_action_results: dict[str, FixedActionResult] | None = None,
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
         **kwargs: Any,
     ) -> None:
         """Start a DSL workflow run, paced by the org's start rate."""
@@ -2250,6 +2255,7 @@ class WorkflowExecutionsService:
                         time_anchor=time_anchor,
                         registry_lock=registry_lock,
                         fixed_action_results=fixed_action_results or {},
+                        trigger_chain=list(trigger_chain),
                     ),
                     id=wf_exec_id,
                     task_queue=config.TEMPORAL__CLUSTER_QUEUE,

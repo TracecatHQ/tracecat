@@ -19986,6 +19986,11 @@ export const $DSLRunArgs = {
       description:
         "Results reused from a previous run, keyed by action ref. Matching root-scope actions use these instead of executing.",
     },
+    trigger_chain: {
+      $ref: "#/components/schemas/TriggerChain",
+      description:
+        "The triggers that led to this run, oldest first. Read only for a run without a parent; a child run takes its parent's chain.",
+    },
   },
   type: "object",
   required: ["role", "wf_id"],
@@ -36212,6 +36217,9 @@ export const $RunContext = {
       ],
       title: "Tunnel",
     },
+    trigger_chain: {
+      $ref: "#/components/schemas/TriggerChain",
+    },
   },
   type: "object",
   required: ["wf_id", "wf_exec_id", "wf_run_id", "environment", "logical_time"],
@@ -45975,6 +45983,15 @@ export const $TriggerBindingUpdate = {
   },
   type: "object",
   title: "TriggerBindingUpdate",
+} as const
+
+export const $TriggerChain = {
+  items: {
+    type: "string",
+    format: "uuid",
+  },
+  type: "array",
+  maxItems: 10,
 } as const
 
 export const $TriggerCreate = {
