@@ -15,11 +15,16 @@ from sqlalchemy.orm import aliased
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import (
+    GroupRoleAssignment,
     MCPClientConnection,
     MCPPersonalAccessToken,
     Membership,
     OrganizationMembership,
+    RoleScope,
+    Scope,
     User,
+    UserRoleAssignment,
+    effective_group_members,
 )
 from tracecat.exceptions import TracecatValidationError
 from tracecat.mcp.access.schemas import (
@@ -46,6 +51,7 @@ from tracecat.service import BaseWorkspaceService
 _INVALID_CURSOR = "Invalid cursor for MCP access"
 
 # fastapi-users types these columns as plain values, not SQLAlchemy columns.
+_ORG_WORKSPACE_READ_SCOPE = "org:workspace:read"
 _USER_ID = cast(Any, User.id)
 _USER_EMAIL = cast(Any, User.email)
 
@@ -86,7 +92,7 @@ class MCPAccessService(BaseWorkspaceService):
         self, *, status: MCPAccessStatus | None, now: datetime
     ) -> list[sa.ColumnElement[bool]]:
         # OAuth connections are organization-wide, so they appear in every
-        # workspace the user is a member of.
+        # workspace the user can access.
         is_workspace_member = (
             select(1)
             .where(
@@ -95,11 +101,41 @@ class MCPAccessService(BaseWorkspaceService):
             )
             .exists()
         )
+        # Organization admins and owners reach every workspace without a
+        # workspace membership, the same way `resolve_role` admits them.
+        reads_all_workspaces = sa.or_(
+            select(1)
+            .select_from(UserRoleAssignment)
+            .join(RoleScope, RoleScope.role_id == UserRoleAssignment.role_id)
+            .join(Scope, Scope.id == RoleScope.scope_id)
+            .where(
+                UserRoleAssignment.user_id == MCPClientConnection.user_id,
+                UserRoleAssignment.organization_id == self.organization_id,
+                UserRoleAssignment.workspace_id.is_(None),
+                Scope.name == _ORG_WORKSPACE_READ_SCOPE,
+            )
+            .exists(),
+            select(1)
+            .select_from(GroupRoleAssignment)
+            .join(
+                effective_group_members,
+                effective_group_members.c.group_id == GroupRoleAssignment.group_id,
+            )
+            .join(RoleScope, RoleScope.role_id == GroupRoleAssignment.role_id)
+            .join(Scope, Scope.id == RoleScope.scope_id)
+            .where(
+                effective_group_members.c.user_id == MCPClientConnection.user_id,
+                GroupRoleAssignment.organization_id == self.organization_id,
+                GroupRoleAssignment.workspace_id.is_(None),
+                Scope.name == _ORG_WORKSPACE_READ_SCOPE,
+            )
+            .exists(),
+        )
         filters: list[sa.ColumnElement[bool]] = [
             MCPClientConnection.organization_id == self.organization_id,
             MCPClientConnection.credential_type == MCPCredentialType.OAUTH_CLIENT,
             MCPClientConnection.workspace_id.is_(None),
-            is_workspace_member,
+            sa.or_(is_workspace_member, reads_all_workspaces),
         ]
         if not self.can_manage_all_users:
             filters.append(MCPClientConnection.user_id == self.role.user_id)

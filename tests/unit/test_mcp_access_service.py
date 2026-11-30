@@ -410,3 +410,38 @@ async def test_oauth_client_with_recent_connection_is_not_inactive(
     active = await service.list_users(params, status=MCPAccessStatus.ACTIVE)
     assert len(active.items) == 1
     assert len(active.items[0].connections) == 2
+
+
+@pytest.mark.usefixtures("record_in_test_session")
+async def test_oauth_connections_listed_for_org_admin_without_workspace_role(
+    session: AsyncSession,
+) -> None:
+    organization, workspace = await _create_org_workspace(session)
+    alice = await _create_member(session, organization, workspace, name="alice")
+    org_admin = User(
+        id=uuid.uuid4(),
+        email=f"admin-{uuid.uuid4().hex}@example.com",
+        hashed_password="not-used",
+        role=UserRole.BASIC,
+        is_active=True,
+        is_superuser=False,
+        is_verified=True,
+    )
+    session.add(org_admin)
+    await session.flush()
+    await grant_org_membership(
+        session,
+        user_id=org_admin.id,
+        organization_id=organization.id,
+        slug="organization-admin",
+    )
+    await session.commit()
+    await _record(
+        client_id="oauth-client", email=org_admin.email, organization=organization
+    )
+
+    service = MCPAccessService(session, role=_role(alice, workspace, ADMIN_SCOPES))
+    page = await service.list_users(CursorPaginationParams(limit=10))
+
+    assert [item.email for item in page.items] == [org_admin.email]
+    assert len(page.items[0].connections) == 1
