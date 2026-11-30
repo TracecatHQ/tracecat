@@ -362,6 +362,18 @@ async def test_a_triggered_run_continuing_a_session_hands_it_its_chain() -> None
 
 
 @pytest.mark.anyio
+async def test_a_refused_continuation_leaves_the_running_turn_chain() -> None:
+    """Another run holds the session: its turn keeps its own chain."""
+    existing = _existing()
+    service = _service(existing=existing)
+    service.prepare_new_turn.side_effect = TracecatConflictError("session busy")
+    with _activity_env(service, selected="oss"):
+        with pytest.raises(ApplicationError):
+            await _prepare(_continuing(existing, trigger_chain=[uuid.uuid4()]))
+    service.adopt_trigger_chain.assert_not_awaited()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("existing_backend", ["oss", None])
 async def test_existing_builtin_session_keeps_the_durable_workflow_path(
     existing_backend: str | None,

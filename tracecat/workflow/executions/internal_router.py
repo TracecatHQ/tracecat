@@ -944,6 +944,8 @@ async def run_workflow(
             inputs=params.inputs,
             use_draft=params.use_draft,
             version=params.version,
+            # A run started by an action or agent tool call continues its chain.
+            trigger_chain=await current_trigger_chain(session, role.workspace_id),
         )
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(e)) from e

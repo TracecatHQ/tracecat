@@ -45,7 +45,10 @@ from tracecat.triggers.chain_context import current_trigger_chain
 from tracecat.workflow.executions import internal_router
 from tracecat.workflow.executions.internal_router import (
     InternalWorkflowExecuteRequest,
+    InternalWorkflowRunRequest,
 )
+from tracecat.workflow.executions.service import WorkflowExecutionsService
+from tracecat.workflow.management.management import WorkflowsManagementService
 
 SERVICE_KEY = "test-service-key"
 
@@ -411,3 +414,82 @@ async def test_adopt_trigger_chain(
 
     assert agent_session.trigger_chain == [ids[n] for n in expected]
     assert db.commit.await_count == int(writes)
+
+
+@pytest.mark.anyio
+async def test_core_workflow_run_continues_the_request_chain() -> None:
+    """``core.workflow.run`` from an action or agent uses the internal run route."""
+    chain = _ids(2)
+    role = Role(
+        type="service",
+        service_id="tracecat-executor",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"workflow:execute"}),
+    )
+    wf_id = WorkflowUUID.new_uuid4()
+    run_workflow = AsyncMock(
+        return_value={
+            "wf_id": wf_id,
+            "wf_exec_id": generate_exec_id(wf_id),
+            "message": "ok",
+        }
+    )
+    reset = ctx_trigger_chain.set(tuple(chain))
+    try:
+        with patch.object(
+            internal_router,
+            "WorkflowsManagementService",
+            return_value=SimpleNamespace(run_workflow=run_workflow),
+        ):
+            await internal_router.run_workflow(
+                role=role,
+                session=MagicMock(),
+                params=InternalWorkflowRunRequest(workflow_id=wf_id),
+            )
+    finally:
+        ctx_trigger_chain.reset(reset)
+    call = run_workflow.await_args
+    assert call is not None
+    assert call.kwargs["trigger_chain"] == tuple(chain)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("use_draft", [True, False])
+async def test_run_workflow_passes_the_chain_to_both_start_paths(
+    use_draft: bool,
+) -> None:
+    chain = _ids(1)
+    role = Role(
+        type="service",
+        service_id="tracecat-executor",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"*"}),
+    )
+    executions = SimpleNamespace(
+        create_draft_workflow_execution_wait_for_start=AsyncMock(),
+        create_workflow_execution_wait_for_start=AsyncMock(),
+    )
+    service = WorkflowsManagementService(MagicMock(), role=role)
+    dsl = MagicMock()
+    with (
+        patch.object(
+            service, "_load_run_target", AsyncMock(return_value=(dsl, None, None))
+        ),
+        patch.object(service, "_validate_trigger_inputs"),
+        patch.object(service, "locked_action_results", AsyncMock(return_value={})),
+        patch.object(
+            WorkflowExecutionsService, "connect", AsyncMock(return_value=executions)
+        ),
+    ):
+        await service.run_workflow(
+            WorkflowUUID.new_uuid4(), use_draft=use_draft, trigger_chain=chain
+        )
+    start = (
+        executions.create_draft_workflow_execution_wait_for_start
+        if use_draft
+        else executions.create_workflow_execution_wait_for_start
+    )
+    assert start.await_args is not None
+    assert start.await_args.kwargs["trigger_chain"] == chain

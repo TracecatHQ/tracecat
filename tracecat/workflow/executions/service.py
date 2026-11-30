@@ -1856,8 +1856,12 @@ class WorkflowExecutionsService:
         time_anchor: datetime.datetime | None = None,
         registry_lock: RegistryLock | None = None,
         fixed_action_results: dict[str, FixedActionResult] | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
-        """Create a draft workflow execution and wait until Temporal acknowledges start."""
+        """Create a draft workflow execution and wait until Temporal acknowledges start.
+
+        ``trigger_chain`` is the run's trigger chain (``tracecat.triggers.chain``).
+        """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
 
@@ -1871,6 +1875,7 @@ class WorkflowExecutionsService:
             time_anchor=time_anchor,
             registry_lock=registry_lock,
             fixed_action_results=fixed_action_results,
+            trigger_chain=trigger_chain,
         )
 
         return WorkflowExecutionCreateResponse(

@@ -1010,9 +1010,11 @@ class AgentSessionService(BaseWorkspaceService):
 
         A workflow agent action can continue a session that an earlier run, a
         person or another trigger created. Its tool calls read the chain from
-        the session row, so the session takes the current run's chain. An empty
-        chain (a chat turn, a run no trigger started) leaves the row as it is:
-        a chain only ever makes a trigger fire less, never more.
+        the session row, so the session takes the current run's chain: the
+        chain names what caused the current turn, so it is replaced, not
+        merged. An empty chain (a chat turn, a run no trigger started) leaves
+        the row as it is, which errs toward suppressing a trigger rather than
+        firing it.
         """
         if not trigger_chain or list(agent_session.trigger_chain) == list(
             trigger_chain

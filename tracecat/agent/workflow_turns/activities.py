@@ -347,8 +347,6 @@ async def prepare_workflow_agent_turn_activity(
                         agent_args.user_prompt,
                         expected_title=agent_session.title,
                     )
-            if not created:
-                await service.adopt_trigger_chain(agent_session, args.trigger_chain)
             admitting = SessionTurnContext(
                 db=service.session,
                 session=agent_session,
@@ -366,6 +364,11 @@ async def prepare_workflow_agent_turn_activity(
                 caller_run_id=input.run_id,
                 holder_ended=_holder_ended(admitting),
             )
+            if not created:
+                # Only once this run holds the session, so a refused
+                # continuation never rewrites the running turn's chain. The
+                # turn starts after this activity, so its tool calls see it.
+                await service.adopt_trigger_chain(agent_session, args.trigger_chain)
         except EntitlementRequired as e:
             # Retrying cannot help until the entitlement is restored.
             raise ApplicationError(
