@@ -11,13 +11,13 @@ import {
   mcpPersonalAccessTokensCreateMcpPersonalAccessToken,
   mcpPersonalAccessTokensRevokeMcpPersonalAccessToken,
 } from "@/client"
-import { useAuth } from "@/hooks/use-auth"
+import { MCP_ACCESS_QUERY_KEY, useAuth } from "@/hooks/use-auth"
 import { useInfiniteQuery, useMutation, useQueryClient } from "@/lib/query"
 
 const MCP_ACCESS_PAGE_SIZE = 50
 
 function workspaceMcpAccessQueryKey(workspaceId: string) {
-  return ["workspace-mcp-access", workspaceId] as const
+  return [...MCP_ACCESS_QUERY_KEY, workspaceId] as const
 }
 
 /** Server-side filters for the MCP access user list. */
