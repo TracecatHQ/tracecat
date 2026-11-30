@@ -134,9 +134,9 @@ def _model_drift(engine: Engine) -> list[Any]:
         ]
 
 
-# ``event_outbox`` columns a later revision changed (1fc19228fcb7), so this
-# revision's schema differs from the models there.
-_LATER_OUTBOX_COLUMNS = frozenset({"trigger_id", "source_id"})
+# ``event_outbox`` columns later revisions changed (1fc19228fcb7,
+# 98a1dd3d1cb8), so this revision's schema differs from the models there.
+_LATER_OUTBOX_COLUMNS = frozenset({"trigger_id", "source_id", "chain"})
 _LATER_OUTBOX_KEYS = frozenset(
     {
         "fk_event_outbox_trigger_id_workspace_id_trigger",

@@ -1,7 +1,7 @@
 """Add table triggers.
 
 Revision ID: 9ee742b54399
-Revises: 1fc19228fcb7
+Revises: 98a1dd3d1cb8
 Create Date: 2026-11-30 12:00:00.000000
 
 Expand only:
@@ -39,7 +39,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "9ee742b54399"
-down_revision: str | None = "1fc19228fcb7"
+down_revision: str | None = "98a1dd3d1cb8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

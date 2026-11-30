@@ -50,7 +50,7 @@ from tracecat.auth.users import (
 from tracecat.authz.controls import has_scope
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.authz.service import workspace_membership_exists
-from tracecat.contexts import ctx_agent_session_id, ctx_role
+from tracecat.contexts import ctx_agent_session_id, ctx_role, ctx_trigger_chain
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.engine import AuthSession, get_async_session_auth_context_manager
 from tracecat.db.models import (
@@ -777,6 +777,7 @@ async def _authenticate_executor(
             )
 
     ctx_agent_session_id.set(token_payload.agent_session_id)
+    ctx_trigger_chain.set(tuple(token_payload.trigger_chain))
     return role
 
 
@@ -830,8 +831,9 @@ async def _role_dependency(
     """
     # Authentication dependencies may be called more than once in one async
     # context in tests and internal callers. Only a verified executor token may
-    # repopulate this value below.
+    # repopulate these values below.
     ctx_agent_session_id.set(None)
+    ctx_trigger_chain.set(())
 
     # Dispatch to appropriate auth handler
     role: Role | None = None
@@ -1529,6 +1531,7 @@ async def authenticated_user_only(
     SuperuserRole for routes that need platform admin access.
     """
     ctx_agent_session_id.set(None)
+    ctx_trigger_chain.set(())
     role = Role(
         type="user",
         user_id=user.id,

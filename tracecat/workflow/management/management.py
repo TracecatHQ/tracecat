@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NamedTuple, cast
@@ -1166,6 +1167,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         inputs: Any | None = None,
         use_draft: bool = True,
         version: int | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
         """Run a workflow from its draft state or a published definition.
 
@@ -1182,6 +1184,8 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 ``use_draft`` is ``False``; ``None`` runs the current published
                 version. Ignored when ``use_draft`` is ``True`` (a draft has no
                 version number).
+            trigger_chain: The caller's trigger chain (``tracecat.triggers.chain``),
+                continued by the run; empty for a person's run.
 
         Returns:
             WorkflowExecutionCreateResponse with the workflow and execution IDs.
@@ -1214,6 +1218,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 payload=inputs,
                 trigger_type=TriggerType.MANUAL,
                 fixed_action_results=await self.locked_action_results(wf_id, dsl),
+                trigger_chain=trigger_chain,
             )
         return await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl,
@@ -1221,6 +1226,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             payload=inputs,
             trigger_type=TriggerType.MANUAL,
             registry_lock=registry_lock,
+            trigger_chain=trigger_chain,
         )
 
     async def _load_run_target(

@@ -659,6 +659,12 @@ class DSLWorkflow:
             environment=self.runtime_config.environment,
             logical_time=self.time_anchor,
             tunnel=self.runtime_config.tunnel,
+            # A child run (subflow or error handler) continues its parent's chain.
+            trigger_chain=(
+                args.parent_run_context.trigger_chain
+                if args.parent_run_context is not None
+                else args.trigger_chain
+            ),
         )
         ctx_run.set(self.run_context)
 
@@ -1121,6 +1127,7 @@ class DSLWorkflow:
                         title=self.dsl.title,
                         entity_type=AgentSessionEntity.WORKFLOW,
                         entity_id=self.run_context.wf_id,
+                        trigger_chain=self.run_context.trigger_chain,
                     )
                     action_result = await self._run_agent_turn(task, arg, stream_id)
                 case PlatformAction.AI_PRESET_AGENT:
@@ -1214,6 +1221,7 @@ class DSLWorkflow:
                         agent_preset_version_id=preset_ref.preset_version_id,
                         continue_existing_session=preset_action_args.session_id
                         is not None,
+                        trigger_chain=self.run_context.trigger_chain,
                     )
                     action_result = await self._run_agent_turn(task, arg, stream_id)
                     if reply_thread is not None:
@@ -1880,6 +1888,7 @@ class DSLWorkflow:
             entity_type=AgentSessionEntity.WORKFLOW,
             entity_id=self.run_context.wf_id,
             continue_existing_session=action_args.session_id is not None,
+            trigger_chain=self.run_context.trigger_chain,
         )
         return await self._run_agent_turn(task, arg, stream_id)
 

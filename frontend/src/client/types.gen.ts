@@ -6047,6 +6047,10 @@ export type DSLRunArgs = {
   fixed_action_results?: {
     [key: string]: FixedActionResult
   }
+  /**
+   * The triggers that led to this run, oldest first. Read only for a run without a parent; a child run takes its parent's chain.
+   */
+  trigger_chain?: TriggerChain
 }
 
 /**
@@ -11309,6 +11313,7 @@ export type RunContext = {
   environment: string
   logical_time: string
   tunnel?: string | null
+  trigger_chain?: TriggerChain
 }
 
 /**
@@ -14290,6 +14295,8 @@ export type TriggerBindingUpdate = {
    */
   instruction?: string | null
 }
+
+export type TriggerChain = Array<string>
 
 export type TriggerCreate = {
   name: string
