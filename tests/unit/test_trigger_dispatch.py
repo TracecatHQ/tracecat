@@ -1004,8 +1004,9 @@ async def test_the_alert_inputs_stay_current_while_a_backlog_drains(
 
     assert await ActivityEnvironment().run(dispatch_trigger_events) == 250
 
-    # One sample before each of the four picks: three batches, then none ready.
-    assert [b.has_ready_rows for b in recorded] == [True, True, True, False]
+    # One sample after each batch that picked rows, before the budget check;
+    # the empty fourth pick ends the activity without one.
+    assert [b.has_ready_rows for b in recorded] == [True, True, False]
 
 
 async def test_the_activity_returns_after_its_time_budget(

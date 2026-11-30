@@ -109,11 +109,6 @@ async def dispatch_trigger_events() -> int:
     sampled_at = time.monotonic()
     while True:
         activity.heartbeat()
-        # Keep the alert inputs current while a backlog drains, at the idle
-        # poll's rate.
-        if time.monotonic() - sampled_at >= _POLL_INTERVAL_SECONDS:
-            sampled_at = time.monotonic()
-            await _sample_backlog()
         # A new dispatcher per batch, so each batch reads entitlements afresh.
         dispatcher = TriggerOutboxDispatcher(heartbeat=activity.heartbeat)
         result = await dispatcher.dispatch_batch()
@@ -127,7 +122,15 @@ async def dispatch_trigger_events() -> int:
                 retrying=result.retrying,
                 stopped=result.stopped,
             )
-        if not result.picked or time.monotonic() >= deadline:
+        if not result.picked:
+            return claimed
+        # Keep the alert inputs current while a backlog drains, at the idle
+        # poll's rate. Sampled before the deadline check, so nothing awaited
+        # sits between the check and the next claim.
+        if time.monotonic() - sampled_at >= _POLL_INTERVAL_SECONDS:
+            sampled_at = time.monotonic()
+            await _sample_backlog()
+        if time.monotonic() >= deadline:
             return claimed
 
 
