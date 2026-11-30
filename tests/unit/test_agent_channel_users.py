@@ -11,7 +11,6 @@ from typing import get_args
 from urllib.parse import parse_qs, urlparse
 
 import httpx
-import jwt
 import pytest
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import select
@@ -53,7 +52,6 @@ from tracecat.api.app import (
     scope_denied_exception_handler,
 )
 from tracecat.auth.dependencies import OrgUserRole
-from tracecat.auth.secrets import get_service_key
 from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.authz.seeding import seed_system_roles_for_org, seed_system_scopes
@@ -508,29 +506,6 @@ async def test_expired_or_tampered_tokens_are_refused(
     monkeypatch.setattr(tokens, "LINK_TOKEN_TTL", timedelta(seconds=-60))
     with pytest.raises(ChannelLinkInvalid):
         read_link_token(mint_link_token(**kwargs))
-
-
-async def test_a_link_token_state_keeps_its_deployed_claims(
-    session: AsyncSession, org: _Org
-) -> None:
-    # States minted before a deploy carry only the link token and user, and must still read.
-    user = await _user(session, org)
-    claims = jwt.decode(_sign_in(org, "U14", user), options={"verify_signature": False})
-    deployed = {
-        key: claims[key] for key in ("iss", "aud", "iat", "exp", "jti", "link_token")
-    }
-    state = jwt.encode(
-        deployed | {"user_id": str(user.id)}, get_service_key(), algorithm="HS256"
-    )
-
-    sign_in = read_sign_in_state(state)
-    assert sign_in.link is not None
-    assert sign_in.link.claims.identity == _identity("U14")
-    assert (sign_in.organization_id, sign_in.workspace_id, sign_in.user_id) == (
-        org.organization_id,
-        org.workspace_id,
-        user.id,
-    )
 
 
 async def test_unlink_removes_future_authority(

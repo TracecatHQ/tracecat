@@ -75,11 +75,16 @@ class ChannelLinkSignIn(BaseModel):
     link: ChannelLinkChallenge | None = None
 
 
-class _SignInStateClaims(BaseModel):
-    """What tells a state's two shapes apart; older link token states carry only these."""
+class _SignInState(BaseModel):
+    """A sign-in state's wire shape; `link_token` is set when it confirms one."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
+    jti: str
+    exp: int
+    organization_id: uuid.UUID
+    workspace_id: uuid.UUID
+    bot_id: uuid.UUID
     user_id: uuid.UUID
     link_token: str | None = None
 
@@ -179,9 +184,7 @@ def mint_sign_in_state(sign_in: ChannelLinkSignIn) -> str:
 def started_from_settings(state: str) -> bool:
     """Whether a correctly signed sign-in state, even an expired one, came from Settings."""
     try:
-        signed = _decode(
-            state, _SIGN_IN_STATE_AUDIENCE, _SignInStateClaims, verify_exp=False
-        )
+        signed = _decode(state, _SIGN_IN_STATE_AUDIENCE, _SignInState, verify_exp=False)
     except ChannelLinkInvalid:
         return False
     return signed.link_token is None
@@ -193,7 +196,7 @@ def read_sign_in_state(state: str) -> ChannelLinkSignIn:
     Raises:
         ChannelLinkInvalid: If either is malformed or expired.
     """
-    signed = _decode(state, _SIGN_IN_STATE_AUDIENCE, _SignInStateClaims)
+    signed = _decode(state, _SIGN_IN_STATE_AUDIENCE, _SignInState)
     if signed.link_token is not None:
         return link_token_sign_in(signed.link_token, signed.user_id)
-    return _decode(state, _SIGN_IN_STATE_AUDIENCE, ChannelLinkSignIn)
+    return ChannelLinkSignIn(**signed.model_dump(exclude={"link_token"}))
