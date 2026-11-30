@@ -790,12 +790,20 @@ async def test_settings_sign_in_links_only_a_tenant_with_an_active_bot(
     assert actor.user_id == user.id
 
 
-@pytest.mark.parametrize("refusal", ["other_user", "non_member", "unentitled"])
+@pytest.mark.parametrize(
+    ("refusal", "error"),
+    [
+        ("other_user", ChannelLinkError.OTHER_USER),
+        ("non_member", ChannelLinkError.NOT_MEMBER),
+        ("unentitled", None),
+    ],
+)
 async def test_settings_sign_in_refusals_write_nothing(
     session: AsyncSession,
     org: _Org,
     monkeypatch: pytest.MonkeyPatch,
     refusal: str,
+    error: ChannelLinkError | None,
 ) -> None:
     await _entitle(
         session, org.organization_id, monkeypatch, entitled=refusal != "unentitled"
@@ -810,10 +818,17 @@ async def test_settings_sign_in_refusals_write_nothing(
     sign_in = read_settings_sign_in_state(_settings_sign_in(org, user, bot.id))
     confirming = uuid.uuid4() if refusal == "other_user" else user.id
 
-    with pytest.raises((ChannelLinkInvalid, EntitlementRequired)):
-        await complete_settings_link(
-            session, sign_in=sign_in, code="c", user_id=confirming
-        )
+    if error is None:
+        with pytest.raises(EntitlementRequired):
+            await complete_settings_link(
+                session, sign_in=sign_in, code="c", user_id=confirming
+            )
+    else:
+        with pytest.raises(ChannelLinkInvalid) as exc_info:
+            await complete_settings_link(
+                session, sign_in=sign_in, code="c", user_id=confirming
+            )
+        assert exc_info.value.error == error
     assert await session.scalar(select(AgentChannelUser.id)) is None
 
 
