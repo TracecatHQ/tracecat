@@ -3,6 +3,8 @@
 import {
   AlertTriangleIcon,
   CheckIcon,
+  CopyPlusIcon,
+  FunnelXIcon,
   LayersIcon,
   LayersPlusIcon,
   LinkIcon,
@@ -10,6 +12,8 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  RotateCcwIcon,
+  SaveIcon,
   Trash2Icon,
   UsersIcon,
 } from "lucide-react"
@@ -53,6 +57,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { Separator } from "@/components/ui/separator"
 import {
   Tooltip,
   TooltipContent,
@@ -609,17 +614,13 @@ export function CaseViewActions({
   const cannotSave = isSaving || saveBlockedReason !== null
   const blockedTitle = saveBlockedReason ?? undefined
 
+  const showViewButtons = view ? isModified : hasFilters
+
   return (
     <>
-      {hasFilters && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 px-2 text-xs"
-          onClick={clearFilters}
-        >
-          Clear
-        </Button>
+      {hasFilters && <CaseClearFiltersButton onClick={clearFilters} />}
+      {hasFilters && showViewButtons && (
+        <Separator orientation="vertical" className="mx-0.5 h-4" />
       )}
       {!view && hasFilters && (
         <Button
@@ -635,39 +636,81 @@ export function CaseViewActions({
       )}
       {view && isModified && (
         <>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 px-2 text-xs"
+          <ViewActionIconButton
+            label="Reset changes"
+            icon={<RotateCcwIcon className="size-3.5" />}
             onClick={controls.reset}
-          >
-            Reset
-          </Button>
-          <Button
-            size="sm"
+          />
+          <ViewActionIconButton
+            label="Save as new view"
+            icon={<CopyPlusIcon className="size-3.5" />}
             variant={view.can_edit ? "ghost" : "outline"}
-            className="h-6 px-2 text-xs"
             disabled={cannotSave || editor.mode !== null}
-            title={blockedTitle}
+            blockedReason={blockedTitle}
             onClick={() => editor.open({ kind: "duplicate", view })}
-          >
-            Save as new
-          </Button>
+          />
           {view.can_edit && (
-            <Button
-              size="sm"
+            <ViewActionIconButton
+              label="Save view"
+              icon={<SaveIcon className="size-3.5" />}
               variant="outline"
-              className="h-6 px-2 text-xs"
               disabled={cannotSave}
-              title={blockedTitle}
+              blockedReason={blockedTitle}
               onClick={() => void controls.save()}
-            >
-              Save
-            </Button>
+            />
           )}
         </>
       )}
     </>
+  )
+}
+
+/** Icon button that clears the applied case filters. */
+export function CaseClearFiltersButton({ onClick }: { onClick: () => void }) {
+  return (
+    <ViewActionIconButton
+      label="Clear filters"
+      icon={<FunnelXIcon className="size-3.5" />}
+      onClick={onClick}
+    />
+  )
+}
+
+function ViewActionIconButton({
+  label,
+  icon,
+  variant = "ghost",
+  disabled = false,
+  blockedReason,
+  onClick,
+}: {
+  label: string
+  icon: ReactNode
+  variant?: "ghost" | "outline"
+  disabled?: boolean
+  blockedReason?: string
+  onClick: () => void
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex">
+          <Button
+            size="icon"
+            variant={variant}
+            className="size-6"
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+          >
+            {icon}
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        {disabled && blockedReason ? blockedReason : label}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
