@@ -78,12 +78,16 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
 
 
+def _result_query(error: ChannelLinkError | None) -> dict[str, str]:
+    return (
+        {"result": "linked"} if error is None else {"result": "error", "error": error}
+    )
+
+
 def _link_page(
     link: ChannelLinkChallenge | None, error: ChannelLinkError | None
 ) -> RedirectResponse:
-    query: dict[str, str] = (
-        {"result": "linked"} if error is None else {"result": "error", "error": error}
-    )
+    query = _result_query(error)
     if link is not None:
         identity = link.claims.identity
         query |= {"provider": identity.provider, "tenant": identity.provider_tenant_id}
@@ -93,10 +97,9 @@ def _link_page(
 
 
 def _settings_page(error: ChannelLinkError | None) -> RedirectResponse:
-    query = (
-        {"result": "linked"} if error is None else {"result": "error", "error": error}
+    return RedirectResponse(
+        f"{channel_link_settings_url()}&{urlencode(_result_query(error))}"
     )
-    return RedirectResponse(f"{channel_link_settings_url()}&{urlencode(query)}")
 
 
 async def _link_signed_in_user(
