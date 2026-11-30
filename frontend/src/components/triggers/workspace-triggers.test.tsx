@@ -486,6 +486,8 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
       )
     )
     expect(screen.queryByRole("link", { name: /New uploads/ })).toBeNull()
+    // The tab row stays, so keyboard focus on it isn't lost mid-load.
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
   it("caps the search at the API's limit", async () => {

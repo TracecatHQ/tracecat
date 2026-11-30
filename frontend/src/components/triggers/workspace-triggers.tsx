@@ -248,7 +248,14 @@ export function WorkspaceTriggers() {
     tab === "all" || tab === "form"
       ? filterForms(forms.forms, { search, status, target })
       : []
-  const shownTriggers = tab === "form" ? [] : triggers
+  // While a kind's tab loads, the previous tab's rows stand in: keep only
+  // that kind's, so the tab never shows another kind.
+  let shownTriggers = triggers
+  if (tab === "form") {
+    shownTriggers = []
+  } else if (tab !== "all") {
+    shownTriggers = triggers.filter((trigger) => trigger.kind === tab)
+  }
   const showFormsError = (tab === "all" || tab === "form") && forms.error
   const noRows = shownTriggers.length === 0 && shownForms.length === 0
   // Nothing listed with no filter on: the workspace has no triggers yet.
