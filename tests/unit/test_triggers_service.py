@@ -1029,6 +1029,7 @@ async def test_gated_writes_take_the_workspace_config_lock(
     await service.update_event_source(
         source_id, EventSourceUpdate(status=TriggerStatus.ONLINE)
     )
+    await service.delete_binding(trigger_id, binding.id)
 
-    assert len(keys) == 4
+    assert len(keys) == 5
     assert len(set(keys)) == 1

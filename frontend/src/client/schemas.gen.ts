@@ -20877,6 +20877,13 @@ export const $EffectiveEntitlements = {
         "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
       default: false,
     },
+    trigger_targets: {
+      type: "boolean",
+      title: "Trigger targets",
+      description:
+        "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
+      default: false,
+    },
     custom_branding: {
       type: "boolean",
       title: "Custom branding",
@@ -21065,6 +21072,7 @@ export const $Entitlement = {
     "agent_runtime_workflows",
     "agent_channels_preview",
     "object_triggers",
+    "trigger_targets",
     "custom_branding",
   ],
   title: "Entitlement",
@@ -21168,6 +21176,12 @@ export const $EntitlementsDict = {
       title: "Object triggers",
       description:
         "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
+    },
+    trigger_targets: {
+      type: "boolean",
+      title: "Trigger targets",
+      description:
+        "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
     },
     custom_branding: {
       type: "boolean",

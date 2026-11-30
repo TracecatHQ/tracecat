@@ -45,3 +45,11 @@ class TriggerErrorCode(StrEnum):
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
     INVALID = "invalid"
+
+
+class BindingChange(StrEnum):
+    """What a write did to one trigger binding."""
+
+    CREATED = "created"
+    UPDATED = "updated"
+    DELETED = "deleted"

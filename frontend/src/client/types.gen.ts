@@ -6344,6 +6344,10 @@ export type EffectiveEntitlements = {
    */
   object_triggers?: boolean
   /**
+   * Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one
+   */
+  trigger_targets?: boolean
+  /**
    * Whether the organization may set its own logo, primary colors, and sign-in page terms notice
    */
   custom_branding?: boolean
@@ -6439,6 +6443,7 @@ export type Entitlement =
   | "agent_runtime_workflows"
   | "agent_channels_preview"
   | "object_triggers"
+  | "trigger_targets"
   | "custom_branding"
 
 /**
@@ -6515,6 +6520,10 @@ export type EntitlementsDict = {
    * Whether object storage events (S3 object created, over SNS) may start workflows and agents
    */
   object_triggers?: boolean
+  /**
+   * Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one
+   */
+  trigger_targets?: boolean
   /**
    * Whether the organization may set its own logo, primary colors, and sign-in page terms notice
    */
