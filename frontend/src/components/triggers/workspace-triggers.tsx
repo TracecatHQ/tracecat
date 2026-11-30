@@ -196,6 +196,7 @@ export function WorkspaceTriggers() {
     locked,
     counts,
     isLoading,
+    isPlaceholderData,
     error,
     hasNextPage,
     isFetchingNextPage,
@@ -256,6 +257,14 @@ export function WorkspaceTriggers() {
   } else if (tab !== "all") {
     shownTriggers = triggers.filter((trigger) => trigger.kind === tab)
   }
+  // A kind tab whose stand-in rows are another tab's (or none) is still
+  // loading its own: show the spinner, not an empty list. Within the tab,
+  // a filter change keeps its rows.
+  const kindTabLoading =
+    tab !== "all" &&
+    tab !== "form" &&
+    isPlaceholderData &&
+    (triggers.length === 0 || shownTriggers.length !== triggers.length)
   const showFormsError = (tab === "all" || tab === "form") && forms.error
   const noRows = shownTriggers.length === 0 && shownForms.length === 0
   // Nothing listed with no filter on: the workspace has no triggers yet.
@@ -271,6 +280,7 @@ export function WorkspaceTriggers() {
   if (
     redirecting ||
     isLoading ||
+    kindTabLoading ||
     (shownTriggers.length === 0 && forms.isLoading)
   ) {
     body = <CenteredSpinner />

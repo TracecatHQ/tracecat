@@ -490,6 +490,33 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
+  it("shows the spinner, not an empty list, while an uncached kind loads", async () => {
+    searchParams = new URLSearchParams("kind=object_storage")
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /New uploads/ })
+    ).toBeInTheDocument()
+
+    jest.mocked(triggersListTriggers).mockImplementationOnce(
+      // Never settles: the Schedule tab's list stays loading.
+      () =>
+        new Promise(() => {}) as unknown as ReturnType<
+          typeof triggersListTriggers
+        >
+    )
+    searchParams = new URLSearchParams("kind=schedule")
+    rerender(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("Loading")).toBeInTheDocument()
+    expect(screen.queryByText("No triggers here.")).toBeNull()
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
+  })
+
   it("caps the search at the API's limit", async () => {
     jest
       .mocked(triggersListTriggers)
