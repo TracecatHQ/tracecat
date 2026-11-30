@@ -204,6 +204,7 @@ def _patch_oauth_secret_env(
     mocker,
     grant_types: list[OAuthGrantType],
     reauth_required: frozenset[OAuthGrantType] = frozenset(),
+    expired: frozenset[OAuthGrantType] = frozenset(),
 ):
     mocker.patch("tracecat.expressions.eval.extract_templated_secrets", return_value=[])
     mocker.patch(
@@ -222,6 +223,7 @@ def _patch_oauth_secret_env(
         integration.provider_id = "azure_log_analytics"
         integration.grant_type = grant_type
         integration.expires_at = _OAUTH_EXPIRIES[grant_type]
+        integration.is_expired = grant_type in expired
         integration.status = (
             IntegrationStatus.REAUTH_REQUIRED
             if grant_type in reauth_required
@@ -380,6 +382,30 @@ async def test_resolve_action_secrets_reauth_pick_falls_back(mocker):
         preferred_oauth_connection=OAuthConnectionRef(
             provider_id="azure_log_analytics",
             grant_type="authorization_code",
+        ),
+    )
+
+    assert resolved.values["azure_log_analytics_oauth"] == {
+        _AZURE_USER_TOKEN: "user-token",
+        _AZURE_SERVICE_TOKEN: "service-token",
+    }
+
+
+@pytest.mark.anyio
+async def test_resolve_action_secrets_expired_pick_falls_back(mocker):
+    """A pick left expired by a failed refresh still reads CONNECTED; drop nothing."""
+    _patch_oauth_secret_env(
+        mocker,
+        [OAuthGrantType.AUTHORIZATION_CODE, OAuthGrantType.CLIENT_CREDENTIALS],
+        expired=frozenset({OAuthGrantType.CLIENT_CREDENTIALS}),
+    )
+
+    resolved = await secrets_manager.resolve_action_secrets(
+        secret_exprs=set(),
+        action_secrets=_AZURE_OAUTH_SECRETS,
+        preferred_oauth_connection=OAuthConnectionRef(
+            provider_id="azure_log_analytics",
+            grant_type="client_credentials",
         ),
     )
 

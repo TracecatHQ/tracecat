@@ -26,6 +26,11 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 const AUTO_VALUE = "__auto__"
 
+const GRANT_LABELS: Record<OAuthConnectionRef["grant_type"], string> = {
+  authorization_code: "Delegated access",
+  client_credentials: "Client credentials",
+}
+
 type OAuthConnectionForm = { oauth_connection?: OAuthConnectionRef }
 
 function connectionKey(connection: OAuthConnectionRef): string {
@@ -103,11 +108,20 @@ function OAuthConnectionSelect({
     options.push(value)
   }
 
-  function label(connection: OAuthConnectionRef): string {
+  function baseLabel(connection: OAuthConnectionRef): string {
     return (
       findProviderForIntegration(providers, connection)?.name ??
-      `${connection.provider_id} (${connection.grant_type})`
+      connection.provider_id
     )
+  }
+
+  // Grant variants of one provider can share a name; disambiguate only then.
+  function label(connection: OAuthConnectionRef): string {
+    const name = baseLabel(connection)
+    const shared = options.some(
+      (other) => !sameConnection(other, connection) && baseLabel(other) === name
+    )
+    return shared ? `${name} (${GRANT_LABELS[connection.grant_type]})` : name
   }
 
   function status(connection: OAuthConnectionRef): string | null {

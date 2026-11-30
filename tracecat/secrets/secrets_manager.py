@@ -261,8 +261,11 @@ async def resolve_action_secrets(
                             provider_secrets[token_name] = (
                                 access_token.get_secret_value()
                             )
-                            # Failed refreshes return the stale row; status says if it's usable.
-                            if integration.status == IntegrationStatus.CONNECTED:
+                            # Failed refreshes return the stale row, which can still read CONNECTED.
+                            if (
+                                integration.status == IntegrationStatus.CONNECTED
+                                and not integration.is_expired
+                            ):
                                 connected_keys.add(provider_key)
                             if integration.expires_at is not None and (
                                 expires_at is None
