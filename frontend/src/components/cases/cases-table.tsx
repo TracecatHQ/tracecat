@@ -34,7 +34,7 @@ interface TableColumn {
 }
 
 const LEADING_COLUMNS: TableColumn[] = [
-  { key: "id", label: "ID", width: 80, sortField: "short_id" },
+  { key: "id", label: "ID", width: 96, sortField: "short_id" },
 ]
 
 const STATUS_COLUMNS: TableColumn[] = [
