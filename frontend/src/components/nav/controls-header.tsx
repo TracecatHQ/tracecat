@@ -1755,7 +1755,7 @@ function CasesSelectionActionsBar({ enabled = true }: { enabled?: boolean }) {
         onOpenChange={setParentPickerOpen}
         workspaceId={workspaceId}
         title="Group under parent case"
-        description={`Make ${pluralisedCases} sub-cases of a top-level case. Sub-cases are hidden from the cases list by default and listed on the parent case.`}
+        placeholder={`Group ${pluralisedCases} under a parent case...`}
         // Parents must be top-level cases.
         hierarchy="top_level"
         isCandidate={(item) => !selectedCaseIds.includes(item.id)}

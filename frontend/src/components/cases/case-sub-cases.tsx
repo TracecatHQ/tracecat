@@ -1,12 +1,24 @@
 "use client"
 
-import { CornerDownRight, ListTree, Plus, SearchIcon, X } from "lucide-react"
+import { Command as CommandPrimitive } from "cmdk"
+import {
+  Check,
+  CornerDownRight,
+  ListTree,
+  Plus,
+  SearchIcon,
+  X,
+} from "lucide-react"
 import Link from "next/link"
-import { useState } from "react"
+import { useLayoutEffect, useState } from "react"
 import type { CaseParentRead, CaseRead, CaseReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CaseBadge } from "@/components/cases/case-badge"
-import { PRIORITIES, STATUSES } from "@/components/cases/case-categories"
+import {
+  getCategoryTextClass,
+  PRIORITIES,
+  STATUSES,
+} from "@/components/cases/case-categories"
 import { CasePropertiesCard } from "@/components/cases/case-related-cases-drawer"
 import {
   CASE_PANEL_ACTION_ROW_CLASS,
@@ -14,22 +26,27 @@ import {
 } from "@/components/cases/case-task-fields"
 import { Spinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
+import { CheckIndicator } from "@/components/ui/check-indicator"
 import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+  Command,
+  CommandEmpty,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
 import { Input } from "@/components/ui/input"
+import { Kbd } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useToast } from "@/components/ui/use-toast"
 import {
   type CaseHierarchyFilter,
@@ -41,10 +58,12 @@ import { invalidateCaseHierarchy } from "@/lib/cases/invalidation"
 import { caseHref } from "@/lib/cases/urls"
 import { useBatchChangeCaseParent } from "@/lib/hooks"
 import { useQueryClient } from "@/lib/query"
+import { isMac } from "@/lib/tiptap-utils"
 import { cn } from "@/lib/utils"
 
 const SUB_CASES_PAGE_SIZE = 25
 const PICKER_PAGE_SIZE = 20
+const LOAD_MORE_VALUE = "__load_more__"
 
 /** "Sub-case of CASE-0001" link shown above a sub-case's title. */
 export function CaseParentBreadcrumb({
@@ -297,15 +316,17 @@ export interface CasePickerConfirmResult {
 }
 
 /**
- * Searchable, paginated case picker. Picks one case, or several with
- * `multiple`; `onConfirm` decides whether the dialog closes.
+ * Searchable, paginated case picker in a command palette layout. Arrow keys
+ * move the highlight and Enter marks the highlighted case; picks one case, or
+ * several with `multiple`. `onConfirm` decides whether the dialog closes.
  */
 export function CasePickerDialog({
   open,
   onOpenChange,
   workspaceId,
   title,
-  description,
+  placeholder,
+  markLabel,
   hierarchy,
   multiple = false,
   isCandidate,
@@ -316,8 +337,12 @@ export function CasePickerDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   workspaceId: string
+  /** Screen-reader title of the dialog. */
   title: string
-  description: string
+  /** Search input placeholder, which doubles as the visible heading. */
+  placeholder: string
+  /** Footer hint for what Enter does to the highlighted case. */
+  markLabel?: string
   /** Which cases the search returns. */
   hierarchy: CaseHierarchyFilter
   multiple?: boolean
@@ -343,6 +368,34 @@ export function CasePickerDialog({
     ? picker.items.filter(isCandidate)
     : picker.items
   const selectedItems = [...selected.values()]
+  const canConfirm = selected.size > 0 && !isSubmitting
+  const [highlighted, setHighlighted] = useState("")
+  const highlightIsVisible =
+    candidates.some((item) => item.id === highlighted) ||
+    (highlighted === LOAD_MORE_VALUE && picker.hasNextPage)
+  // New search results replace the rows, so fall back to the first enabled one.
+  const firstEnabled = candidates.find((item) => !isDisabled?.(item))
+  const activeValue = highlightIsVisible
+    ? highlighted
+    : (firstEnabled?.id ?? "")
+  const [commandEl, setCommandEl] = useState<HTMLDivElement | null>(null)
+
+  // cmdk only updates aria-activedescendant on its own selection changes, so
+  // keep it in sync with the fallback highlight.
+  useLayoutEffect(() => {
+    const input = commandEl?.querySelector("[cmdk-input]")
+    if (!commandEl || !input) {
+      return
+    }
+    const row = Array.from(commandEl.querySelectorAll("[cmdk-item]")).find(
+      (el) => el.getAttribute("data-value") === activeValue
+    )
+    if (row?.id) {
+      input.setAttribute("aria-activedescendant", row.id)
+    } else {
+      input.removeAttribute("aria-activedescendant")
+    }
+  })
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -365,6 +418,9 @@ export function CasePickerDialog({
   }
 
   const handleConfirm = async () => {
+    if (!canConfirm) {
+      return
+    }
     setIsSubmitting(true)
     try {
       const { close, succeededIds } = await onConfirm(selectedItems)
@@ -380,38 +436,101 @@ export function CasePickerDialog({
     }
   }
 
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault()
+      void handleConfirm()
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent size="sm" className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <DialogBody>
-          <CasePickerList
-            search={search}
-            onSearchChange={setSearch}
-            isLoading={picker.isLoading}
-            candidates={candidates}
-            hasNextPage={picker.hasNextPage}
-            isFetchingNextPage={picker.isFetchingNextPage}
-            onLoadMore={() => picker.fetchNextPage()}
-            isSelected={(item) => selected.has(item.id)}
-            isDisabled={isDisabled}
-            onToggle={toggle}
-            multiple={multiple}
+      <DialogContent
+        size="md"
+        title={title}
+        aria-describedby={undefined}
+        className="max-w-2xl"
+      >
+        <Command
+          ref={setCommandEl}
+          shouldFilter={false}
+          loop
+          value={activeValue}
+          onValueChange={setHighlighted}
+          onKeyDown={handleKeyDown}
+          className="min-h-0 flex-1 rounded-none bg-background"
+        >
+          <CommandPrimitive.Input
+            value={search}
+            onValueChange={setSearch}
+            onKeyDown={(event) => {
+              // Keep Home/End for the caret instead of jumping the highlight.
+              if (event.key === "Home" || event.key === "End") {
+                event.stopPropagation()
+              }
+            }}
+            placeholder={placeholder}
+            aria-label="Search cases"
+            autoFocus
+            className="h-12 shrink-0 border-b bg-transparent pl-4 pr-12 text-sm outline-none placeholder:text-muted-foreground"
           />
-        </DialogBody>
-        <DialogFooter>
-          <Button
-            size="sm"
-            onClick={handleConfirm}
-            disabled={selected.size === 0 || isSubmitting}
-          >
-            {isSubmitting && <Spinner className="mr-2 size-3" />}
-            {confirmLabel(selectedItems)}
-          </Button>
-        </DialogFooter>
+          <CommandList className="max-h-none min-h-0 flex-1 p-1.5">
+            {picker.isLoading ? (
+              <div className="flex justify-center p-4">
+                <Spinner className="size-4" />
+              </div>
+            ) : (
+              <CommandEmpty className="py-6 text-center text-sm text-muted-foreground">
+                No cases found
+              </CommandEmpty>
+            )}
+            {candidates.map((item) => (
+              <CasePickerRow
+                key={item.id}
+                item={item}
+                checked={selected.has(item.id)}
+                disabled={isDisabled?.(item) ?? false}
+                multiple={multiple}
+                onSelect={() => toggle(item)}
+              />
+            ))}
+            {picker.hasNextPage && (
+              <CommandItem
+                value={LOAD_MORE_VALUE}
+                onSelect={() => picker.fetchNextPage()}
+                disabled={picker.isFetchingNextPage}
+                className="h-9 justify-center gap-2 px-3 text-xs text-muted-foreground"
+              >
+                {picker.isFetchingNextPage && <Spinner className="size-3" />}
+                Load more
+              </CommandItem>
+            )}
+          </CommandList>
+        </Command>
+        <div className="flex h-12 shrink-0 items-center gap-3 border-t px-4 text-xs text-muted-foreground">
+          <span className="hidden items-center gap-1.5 sm:flex">
+            <Kbd>↑↓</Kbd>
+            Navigate
+          </span>
+          <span className="flex items-center gap-1.5">
+            <Kbd>↵</Kbd>
+            {markLabel ?? (multiple ? "Mark" : "Select")}
+          </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="sm"
+                className="ml-auto"
+                onClick={handleConfirm}
+                disabled={!canConfirm}
+              >
+                {isSubmitting && <Spinner className="mr-2 size-3" />}
+                {confirmLabel(selectedItems)}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{isMac() ? "⌘↵" : "Ctrl+↵"}</TooltipContent>
+          </Tooltip>
+        </div>
       </DialogContent>
     </Dialog>
   )
@@ -464,7 +583,8 @@ function AddSubCasesDialog({
       onOpenChange={onOpenChange}
       workspaceId={workspaceId}
       title={`Add sub-cases to ${parent.short_id}`}
-      description="Selected cases are hidden from the cases list by default and listed under this case. Cases with their own sub-cases can't be added."
+      placeholder={`Add sub-cases to ${parent.short_id}...`}
+      markLabel="Mark as sub-case"
       // Sub-cases of other parents can be moved here.
       hierarchy="all"
       multiple
@@ -480,99 +600,54 @@ function AddSubCasesDialog({
   )
 }
 
-function CasePickerList({
-  search,
-  onSearchChange,
-  isLoading,
-  candidates,
-  isSelected,
-  isDisabled,
-  onToggle,
-  multiple = false,
-  hasNextPage = false,
-  isFetchingNextPage = false,
-  onLoadMore,
+function CasePickerRow({
+  item,
+  checked,
+  disabled,
+  multiple,
+  onSelect,
 }: {
-  search: string
-  onSearchChange: (value: string) => void
-  isLoading: boolean
-  candidates: CaseReadMinimal[]
-  isSelected: (item: CaseReadMinimal) => boolean
-  isDisabled?: (item: CaseReadMinimal) => boolean
-  onToggle: (item: CaseReadMinimal) => void
-  multiple?: boolean
-  hasNextPage?: boolean
-  isFetchingNextPage?: boolean
-  onLoadMore?: () => void
+  item: CaseReadMinimal
+  checked: boolean
+  disabled: boolean
+  multiple: boolean
+  onSelect: () => void
 }) {
+  const status = STATUSES[item.status]
+  const StatusIcon = status?.icon
   return (
-    <div className="flex flex-col gap-2">
-      <Input
-        value={search}
-        onChange={(e) => onSearchChange(e.target.value)}
-        placeholder="Search cases by ID or summary..."
-        aria-label="Search cases"
-        autoFocus
-      />
-      <div
-        role="listbox"
-        aria-multiselectable={multiple}
-        className="max-h-80 overflow-y-auto rounded-md border"
-      >
-        {isLoading && (
-          <div className="flex justify-center p-4">
-            <Spinner className="size-4" />
-          </div>
-        )}
-        {!isLoading && candidates.length === 0 && (
-          <p className="p-3 text-sm text-muted-foreground">No cases found</p>
-        )}
-        {candidates.map((item) => {
-          const selected = isSelected(item)
-          const disabled = isDisabled?.(item) ?? false
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="option"
-              aria-selected={selected}
-              disabled={disabled}
-              onClick={() => onToggle(item)}
-              className={cn(
-                "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50",
-                selected && "bg-muted"
-              )}
-            >
-              <span className="shrink-0 text-xs font-medium text-muted-foreground">
-                {item.short_id}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{item.summary}</span>
-              {item.parent && (
-                <span className="shrink-0 text-[10px] text-muted-foreground">
-                  ↳ {item.parent.short_id}
-                </span>
-              )}
-              {item.num_sub_cases > 0 && (
-                <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">
-                  <ListTree className="size-3" />
-                  {item.num_sub_cases}
-                </span>
-              )}
-            </button>
-          )
-        })}
-        {hasNextPage && onLoadMore && (
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={isFetchingNextPage}
-            className="flex w-full items-center justify-center gap-2 px-3 py-2 text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-          >
-            {isFetchingNextPage && <Spinner className="size-3" />}
-            Load more
-          </button>
-        )}
-      </div>
-    </div>
+    <CommandItem
+      value={item.id}
+      onSelect={onSelect}
+      disabled={disabled}
+      aria-checked={checked}
+      title={disabled ? "Has its own sub-cases" : undefined}
+      className="group h-10 gap-3 rounded-md px-3"
+    >
+      {multiple && <CheckIndicator checked={checked} disabled={disabled} />}
+      {StatusIcon && (
+        <StatusIcon
+          className={cn("!size-3.5", getCategoryTextClass(status.color))}
+          aria-label={status.label}
+        />
+      )}
+      <span className="w-[4.5rem] shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
+        {item.short_id}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{item.summary}</span>
+      {item.parent && (
+        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          <CornerDownRight className="!size-3" />
+          {item.parent.short_id}
+        </span>
+      )}
+      {item.num_sub_cases > 0 && (
+        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          <ListTree className="!size-3" />
+          {item.num_sub_cases}
+        </span>
+      )}
+      {!multiple && checked && <Check className="!size-3.5 text-foreground" />}
+    </CommandItem>
   )
 }
