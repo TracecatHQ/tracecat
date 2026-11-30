@@ -55,7 +55,10 @@ from tracecat.triggers.dispatch import (
     retry_delay,
 )
 from tracecat.triggers.dispatch_types import Backlog
-from tracecat.triggers.dispatcher import wait_for_trigger_events
+from tracecat.triggers.dispatcher import (
+    dispatch_trigger_events,
+    wait_for_trigger_events,
+)
 from tracecat.triggers.start import (
     AGENT_EVENT_NOTICE,
     TRIGGER_EVENT_TAG,
@@ -960,6 +963,217 @@ async def test_a_release_by_a_newer_attempt_still_fences_the_stale_batch(
     kept = await _row(outbox, row.id)
     assert kept is not None
     assert kept.attempts == 1
+
+
+# ----- Dispatching while rows are ready -----
+
+
+async def _quiet_workspace(session: AsyncSession, like: Workspace) -> Fixture:
+    workspace = Workspace(name="quiet", organization_id=like.organization_id)
+    session.add(workspace)
+    await session.flush()
+    quiet = await _source_and_trigger(session, workspace.id)
+    await _bind_workflow(session, quiet)
+    return quiet
+
+
+def _started_keys(starts: Starts) -> list[str]:
+    return [c.kwargs["payload"]["key"] for c in starts.workflow.await_args_list]
+
+
+async def _ready_rows(session: AsyncSession) -> int:
+    count = await session.scalar(
+        select(func.count())
+        .select_from(EventOutbox)
+        .where(EventOutbox.next_attempt_at <= func.now())
+    )
+    return count or 0
+
+
+async def test_one_activity_dispatches_batches_until_no_row_is_ready(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    for i in range(250):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+    batches: list[int] = []
+    dispatch_batch = TriggerOutboxDispatcher.dispatch_batch
+
+    async def count_batches(self: TriggerOutboxDispatcher) -> Any:
+        result = await dispatch_batch(self)
+        batches.append(result.picked)
+        return result
+
+    monkeypatch.setattr(TriggerOutboxDispatcher, "dispatch_batch", count_batches)
+    heartbeats: list[tuple[Any, ...]] = []
+    env = ActivityEnvironment()
+    env.on_heartbeat = lambda *details: heartbeats.append(details)
+
+    claimed = await env.run(dispatch_trigger_events)
+
+    assert claimed == 250
+    # Three full or partial batches, then one pick that finds nothing.
+    assert batches == [100, 100, 50, 0]
+    assert sorted(_started_keys(starts)) == sorted(f"in/{i}" for i in range(250))
+    assert await outbox.scalar(select(func.count()).select_from(EventOutbox)) == 0
+    # One heartbeat before each batch and one before each start.
+    assert len(heartbeats) == len(batches) + 250
+
+
+async def test_the_alert_inputs_stay_current_while_a_backlog_drains(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The oldest ready row's wait is recorded between batches, not only when idle."""
+    monkeypatch.setattr(dispatcher_module, "_POLL_INTERVAL_SECONDS", 0.0)
+    recorded: list[Backlog] = []
+    monkeypatch.setattr(dispatcher_module, "record_backlog", recorded.append)
+
+    @contextlib.asynccontextmanager
+    async def _session() -> AsyncIterator[AsyncSession]:
+        yield outbox
+
+    monkeypatch.setattr(
+        dispatcher_module, "get_async_session_bypass_rls_context_manager", _session
+    )
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    for i in range(250):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 250
+
+    # One sample after each batch that picked rows, before the budget check;
+    # the empty fourth pick ends the activity without one.
+    assert [b.has_ready_rows for b in recorded] == [True, True, False]
+
+
+async def test_the_activity_returns_after_its_time_budget(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The batch in hand finishes; the next activity takes the rest."""
+    monkeypatch.setattr(dispatcher_module, "_DISPATCH_BUDGET_SECONDS", 0.0)
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    for i in range(150):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 100
+    assert starts.workflow.await_count == 100
+    assert await _ready_rows(outbox) == 50
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 50
+    assert await _ready_rows(outbox) == 0
+
+
+async def test_rows_retrying_later_end_the_activity(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """A failed row waits out its backoff outside the activity, not inside it."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+    starts.workflow.side_effect = RuntimeError("Temporal unavailable")
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 1
+
+    assert starts.workflow.await_count == 1
+    kept = await _row(outbox, row.id)
+    assert kept is not None and kept.attempts == 1
+
+
+async def test_a_quiet_workspace_is_not_starved_by_a_backlog(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """Rows a quiet workspace queues mid-backlog start in the very next batch."""
+    busy = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, busy)
+    for i in range(300):
+        await _enqueue(outbox, busy, f"busy/{i}")
+    quiet = await _quiet_workspace(outbox, svc_workspace)
+    for i in range(2):
+        await _enqueue(outbox, quiet, f"quiet/{i}")
+    await outbox.commit()
+
+    async def quiet_row_arrives_mid_batch(**_: Any) -> None:
+        if starts.workflow.await_count == 1:
+            await _enqueue(outbox, quiet, "quiet/late")
+            await outbox.commit()
+
+    starts.workflow.side_effect = quiet_row_arrives_mid_batch
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 303
+
+    keys = _started_keys(starts)
+    assert {"quiet/0", "quiet/1"} <= set(keys[:100])
+    # The second batch's pick gives the quiet workspace the first or second
+    # turn, ahead of the 200 busy rows still waiting.
+    assert keys.index("quiet/late") in range(100, 102)
+
+
+async def test_a_worker_lost_mid_batch_redelivers_only_that_batch(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """Finished batches stay finished; the batch in hand starts again by its run IDs."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    binding = await _bind_workflow(outbox, fx)
+    rows = [await _enqueue(outbox, fx, f"in/{i}") for i in range(250)]
+    await outbox.commit()
+    assert binding.workflow_id is not None
+    workflow_id = binding.workflow_id
+    expected = {
+        trigger_exec_id(binding.id, r.occurrence_key, workflow_id) for r in rows
+    }
+    second_batch_started = asyncio.Event()
+
+    async def worker_dies_in_the_second_batch(**_: Any) -> None:
+        if starts.workflow.await_count > 100:
+            second_batch_started.set()
+            await asyncio.Event().wait()
+
+    starts.workflow.side_effect = worker_dies_in_the_second_batch
+    env = ActivityEnvironment()
+    activity_run = asyncio.create_task(env.run(dispatch_trigger_events))
+    await asyncio.wait_for(second_batch_started.wait(), timeout=10)
+    env.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await activity_run
+
+    # The first batch was delivered; the second is leased; the rest is ready.
+    remaining = list(await outbox.scalars(select(EventOutbox)))
+    assert len(remaining) == 150
+    leased = [r for r in remaining if r.attempts == 1]
+    assert len(leased) == 100
+    assert await _ready_rows(outbox) == 50
+    in_flight = starts.workflow_exec_ids()[100:]
+    assert 1 <= len(in_flight) <= dispatch.MAX_CONCURRENT_STARTS
+
+    # The leases run out; the next activity redelivers what was in hand.
+    for row in leased:
+        await _expire_lease(outbox, row.id)
+    starts.workflow.side_effect = None
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 150
+
+    started = starts.workflow_exec_ids()
+    assert set(started) == expected
+    # Only the starts in flight when the worker died repeat, with the same IDs,
+    # which Temporal rejects as already started.
+    assert {i for i in started if started.count(i) > 1} == set(in_flight)
+    assert len(started) == len(expected) + len(in_flight)
+    assert await outbox.scalar(select(func.count()).select_from(EventOutbox)) == 0
 
 
 # ----- Two dispatchers -----
