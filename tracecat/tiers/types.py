@@ -132,6 +132,14 @@ class EntitlementsDict(TypedDict, total=False):
             " SNS) may start workflows and agents",
         ),
     ]
+    table_triggers: Annotated[
+        bool,
+        Field(
+            title="Table triggers",
+            description="Whether inserted and updated table rows may start"
+            " workflows and agents",
+        ),
+    ]
     custom_branding: Annotated[
         bool,
         Field(

@@ -10551,6 +10551,51 @@ async def test_trigger_tools_take_the_case_trigger_kind(
 
 
 @pytest.mark.anyio
+async def test_trigger_tools_take_the_table_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trigger_id, read = uuid.uuid4(), object()
+    create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
+    list_triggers = AsyncMock(return_value=TriggerListResponse(items=[]))
+    _patch_triggers(
+        monkeypatch,
+        entitled=False,
+        create_trigger=create_trigger,
+        get_trigger=AsyncMock(return_value=read),
+        list_triggers=list_triggers,
+    )
+    table_id = uuid.uuid4()
+    config = mcp_server.TriggerCreate.model_validate(
+        {
+            "name": "x",
+            "config": {
+                "kind": "table",
+                "table_id": str(table_id),
+                "operations": ["update", "insert"],
+                "filter": {"and": [{"field": "severity", "op": "eq", "value": "high"}]},
+            },
+        }
+    ).config
+
+    result = await _call_trigger_tool("create_trigger", name="High", config=config)
+    await _call_trigger_tool("list_triggers", kind="table")
+
+    assert result is read
+    [call] = create_trigger.await_args_list
+    params = call.args[0]
+    assert params.config.kind is mcp_server.TriggerKind.TABLE
+    assert params.config.table_id == table_id
+    assert [op.value for op in params.config.operations] == ["insert", "update"]
+    [list_call] = list_triggers.await_args_list
+    assert list_call.kwargs["kind"] is mcp_server.TriggerKind.TABLE
+
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    kinds = tools["list_triggers"].parameters["properties"]["kind"]["anyOf"][0]["enum"]
+    assert "table" in kinds
+    assert "table_triggers" in (tools["create_trigger"].description or "")
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("tool_name", list(_TRIGGER_TOOL_ARGUMENTS))
 async def test_trigger_tools_need_their_scope(
     monkeypatch: pytest.MonkeyPatch, tool_name: str

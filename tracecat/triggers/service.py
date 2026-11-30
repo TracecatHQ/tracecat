@@ -17,6 +17,12 @@ A ``case_trigger`` trigger is a workflow's case trigger: its settings are the
 ``case_trigger`` row, which ``CaseTriggersService`` writes with the trigger
 row and binding. Its binding is fixed the same way, and the kind needs the
 ``case_addons`` plan feature.
+
+A ``table`` trigger fires for inserted or updated rows of one table that
+match its filter. Its settings are the ``table_trigger`` row, written here
+with the trigger row; the filter is stored with columns named by ID
+(``tracecat.triggers.table_filter``). The kind needs the ``table_triggers``
+plan feature and ``table:read``.
 """
 
 from __future__ import annotations
@@ -42,6 +48,8 @@ from tracecat.db.models import (
     EventSource,
     ObjectStorageTrigger,
     Schedule,
+    Table,
+    TableTrigger,
     Trigger,
     TriggerBinding,
     Webhook,
@@ -62,6 +70,7 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     EventSourceKind,
     SubscriptionStatus,
+    TableTriggerOperation,
     TriggerErrorCode,
     TriggerKind,
     TriggerStatus,
@@ -82,6 +91,8 @@ from tracecat.triggers.schemas import (
     ObjectStorageTriggerConfigRead,
     ScheduleTriggerConfig,
     ScheduleTriggerConfigRead,
+    TableTriggerConfig,
+    TableTriggerConfigRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
@@ -96,6 +107,7 @@ from tracecat.triggers.schemas import (
     WebhookTriggerConfigRead,
     WorkflowBindingTarget,
 )
+from tracecat.triggers.table_filter import read_filter, store_filter
 from tracecat.triggers.types import (
     ENTITLEMENT_BY_TRIGGER_KIND,
     EXECUTE_SCOPE_BY_TARGET,
@@ -157,6 +169,8 @@ _READ_SCOPE_BY_KIND: dict[TriggerKind, str] = {
     TriggerKind.SCHEDULE: "schedule:read",
     TriggerKind.WEBHOOK: "workflow:read",
     TriggerKind.CASE_TRIGGER: "workflow:read",
+    # The settings name the table, its columns and the values it filters on.
+    TriggerKind.TABLE: "table:read",
 }
 
 
@@ -910,12 +924,67 @@ class TriggersService(BaseWorkspaceService):
                         index_elements=[ObjectStorageTrigger.trigger_id], set_=values
                     )
                 )
+            case TableTriggerConfig():
+                await self._write_table_config(trigger, config)
             case ScheduleTriggerConfig():
                 raise TypeError("The schedule service writes schedule settings")
             case WebhookTriggerConfig():
                 raise TypeError("The webhook service writes webhook settings")
             case CaseEventTriggerConfig():
                 raise TypeError("The case trigger service writes case triggers")
+
+    async def _write_table_config(
+        self, trigger: Trigger, config: TableTriggerConfig
+    ) -> None:
+        """Insert or replace a ``table`` trigger's settings.
+
+        The filter is checked against the table's columns and stored with
+        columns named by ID. The table cannot change after create: events
+        already queued for the old table would reach the new one's targets.
+
+        Raises:
+            TriggerError: ``not_found`` if the table is not in the workspace,
+                ``invalid`` if the table changes or the filter does not fit it.
+        """
+        current_table_id = await self.session.scalar(
+            select(TableTrigger.table_id).where(
+                TableTrigger.workspace_id == self.workspace_id,
+                TableTrigger.trigger_id == trigger.id,
+            )
+        )
+        if current_table_id is not None and current_table_id != config.table_id:
+            raise TriggerError(
+                TriggerErrorCode.INVALID,
+                "A table trigger's table cannot change. Create a trigger on the"
+                " other table instead.",
+            )
+        table = await self.session.scalar(
+            select(Table).where(
+                Table.workspace_id == self.workspace_id, Table.id == config.table_id
+            )
+        )
+        if table is None:
+            raise _not_found("Table")
+        try:
+            stored_filter = (
+                store_filter(config.filter, table.columns)
+                if config.filter is not None
+                else None
+            )
+        except TracecatValidationError as e:
+            raise TriggerError(TriggerErrorCode.INVALID, str(e)) from e
+        values = {
+            "table_id": table.id,
+            "operations": [operation.value for operation in config.operations],
+            "filter": stored_filter,
+        }
+        await self.session.execute(
+            insert(TableTrigger)
+            .values(trigger_id=trigger.id, workspace_id=trigger.workspace_id, **values)
+            .on_conflict_do_update(
+                index_elements=[TableTrigger.trigger_id], set_=values
+            )
+        )
 
     async def _read_configs(
         self, triggers: Sequence[Trigger]
@@ -988,6 +1057,23 @@ class TriggersService(BaseWorkspaceService):
                             configs[case_trigger.trigger_id] = _case_trigger_config(
                                 case_trigger
                             )
+                case TriggerKind.TABLE:
+                    # The table's columns load with it (one more query).
+                    # Settings are written with a Core upsert, so objects
+                    # already in the session are refreshed, not reused.
+                    rows = await self.session.execute(
+                        select(TableTrigger, Table)
+                        .join(Table, Table.id == TableTrigger.table_id)
+                        .where(
+                            TableTrigger.workspace_id == self.workspace_id,
+                            TableTrigger.trigger_id.in_(trigger_ids),
+                        )
+                        .execution_options(populate_existing=True)
+                    )
+                    for table_trigger, table in rows.tuples():
+                        configs[table_trigger.trigger_id] = _table_trigger_config(
+                            table_trigger, table
+                        )
         return configs
 
     # ----- Bindings -----
@@ -1423,6 +1509,25 @@ def _case_trigger_config(case_trigger: CaseTrigger) -> CaseEventTriggerConfigRea
             "event_types": list(case_trigger.event_types or []),
             "tag_filters": list(case_trigger.tag_filters or []),
         }
+    )
+
+
+def _table_trigger_config(
+    table_trigger: TableTrigger, table: Table
+) -> TableTriggerConfigRead:
+    """The trigger view of a ``table_trigger`` row, with current column names."""
+    read = (
+        read_filter(table_trigger.filter, table.columns)
+        if table_trigger.filter is not None
+        else None
+    )
+    return TableTriggerConfigRead(
+        kind=TriggerKind.TABLE,
+        table_id=table.id,
+        table_name=table.name,
+        operations=[TableTriggerOperation(each) for each in table_trigger.operations],
+        filter=read.filter if read is not None else None,
+        filter_error=read.error if read is not None else None,
     )
 
 

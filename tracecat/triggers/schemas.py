@@ -37,10 +37,12 @@ from tracecat.core.schemas import Schema
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowID
 from tracecat.pagination import CursorPaginatedResponse
+from tracecat.query.filters import Filter
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     EventSourceKind,
     SubscriptionStatus,
+    TableTriggerOperation,
     TriggerKind,
     TriggerStatus,
     TriggerTargetType,
@@ -412,18 +414,59 @@ class CaseEventTriggerConfigRead(Schema):
     )
 
 
+class TableTriggerConfig(Schema):
+    """Fire once for each inserted or updated row of a table that matches.
+
+    Needs the ``table_triggers`` plan feature, and ``table:read``. The table
+    is fixed after create.
+    """
+
+    kind: Literal[TriggerKind.TABLE]
+    table_id: uuid.UUID = Field(description="The table whose rows fire it")
+    operations: list[TableTriggerOperation] = Field(
+        min_length=1,
+        description="The row changes it fires on: `insert`, `update` or both",
+    )
+    filter: Filter | None = Field(
+        default=None,
+        description="Only rows matching this filter fire, checked against the"
+        " row as written. Uses the filter language of table queries, over the"
+        " table's column names and `created_at` or `updated_at`. Null matches"
+        " every row.",
+    )
+
+    @field_validator("operations")
+    @classmethod
+    def _dedupe_operations(
+        cls, value: list[TableTriggerOperation]
+    ) -> list[TableTriggerOperation]:
+        return sorted(set(value))
+
+
+class TableTriggerConfigRead(TableTriggerConfig):
+    table_name: str = Field(description="The table's name")
+    filter_error: str | None = Field(
+        default=None,
+        description="Set when the filter no longer fits the table, for example"
+        " after a column it uses was deleted. The trigger then matches no rows"
+        " until its filter is replaced. A deleted column shows as its ID.",
+    )
+
+
 TriggerConfig = Annotated[
     ObjectStorageTriggerConfig
     | ScheduleTriggerConfig
     | WebhookTriggerConfig
-    | CaseEventTriggerConfig,
+    | CaseEventTriggerConfig
+    | TableTriggerConfig,
     Field(discriminator="kind"),
 ]
 TriggerConfigRead = Annotated[
     ObjectStorageTriggerConfigRead
     | ScheduleTriggerConfigRead
     | WebhookTriggerConfigRead
-    | CaseEventTriggerConfigRead,
+    | CaseEventTriggerConfigRead
+    | TableTriggerConfigRead,
     Field(discriminator="kind"),
 ]
 

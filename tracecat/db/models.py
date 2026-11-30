@@ -2373,6 +2373,49 @@ class ObjectStorageTrigger(Base):
     )
 
 
+class TableTrigger(Base):
+    """Settings of a ``table`` trigger: which table, which changes, which rows.
+
+    One row per trigger of that kind, deleted with it. Deleting the table
+    deletes this row, and a database trigger then deletes the ``trigger``
+    row, so no trigger is left without settings. ``filter`` names user
+    columns by their ID, not their name: a renamed column stays matched, and
+    a dropped one never matches a column created later under its name.
+    """
+
+    __tablename__ = "table_trigger"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "cardinality(operations) > 0", name="ck_table_trigger_operations"
+        ),
+        Index("ix_table_trigger_table_id", "table_id"),
+    )
+
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("tables.id", ondelete="CASCADE"), nullable=False
+    )
+    operations: Mapped[list[str]] = mapped_column(
+        ARRAY(String(16)),
+        nullable=False,
+        doc="The row changes it fires on: insert, update or both",
+    )
+    filter: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="A filter tree over the row (tracecat.query.filters), with user"
+        " columns named by ID. Null matches every row.",
+    )
+
+
 class TriggerBinding(WorkspaceModel):
     """Links a trigger to one target: a workflow or an agent preset.
 
@@ -2439,9 +2482,10 @@ class EventOutbox(Base):
     with its ``attempts`` and ``last_error`` for inspection. The readiness
     filter ``next_attempt_at <= now()`` skips such rows by itself.
 
-    Every event arrives through a source, so duplicates are caught per source
-    by ``(source_id, occurrence_key)``. ``kind`` is the trigger kind the event
-    is for.
+    An event that arrives through a source is deduplicated per source by
+    ``(source_id, occurrence_key)``. ``kind`` is the trigger kind the event is
+    for. A ``table`` event has no source: it is written with the row change it
+    records, already matched to ``trigger_ids``.
     """
 
     __tablename__ = "event_outbox"
@@ -2463,7 +2507,21 @@ class EventOutbox(Base):
         UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
     )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    source_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="The source the event came through. Null for kinds with no source"
+        " (``table``).",
+    )
+    trigger_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID),
+        default=list,
+        server_default=text("'{}'::uuid[]"),
+        nullable=False,
+        doc="The triggers the event matched when it was written, for kinds"
+        " matched at write time (``table``). Empty for kinds the dispatcher"
+        " matches (``object_storage``).",
+    )
     occurrence_key: Mapped[str] = mapped_column(
         String(64),
         nullable=False,

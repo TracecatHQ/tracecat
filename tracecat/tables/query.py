@@ -88,6 +88,16 @@ class TableFieldResolver:
             allowed_ops=self._allowed_filter_ops(kind),
         )
 
+    def column_for(self, field: str) -> TableColumn | None:
+        """The user column a field names, as ``resolve`` reads it.
+
+        None for a system column (``created_at``, ``updated_at``) or an
+        unknown field.
+        """
+        if (resolved := self._resolve_column(field)) is None:
+            return None
+        return resolved[1]
+
     def resolve_aggregation(self, field: str) -> ResolvedAggregationField | None:
         """Return a trusted, single-valued table aggregation field."""
         resolved = self._resolve_typed_column(field, usage="aggregations")

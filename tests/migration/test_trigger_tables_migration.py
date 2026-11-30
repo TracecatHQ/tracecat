@@ -119,7 +119,24 @@ def _model_drift(engine: Engine) -> list[Any]:
             diff
             for diff in compare_metadata(context, Base.metadata)
             if not (isinstance(diff, tuple) and diff[0] in _POSTGRESQL_ENUM_DIFFS)
+            and not _changed_later(diff)
         ]
+
+
+# ``event_outbox`` columns a later revision changed (9ee742b54399, which its
+# own test checks), so this revision's schema differs from the models there.
+_LATER_OUTBOX_COLUMNS = frozenset({"trigger_ids", "source_id"})
+
+
+def _changed_later(diff: Any) -> bool:
+    # A column diff is a tuple, or a list of modify tuples for one column.
+    first = diff[0] if isinstance(diff, list) else diff
+    match first:
+        case ("add_column", _, "event_outbox", column):
+            return column.name in _LATER_OUTBOX_COLUMNS
+        case ("modify_nullable", _, "event_outbox", column, *_):
+            return column in _LATER_OUTBOX_COLUMNS
+    return False
 
 
 def _tables(engine: Engine) -> set[str]:

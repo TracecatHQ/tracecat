@@ -20825,6 +20825,13 @@ export const $EffectiveEntitlements = {
         "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
       default: false,
     },
+    table_triggers: {
+      type: "boolean",
+      title: "Table triggers",
+      description:
+        "Whether inserted and updated table rows may start workflows and agents",
+      default: false,
+    },
     custom_branding: {
       type: "boolean",
       title: "Custom branding",
@@ -21013,6 +21020,7 @@ export const $Entitlement = {
     "agent_runtime_workflows",
     "agent_channels_preview",
     "object_triggers",
+    "table_triggers",
     "custom_branding",
   ],
   title: "Entitlement",
@@ -21116,6 +21124,12 @@ export const $EntitlementsDict = {
       title: "Object triggers",
       description:
         "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
+    },
+    table_triggers: {
+      type: "boolean",
+      title: "Table triggers",
+      description:
+        "Whether inserted and updated table rows may start workflows and agents",
     },
     custom_branding: {
       type: "boolean",
@@ -43947,6 +43961,115 @@ export const $TableSearchSelectionErrorResponse = {
   description: "Invalid column selection or malformed request parameters.",
 } as const
 
+export const $TableTriggerConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "table",
+      title: "Kind",
+    },
+    table_id: {
+      type: "string",
+      format: "uuid",
+      title: "Table Id",
+      description: "The table whose rows fire it",
+    },
+    operations: {
+      items: {
+        $ref: "#/components/schemas/TableTriggerOperation",
+      },
+      type: "array",
+      minItems: 1,
+      title: "Operations",
+      description: "The row changes it fires on: `insert`, `update` or both",
+    },
+    filter: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Filter-Input",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Only rows matching this filter fire, checked against the row as written. Uses the filter language of table queries, over the table's column names and `created_at` or `updated_at`. Null matches every row.",
+    },
+  },
+  type: "object",
+  required: ["kind", "table_id", "operations"],
+  title: "TableTriggerConfig",
+  description: `Fire once for each inserted or updated row of a table that matches.
+
+Needs the \`\`table_triggers\`\` plan feature, and \`\`table:read\`\`. The table
+is fixed after create.`,
+} as const
+
+export const $TableTriggerConfigRead = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "table",
+      title: "Kind",
+    },
+    table_id: {
+      type: "string",
+      format: "uuid",
+      title: "Table Id",
+      description: "The table whose rows fire it",
+    },
+    operations: {
+      items: {
+        $ref: "#/components/schemas/TableTriggerOperation",
+      },
+      type: "array",
+      minItems: 1,
+      title: "Operations",
+      description: "The row changes it fires on: `insert`, `update` or both",
+    },
+    filter: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Filter-Output",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Only rows matching this filter fire, checked against the row as written. Uses the filter language of table queries, over the table's column names and `created_at` or `updated_at`. Null matches every row.",
+    },
+    table_name: {
+      type: "string",
+      title: "Table Name",
+      description: "The table's name",
+    },
+    filter_error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Filter Error",
+      description:
+        "Set when the filter no longer fits the table, for example after a column it uses was deleted. The trigger then matches no rows until its filter is replaced. A deleted column shows as its ID.",
+    },
+  },
+  type: "object",
+  required: ["kind", "table_id", "operations", "table_name"],
+  title: "TableTriggerConfigRead",
+} as const
+
+export const $TableTriggerOperation = {
+  type: "string",
+  enum: ["insert", "update"],
+  title: "TableTriggerOperation",
+  description: "A row change a ``table`` trigger fires on.",
+} as const
+
 export const $TableUpdate = {
   properties: {
     name: {
@@ -45999,6 +46122,9 @@ export const $TriggerCreate = {
         {
           $ref: "#/components/schemas/CaseEventTriggerConfig",
         },
+        {
+          $ref: "#/components/schemas/TableTriggerConfig",
+        },
       ],
       title: "Config",
       discriminator: {
@@ -46007,6 +46133,7 @@ export const $TriggerCreate = {
           case_trigger: "#/components/schemas/CaseEventTriggerConfig",
           object_storage: "#/components/schemas/ObjectStorageTriggerConfig",
           schedule: "#/components/schemas/ScheduleTriggerConfig",
+          table: "#/components/schemas/TableTriggerConfig",
           webhook: "#/components/schemas/WebhookTriggerConfig",
         },
       },
@@ -46025,7 +46152,7 @@ export const $TriggerCreate = {
 
 export const $TriggerKind = {
   type: "string",
-  enum: ["object_storage", "schedule", "webhook", "case_trigger"],
+  enum: ["object_storage", "schedule", "webhook", "case_trigger", "table"],
   title: "TriggerKind",
   description:
     "What a trigger listens to. Each kind has its own source and config.",
@@ -46160,6 +46287,9 @@ export const $TriggerRead = {
         {
           $ref: "#/components/schemas/CaseEventTriggerConfigRead",
         },
+        {
+          $ref: "#/components/schemas/TableTriggerConfigRead",
+        },
       ],
       title: "Config",
       discriminator: {
@@ -46168,6 +46298,7 @@ export const $TriggerRead = {
           case_trigger: "#/components/schemas/CaseEventTriggerConfigRead",
           object_storage: "#/components/schemas/ObjectStorageTriggerConfigRead",
           schedule: "#/components/schemas/ScheduleTriggerConfigRead",
+          table: "#/components/schemas/TableTriggerConfigRead",
           webhook: "#/components/schemas/WebhookTriggerConfigRead",
         },
       },
@@ -46524,7 +46655,15 @@ export const $TriggerTargetType = {
 
 export const $TriggerType = {
   type: "string",
-  enum: ["manual", "scheduled", "webhook", "case", "form", "object_storage"],
+  enum: [
+    "manual",
+    "scheduled",
+    "webhook",
+    "case",
+    "form",
+    "object_storage",
+    "table",
+  ],
   title: "TriggerType",
   description: "Trigger type for a workflow execution.",
 } as const
@@ -46560,6 +46699,9 @@ export const $TriggerUpdate = {
             {
               $ref: "#/components/schemas/CaseEventTriggerConfig",
             },
+            {
+              $ref: "#/components/schemas/TableTriggerConfig",
+            },
           ],
           discriminator: {
             propertyName: "kind",
@@ -46567,6 +46709,7 @@ export const $TriggerUpdate = {
               case_trigger: "#/components/schemas/CaseEventTriggerConfig",
               object_storage: "#/components/schemas/ObjectStorageTriggerConfig",
               schedule: "#/components/schemas/ScheduleTriggerConfig",
+              table: "#/components/schemas/TableTriggerConfig",
               webhook: "#/components/schemas/WebhookTriggerConfig",
             },
           },

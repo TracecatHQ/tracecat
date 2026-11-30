@@ -163,6 +163,12 @@ class EffectiveEntitlements(Schema):
         description="Whether object storage events (S3 object created, over"
         " SNS) may start workflows and agents",
     )
+    table_triggers: bool = Field(
+        default=False,
+        title="Table triggers",
+        description="Whether inserted and updated table rows may start"
+        " workflows and agents",
+    )
     custom_branding: bool = Field(
         default=False,
         title="Custom branding",

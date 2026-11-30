@@ -27,7 +27,9 @@ class ClaimedRow:
 
     id: int
     workspace_id: uuid.UUID
-    source_id: uuid.UUID
+    kind: str
+    """The trigger kind the event is for (``event_outbox.kind``)."""
+    source_id: uuid.UUID | None
     occurrence_key: str
     # The normalized event exactly as ingest stored it (JSONB). It is handed to
     # workflows as their trigger input unchanged, so it stays a plain mapping.

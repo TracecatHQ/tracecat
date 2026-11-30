@@ -116,6 +116,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "object_storage_trigger",
     "trigger_binding",
     "event_outbox",
+    "table_trigger",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (

@@ -16,6 +16,14 @@ class TriggerKind(StrEnum):
     SCHEDULE = "schedule"
     WEBHOOK = "webhook"
     CASE_TRIGGER = "case_trigger"
+    TABLE = "table"
+
+
+class TableTriggerOperation(StrEnum):
+    """A row change a ``table`` trigger fires on."""
+
+    INSERT = "insert"
+    UPDATE = "update"
 
 
 class TriggerStatus(StrEnum):

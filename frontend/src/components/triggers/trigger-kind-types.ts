@@ -3,6 +3,13 @@ import type { ComponentType } from "react"
 import type { TriggerCreate, TriggerKind, TriggerRead } from "@/client"
 import type { EntitlementKey } from "@/hooks/use-entitlements"
 
+/**
+ * The trigger kinds the Triggers tab can create and show. `table` has no form
+ * or details yet, so the tab treats table triggers as a kind this build does
+ * not know until it does.
+ */
+export type ShownTriggerKind = Exclude<TriggerKind, "table">
+
 /** The config of a new trigger, a union over trigger kinds. */
 export type TriggerConfig = TriggerCreate["config"]
 
@@ -33,7 +40,7 @@ export interface TriggerKindDetailsProps {
  * new entry in `TRIGGER_KINDS` plus its form and details components.
  */
 export interface TriggerKindDefinition {
-  kind: TriggerKind
+  kind: ShownTriggerKind
   label: string
   /** One line for the kind picker. */
   description: string

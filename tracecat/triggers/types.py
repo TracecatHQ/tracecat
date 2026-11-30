@@ -31,6 +31,7 @@ ENTITLEMENT_BY_TRIGGER_KIND: dict[TriggerKind, Entitlement | None] = {
     TriggerKind.SCHEDULE: None,
     TriggerKind.WEBHOOK: None,
     TriggerKind.CASE_TRIGGER: Entitlement.CASE_ADDONS,
+    TriggerKind.TABLE: Entitlement.TABLE_TRIGGERS,
 }
 
 # Binding a target means every matching event runs it, so the caller needs

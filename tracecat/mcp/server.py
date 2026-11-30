@@ -7112,7 +7112,7 @@ async def update_event_source(
 @mcp.tool()
 async def list_triggers(
     workspace_id: uuid.UUID,
-    kind: Literal["object_storage", "schedule", "webhook", "case_trigger"]
+    kind: Literal["object_storage", "schedule", "webhook", "case_trigger", "table"]
     | None = None,
     source_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
@@ -7134,7 +7134,9 @@ async def list_triggers(
     request to `config.url`. Kind `case_trigger` is a workflow's case trigger
     (the one `get_case_trigger` shows), listed once it has been turned on or
     made a trigger with `create_trigger`: it runs its one bound workflow for
-    each case event in `config.event_types`. Forms are not listed here, though
+    each case event in `config.event_types`. Kind `table` fires once for each
+    row of `config.table_id` that is inserted or updated (`config.operations`)
+    and matches `config.filter`. Forms are not listed here, though
     an online form starts its workflow on each submission: `list_forms` lists
     them, and they are managed with the form tools only.
 
@@ -7156,10 +7158,14 @@ async def list_triggers(
     start_at, end_at, timeout and inputs. A `webhook` config holds webhook_id,
     workflow_id, methods, allowlisted_cidrs, include_headers, url (it contains
     the webhook's secret) and api_key (preview only). A `case_trigger` config
-    holds case_trigger_id, workflow_id, event_types and tag_filters. Schedules
-    need `schedule:read`, and webhooks and case triggers `workflow:read`, to be
-    listed. Triggers of a kind the plan lacks (such as `object_storage`
-    without `object_triggers`, or `case_trigger` without `case_addons`) are
+    holds case_trigger_id, workflow_id, event_types and tag_filters. A `table`
+    config holds table_id, table_name, operations, filter and filter_error
+    (set when the filter no longer fits the table, e.g. after a column it uses
+    was deleted; the trigger then matches no rows). Schedules need
+    `schedule:read`, webhooks and case triggers `workflow:read`, and table
+    triggers `table:read`, to be listed. Triggers of a kind the plan lacks
+    (such as `object_storage` without `object_triggers`, `case_trigger`
+    without `case_addons`, or `table` without `table_triggers`) are
     not listed but counted in `locked` (kind, entitlement, count). `counts`
     holds the workspace's listable triggers per kind (kind, count), ignoring
     every filter.
@@ -7374,6 +7380,18 @@ async def create_trigger(
     case trigger already is a trigger or the workflow is managed. Its target
     is fixed too.
 
+    For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"],
+    "filter": ...}`, each inserted or updated row of the table that matches
+    `filter` starts every bound target once, with the row as written as its
+    input. `filter` uses the filter language of table queries over the table's
+    column names (and `created_at`, `updated_at`), for example
+    `{"and": [{"field": "severity", "op": "eq", "value": "high"}]}`; omit it to
+    match every row. The filter is checked against the table's columns; a
+    column it uses keeps working when renamed, and a deleted one makes the
+    trigger match nothing until the filter is replaced. It needs `table:read`
+    and the `table_triggers` plan feature. Add targets with
+    `create_trigger_binding`.
+
     Args:
         workspace_id: The workspace ID.
         name: A display name.
@@ -7422,7 +7440,9 @@ async def update_trigger(
     `case_trigger` trigger is written through its case trigger (as
     `update_case_trigger` does) the same way, with `event_types` and
     `tag_filters`; any change needs `workflow:update` on top of
-    `trigger:update`, and the `case_addons` plan feature.
+    `trigger:update`, and the `case_addons` plan feature. A `table` trigger's
+    config replaces its operations and filter; its `table_id` must stay the
+    same. It needs `table:read` and the `table_triggers` plan feature.
 
     Args:
         workspace_id: The workspace ID.
