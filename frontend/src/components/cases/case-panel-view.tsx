@@ -12,6 +12,7 @@ import type {
 } from "@/client"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
 import { CommentSection } from "@/components/cases/case-comments-section"
+import { CaseDurationMetrics } from "@/components/cases/case-duration-metrics"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
 import { CasePanelContent } from "@/components/cases/case-panel-content"
 import { CasePanelFieldsGroup } from "@/components/cases/case-panel-fields-group"
@@ -111,12 +112,13 @@ export function CasePanelView({
     caseId,
     workspaceId,
   })
-  useCaseDurations({
+  const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
     caseId,
     workspaceId,
     enabled: caseAddonsEnabled,
   })
-  useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)
+  const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
+    useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)
   const { updateCase } = useUpdateCase({
     workspaceId,
     caseId,
@@ -389,6 +391,16 @@ export function CasePanelView({
   )
   const caseDetailsContent = (
     <>
+      {caseAddonsEnabled && (
+        // mb-4 opens the same section gap above Properties that Fields
+        // opens below it.
+        <CaseDurationMetrics
+          durations={caseDurations}
+          definitions={caseDurationDefinitions}
+          isLoading={caseDurationsIsLoading || caseDurationDefinitionsIsLoading}
+          className="mb-4"
+        />
+      )}
       <SidebarGroup>
         <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
           Properties
