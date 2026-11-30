@@ -1,5 +1,6 @@
 "use client"
 
+import type { Editor } from "@tiptap/react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useId, useMemo, useState } from "react"
 import type {
@@ -11,6 +12,10 @@ import type {
   CaseVerdict,
 } from "@/client"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
+import {
+  CaseDescriptionOutline,
+  useCaseDescriptionOutline,
+} from "@/components/cases/case-description-outline"
 import { CaseDurationMetrics } from "@/components/cases/case-duration-metrics"
 import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
 import { CasePanelContent } from "@/components/cases/case-panel-content"
@@ -79,6 +84,13 @@ import { useWorkspaceId } from "@/providers/workspace-id"
  * earlier and hands the body its full width instead of squeezing the tabs.
  */
 const CASE_DETAILS_DOCK_MIN_WIDTH = 1040
+
+/**
+ * Minimum `.tc-case-panel` width (px) for the description outline column: the
+ * docked layout at {@link CASE_DETAILS_DOCK_MIN_WIDTH} plus the 224px outline,
+ * plus a little slack so the body is never squeezed below its docked minimum.
+ */
+const CASE_OUTLINE_MIN_WIDTH = 1320
 
 /** Width of the docked details rail. */
 const CASE_DETAILS_RAIL_WIDTH_CLASS = "w-[24rem]"
@@ -170,9 +182,22 @@ export function CasePanelView({
   // effect run and the observer would never attach.
   const [rootNode, setRootNode] = useState<HTMLDivElement | null>(null)
   const canDock = useIsAtLeastWidth(rootNode, CASE_DETAILS_DOCK_MIN_WIDTH)
+  const canShowOutline = useIsAtLeastWidth(rootNode, CASE_OUTLINE_MIN_WIDTH)
+  // A state setter, so the editor's ready effect sees a stable callback.
+  const [descriptionEditor, setDescriptionEditor] = useState<Editor | null>(
+    null
+  )
+  const descriptionOutline = useCaseDescriptionOutline(
+    embedded ? null : descriptionEditor
+  )
   const isSessionsPanel = activePanel === "agent-sessions"
   const showDockedDetails = !embedded && canDock && !isSessionsPanel
   const showInlineDetails = !embedded && !canDock
+  const showOutline =
+    !embedded &&
+    canShowOutline &&
+    activePanel === "description" &&
+    descriptionOutline.length > 0
 
   // Re-sync the embedded panel only when the case or `initialTab` changes, so
   // a tab press in a host without `initialTab` (the side panel) sticks.
@@ -635,6 +660,13 @@ export function CasePanelView({
               ) : null}
             </div>
           )}
+          {showOutline && (
+            <CaseDescriptionOutline
+              editor={descriptionEditor}
+              items={descriptionOutline}
+              className="w-56 shrink-0"
+            />
+          )}
           {/* One tree for every panel: Agent sessions hides the body below
               the header instead of swapping layouts, so the tab keeps focus. */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -701,6 +733,9 @@ export function CasePanelView({
                       caseData={caseData}
                       updateCase={updateCase}
                       embedded={embedded}
+                      onDescriptionEditorReady={
+                        embedded ? undefined : setDescriptionEditor
+                      }
                     />
                   </div>
                 )}
