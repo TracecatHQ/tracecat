@@ -10581,6 +10581,8 @@ async def test_list_triggers_passes_its_filters_to_the_service(
         agent_preset_id=preset_id,
         status="online",
         search="uploads",
+        order_by="name",
+        sort="desc",
         limit=5,
     )
 
@@ -10595,7 +10597,32 @@ async def test_list_triggers_passes_its_filters_to_the_service(
         "agent_preset_id": preset_id,
         "status": mcp_server.TriggerStatus.ONLINE,
         "search": "uploads",
+        "order_by": "name",
+        "sort": "desc",
     }
+
+
+@pytest.mark.anyio
+async def test_list_triggers_sorts_newest_first_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    list_triggers = AsyncMock(return_value=TriggerListResponse(items=[]))
+    _patch_triggers(monkeypatch, list_triggers=list_triggers)
+
+    await _call_trigger_tool("list_triggers")
+
+    [call] = list_triggers.await_args_list
+    assert call.kwargs["order_by"] == "created_at"
+    assert call.kwargs["sort"] is None
+
+
+@pytest.mark.anyio
+async def test_list_triggers_offers_the_route_sort_fields() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    properties = tools["list_triggers"].parameters["properties"]
+
+    assert properties["order_by"]["enum"] == ["created_at", "name", "kind", "status"]
+    assert {"enum": ["asc", "desc"], "type": "string"} in properties["sort"]["anyOf"]
 
 
 @pytest.mark.anyio

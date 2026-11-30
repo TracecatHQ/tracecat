@@ -20633,7 +20633,15 @@ export type TriggersListTriggersData = {
   cursor?: string | null
   kind?: TriggerKind | null
   limit?: number
+  /**
+   * Field to sort by: created_at (default), name, kind or status
+   */
+  orderBy?: "created_at" | "name" | "kind" | "status"
   search?: string | null
+  /**
+   * asc or desc. Default: desc for created_at, asc otherwise
+   */
+  sort?: "asc" | "desc" | null
   sourceId?: string | null
   status?: TriggerStatus | null
   workflowId?: string | null

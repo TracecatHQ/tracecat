@@ -650,6 +650,127 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
   })
 })
 
+describe("WorkspaceTriggers sort", () => {
+  const COUNTS = [
+    { kind: "object_storage" as const, count: 3 },
+    { kind: "schedule" as const, count: 1 },
+  ]
+
+  beforeEach(() => {
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [TRIGGER, SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+  })
+
+  it("sorts newest first until a header is clicked", async () => {
+    const user = userEvent.setup()
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.click(
+      await screen.findByRole("button", { name: "Sort by Name" })
+    )
+
+    expect(triggersListTriggers).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: undefined, sort: undefined })
+    )
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers?order_by=name&sort=asc",
+      { scroll: false }
+    )
+  })
+
+  it("reads the sort from the URL and cycles asc, desc, newest first", async () => {
+    const user = userEvent.setup()
+    searchParams = new URLSearchParams("order_by=kind&sort=asc")
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+
+    const kind = await screen.findByRole("button", {
+      name: "Kind, sorted ascending. Activate to sort descending.",
+    })
+    expect(kind).toHaveAttribute("aria-pressed", "true")
+    expect(triggersListTriggers).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: "kind", sort: "asc" })
+    )
+    await user.click(kind)
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers?order_by=kind&sort=desc",
+      { scroll: false }
+    )
+
+    searchParams = new URLSearchParams("order_by=kind&sort=desc")
+    rerender(<WorkspaceTriggers />)
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Kind, sorted descending. Activate to remove sorting.",
+      })
+    )
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers",
+      { scroll: false }
+    )
+  })
+
+  it("keeps the sort when an empty kind's tab falls back to All", async () => {
+    searchParams = new URLSearchParams("kind=webhook&order_by=name&sort=desc")
+    renderWithClient(<WorkspaceTriggers />)
+
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith(
+        "/workspaces/workspace-1/triggers?order_by=name&sort=desc"
+      )
+    )
+  })
+
+  it("ignores a sort the API doesn't take", async () => {
+    searchParams = new URLSearchParams("order_by=targets&sort=desc")
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("button", { name: "Sort by Status" })
+    ).toHaveAttribute("aria-pressed", "false")
+    expect(triggersListTriggers).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: undefined, sort: undefined })
+    )
+  })
+
+  it("sorts inside a kind tab with filters on, and keeps the sort across tabs", async () => {
+    const user = userEvent.setup()
+    searchParams = new URLSearchParams(
+      "kind=schedule&order_by=status&sort=desc"
+    )
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Search triggers" }),
+      "night"
+    )
+    await waitFor(() =>
+      expect(triggersListTriggers).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          kind: "schedule",
+          search: "night",
+          orderBy: "status",
+          sort: "desc",
+        })
+      )
+    )
+    // Name and Status sort here; the Kind column is gone, and Source and
+    // Targets never sort.
+    expect(
+      screen.getAllByRole("button", { name: /^Sort by|sorted/ })
+    ).toHaveLength(2)
+    expect(screen.queryByRole("button", { name: /Kind/ })).toBeNull()
+
+    await user.click(screen.getByRole("tab", { name: /All/ }))
+    expect(replace).toHaveBeenLastCalledWith(
+      "/workspaces/workspace-1/triggers?order_by=status&sort=desc",
+      { scroll: false }
+    )
+  })
+})
+
 describe("CreateTriggerDialog kind picker", () => {
   it("marks the kinds the plan lacks and keeps the others open", () => {
     entitled = false
