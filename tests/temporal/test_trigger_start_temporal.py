@@ -109,9 +109,10 @@ def _definition() -> dict[str, Any]:
     return dsl.model_dump(exclude_unset=True)
 
 
-async def _trigger_with_workflow(
+async def _trigger_with_workflows(
     session: AsyncSession, workspace_id: uuid.UUID
-) -> tuple[EventSource, Trigger, TriggerBinding]:
+) -> tuple[EventSource, Trigger, list[TriggerBinding]]:
+    """An object storage trigger bound to two published workflows."""
     source = EventSource(
         workspace_id=workspace_id,
         kind="aws_sns",
@@ -126,36 +127,43 @@ async def _trigger_with_workflow(
         name="Uploads",
         status="online",
     )
-    workflow = Workflow(
-        workspace_id=workspace_id, title="On upload", description="", version=1
-    )
-    session.add_all([source, trigger, workflow])
+    workflows = [
+        Workflow(
+            workspace_id=workspace_id, title=f"On upload {i}", description="", version=1
+        )
+        for i in range(2)
+    ]
+    session.add_all([source, trigger, *workflows])
     await session.flush()
-    session.add_all(
-        [
-            ObjectStorageTrigger(
-                trigger_id=trigger.id,
-                workspace_id=workspace_id,
-                source_id=source.id,
-                key_prefix="",
-            ),
+    session.add(
+        ObjectStorageTrigger(
+            trigger_id=trigger.id,
+            workspace_id=workspace_id,
+            source_id=source.id,
+            key_prefix="",
+        )
+    )
+    bindings: list[TriggerBinding] = []
+    for workflow in workflows:
+        session.add(
             WorkflowDefinition(
                 workspace_id=workspace_id,
                 workflow_id=workflow.id,
                 version=1,
                 content=_definition(),
-            ),
-        ]
-    )
-    binding = TriggerBinding(
-        workspace_id=workspace_id,
-        trigger_id=trigger.id,
-        target_type="workflow",
-        workflow_id=workflow.id,
-    )
-    session.add(binding)
+            )
+        )
+        bindings.append(
+            TriggerBinding(
+                workspace_id=workspace_id,
+                trigger_id=trigger.id,
+                target_type="workflow",
+                workflow_id=workflow.id,
+            )
+        )
+    session.add_all(bindings)
     await session.flush()
-    return source, trigger, binding
+    return source, trigger, bindings
 
 
 async def _enqueue(
@@ -197,37 +205,45 @@ async def _run_ids(client: Client, wf_exec_id: str) -> list[str]:
 
 
 @pytest.mark.usefixtures("db")
-async def test_an_event_starts_one_linked_run_and_a_redelivery_none(
+async def test_an_event_starts_one_linked_run_per_binding_and_a_redelivery_none(
     outbox: AsyncSession, svc_workspace: Workspace, wired: Client
 ) -> None:
-    source, trigger, binding = await _trigger_with_workflow(outbox, svc_workspace.id)
+    source, trigger, bindings = await _trigger_with_workflows(outbox, svc_workspace.id)
     sequencer = secrets.token_hex(8)
     row = await _enqueue(outbox, source, sequencer)
-    assert binding.workflow_id is not None
-    wf_exec_id = trigger_exec_id(binding.id, row.occurrence_key, binding.workflow_id)
+    exec_ids: list[str] = []
+    for binding in bindings:
+        assert binding.workflow_id is not None
+        exec_ids.append(
+            trigger_exec_id(binding.id, row.occurrence_key, binding.workflow_id)
+        )
+    assert len(set(exec_ids)) == 2
 
     first = await TriggerOutboxDispatcher().dispatch_batch()
 
     assert (first.claimed, first.delivered) == (1, 1)
-    handle = wired.get_workflow_handle(wf_exec_id)
-    description = await handle.describe()
-    attributes = {
-        pair.key.name: pair.value
-        for pair in description.typed_search_attributes.search_attributes
-    }
-    assert attributes[TemporalSearchAttr.TRIGGER_ID.value] == str(trigger.id)
-    assert attributes[TemporalSearchAttr.TRIGGER_TYPE.value] == "object_storage"
+    run_ids: dict[str, str] = {}
+    for wf_exec_id in exec_ids:
+        description = await wired.get_workflow_handle(wf_exec_id).describe()
+        attributes = {
+            pair.key.name: pair.value
+            for pair in description.typed_search_attributes.search_attributes
+        }
+        assert attributes[TemporalSearchAttr.TRIGGER_ID.value] == str(trigger.id)
+        assert attributes[TemporalSearchAttr.TRIGGER_TYPE.value] == "object_storage"
+        run_ids[wf_exec_id] = description.run_id
     assert (
         await outbox.scalar(select(EventOutbox.id).where(EventOutbox.id == row.id))
         is None
     )
 
     # The same object event again, after the first row was delivered: the
-    # fixed ID makes Temporal reject the start, and the row still finishes.
+    # fixed IDs make Temporal reject both starts, and the row still finishes.
     again = await _enqueue(outbox, source, sequencer)
     assert again.occurrence_key == row.occurrence_key
 
     second = await TriggerOutboxDispatcher().dispatch_batch()
 
     assert (second.claimed, second.delivered, second.retrying) == (1, 1, 0)
-    assert await _run_ids(wired, wf_exec_id) == [description.run_id]
+    for wf_exec_id, run_id in run_ids.items():
+        assert await _run_ids(wired, wf_exec_id) == [run_id]

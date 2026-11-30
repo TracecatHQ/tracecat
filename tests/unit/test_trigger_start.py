@@ -16,6 +16,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.dsl.common import DSLInput
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.triggers.dispatch_types import (
@@ -190,4 +191,4 @@ def test_the_service_role_is_the_trigger_service() -> None:
         None,
     )
     assert (role.workspace_id, role.organization_id) == (workspace_id, organization_id)
-    assert role.scopes
+    assert role.scopes == SERVICE_PRINCIPAL_SCOPES["tracecat-triggers"]

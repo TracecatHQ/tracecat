@@ -76,19 +76,27 @@ def upgrade() -> None:
     )
 
     with op.get_context().autocommit_block():
-        # VALIDATE takes SHARE UPDATE EXCLUSIVE here: no blocking of reads or
-        # writes during its scan.
-        op.execute(f'ALTER TABLE event_outbox VALIDATE CONSTRAINT "{_OUTBOX_CHECK}"')
-        op.execute(
-            f'ALTER TABLE event_outbox VALIDATE CONSTRAINT "{_OUTBOX_TRIGGER_FK}"'
-        )
-        # A failed concurrent build leaves an invalid index; rebuild it so a
-        # retry never adopts one.
-        op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{_OUTBOX_TRIGGER_INDEX}"')
-        op.execute(
-            f'CREATE INDEX CONCURRENTLY "{_OUTBOX_TRIGGER_INDEX}"'
-            " ON event_outbox (trigger_id) WHERE trigger_id IS NOT NULL"
-        )
+        # SET LOCAL ended with the first transaction. A session timeout keeps
+        # a blocked step failing (and retryable) instead of waiting forever.
+        op.execute("SET lock_timeout = '10s'")
+        try:
+            # VALIDATE takes SHARE UPDATE EXCLUSIVE here: no blocking of reads
+            # or writes during its scan.
+            op.execute(
+                f'ALTER TABLE event_outbox VALIDATE CONSTRAINT "{_OUTBOX_CHECK}"'
+            )
+            op.execute(
+                f'ALTER TABLE event_outbox VALIDATE CONSTRAINT "{_OUTBOX_TRIGGER_FK}"'
+            )
+            # A failed concurrent build leaves an invalid index; rebuild it so
+            # a retry never adopts one.
+            op.execute(f'DROP INDEX CONCURRENTLY IF EXISTS "{_OUTBOX_TRIGGER_INDEX}"')
+            op.execute(
+                f'CREATE INDEX CONCURRENTLY "{_OUTBOX_TRIGGER_INDEX}"'
+                " ON event_outbox (trigger_id) WHERE trigger_id IS NOT NULL"
+            )
+        finally:
+            op.execute("RESET lock_timeout")
 
 
 def _add_constraint_not_valid(name: str, definition: str) -> None:
