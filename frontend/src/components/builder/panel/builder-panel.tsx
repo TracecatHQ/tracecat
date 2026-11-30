@@ -1,6 +1,6 @@
 import { type Node, useNodes } from "@xyflow/react"
 import { Search } from "lucide-react"
-import React, { useEffect } from "react"
+import React from "react"
 import type { WorkflowRead } from "@/client"
 import {
   ActionPanel,
@@ -10,6 +10,10 @@ import { TriggerPanel } from "@/components/builder/panel/trigger-panel"
 import { WorkflowPanel } from "@/components/builder/panel/workflow-panel"
 import { FormLoading } from "@/components/loading/form"
 import { AlertNotification } from "@/components/notifications"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useGraph } from "@/lib/hooks"
 import { useWorkflowBuilder } from "@/providers/builder"
 import { useWorkflow } from "@/providers/workflow"
@@ -24,11 +28,9 @@ export const BuilderPanel = React.forwardRef<ActionPanelRef, object>(() => {
   const nodes = useNodes()
   const selectedNode = nodes.find((node) => node.id === selectedNodeId)
 
-  useEffect(() => {
-    if (workflow) {
-      document.title = `Workflow | ${workflow.title}`
-    }
-  }, [workflow])
+  useDocumentTitle(
+    workflow ? formatDocumentTitle("Workflows", workflow.title) : null
+  )
 
   if (isLoading || !workflow) {
     return <FormLoading />

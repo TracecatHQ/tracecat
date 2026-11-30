@@ -1,7 +1,7 @@
 "use client"
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { ActivityLayout } from "@/components/inbox"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -60,10 +60,6 @@ export default function InboxPage() {
       setSort("desc")
     }
   }
-
-  useEffect(() => {
-    document.title = "Inbox"
-  }, [])
 
   if (!canReadInbox) {
     return null

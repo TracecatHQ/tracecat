@@ -164,12 +164,6 @@ export function AgGridTable({
     }
   }, [hasSearchableColumn, hasSearchTerm, clearSearch])
 
-  useEffect(() => {
-    if (id) {
-      document.title = `Tables | ${name}`
-    }
-  }, [id, name])
-
   const handlePageSizeChange = useCallback(
     (newPageSize: number) => {
       setPageSize(newPageSize)

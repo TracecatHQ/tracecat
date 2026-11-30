@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Application | Organization",
+  title: "Organization › Application",
 }
 
 export default function AppSettingsLayout({

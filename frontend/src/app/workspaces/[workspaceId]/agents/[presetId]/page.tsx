@@ -1,7 +1,6 @@
 "use client"
 
 import { useParams } from "next/navigation"
-import { useEffect } from "react"
 import { AgentPresetsBuilder } from "@/components/agents/agent-presets-builder"
 
 export default function AgentPresetsPage() {
@@ -9,10 +8,6 @@ export default function AgentPresetsPage() {
     presetId: string
   }>()
   const presetId = params?.presetId
-
-  useEffect(() => {
-    document.title = "Agent Presets"
-  }, [])
 
   return (
     <div className="h-full">

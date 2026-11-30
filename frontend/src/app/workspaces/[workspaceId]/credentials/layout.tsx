@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Credentials | Workspace",
+  title: "Workspace › Credentials",
 }
 
 export default function CredentialsLayout({

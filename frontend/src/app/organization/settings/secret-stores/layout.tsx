@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Secret stores | Organization",
+  title: "Organization › Secret stores",
 }
 
 export default function SecretStoresLayout({

@@ -10,6 +10,10 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useWorkflowExecutions } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 import { useWorkflow } from "@/providers/workflow"
@@ -26,7 +30,8 @@ export default function WorkflowExecutionsLayout({
 }: {
   children: React.ReactNode
 }) {
-  const { workflowId } = useWorkflow()
+  const { workflowId, workflow } = useWorkflow()
+  useDocumentTitle(formatDocumentTitle(workflow?.title, "Runs"))
   return (
     <div className="h-[calc(100vh-4rem)]">
       <div className="h-full">
