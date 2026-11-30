@@ -68,14 +68,13 @@ export interface CasePanelSwitcherProps {
  * The case panel switcher: a row or column of icon tabs, one per panel.
  *
  * Hand-rolled tablist rather than Radix `Tabs`: the tabpanel lives ~200 lines
- * away in `case-panel-view.tsx`, and Radix would drag the title, tags, and
- * comments into one `<Tabs>` root while activating on every arrow press.
+ * away in `case-panel-view.tsx`, and Radix would drag the title and tags into
+ * one `<Tabs>` root while activating on every arrow press.
  * Roving tabindex with manual activation — arrows move focus without
  * selecting, Enter/Space activate. Icon-only at every width by design, and no
- * overflow scroll: compact's eight buttons total 206px (8×24 + 7×2), which fits
- * even the embedded panel's 280px floor, while the route band's 312px (8×32 +
- * 7×8) sits in a row that spans the full panel width. Knows nothing of
- * routing, queries, or entitlements — the view resolves those and passes
+ * overflow scroll: a horizontal row wraps onto a second line when the embedded
+ * panel is narrower than its nine buttons, so no tab is ever clipped. Knows
+ * nothing of routing, queries, or entitlements — the view resolves those and passes
  * results in; every panel always gets a button, and an entitlement-locked
  * press is the view's `onPanelChange` to intercept.
  */
@@ -136,7 +135,7 @@ export function CasePanelSwitcher({
       aria-orientation={orientation}
       className={cn(
         "flex items-center",
-        vertical && "flex-col",
+        vertical ? "flex-col" : "flex-wrap",
         compact ? "gap-0.5" : "gap-2",
         className
       )}
