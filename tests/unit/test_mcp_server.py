@@ -52,6 +52,11 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
+from tracecat.agent.resources.types import (
+    ResourceAccess,
+    ResourceBinding,
+    ResourceKind,
+)
 from tracecat.agent.session.search_schemas import (
     AgentSessionSearchItem,
     TriggerSummary,
@@ -12514,3 +12519,102 @@ async def test_get_platform_version_requires_workspace_access(
 
     with pytest.raises(ToolError, match="Workspace access denied"):
         await _tool(mcp_server.get_platform_version)(uuid.uuid4())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("resource_bindings", "expect_set"),
+    [
+        (None, False),
+        ([], True),
+        (
+            [
+                {
+                    "kind": "table",
+                    "resource_id": "00000000-0000-0000-0000-0000000000aa",
+                    "access": "write",
+                }
+            ],
+            True,
+        ),
+    ],
+)
+async def test_update_agent_preset_passes_resource_bindings(
+    monkeypatch: pytest.MonkeyPatch,
+    resource_bindings: list[dict[str, str]] | None,
+    expect_set: bool,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    captured: dict[str, Any] = {}
+    now = datetime.now(UTC)
+    preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Security triage",
+        slug="security-triage",
+        description=None,
+        instructions="Original prompt",
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=None,
+        base_url=None,
+        output_type=None,
+        actions=None,
+        namespaces=None,
+        tool_approvals=None,
+        mcp_integrations=None,
+        agents={},
+        retries=3,
+        enable_thinking=True,
+        enable_internet_access=False,
+        current_version_id=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            return preset
+
+        async def update_preset(
+            self, current_preset: Any, params: Any
+        ) -> SimpleNamespace:
+            captured["params"] = params
+            return preset
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    await _tool(mcp_server.update_agent_preset)(
+        workspace_id=str(workspace_id),
+        preset_slug="security-triage",
+        resource_bindings=(
+            None
+            if resource_bindings is None
+            else [ResourceBinding.model_validate(b) for b in resource_bindings]
+        ),
+    )
+
+    params = captured["params"]
+    assert ("resource_bindings" in params.model_fields_set) is expect_set
+    if resource_bindings:
+        assert params.resource_bindings == [
+            ResourceBinding(
+                kind=ResourceKind.TABLE,
+                resource_id=uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
+                access=ResourceAccess.WRITE,
+            )
+        ]
+
+
+def test_preset_mcp_tools_document_resource_bindings() -> None:
+    for tool in (mcp_server.create_agent_preset, mcp_server.update_agent_preset):
+        assert "resource_bindings" in (tool.__doc__ or "")

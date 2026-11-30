@@ -74,6 +74,7 @@ with workflow.unsafe.imports_passed_through():
         REGISTRY_MCP_SERVER_NAME,
         action_name_to_mcp_tool_name,
         normalize_mcp_tool_name,
+        reserved_tool_namespace,
     )
     from tracecat.agent.parsers import resolve_agent_output
     from tracecat.agent.preset.activities import (
@@ -293,12 +294,13 @@ def _approved_user_mcp_tool_name(tool_name: str) -> str | None:
 
 
 def _approved_internal_tool_name(tool_name: str) -> str | None:
-    """Resolve an approved internal tool call to its trusted MCP router name.
+    """Resolve an approved internal or resource tool call to its router name.
 
-    Internal tools run in the trusted MCP server, not the registry executor.
+    Both run in the trusted MCP server, not the registry executor; resource
+    tools read their resource from the token's signed grant.
     """
     action_name = normalize_mcp_tool_name(tool_name)
-    if not action_name.startswith("internal."):
+    if reserved_tool_namespace(action_name) is None:
         return None
     return action_name_to_mcp_tool_name(action_name)
 
@@ -454,6 +456,7 @@ class AgentScopeSpec(BaseModel):
             tool_tunnels=self.config.tool_tunnels,
             mcp_servers=self.config.mcp_servers,
             internal_tool_context=self.internal_tool_context,
+            resource_bindings=self.config.resource_bindings,
             session_id=self.session_id,
             fail_on_mcp_discovery_error=self.fail_on_mcp_discovery_error,
         )
@@ -779,7 +782,7 @@ class DurableAgentWorkflow:
             workspace_id=self.workspace_id,
             organization_id=self.organization_id,
             user_id=self.role.user_id,
-            allowed_actions=list(build_result.tool_definitions.keys()),
+            allowed_actions=build_result.allowed_actions(),
             session_id=self.session_id,
             parent_agent_workflow_id=info.workflow_id,
             parent_agent_run_id=info.run_id,
@@ -788,6 +791,7 @@ class DurableAgentWorkflow:
             internal_tool_context=internal_tool_context,
             registry_lock=build_result.registry_lock,
             tool_tunnels=build_result.tool_tunnels,
+            resource_grants=build_result.resource_grants,
             ttl_seconds=ttl_seconds,
         )
 

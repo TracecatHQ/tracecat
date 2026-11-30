@@ -24,7 +24,12 @@ from jwt import PyJWTError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from tracecat import config
-from tracecat.agent.mcp.utils import canonical_mcp_tool_name
+from tracecat.agent.mcp.utils import (
+    ReservedToolNamespace,
+    canonical_mcp_tool_name,
+    reserved_tool_namespace,
+)
+from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.auth.secrets import get_service_key
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.registry.lock.types import RegistryLock
@@ -142,6 +147,13 @@ class MCPTokenClaims(BaseModel):
     Optional for tokens minted before registry locks were embedded in MCP claims.
     New tokens should always include this claim.
     """
+    resource_grants: dict[str, ResourceToolGrant] = Field(default_factory=dict)
+    """Generated resource tools by canonical tool name.
+
+    The only authority for resource tools: the trusted server looks a call up
+    here by name and runs the grant's action on its pinned resource. Names
+    listed in ``deferred_actions`` are listed but refused.
+    """
 
     @field_validator("deferred_actions")
     @classmethod
@@ -166,6 +178,7 @@ def mint_mcp_token(
     allowed_internal_tools: list[str] | None = None,
     internal_tool_context: InternalToolContext | None = None,
     tool_tunnels: dict[str, str] | None = None,
+    resource_grants: dict[str, ResourceToolGrant] | None = None,
     ttl_seconds: int | None = None,
 ) -> str:
     """Create a signed MCP JWT containing workspace identity and allowed actions.
@@ -191,6 +204,8 @@ def mint_mcp_token(
         allowed_internal_tools: Set of allowed internal tool names
         internal_tool_context: Context for internal tools (preset_id, entity_type)
         tool_tunnels: Workspace tunnel name by registry action
+        resource_grants: Generated resource tools by canonical name. These
+            names must not also be allowed actions or internal tools.
         ttl_seconds: Token TTL in seconds (defaults to the agent sandbox timeout
             plus a small buffer so the token outlives one full turn)
 
@@ -199,15 +214,27 @@ def mint_mcp_token(
 
     Raises:
         ValueError: If a tool is both deferred and allowed (as an action or
-            internal tool), in any spelling of its name, or a deferred name
-            uses the ambiguous dotted user MCP spelling
+            internal tool), in any spelling of its name, a deferred name
+            uses the ambiguous dotted user MCP spelling, or a resource tool
+            name is not canonical or is also an allowed action or internal tool
     """
     deferred_actions = deferred_actions or []
+    resource_grants = resource_grants or {}
     # Execution authorizes a call only when its canonical name is allowed
     # verbatim, so compare the raw allowed names with canonical deferred ones.
     executable = {*allowed_actions, *(allowed_internal_tools or [])}
     if executable & {canonical_mcp_tool_name(name) for name in deferred_actions}:
         raise ValueError("An MCP tool cannot be both allowed and deferred")
+    # Resource tools are authorized only by their grant, never as actions.
+    resource = ReservedToolNamespace.RESOURCE
+    if any(reserved_tool_namespace(name) == resource for name in executable):
+        raise ValueError("Resource tools cannot be allowed actions")
+    if any(
+        reserved_tool_namespace(name) != resource
+        or canonical_mcp_tool_name(name) != name
+        for name in resource_grants
+    ):
+        raise ValueError("Resource tool names must be canonical resource names")
     now = datetime.now(UTC)
     ttl = ttl_seconds or config.TRACECAT__AGENT_SANDBOX_TIMEOUT + 60
 
@@ -235,6 +262,7 @@ def mint_mcp_token(
             internal_tool_context=internal_tool_context,
             tool_tunnels=tool_tunnels or {},
             registry_lock=registry_lock,
+            resource_grants=resource_grants,
         ).model_dump(mode="json", exclude_none=True)
     )
 

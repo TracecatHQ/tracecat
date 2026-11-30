@@ -95,6 +95,7 @@ from tracecat.agent.mcp.utils import (
     REGISTRY_MCP_SERVER_NAME,
     action_name_to_mcp_tool_name,
     normalize_mcp_tool_name,
+    sanitize_tool_description,
 )
 from tracecat.agent.runtime.claude_code.adapter import ClaudeSDKAdapter
 from tracecat.agent.runtime.claude_code.session_lines import (
@@ -315,10 +316,6 @@ COMMAND_LINE_TOOLS_PROMPT = (
 # Registry MCP server naming.
 # We canonicalize persisted session history to the hyphen form at the
 # resume boundary so runtime configuration only exposes one logical server.
-# Tool descriptions come from user-supplied MCP server binaries; cap what we
-# interpolate into the system prompt.
-STDIO_MCP_TOOL_DESCRIPTION_MAX_CHARS = 500
-
 REGISTRY_MCP_TOOL_PREFIX = f"mcp__{REGISTRY_MCP_SERVER_NAME}__"
 REGISTRY_MCP_DOT_PREFIX = f"mcp.{REGISTRY_MCP_SERVER_NAME}."
 LEGACY_REGISTRY_MCP_TOOL_PREFIX = f"mcp__{LEGACY_REGISTRY_MCP_SERVER_NAME}__"
@@ -525,18 +522,6 @@ class ClaudeAgentRuntime:
             }
         )
 
-    @staticmethod
-    def _sanitize_stdio_tool_description(description: str) -> str:
-        """Collapse whitespace and cap length before prompt interpolation.
-
-        Descriptions come from user-supplied MCP server binaries, so embedded
-        newlines could otherwise inject lines into the system prompt.
-        """
-        collapsed = " ".join(description.split())
-        if len(collapsed) > STDIO_MCP_TOOL_DESCRIPTION_MAX_CHARS:
-            collapsed = f"{collapsed[:STDIO_MCP_TOOL_DESCRIPTION_MAX_CHARS]}…"
-        return collapsed
-
     @classmethod
     def _active_stdio_tool_summaries(
         cls,
@@ -562,9 +547,7 @@ class ClaudeAgentRuntime:
                 continue
             active_tool: MCPServerToolSummary = {"name": name}
             if description := tool.get("description"):
-                active_tool["description"] = cls._sanitize_stdio_tool_description(
-                    description
-                )
+                active_tool["description"] = sanitize_tool_description(description)
             if "requires_approval" in tool:
                 active_tool["requires_approval"] = tool["requires_approval"]
             active_tools.append(active_tool)

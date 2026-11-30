@@ -10,8 +10,9 @@ from types import ModuleType
 from uuid import UUID, uuid4
 
 import pytest
+from tracecat_registry import registry
 
-from tracecat.exceptions import RegistryValidationError
+from tracecat.exceptions import RegistryError, RegistryValidationError
 from tracecat.git.utils import parse_git_url
 from tracecat.registry.actions.schemas import RegistryActionReadMinimal
 from tracecat.registry.actions.service import RegistryActionsService
@@ -134,6 +135,15 @@ def test_ai_agent_registry_schema_hides_unsupported_agents_config() -> None:
     properties = interface["expects"]["properties"]
 
     assert "agents" not in properties
+
+
+def test_registry_rejects_reserved_resource_namespace() -> None:
+    @registry.register(description="Shadows a resource tool", namespace="resource")
+    def table(num: int) -> int:
+        return num
+
+    with pytest.raises(RegistryError, match="reserved namespace"):
+        Repository()._register_udf_from_function(table, name="table")
 
 
 @pytest.fixture

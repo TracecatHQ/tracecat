@@ -8,6 +8,7 @@ import jwt
 import pytest
 
 from tracecat import config
+from tracecat.agent.resources.types import ResourceKind, ResourceToolGrant
 from tracecat.agent.tokens import (
     AGENT_OTEL_TOKEN_AUDIENCE,
     AGENT_OTEL_TOKEN_ISSUER,
@@ -361,3 +362,53 @@ def test_mcp_token_round_trips_tool_tunnels(monkeypatch) -> None:
     claims = verify_mcp_token(token)
     assert claims.tool_tunnels == {"tools.sublime.list_messages": "onprem"}
     assert claims.tool_tunnels.get("core.http_request") is None
+
+
+def _resource_grant() -> ResourceToolGrant:
+    return ResourceToolGrant(
+        kind=ResourceKind.TABLE, resource_id=uuid.uuid4(), operation="search_rows"
+    )
+
+
+def test_mcp_token_round_trips_resource_grants(monkeypatch) -> None:
+    workspace_id, organization_id, session_id = _setup_service_key(monkeypatch)
+    grant = _resource_grant()
+
+    token = mint_mcp_token(
+        workspace_id=workspace_id,
+        organization_id=organization_id,
+        allowed_actions=["core.http_request"],
+        resource_grants={"resource.table.alerts.search_rows": grant},
+        session_id=session_id,
+        registry_lock=_registry_lock(),
+    )
+
+    claims = verify_mcp_token(token)
+    assert claims.resource_grants == {"resource.table.alerts.search_rows": grant}
+    assert "core.table.search_rows" not in claims.allowed_actions
+
+
+@pytest.mark.parametrize(
+    ("allowed_actions", "resource_grants"),
+    [
+        (["resource.table.alerts.search_rows"], {}),
+        ([], {"core.table.search_rows": _resource_grant()}),
+        ([], {"resource__table__alerts__search_rows": _resource_grant()}),
+    ],
+)
+def test_mcp_token_rejects_resource_tools_outside_grants(
+    monkeypatch,
+    allowed_actions: list[str],
+    resource_grants: dict[str, ResourceToolGrant],
+) -> None:
+    workspace_id, organization_id, session_id = _setup_service_key(monkeypatch)
+
+    with pytest.raises(ValueError, match="Resource tool"):
+        mint_mcp_token(
+            workspace_id=workspace_id,
+            organization_id=organization_id,
+            allowed_actions=allowed_actions,
+            resource_grants=resource_grants,
+            session_id=session_id,
+            registry_lock=_registry_lock(),
+        )

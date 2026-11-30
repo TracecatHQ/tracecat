@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from typing import Annotated, Any
 
 import yaml
@@ -16,9 +17,11 @@ from pydantic import (
     field_validator,
 )
 
+from tracecat.agent.resources.types import ResourceAccess
 from tracecat.agent.skill.schemas import SkillName
 
 MAX_SKILL_TOOLS = 64
+MAX_SKILL_RESOURCES = 16
 MCP_TOOL_ID_RE = re.compile(r"^mcp\.[a-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$")
 REGISTRY_TOOL_ID_RE = re.compile(r"^[a-z0-9_]+(?:\.[a-z0-9_]+)+$")
 
@@ -49,12 +52,44 @@ ToolId = Annotated[
 ]
 
 
+class SkillTableResource(BaseModel):
+    """A workspace table a skill uses, by its workspace-unique name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    access: ResourceAccess = ResourceAccess.READ
+
+
+class SkillCaseResource(BaseModel):
+    """A case a skill uses, by ID."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID
+    access: ResourceAccess = ResourceAccess.READ
+
+
+class SkillResources(BaseModel):
+    """Resources a skill binds; resolved to IDs when an agent runs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tables: list[SkillTableResource] = Field(
+        default_factory=list, max_length=MAX_SKILL_RESOURCES
+    )
+    cases: list[SkillCaseResource] = Field(
+        default_factory=list, max_length=MAX_SKILL_RESOURCES
+    )
+
+
 class SkillMetadata(BaseModel):
     """Tracecat-owned metadata embedded in SKILL.md frontmatter."""
 
     model_config = ConfigDict(extra="allow")
 
     tools: list[ToolId] = Field(default_factory=list, max_length=MAX_SKILL_TOOLS)
+    resources: SkillResources = Field(default_factory=SkillResources)
 
     @field_validator("tools", mode="after")
     @classmethod

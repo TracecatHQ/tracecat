@@ -39,19 +39,21 @@ import {
   useWatch,
 } from "react-hook-form"
 import { z } from "zod"
-import type {
-  AgentPresetCapability,
-  AgentPresetChannelToolGroup,
-  AgentPresetCreate,
-  AgentPresetRead,
-  AgentPresetReadMinimal,
-  AgentPresetSubagentEligibility,
-  AgentPresetUpdate,
-  AnyAttachedSubagentRef,
-  LibrarySkillRead,
-  MCPIntegrationRead,
-  RegistryActionReadMinimal,
-  SkillReadMinimal,
+import {
+  $ResourceAccess,
+  $ResourceKind,
+  type AgentPresetCapability,
+  type AgentPresetChannelToolGroup,
+  type AgentPresetCreate,
+  type AgentPresetRead,
+  type AgentPresetReadMinimal,
+  type AgentPresetSubagentEligibility,
+  type AgentPresetUpdate,
+  type AnyAttachedSubagentRef,
+  type LibrarySkillRead,
+  type MCPIntegrationRead,
+  type RegistryActionReadMinimal,
+  type SkillReadMinimal,
 } from "@/client"
 import {
   AgentModelCombobox,
@@ -73,6 +75,10 @@ import {
   AgentPresetRailToolGroup,
   AgentPresetRailTools,
 } from "@/components/agents/agent-preset-rail-tools"
+import {
+  AgentPresetResourcesPanel,
+  type ResourceBindingFormValue,
+} from "@/components/agents/agent-preset-resources-panel"
 import { AgentPresetVersionSelect } from "@/components/agents/agent-preset-version-select"
 import { AgentChannelsPanel } from "@/components/agents/external-channels/agent-channels-panel"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -267,6 +273,16 @@ export const agentPresetSchema = z
       )
       .default([]),
     librarySkills: z.array(z.string()).default([]),
+    resourceBindings: z
+      .array(
+        z.object({
+          kind: z.enum($ResourceKind.enum),
+          resourceId: z.string().uuid("Enter a valid ID"),
+          access: z.enum($ResourceAccess.enum),
+          name: z.string().default(""),
+        })
+      )
+      .default([]),
     toolApprovals: z
       .array(
         z.object({
@@ -425,6 +441,7 @@ const DEFAULT_FORM_VALUES: AgentPresetFormValues = {
   subagents: [],
   skills: [],
   librarySkills: [],
+  resourceBindings: [],
   toolApprovals: [],
   toolTunnels: {},
   retries: DEFAULT_RETRIES,
@@ -1363,6 +1380,7 @@ type AgentPresetSideTab =
   | "configuration"
   | "subagents"
   | "skills"
+  | "resources"
   | "channels"
   | "structured-output"
 
@@ -1373,6 +1391,7 @@ const AGENT_PRESET_SIDE_TABS = new Set<AgentPresetSideTab>([
   "configuration",
   "subagents",
   "skills",
+  "resources",
   "channels",
   "structured-output",
 ])
@@ -1403,6 +1422,10 @@ function getAgentPresetErrorTab(
 
   if (errors.subagents) {
     return "subagents"
+  }
+
+  if (errors.resourceBindings) {
+    return "resources"
   }
 
   if (
@@ -1456,6 +1479,7 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
   subagents: "agents",
   skills: "skills",
   librarySkills: "library_skills",
+  resourceBindings: "resource_bindings",
   toolApprovals: "tool_approvals",
   toolTunnels: "tool_tunnels",
   retries: "retries",
@@ -1464,12 +1488,13 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
 }
 
 /**
- * Skill bindings are versioned outside `EXECUTION_FIELDS` but still cut a new
- * version, so they count as publishing changes for labelling purposes.
+ * Skill and resource bindings are versioned outside `EXECUTION_FIELDS` but
+ * still cut a new version, so they count as publishing changes for labelling.
  */
 const AGENT_PRESET_PUBLISHING_BACKEND_FIELDS: ReadonlySet<string> = new Set([
   ...AGENT_PRESET_PUBLISHING_FIELDS,
   "skills",
+  "resource_bindings",
 ])
 
 function isDirtyFormValue(value: unknown): boolean {
@@ -2296,6 +2321,7 @@ const RAIL_TABS = [
   { value: "tools", label: "Tools" },
   { value: "skills", label: "Skills" },
   { value: "subagents", label: "Subagents" },
+  { value: "resources", label: "Resources" },
   { value: "output", label: "Output" },
   { value: "approvals", label: "Approvals" },
 ] as const
@@ -2309,6 +2335,7 @@ type AgentPresetRailDrill =
 function tabToRailTab(tab: AgentPresetSideTab): AgentPresetRailTab {
   if (tab === "skills") return "skills"
   if (tab === "subagents") return "subagents"
+  if (tab === "resources") return "resources"
   if (tab === "structured-output") return "output"
   return "tools"
 }
@@ -2374,6 +2401,10 @@ function AgentPresetRail({
   readOnly?: boolean
 }) {
   const subagents = useWatch({ control: form.control, name: "subagents" })
+  const resourceBindings = useWatch({
+    control: form.control,
+    name: "resourceBindings",
+  })
   const { hasEntitlement } = useEntitlements()
   // Approver policy is enterprise; tool approvals themselves stay open.
   const approversEnabled = hasEntitlement("rbac_addons")
@@ -2558,6 +2589,20 @@ function AgentPresetRail({
                       onOpenSubagent={(index) =>
                         onDrillChange({ kind: "subagent", index })
                       }
+                    />
+                  </ReadOnlyFieldset>
+                </TabsContent>
+                <TabsContent value="resources" className="mt-0">
+                  <ReadOnlyFieldset readOnly={readOnly}>
+                    <AgentPresetResourcesPanel
+                      workspaceId={workspaceId}
+                      value={resourceBindings ?? []}
+                      onChange={(next) =>
+                        form.setValue("resourceBindings", next, {
+                          shouldDirty: true,
+                        })
+                      }
+                      isSaving={isSaving}
                     />
                   </ReadOnlyFieldset>
                 </TabsContent>
@@ -4158,6 +4203,15 @@ function presetToFormValues(preset: AgentPresetRead): AgentPresetFormValues {
         })
       ) ?? [],
     librarySkills: preset.library_skills ?? [],
+    resourceBindings:
+      preset.resource_bindings?.map(
+        (binding): ResourceBindingFormValue => ({
+          kind: binding.kind,
+          resourceId: binding.resource_id,
+          access: binding.access,
+          name: binding.name,
+        })
+      ) ?? [],
     retries: preset.retries ?? DEFAULT_RETRIES,
     enableThinking: preset.enable_thinking ?? true,
     enableInternetAccess: preset.enable_internet_access ?? false,
@@ -4201,6 +4255,11 @@ export function formValuesToPayload(
     })),
     library_skills:
       values.librarySkills.length > 0 ? values.librarySkills : null,
+    resource_bindings: values.resourceBindings.map((binding) => ({
+      kind: binding.kind,
+      resource_id: binding.resourceId,
+      access: binding.access,
+    })),
     tool_approvals: toToolApprovalMap(values.toolApprovals),
     tool_tunnels:
       Object.keys(values.toolTunnels).length > 0 ? values.toolTunnels : null,

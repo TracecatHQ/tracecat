@@ -33,6 +33,7 @@ from tracecat.agent.common.types import (
 from tracecat.agent.mcp.plugin_tools import agent_plugin_tools
 from tracecat.agent.mcp.utils import is_tracecat_registry_server_name
 from tracecat.agent.preset.resolver import resolve_agents_config
+from tracecat.agent.preset.resources import PresetResourceBindingService
 from tracecat.agent.preset.schemas import (
     AgentPresetChannelTool,
     AgentPresetChannelToolGroup,
@@ -68,6 +69,8 @@ from tracecat.agent.preset.types import (
     SkillBindingSpec,
     StdioMCPIntegrationSnapshot,
 )
+from tracecat.agent.resources.names import resource_tool_count
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.bindings import (
     SkillBindingService,
     validate_no_duplicate_skill_ids,
@@ -193,6 +196,7 @@ class AgentPresetService(BaseWorkspaceService):
         self.library = SkillLibraryService(session, role=self.role)
         self.skill_tools = SkillToolDependencyService(session, role=self.role)
         self.tool_policy = PresetToolPolicyService(session, role=self.role)
+        self.resources = PresetResourceBindingService(session, role=self.role)
 
     async def list_presets(
         self, *, use_in_chat: bool | None = None
@@ -416,14 +420,18 @@ class AgentPresetService(BaseWorkspaceService):
         )[version.id]
 
     @staticmethod
-    def _validate_effective_tool_count(policy: EffectivePresetTools) -> None:
+    def _validate_effective_tool_count(
+        policy: EffectivePresetTools,
+        resource_bindings: Sequence[ResourceBinding] = (),
+    ) -> None:
         max_tools = config.TRACECAT__AGENT_MAX_TOOLS
-        if max_tools > 0 and len(policy.actions) > max_tools:
+        tool_count = len(policy.actions) + resource_tool_count(resource_bindings)
+        if max_tools > 0 and tool_count > max_tools:
             raise TracecatValidationError(
                 f"Cannot request more than {max_tools} tools",
                 detail={
                     "code": "agent_tool_limit_exceeded",
-                    "tool_count": len(policy.actions),
+                    "tool_count": tool_count,
                     "max_tools": max_tools,
                 },
             )
@@ -575,6 +583,10 @@ class AgentPresetService(BaseWorkspaceService):
             created_at=preset.created_at,
             updated_at=preset.updated_at,
             skills=await self._list_head_skill_bindings(preset.id),
+            # The head always matches its current version's execution fields.
+            resource_bindings=await self.resources.reads(
+                await self.resources.for_version(preset.current_version_id)
+            ),
         )
 
     async def build_version_read(
@@ -629,6 +641,9 @@ class AgentPresetService(BaseWorkspaceService):
                     for_update=False,
                 )
             ),
+            resource_bindings=await self.resources.reads(
+                await self.resources.for_version(version.id)
+            ),
         )
 
     @require_scope("agent:create")
@@ -660,6 +675,9 @@ class AgentPresetService(BaseWorkspaceService):
                 for_update=True,
             )
         library_skills = await self.library.validated_bindings(params.library_skills)
+        resource_bindings = await self.resources.validate(
+            params.resource_bindings or []
+        )
         catalog_entry: AgentCatalog | None = None
         if params.catalog_id is not None:
             catalog_entry = await self._get_enabled_catalog_entry(params.catalog_id)
@@ -721,7 +739,7 @@ class AgentPresetService(BaseWorkspaceService):
                     )
                 ),
             )
-        await self.publish_preset_head(preset)
+        await self.publish_preset_head(preset, resource_bindings=resource_bindings)
         await self.session.commit()
         await self.session.refresh(preset)
         return preset
@@ -904,8 +922,16 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         locked_values: Mapping[str, object] | None = None,
     ) -> AgentPreset:
-        set_fields = params.model_dump(exclude_unset=True, exclude={"skills"})
+        set_fields = params.model_dump(
+            exclude_unset=True, exclude={"skills", "resource_bindings"}
+        )
         execution_changed = False
+        resource_bindings: list[ResourceBinding] | None = None
+        if "resource_bindings" in params.model_fields_set:
+            requested = await self.resources.validate(params.resource_bindings or [])
+            if requested != await self.resources.for_version(preset.current_version_id):
+                resource_bindings = requested
+                execution_changed = True
         requested_skills = None
         if "skills" in params.model_fields_set:
             requested_skills = params.skills or []
@@ -1037,6 +1063,7 @@ class AgentPresetService(BaseWorkspaceService):
                 preset,
                 preset_locked=True,
                 binding_specs=publish_specs,
+                resource_bindings=resource_bindings,
             )
         await self.session.commit()
         await self.session.refresh(preset)
@@ -2727,6 +2754,7 @@ class AgentPresetService(BaseWorkspaceService):
         await self.publish_preset_head(
             preset,
             preset_locked=True,
+            resource_bindings=await self.resources.for_version(version.id),
         )
         await self.session.commit()
         await self.session.refresh(preset)
@@ -2822,6 +2850,23 @@ class AgentPresetService(BaseWorkspaceService):
                     )
                 )
 
+        base_resources = {
+            f"{b.kind}:{b.resource_id}:{b.access}"
+            for b in await self.resources.for_version(base_version.id)
+        }
+        compare_resources = {
+            f"{b.kind}:{b.resource_id}:{b.access}"
+            for b in await self.resources.for_version(compare_version.id)
+        }
+        if base_resources != compare_resources:
+            list_changes.append(
+                StringListFieldChange(
+                    field="resource_bindings",
+                    added=sorted(compare_resources - base_resources),
+                    removed=sorted(base_resources - compare_resources),
+                )
+            )
+
         skill_changes = await self._compare_version_skill_bindings(
             base_version.id,
             compare_version.id,
@@ -2883,7 +2928,12 @@ class AgentPresetService(BaseWorkspaceService):
         )
         await self.library.validate_declared_tools(version.library_skills or [])
         policy = await self.tool_policy.resolve(inputs, metadata)
-        self._validate_effective_tool_count(policy)
+        resource_bindings = await self.resources.effective(
+            await self.resources.for_version(version.id),
+            inputs.skill_version_ids,
+            model_provider=version.model_provider,
+        )
+        self._validate_effective_tool_count(policy, resource_bindings)
         mcp_servers = self._resolve_tool_mcp_grants(
             policy.mcp_grants, metadata.integrations
         )
@@ -2948,6 +2998,7 @@ class AgentPresetService(BaseWorkspaceService):
             resolved_skills=resolved_skills,
             # Uninstall only blocks new bindings; pinned versions keep theirs.
             library_skills=version.library_skills or None,
+            resource_bindings=resource_bindings or None,
         )
 
     async def publish_preset_head(
@@ -2956,13 +3007,19 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         preset_locked: bool = False,
         binding_specs: Sequence[SkillBindingSpec] | None = None,
+        resource_bindings: Sequence[ResourceBinding] | None = None,
     ) -> AgentPresetVersion:
-        """Publish the current head without committing the caller's transaction."""
+        """Publish the current head without committing the caller's transaction.
+
+        ``resource_bindings`` replaces the bound tables and cases; when omitted
+        the new version keeps the current version's.
+        """
 
         version = await self._create_version_from_preset(
             preset,
             preset_locked=preset_locked,
             binding_specs=binding_specs,
+            resource_bindings=resource_bindings,
         )
         preset.current_version_id = version.id
         self.session.add(preset)
@@ -3037,10 +3094,15 @@ class AgentPresetService(BaseWorkspaceService):
         *,
         preset_locked: bool = False,
         binding_specs: Sequence[SkillBindingSpec] | None = None,
+        resource_bindings: Sequence[ResourceBinding] | None = None,
     ) -> AgentPresetVersion:
         """Create and flush a new immutable version from the preset head."""
         if not preset_locked:
             await self._lock_preset_row(preset.id)
+        if resource_bindings is None:
+            resource_bindings = await self.resources.for_version(
+                preset.current_version_id
+            )
         resolved_binding_specs = (
             list(binding_specs)
             if binding_specs is not None
@@ -3062,7 +3124,15 @@ class AgentPresetService(BaseWorkspaceService):
                 ]
             )
         )[preset.id]
-        self._validate_effective_tool_count(policy)
+        # Skill-declared resources fail at save, not first run.
+        self._validate_effective_tool_count(
+            policy,
+            await self.resources.effective(
+                resource_bindings,
+                [binding.skill_version_id for binding in resolved_binding_specs],
+                model_provider=preset.model_provider,
+            ),
+        )
         preset.enable_internet_access = (
             preset.enable_internet_access or policy.requires_internet_access
         )
@@ -3114,6 +3184,8 @@ class AgentPresetService(BaseWorkspaceService):
             version.id,
             binding_specs=resolved_binding_specs,
         )
+        self.resources.snapshot(version.id, resource_bindings)
+        await self.session.flush()
         return version
 
     def _sync_preset_head_from_version(

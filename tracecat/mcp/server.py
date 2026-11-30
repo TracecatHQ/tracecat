@@ -100,6 +100,7 @@ from tracecat.agent.preset.schemas import (
     AgentPresetUpdate,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
 from tracecat.agent.session.schemas import AgentSessionCreate
@@ -477,6 +478,13 @@ _PRESET_TOOL_TUNNELS_DESCRIPTION = (
     "Workspace tunnel name keyed by registry action name, for actions that "
     "reach private hosts (e.g. an on-prem API). MCP servers set their tunnel "
     "on the MCP integration instead."
+)
+_PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
+    "Tables and cases the agent may use, each as `kind` (`table` or `case`), "
+    "`resource_id`, and `access` (`read` or `write`; write includes read). "
+    "The agent gets tools pinned to each resource and cannot reach others "
+    "through them. Get table IDs from `list_tables` and case IDs from "
+    "`list_cases`."
 )
 
 
@@ -12208,6 +12216,10 @@ async def create_agent_preset(
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
+    resource_bindings: Annotated[
+        list[ResourceBinding] | None,
+        Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
+    ] = None,
 ) -> AgentPresetRead:
     """Create an agent preset in the selected workspace.
 
@@ -12225,6 +12237,9 @@ async def create_agent_preset(
     user explicitly asks to pin a specific version. A child preset cannot have
     its own subagents, and its tools can require manual approval only when an
     enabled agent backend supports subagent approvals.
+
+    Use `resource_bindings` to let the agent use specific tables and cases
+    through tools pinned to each one.
 
     Presets are not available in chat by default. Set `use_in_chat=true` only
     when the user explicitly asks to enable the preset in chat.
@@ -12263,6 +12278,7 @@ async def create_agent_preset(
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
+            "resource_bindings": resource_bindings,
             "agents": (
                 AgentSubagentsConfig(subagents=list(subagents))
                 if subagents is not None
@@ -12320,6 +12336,10 @@ async def update_agent_preset(
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
+    resource_bindings: Annotated[
+        list[ResourceBinding] | None,
+        Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
+    ] = None,
 ) -> AgentPresetRead:
     """Update an existing agent preset in the selected workspace.
 
@@ -12343,6 +12363,9 @@ async def update_agent_preset(
     A child preset cannot have its own subagents, and its tools can require
     manual approval only when an enabled agent backend supports subagent
     approvals.
+
+    Use `resource_bindings` to replace the tables and cases the agent can use.
+    Omit it to leave them unchanged, or pass an empty list to unbind all.
 
     Set `clear_output_type=true` to remove an existing `output_type` (agent
     returns plain text). Omitting `output_type` leaves it unchanged.
@@ -12371,6 +12394,7 @@ async def update_agent_preset(
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
+            "resource_bindings": resource_bindings,
             "agents": (
                 AgentSubagentsConfig(subagents=list(subagents))
                 if subagents is not None

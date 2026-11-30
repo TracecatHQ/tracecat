@@ -28,6 +28,7 @@ from tracecat_registry import RegistrySecretType
 from typing_extensions import Doc
 
 from tracecat import config
+from tracecat.agent.mcp.utils import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
@@ -302,6 +303,13 @@ class Repository:
         template_action: TemplateAction | None = None,
         origin: str = DEFAULT_REGISTRY_ORIGIN,
     ):
+        action = f"{namespace}.{name}"
+        # Agents route these names to generated resource tools, never the registry.
+        if reserved_tool_namespace(action) == ReservedToolNamespace.RESOURCE:
+            raise RegistryError(
+                f"Action {action!r} uses the reserved namespace "
+                f"'{ReservedToolNamespace.RESOURCE}'"
+            )
         reg_action = BoundRegistryAction(
             fn=fn,
             name=name,

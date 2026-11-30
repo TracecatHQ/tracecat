@@ -32,7 +32,6 @@ from mcp.types import CallToolRequest, CallToolResult, ServerResult, TextContent
 from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
-from temporalio.exceptions import is_cancelled_exception
 
 from tracecat.agent.backends.base import AgentBackend
 from tracecat.agent.backends.registry import find_agent_backend
@@ -42,11 +41,8 @@ from tracecat.agent.common.types import (
     is_http_mcp_server,
     is_stdio_mcp_server,
 )
-from tracecat.agent.mcp.executor import (
-    ActionExecutionError,
-    ActionNotAllowedError,
-    execute_action,
-)
+from tracecat.agent.mcp.action_errors import action_tool_errors
+from tracecat.agent.mcp.executor import execute_action
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
     InternalToolError,
@@ -68,6 +64,7 @@ from tracecat.agent.mcp.stdio_runner import (
 )
 from tracecat.agent.mcp.user_client import UserMCPClient
 from tracecat.agent.mcp.utils import (
+    ReservedToolNamespace,
     action_name_to_mcp_tool_name,
     canonical_mcp_tool_name,
     fetch_tool_definitions,
@@ -75,9 +72,11 @@ from tracecat.agent.mcp.utils import (
     flatten_mcp_content_blocks,
     mcp_tool_name_to_action_name,
     normalize_mcp_tool_name,
+    reserved_tool_namespace,
     strip_tracecat_registry_server_prefix,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.resources.tools import execute_resource_tool, list_resource_tools
 from tracecat.agent.tokens import MCPTokenClaims, UserMCPServerClaim, verify_mcp_token
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -85,9 +84,6 @@ from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import AgentSession
 from tracecat.exceptions import (
-    BuiltinRegistryHasNoSelectionError,
-    EntitlementRequired,
-    ExecutionError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -394,7 +390,7 @@ def _registry_action_names(claims: MCPTokenClaims) -> list[str]:
     return [
         name
         for name in _listed_action_names(claims)
-        if not name.startswith("internal.")
+        if reserved_tool_namespace(name) is None
         and UserMCPClient.parse_user_mcp_tool_name(name) is None
     ]
 
@@ -402,7 +398,8 @@ def _registry_action_names(claims: MCPTokenClaims) -> list[str]:
 def _internal_tool_names(claims: MCPTokenClaims) -> list[str]:
     names: list[str] = []
     for name in [*claims.allowed_internal_tools, *claims.deferred_actions]:
-        if name.startswith("internal.") and name not in names:
+        is_internal = reserved_tool_namespace(name) == ReservedToolNamespace.INTERNAL
+        if is_internal and name not in names:
             names.append(name)
     return names
 
@@ -772,6 +769,18 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
             )
             internal_tool_count += 1
 
+    resource_definitions = await list_resource_tools(claims)
+    tools.extend(
+        _build_scoped_tool(
+            tool_name=definition.name,
+            description=definition.description,
+            parameters_json_schema=definition.parameters_json_schema,
+            registry_tool=True,
+            claims=claims,
+        )
+        for definition in resource_definitions
+    )
+
     expected_user_mcp_tool_names = _user_mcp_tool_names(claims)
     (
         user_mcp_definitions,
@@ -818,6 +827,7 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
         workspace_id=str(claims.workspace_id),
         registry_tool_count=registry_tool_count,
         internal_tool_count=internal_tool_count,
+        resource_tool_count=len(resource_definitions),
         user_mcp_tool_count=user_mcp_tool_count,
         unavailable_user_mcp_tool_count=len(unavailable_user_mcp_tool_names),
         failed_server_names=list(failed_user_mcp_servers),
@@ -862,7 +872,7 @@ async def _execute_registry_action(
 
     _set_role_context(claims)
 
-    try:
+    with action_tool_errors(normalized_action_name, claims):
         registry_lock = claims.registry_lock
         if registry_lock is None:
             # Signed tokens cannot be mutated after issue. Tokens minted before
@@ -886,36 +896,6 @@ async def _execute_registry_action(
             tool_call_id=tool_call_id,
         )
         return json.dumps(result, default=str)
-    except (ActionExecutionError, ActionNotAllowedError) as e:
-        raise ToolError(str(e)) from e
-    except ExecutionError as e:
-        error_msg = e.info.message if e.info else str(e)
-        logger.warning(
-            "Action execution error",
-            action_name=normalized_action_name,
-            workspace_id=str(claims.workspace_id),
-            error_type=e.info.type if e.info else "unknown",
-            error=error_msg,
-        )
-        raise ToolError(error_msg) from e
-    except EntitlementRequired as e:
-        raise ToolError(str(e)) from e
-    except BuiltinRegistryHasNoSelectionError as e:
-        raise ToolError(str(e)) from e
-    except ToolError:
-        raise
-    except Exception as e:
-        if is_cancelled_exception(e):
-            # FastMCP treats ordinary exceptions as tool failures. Preserve a
-            # remote Temporal cancellation as request cancellation instead.
-            raise asyncio.CancelledError() from e
-        logger.error(
-            "Action execution failed",
-            action_name=normalized_action_name,
-            workspace_id=str(claims.workspace_id),
-            error_type=_safe_error_type(e),
-        )
-        raise ToolError("Action execution failed") from None
 
 
 async def _execute_user_mcp(
@@ -1052,10 +1032,15 @@ async def call_token_scoped_tool(
 
     action_name = mcp_tool_name_to_action_name(routed_tool_name)
 
-    if action_name.startswith("internal."):
+    namespace = reserved_tool_namespace(action_name)
+    if namespace == ReservedToolNamespace.INTERNAL:
         return await _execute_internal(action_name, forwarded_args, claims)
 
     tool_call_id = extract_proxy_tool_call_id(forwarded_args)
+    if namespace == ReservedToolNamespace.RESOURCE:
+        return await execute_resource_tool(
+            action_name, forwarded_args, claims, tool_call_id=tool_call_id
+        )
     return await _execute_registry_action(
         action_name,
         forwarded_args,

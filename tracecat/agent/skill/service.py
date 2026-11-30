@@ -26,8 +26,10 @@ from tracecat import config
 from tracecat.agent.skill.bindings import SkillBindingService
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.frontmatter import (
+    MAX_SKILL_RESOURCES,
     MAX_SKILL_TOOLS,
     SkillFrontmatter,
+    SkillResources,
     normalize_skill_markdown,
     parse_skill_markdown,
     split_skill_markdown_frontmatter,
@@ -149,6 +151,17 @@ class ManifestValidationResult:
         """Return the validated skill description, if present."""
 
         return self.frontmatter.description if self.frontmatter is not None else None
+
+    @property
+    def resources(self) -> SkillResources | None:
+        """Return declared resources, or None when there are none."""
+
+        if self.frontmatter is None:
+            return None
+        resources = self.frontmatter.metadata.resources
+        if not resources.tables and not resources.cases:
+            return None
+        return resources
 
 
 @dataclass(frozen=True, slots=True)
@@ -999,25 +1012,25 @@ class SkillService(SkillBindingService):
             )
             return
         except ValidationError as exc:
-            tool_error = any(
-                tuple(error["loc"][:2]) == ("metadata", "tools")
-                for error in exc.errors()
-            )
-            result.errors.append(
-                SkillValidationErrorDetail(
-                    code=(
-                        "invalid_skill_tool_declaration"
-                        if tool_error
-                        else "invalid_skill_md_frontmatter"
-                    ),
-                    message=(
-                        "Root SKILL.md metadata.tools must contain at most "
-                        f"{MAX_SKILL_TOOLS} canonical registry or MCP tool IDs"
-                        if tool_error
-                        else "Root SKILL.md frontmatter does not match the skill schema"
-                    ),
-                    path="SKILL.md",
+            error_fields = {tuple(error["loc"][:2]) for error in exc.errors()}
+            if ("metadata", "tools") in error_fields:
+                code = "invalid_skill_tool_declaration"
+                message = (
+                    "Root SKILL.md metadata.tools must contain at most "
+                    f"{MAX_SKILL_TOOLS} canonical registry or MCP tool IDs"
                 )
+            elif ("metadata", "resources") in error_fields:
+                code = "invalid_skill_resource_declaration"
+                message = (
+                    "Root SKILL.md metadata.resources must list `tables` by name "
+                    "and `cases` by ID, each with access `read` or `write`, "
+                    f"at most {MAX_SKILL_RESOURCES} of each"
+                )
+            else:
+                code = "invalid_skill_md_frontmatter"
+                message = "Root SKILL.md frontmatter does not match the skill schema"
+            result.errors.append(
+                SkillValidationErrorDetail(code=code, message=message, path="SKILL.md")
             )
             return
 
@@ -1571,6 +1584,7 @@ class SkillService(SkillBindingService):
             ),
             name=manifest_name,
             description=validation.description,
+            resources=validation.resources,
         )
         self.session.add(version)
         await self.session.flush()

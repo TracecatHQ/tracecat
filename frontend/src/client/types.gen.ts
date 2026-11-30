@@ -1031,6 +1031,7 @@ export type AgentPresetCreate = {
   description?: string | null
   use_in_chat?: boolean
   skills?: Array<AgentPresetSkillBindingBase> | null
+  resource_bindings?: Array<ResourceBinding> | null
   name: string
   slug?: string | null
 }
@@ -1095,6 +1096,7 @@ export type AgentPresetRead = {
   current_version_id?: string | null
   folder_id?: string | null
   skills?: Array<AgentPresetSkillBindingRead>
+  resource_bindings?: Array<AgentPresetResourceBindingRead>
   created_at: string
   updated_at: string
 }
@@ -1123,6 +1125,17 @@ export type AgentPresetReadMinimal = {
   current_version_subagent_eligibility?: AgentPresetSubagentEligibility
   created_at: string
   updated_at: string
+}
+
+/**
+ * A table or case bound to a preset, with its current name and tools.
+ */
+export type AgentPresetResourceBindingRead = {
+  kind: ResourceKind
+  resource_id: string
+  access: ResourceAccess
+  name: string
+  tool_names: Array<string>
 }
 
 /**
@@ -1244,6 +1257,7 @@ export type AgentPresetUpdate = {
   enable_thinking?: boolean | null
   enable_internet_access?: boolean | null
   skills?: Array<AgentPresetSkillBindingBase> | null
+  resource_bindings?: Array<ResourceBinding> | null
 }
 
 /**
@@ -1326,6 +1340,7 @@ export type AgentPresetVersionRead = {
   subagent_eligibility?: AgentPresetSubagentEligibility
   skills?: Array<AgentPresetSkillBindingRead>
   restore_skills: Array<AgentPresetSkillBindingRead>
+  resource_bindings?: Array<AgentPresetResourceBindingRead>
   created_at: string
   updated_at: string
 }
@@ -11121,6 +11136,25 @@ export type ResolvedAttachedSubagentRef = {
   preset_id: string
   preset_version_id: string
 }
+
+/**
+ * Access an agent has to a bound resource. Write includes read.
+ */
+export type ResourceAccess = "read" | "write"
+
+/**
+ * One resource an agent may use, by ID, with its access level.
+ */
+export type ResourceBinding = {
+  kind: ResourceKind
+  resource_id: string
+  access: ResourceAccess
+}
+
+/**
+ * Kind of workspace resource an agent can be bound to.
+ */
+export type ResourceKind = "table" | "case"
 
 export type ResourcePullCount = {
   found: number

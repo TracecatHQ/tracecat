@@ -18,6 +18,7 @@ from tracecat.agent.constants import (
     AGENT_TIMEOUT_SECONDS_DEFAULT,
     AGENT_TIMEOUT_SECONDS_FLOOR,
 )
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.config import (
@@ -159,6 +160,8 @@ class AgentConfig:
     """
     library_skills: list[str] | None = None
     """Installed platform library skill slugs, staged in the platform plugin."""
+    resource_bindings: list[ResourceBinding] | None = None
+    """Tables and cases the agent may use through generated, pinned tools."""
 
     @model_validator(mode="before")
     @classmethod

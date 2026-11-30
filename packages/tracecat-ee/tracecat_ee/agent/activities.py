@@ -49,7 +49,13 @@ from tracecat.agent.mcp.utils import (
     MCP_TOOL_NAME_RE,
     REGISTRY_MCP_SERVER_NAME,
     normalize_mcp_tool_name,
+    reserved_tool_namespace,
 )
+from tracecat.agent.preset.tool_policy import PresetToolPolicyService
+from tracecat.agent.resources.names import granted_actions, resource_tool_approvals
+from tracecat.agent.resources.spec import ResourceToolError
+from tracecat.agent.resources.tools import build_resource_tools
+from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
 from tracecat.agent.schemas import ToolFilters
 from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.tokens import InternalToolContext, UserMCPServerClaim
@@ -87,6 +93,8 @@ class BuildToolDefsArgs(BaseModel):
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
     """Context for internal tools (e.g., preset_id for builder assistant)."""
+    resource_bindings: list[ResourceBinding] | None = None
+    """Bound resources to generate pinned resource tools for."""
     session_id: uuid.UUID | None = None
     """The root agent's session, which plugins grant internal tools by.
     Unset for subagent scopes, which get no plugin tools but drop the root's
@@ -111,6 +119,8 @@ class BuildAgentScopeToolDefsArgs(BaseModel):
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
     """Context for internal tools (e.g., preset_id for builder assistant)."""
+    resource_bindings: list[ResourceBinding] | None = None
+    """Bound resources to generate pinned resource tools for."""
     session_id: uuid.UUID | None = None
     """The root agent's session, which plugins grant internal tools by.
     Unset for subagent scopes, which get no plugin tools but drop the root's
@@ -137,6 +147,16 @@ class BuildToolDefsResult(BaseModel):
     """Effective tool approval policy for the compiled scope."""
     tool_tunnels: dict[str, str] | None = None
     """Tunnel name by registry action for the compiled scope's tools."""
+    resource_grants: dict[str, ResourceToolGrant] | None = None
+    """Grants for the generated resource tools in ``tool_definitions``.
+
+    Mint these as ``resource_grants``, never as allowed actions.
+    """
+
+    def allowed_actions(self) -> list[str]:
+        """Tool names a token may run as actions: everything but resource tools."""
+        grants = self.resource_grants or {}
+        return [name for name in self.tool_definitions if name not in grants]
 
 
 class BuildAgentToolDefsArgs(BaseModel):
@@ -487,6 +507,37 @@ class AgentActivities:
             if tool.requires_approval:
                 effective_tool_approvals.setdefault(tool.name, True)
 
+        resource_grants: dict[str, ResourceToolGrant] = {}
+        if args.resource_bindings:
+            if role.workspace_id is None:
+                raise_application_error_from_classification(
+                    agent_preparation_failed(retryable=False)
+                )
+            try:
+                resource_build = await build_resource_tools(
+                    args.resource_bindings, workspace_id=role.workspace_id
+                )
+            except ResourceToolError as e:
+                raise_application_error_from_classification(
+                    RuntimeErrorClassification.user(
+                        kind=RuntimeErrorKind.AGENT_CONFIGURATION_INVALID,
+                        message=str(e),
+                        retry_disposition=RetryDisposition.NON_RETRYABLE,
+                    ),
+                    {"code": e.code},
+                )
+            defs.update(resource_build.definitions)
+            resource_grants = resource_build.grants
+            async with PresetToolPolicyService.with_session(role=role) as policy:
+                approval_defaults = await policy.registry_approval_defaults(
+                    granted_actions(resource_grants)
+                )
+            effective_tool_approvals.update(
+                resource_tool_approvals(
+                    resource_grants, effective_tool_approvals, approval_defaults
+                )
+            )
+
         # Add internal tools for builder assistant
         allowed_internal_tools: list[str] | None = None
         if is_builder:
@@ -811,8 +862,8 @@ class AgentActivities:
         registry_action_names = {
             name
             for name in defs.keys()
-            if not name.startswith("mcp__") and not name.startswith("internal.")
-        }
+            if not name.startswith("mcp__") and reserved_tool_namespace(name) is None
+        } | granted_actions(resource_grants)
         try:
             async with RegistryLockService.with_session() as lock_service:
                 registry_lock = await lock_service.resolve_lock_with_bindings(
@@ -860,6 +911,7 @@ class AgentActivities:
             allowed_internal_tools=allowed_internal_tools,
             tool_approvals=effective_tool_approvals or None,
             tool_tunnels=tool_tunnels or None,
+            resource_grants=resource_grants or None,
         )
 
     @activity.defn
@@ -885,6 +937,7 @@ class AgentActivities:
                 tool_tunnels=args.tool_tunnels,
                 mcp_servers=args.mcp_servers,
                 internal_tool_context=args.internal_tool_context,
+                resource_bindings=args.resource_bindings,
                 fail_on_mcp_discovery_error=args.fail_on_mcp_discovery_error,
                 include_stdio_mcp_servers=args.include_stdio_mcp_servers,
             ),

@@ -52,6 +52,7 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
+from sqlalchemy.engine import Dialect
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import (
@@ -61,13 +62,16 @@ from sqlalchemy.orm import (
     mapped_column,
     relationship,
 )
+from sqlalchemy.types import TypeDecorator
 
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
 from tracecat.agent.channel_users.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
+from tracecat.agent.resources.types import ResourceAccess
 from tracecat.agent.session.enums import UserMessageOrigin
+from tracecat.agent.skill.frontmatter import SkillResources
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
@@ -191,6 +195,25 @@ CASE_VIEW_VISIBILITY_ENUM = Enum(
     values_callable=lambda enum: [member.value for member in enum],
     validate_strings=True,
 )
+
+
+class SkillResourcesJSONB(TypeDecorator[SkillResources]):
+    """Stores ``SkillResources`` as JSONB; SQL NULL when absent."""
+
+    impl = JSONB(none_as_null=True)
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: SkillResources | None, dialect: Dialect
+    ) -> dict[str, Any] | None:
+        return None if value is None else value.model_dump(mode="json")
+
+    def process_result_value(
+        self, value: dict[str, Any] | None, dialect: Dialect
+    ) -> SkillResources | None:
+        return None if value is None else SkillResources.model_validate(value)
+
+
 # Naming convention for constraints so Alembic can generate deterministic names
 # See: https://alembic.sqlalchemy.org/en/latest/naming.html
 NAMING_CONVENTION: dict[str, str] = {
@@ -5844,6 +5867,10 @@ class AgentPresetVersion(WorkspaceModel):
         back_populates="preset_version",
         cascade="all, delete-orphan",
     )
+    resource_refs: Mapped[list[AgentPresetVersionResource]] = relationship(
+        "AgentPresetVersionResource",
+        cascade="all, delete-orphan",
+    )
 
 
 class Skill(SoftDeleteMixin, WorkspaceModel):
@@ -6187,6 +6214,11 @@ class SkillVersion(WorkspaceModel):
         nullable=True,
         doc="Cached description parsed from root SKILL.md frontmatter",
     )
+    resources: Mapped[SkillResources | None] = mapped_column(
+        SkillResourcesJSONB,
+        nullable=True,
+        doc="Resources declared in root SKILL.md metadata.resources",
+    )
     skill: Mapped[Skill] = relationship(
         "Skill",
         back_populates="versions",
@@ -6492,6 +6524,40 @@ class AgentPresetVersionSkill(WorkspaceModel):
     skill_version: Mapped[SkillVersion] = relationship(
         back_populates="preset_version_refs",
         foreign_keys=[skill_version_id],
+    )
+
+
+class AgentPresetVersionResource(WorkspaceModel):
+    """Table or case an immutable preset version may use.
+
+    Removed with the resource, so a deleted and recreated resource is never
+    bound by name.
+    """
+
+    __tablename__ = "agent_preset_version_resource"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(table_id, case_id) = 1", name="one_resource"),
+        UniqueConstraint("preset_version_id", "table_id"),
+        UniqueConstraint("preset_version_id", "case_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    preset_version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("agent_preset_version.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    table_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("tables.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    case_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    access: Mapped[ResourceAccess] = mapped_column(
+        String(16), nullable=False, doc="read or write; write includes read"
     )
 
 

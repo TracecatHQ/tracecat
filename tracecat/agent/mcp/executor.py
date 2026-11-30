@@ -125,7 +125,30 @@ async def execute_action(
         raise ActionNotAllowedError(
             f"Action '{action_name}' is not in allowed actions for this token"
         )
+    return await execute_granted_action(
+        action_name,
+        args,
+        claims,
+        registry_lock,
+        tool_call_id=tool_call_id,
+        tunnel=claims.tool_tunnels.get(action_name),
+    )
 
+
+async def execute_granted_action(
+    action_name: str,
+    args: dict[str, Any],
+    claims: MCPTokenClaims,
+    registry_lock: RegistryLock,
+    *,
+    tool_call_id: str | None = None,
+    tunnel: str | None = None,
+) -> Any:
+    """Execute a registry UDF the caller has already authorized.
+
+    Resource tools authorize through their signed grant instead of
+    ``allowed_actions``, so they call this directly.
+    """
     role = build_role_from_claims(claims)
     ctx_role.set(role)
 
@@ -136,7 +159,7 @@ async def execute_action(
         args,
         registry_lock,
         agent_session_id=claims.session_id,
-        tunnel=claims.tool_tunnels.get(action_name),
+        tunnel=tunnel,
     )
     workflow_input = ExecuteRegistryToolWorkflowInput(role=role, run_input=run_input)
     memo = ExecuteRegistryToolWorkflowMemo(

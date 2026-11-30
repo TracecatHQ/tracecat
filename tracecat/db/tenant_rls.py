@@ -96,6 +96,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "skill_library_install",
     "agent_preset_skill",
     "agent_preset_version_skill",
+    "agent_preset_version_resource",
     "workspace_sync_resource_mapping",
     "form",
     "form_submission",

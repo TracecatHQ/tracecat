@@ -103,3 +103,34 @@ def test_parse_skill_frontmatter_accepts_portable_delimiters(markdown: str) -> N
     assert parsed is not None
     assert parsed.name == "portable-skill"
     assert parsed.description == "Portable"
+
+
+def test_parse_skill_frontmatter_reads_resources() -> None:
+    parsed = parse_skill_markdown(
+        "---\nname: triage\nmetadata:\n  resources:\n    tables:\n"
+        "      - name: alerts\n        access: write\n    cases:\n"
+        "      - id: 00000000-0000-0000-0000-000000000001\n---\n"
+    )
+
+    assert parsed is not None
+    resources = parsed.metadata.resources
+    assert [(t.name, t.access) for t in resources.tables] == [("alerts", "write")]
+    assert [str(c.id) for c in resources.cases] == [
+        "00000000-0000-0000-0000-000000000001"
+    ]
+    assert resources.cases[0].access == "read"
+
+
+@pytest.mark.parametrize(
+    "resources",
+    [
+        "    tables:\n      - name: alerts\n        access: admin\n",
+        "    tables:\n      - name: alerts\n        table_id: x\n",
+        "    cases:\n      - id: not-a-uuid\n",
+    ],
+)
+def test_parse_skill_frontmatter_rejects_invalid_resources(resources: str) -> None:
+    with pytest.raises(ValidationError):
+        parse_skill_markdown(
+            f"---\nname: triage\nmetadata:\n  resources:\n{resources}---\n"
+        )

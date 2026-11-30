@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.schemas import SkillName
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
 from tracecat.agent.types import AgentConfig, OutputType
@@ -79,6 +80,19 @@ class AgentPresetSkillBindingRead(Schema):
     skill_version_id: uuid.UUID
     skill_name: str
     skill_version: int
+
+
+MAX_PRESET_RESOURCE_BINDINGS = 32
+"""Most tables and cases one preset can bind."""
+
+
+class AgentPresetResourceBindingRead(ResourceBinding):
+    """A table or case bound to a preset, with its current name and tools."""
+
+    name: str
+    """Table name, or case short ID."""
+    tool_names: list[str]
+    """Generated tool names, for `tool_approvals` rules."""
 
 
 class AgentPresetSkillBindingChange(BaseModel):
@@ -158,6 +172,9 @@ class AgentPresetBase(AgentPresetExecutionConfigWrite):
     description: str | None = Field(default=None, max_length=1000)
     use_in_chat: bool = Field(default=False)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
+    resource_bindings: list[ResourceBinding] | None = Field(
+        default=None, max_length=MAX_PRESET_RESOURCE_BINDINGS
+    )
 
 
 class AgentPresetCreate(AgentPresetBase):
@@ -197,6 +214,10 @@ class AgentPresetUpdate(BaseModel):
     enable_thinking: bool | None = Field(default=None)
     enable_internet_access: bool | None = Field(default=None)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
+    resource_bindings: list[ResourceBinding] | None = Field(
+        default=None, max_length=MAX_PRESET_RESOURCE_BINDINGS
+    )
+    """Replaces the preset's bound tables and cases; omit to keep them."""
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:
@@ -459,6 +480,9 @@ class AgentPresetRead(AgentPresetExecutionConfig):
     current_version_id: uuid.UUID | None = None
     folder_id: uuid.UUID | None = None
     skills: list[AgentPresetSkillBindingRead] = Field(default_factory=list)
+    resource_bindings: list[AgentPresetResourceBindingRead] = Field(
+        default_factory=list
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -483,6 +507,7 @@ class AgentPresetRead(AgentPresetExecutionConfig):
             enable_thinking=self.enable_thinking,
             enable_internet_access=self.enable_internet_access,
             library_skills=self.library_skills,
+            resource_bindings=list(self.resource_bindings) or None,
         )
 
 
@@ -529,6 +554,9 @@ class AgentPresetVersionRead(AgentPresetExecutionConfig):
     )
     skills: list[AgentPresetSkillBindingRead] = Field(default_factory=list)
     restore_skills: list[AgentPresetSkillBindingRead]
+    resource_bindings: list[AgentPresetResourceBindingRead] = Field(
+        default_factory=list
+    )
     created_at: datetime
     updated_at: datetime
 

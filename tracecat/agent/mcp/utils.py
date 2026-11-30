@@ -9,6 +9,7 @@ The tool definition fetchers require DB access and use lazy imports.
 from __future__ import annotations
 
 import re
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from mcp.types import (
@@ -57,6 +58,39 @@ def strip_tracecat_registry_server_prefix(tool_name: str) -> str:
         if len(parts) == 3 and is_tracecat_registry_server_name(parts[1]):
             return parts[2]
     return tool_name
+
+
+class ReservedToolNamespace(StrEnum):
+    """Tool namespaces the trusted MCP server owns; never registry actions."""
+
+    INTERNAL = "internal"
+    RESOURCE = "resource"
+
+
+def reserved_tool_namespace(action_name: str) -> ReservedToolNamespace | None:
+    """Reserved namespace of a canonical (dotted) tool name, or None."""
+    head, dot, _ = action_name.partition(".")
+    if not dot:
+        return None
+    try:
+        return ReservedToolNamespace(head)
+    except ValueError:
+        return None
+
+
+TOOL_DESCRIPTION_MAX_CHARS = 500
+
+
+def sanitize_tool_description(description: str) -> str:
+    """Collapse whitespace and cap length before prompt interpolation.
+
+    Descriptions can carry user-controlled text, so embedded newlines could
+    otherwise inject lines into the system prompt.
+    """
+    collapsed = " ".join(description.split())
+    if len(collapsed) > TOOL_DESCRIPTION_MAX_CHARS:
+        collapsed = f"{collapsed[:TOOL_DESCRIPTION_MAX_CHARS]}…"
+    return collapsed
 
 
 # Lone surrogates cannot cross JSON serialization.

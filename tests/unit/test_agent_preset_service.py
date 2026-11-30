@@ -24,6 +24,7 @@ from tracecat.agent.channels.schemas import (
 )
 from tracecat.agent.channels.service import PENDING_SLACK_BOT_TOKEN, AgentChannelService
 from tracecat.agent.preset.resolver import resolve_agents_config
+from tracecat.agent.preset.resources import BEDROCK_MAX_RESOURCE_BINDINGS
 from tracecat.agent.preset.schemas import (
     AgentPresetCreate,
     AgentPresetSkillBindingBase,
@@ -33,6 +34,11 @@ from tracecat.agent.preset.schemas import (
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.types import SkillBindingSpec
+from tracecat.agent.resources.types import (
+    ResourceAccess,
+    ResourceBinding,
+    ResourceKind,
+)
 from tracecat.agent.skill.schemas import (
     SkillCreate,
     SkillDraftPatch,
@@ -72,6 +78,7 @@ from tracecat.db.models import (
     Skill,
     SkillVersion,
     SkillVersionTool,
+    Table,
     Workspace,
 )
 from tracecat.exceptions import (
@@ -88,6 +95,9 @@ from tracecat.registry.versions.schemas import (
     RegistryVersionManifestAction,
 )
 from tracecat.storage.blob import ensure_bucket_exists
+from tracecat.tables.enums import SqlType
+from tracecat.tables.schemas import TableColumnCreate, TableCreate
+from tracecat.tables.service import TablesService
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -4817,3 +4827,138 @@ async def test_compare_versions_reports_tool_tunnel_changes(
     assert [
         (c.tool, c.old_value, c.new_value) for c in removed.tool_tunnel_changes
     ] == [("tools.test.test_action", "dmz", None)]
+
+
+async def _resource_table(session: AsyncSession, role: Role, name: str) -> Table:
+    return await TablesService(session=session, role=role).create_table(
+        TableCreate(
+            name=name, columns=[TableColumnCreate(name="title", type=SqlType.TEXT)]
+        )
+    )
+
+
+@pytest.mark.anyio
+async def test_preset_resource_bindings_version_and_merge_with_skills(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    assets = await _resource_table(session, svc_admin_role, "assets")
+    skills = SkillService(session, role=svc_admin_role)
+    skill = await skills.create_skill(SkillCreate(name="asset-skill"))
+    draft = await skills.get_draft(skill.id)
+    assert draft is not None
+    await skills.patch_draft(
+        skill_id=skill.id,
+        params=SkillDraftPatch(
+            base_revision=draft.draft_revision,
+            operations=[
+                SkillDraftUpsertTextFileOp(
+                    path="SKILL.md",
+                    content=(
+                        "---\nname: asset-skill\nmetadata:\n  resources:\n"
+                        "    tables:\n      - name: assets\n      - name: alerts\n"
+                        "---\nUse the tables.\n"
+                    ),
+                )
+            ],
+        ),
+    )
+    await skills.publish_skill(skill.id)
+    write_alerts = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.WRITE
+    )
+
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [write_alerts],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    first_version_id = preset.current_version_id
+    read = await service.build_preset_read(preset)
+    assert [(b.name, b.access) for b in read.resource_bindings] == [
+        ("alerts", ResourceAccess.WRITE)
+    ]
+
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    # Preset write wins over the skill's read on the same table.
+    assert agent_config.resource_bindings == [
+        write_alerts,
+        ResourceBinding(
+            kind=ResourceKind.TABLE, resource_id=assets.id, access=ResourceAccess.READ
+        ),
+    ]
+
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(resource_bindings=[])
+    )
+    assert preset.current_version_id != first_version_id
+    assert (await service.build_preset_read(preset)).resource_bindings == []
+    first = await service.resources.for_version(first_version_id)
+    assert first == [write_alerts]
+
+
+@pytest.mark.anyio
+async def test_preset_resource_bindings_reject_unknown_and_duplicate(
+    agent_preset_service: AgentPresetService,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    unknown = ResourceBinding(
+        kind=ResourceKind.CASE, resource_id=uuid.uuid4(), access=ResourceAccess.READ
+    )
+    with pytest.raises(TracecatValidationError) as exc:
+        await agent_preset_service.create_preset(
+            agent_preset_create_params.model_copy(
+                update={"resource_bindings": [unknown]}
+            )
+        )
+    assert (exc.value.detail or {}).get("code") == "resource_bindings_not_found"
+
+    with pytest.raises(TracecatValidationError) as exc:
+        await agent_preset_service.resources.validate([unknown, unknown])
+    assert (exc.value.detail or {}).get("code") == "duplicate_resource_bindings"
+
+
+@pytest.mark.anyio
+async def test_bedrock_preset_resource_binding_cap(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    bindings = [
+        ResourceBinding(
+            kind=ResourceKind.TABLE,
+            resource_id=(await _resource_table(session, svc_admin_role, f"t{i}")).id,
+            access=ResourceAccess.READ,
+        )
+        for i in range(BEDROCK_MAX_RESOURCE_BINDINGS + 1)
+    ]
+    params = agent_preset_create_params.model_copy(
+        update={"model_provider": "bedrock", "resource_bindings": bindings}
+    )
+
+    with pytest.raises(TracecatValidationError) as exc:
+        await service.create_preset(params)
+    assert (exc.value.detail or {}).get(
+        "code"
+    ) == "bedrock_resource_binding_limit_exceeded"
+
+    preset = await service.create_preset(
+        params.model_copy(
+            update={
+                "slug": "bedrock-capped",
+                "resource_bindings": bindings[:BEDROCK_MAX_RESOURCE_BINDINGS],
+            }
+        )
+    )
+    assert len((await service.build_preset_read(preset)).resource_bindings) == (
+        BEDROCK_MAX_RESOURCE_BINDINGS
+    )

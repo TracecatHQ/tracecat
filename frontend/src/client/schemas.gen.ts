@@ -3356,6 +3356,21 @@ export const $AgentPresetCreate = {
       ],
       title: "Skills",
     },
+    resource_bindings: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ResourceBinding",
+          },
+          type: "array",
+          maxItems: 32,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource Bindings",
+    },
     name: {
       type: "string",
       maxLength: 120,
@@ -3725,6 +3740,13 @@ export const $AgentPresetRead = {
       type: "array",
       title: "Skills",
     },
+    resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetResourceBindingRead",
+      },
+      type: "array",
+      title: "Resource Bindings",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -3873,6 +3895,39 @@ export const $AgentPresetReadMinimal = {
   ],
   title: "AgentPresetReadMinimal",
   description: "Minimal API model for reading agent presets in list endpoints.",
+} as const
+
+export const $AgentPresetResourceBindingRead = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/ResourceKind",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    tool_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tool Names",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["kind", "resource_id", "access", "name", "tool_names"],
+  title: "AgentPresetResourceBindingRead",
+  description:
+    "A table or case bound to a preset, with its current name and tools.",
 } as const
 
 export const $AgentPresetSkillBindingBase = {
@@ -4433,6 +4488,21 @@ export const $AgentPresetUpdate = {
       ],
       title: "Skills",
     },
+    resource_bindings: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ResourceBinding",
+          },
+          type: "array",
+          maxItems: 32,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource Bindings",
+    },
   },
   type: "object",
   title: "AgentPresetUpdate",
@@ -4948,6 +5018,13 @@ export const $AgentPresetVersionRead = {
       },
       type: "array",
       title: "Restore Skills",
+    },
+    resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetResourceBindingRead",
+      },
+      type: "array",
+      title: "Resource Bindings",
     },
     created_at: {
       type: "string",
@@ -35818,6 +35895,41 @@ export const $ResolvedAttachedSubagentRef = {
   title: "ResolvedAttachedSubagentRef",
   description:
     "Persisted subagent ref with immutable preset/version identifiers.",
+} as const
+
+export const $ResourceAccess = {
+  type: "string",
+  enum: ["read", "write"],
+  title: "ResourceAccess",
+  description: "Access an agent has to a bound resource. Write includes read.",
+} as const
+
+export const $ResourceBinding = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/ResourceKind",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["kind", "resource_id", "access"],
+  title: "ResourceBinding",
+  description: "One resource an agent may use, by ID, with its access level.",
+} as const
+
+export const $ResourceKind = {
+  type: "string",
+  enum: ["table", "case"],
+  title: "ResourceKind",
+  description: "Kind of workspace resource an agent can be bound to.",
 } as const
 
 export const $ResourcePullCount = {
