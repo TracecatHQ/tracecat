@@ -59,6 +59,14 @@ export interface TriggerListFilters {
   agentPresetId?: string
 }
 
+/** The kind a list query key's filters (its 4th part) ask for. */
+function kindOf(filters: unknown): TriggerKind | undefined {
+  if (typeof filters !== "object" || filters === null) {
+    return undefined
+  }
+  return (filters as TriggerListFilters).kind
+}
+
 /**
  * Lists a workspace's triggers newest first, each with its config and
  * targets, one page at a time. `counts` is the workspace's listable triggers
@@ -93,11 +101,27 @@ export function useTriggers(
     getNextPageParam: (page) =>
       page.has_more ? (page.next_cursor ?? undefined) : undefined,
     enabled: enabled && Boolean(workspaceId),
-    // Keep the rows and the tab counts while another filter or kind loads
-    // (callers drop rows of another kind), but never another workspace's:
-    // the page stays mounted across a workspace switch.
-    placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === workspaceId ? previous : undefined,
+    // While another filter loads, keep the rows. While another kind loads,
+    // keep only the counts and plan note (so the tab row stays), not rows
+    // of the wrong kind. Never keep another workspace's: the page stays
+    // mounted across a workspace switch.
+    placeholderData: (previous, previousQuery) => {
+      if (!previous || previousQuery?.queryKey[1] !== workspaceId) {
+        return undefined
+      }
+      if (kindOf(previousQuery.queryKey[3]) === kind) {
+        return previous
+      }
+      return {
+        pages: previous.pages.slice(0, 1).map((page) => ({
+          ...page,
+          items: [],
+          has_more: false,
+          next_cursor: null,
+        })),
+        pageParams: previous.pageParams.slice(0, 1),
+      }
+    },
     retry: retryHandler,
     meta: { suppressErrorToast: true },
   })

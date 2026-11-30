@@ -249,22 +249,12 @@ export function WorkspaceTriggers() {
     tab === "all" || tab === "form"
       ? filterForms(forms.forms, { search, status, target })
       : []
-  // While a kind's tab loads, the previous tab's rows stand in: keep only
-  // that kind's, so the tab never shows another kind.
-  let shownTriggers = triggers
-  if (tab === "form") {
-    shownTriggers = []
-  } else if (tab !== "all") {
-    shownTriggers = triggers.filter((trigger) => trigger.kind === tab)
-  }
-  // A kind tab whose stand-in rows are another tab's (or none) is still
-  // loading its own: show the spinner, not an empty list. Within the tab,
-  // a filter change keeps its rows.
+  const shownTriggers = tab === "form" ? [] : triggers
+  // A tab opened from another kind's tab keeps only the counts while its
+  // own rows load (see `useTriggers`): show the spinner, not an empty list.
+  // Within a tab, a filter change keeps its rows.
   const kindTabLoading =
-    tab !== "all" &&
-    tab !== "form" &&
-    isPlaceholderData &&
-    (triggers.length === 0 || shownTriggers.length !== triggers.length)
+    tab !== "form" && isPlaceholderData && triggers.length === 0
   const showFormsError = (tab === "all" || tab === "form") && forms.error
   const noRows = shownTriggers.length === 0 && shownForms.length === 0
   // Nothing listed with no filter on: the workspace has no triggers yet.

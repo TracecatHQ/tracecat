@@ -517,6 +517,35 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(3)
   })
 
+  it("shows the spinner, not another kind's rows, while All loads", async () => {
+    searchParams = new URLSearchParams("kind=schedule")
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /Nightly report schedule/ })
+    ).toBeInTheDocument()
+
+    jest.mocked(triggersListTriggers).mockImplementationOnce(
+      // Never settles: the All list stays loading.
+      () =>
+        new Promise(() => {}) as unknown as ReturnType<
+          typeof triggersListTriggers
+        >
+    )
+    searchParams = new URLSearchParams()
+    rerender(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("Loading")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: /Nightly report schedule/ })
+    ).toBeNull()
+    expect(screen.getAllByRole("tab")).toHaveLength(3)
+  })
+
   it("caps the search at the API's limit", async () => {
     jest
       .mocked(triggersListTriggers)
