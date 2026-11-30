@@ -459,6 +459,47 @@ describe("WorkspaceTriggers kind tabs and filters", () => {
     expect(screen.queryByRole("tab")).toBeNull()
   })
 
+  it("never shows another kind's rows under a kind tab while it loads", async () => {
+    jest.mocked(triggersListTriggers).mockResolvedValueOnce({
+      items: [TRIGGER, SCHEDULE_TRIGGER],
+      has_more: false,
+      counts: COUNTS,
+    })
+    const { rerender } = renderWithClient(<WorkspaceTriggers />)
+    expect(
+      await screen.findByRole("link", { name: /New uploads/ })
+    ).toBeInTheDocument()
+
+    jest.mocked(triggersListTriggers).mockImplementationOnce(
+      // Never settles: the Schedule tab's list stays loading.
+      () =>
+        new Promise(() => {}) as unknown as ReturnType<
+          typeof triggersListTriggers
+        >
+    )
+    searchParams = new URLSearchParams("kind=schedule")
+    rerender(<WorkspaceTriggers />)
+
+    await waitFor(() =>
+      expect(triggersListTriggers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ kind: "schedule" })
+      )
+    )
+    expect(screen.queryByRole("link", { name: /New uploads/ })).toBeNull()
+  })
+
+  it("caps the search at the API's limit", async () => {
+    jest
+      .mocked(triggersListTriggers)
+      .mockResolvedValue({ items: [TRIGGER], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(
+      await screen.findByRole("textbox", { name: "Search triggers" })
+    ).toHaveAttribute("maxLength", "255")
+  })
+
   it("hides the tab row with fewer than two kinds", async () => {
     jest.mocked(triggersListTriggers).mockResolvedValue({
       items: [SCHEDULE_TRIGGER],
@@ -742,6 +783,31 @@ describe("TriggerDetail", () => {
   beforeEach(() => {
     jest.mocked(triggersGetTrigger).mockResolvedValue(TRIGGER)
     jest.mocked(triggersGetEventSource).mockResolvedValue(SOURCE)
+  })
+
+  it("keeps an unsaved bucket pin across a visit to another tab", async () => {
+    const user = userEvent.setup()
+    const { rerender } = renderWithClient(
+      <TriggerDetail triggerId="trigger-1" />
+    )
+
+    const bucket = await screen.findByPlaceholderText(
+      "Any bucket (name or ARN to pin one)"
+    )
+    await user.type(bucket, "uploads-bucket")
+    // The tab lives in the URL: open Runs, then come back.
+    searchParams = new URLSearchParams("tab=runs")
+    rerender(<TriggerDetail triggerId="trigger-1" />)
+    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    searchParams = new URLSearchParams()
+    rerender(<TriggerDetail triggerId="trigger-1" />)
+
+    expect(
+      screen.getByPlaceholderText("Any bucket (name or ARN to pin one)")
+    ).toHaveValue("uploads-bucket")
   })
 
   it("shows targets, the endpoint URL and the setup steps", async () => {

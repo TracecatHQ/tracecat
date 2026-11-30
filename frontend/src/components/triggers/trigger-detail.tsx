@@ -235,7 +235,9 @@ function TriggerDetailBody({
             />
           ) : null}
         </TabsList>
-        <TabsContent value="overview" className="mt-0 space-y-12">
+        {/* Kept mounted while hidden, so an unsaved bucket pin and the
+            setup steps' open state survive a visit to another tab. */}
+        <TabsContent forceMount value="overview" className="mt-0 space-y-12">
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <div>

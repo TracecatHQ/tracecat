@@ -191,7 +191,11 @@ function SnsSetup({ workspaceId, source }: ProviderSetupProps) {
         workspaceId={workspaceId}
         source={source}
       />
-      <SetupSteps confirmed={source.subscription_status === "confirmed"}>
+      <SetupSteps
+        // Each source starts from its own subscription state.
+        key={source.id}
+        confirmed={source.subscription_status === "confirmed"}
+      >
         <ol className="list-decimal space-y-1.5 pl-4 text-xs text-muted-foreground">
           <li>
             Send the bucket's object created events to this topic (S3 event

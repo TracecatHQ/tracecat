@@ -127,9 +127,10 @@ async def list_triggers(
 
     ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
     target. ``status`` keeps online or offline triggers, and ``search`` those
-    whose name contains it. ``locked`` counts the matching triggers left out
-    because the plan lacks their kind's feature. ``counts`` holds the
-    workspace's listable triggers per kind, ignoring every filter.
+    whose name contains it. ``locked`` counts the triggers left out because
+    the plan lacks their kind's feature; it follows every filter but
+    ``status`` and ``search``. ``counts`` holds the workspace's listable
+    triggers per kind, ignoring every filter.
     """
     service = TriggersService(session, role)
     return await _paged(

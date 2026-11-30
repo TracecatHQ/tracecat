@@ -59,6 +59,14 @@ export interface TriggerListFilters {
   agentPresetId?: string
 }
 
+/** Whether a list query key's filters (its 4th part) are for this kind. */
+function isSameKind(filters: unknown, kind: TriggerKind | undefined): boolean {
+  if (typeof filters !== "object" || filters === null) {
+    return false
+  }
+  return (filters as TriggerListFilters).kind === kind
+}
+
 /**
  * Lists a workspace's triggers newest first, each with its config and
  * targets, one page at a time. `counts` is the workspace's listable triggers
@@ -94,9 +102,13 @@ export function useTriggers(
       page.has_more ? (page.next_cursor ?? undefined) : undefined,
     enabled: enabled && Boolean(workspaceId),
     // Keep the rows (and the tab counts) while another filter loads, but
-    // never another workspace's: the page stays mounted across a switch.
+    // never another workspace's or another kind's: the page stays mounted
+    // across a workspace switch, and a kind tab must not show other kinds.
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === workspaceId ? previous : undefined,
+      previousQuery?.queryKey[1] === workspaceId &&
+      isSameKind(previousQuery.queryKey[3], kind)
+        ? previous
+        : undefined,
     retry: retryHandler,
     meta: { suppressErrorToast: true },
   })

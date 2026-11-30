@@ -56,6 +56,8 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 const MAX_TARGETS_SHOWN = 3
 const SEARCH_DEBOUNCE_MS = 300
+/** `GET /triggers` refuses a longer `search`. */
+const TRIGGER_SEARCH_MAX_LENGTH = 255
 
 /** A kind tab: a trigger kind, or forms, which come from the Forms list. */
 type KindTab = TriggerKind | "form"
@@ -406,6 +408,8 @@ export function WorkspaceTriggers() {
       <div className="flex h-10 shrink-0 items-center gap-2 border-b pl-2.5 pr-4">
         <ListHeaderSearch
           placeholder="Search triggers..."
+          // The API's limit; a longer search would only be refused.
+          maxLength={TRIGGER_SEARCH_MAX_LENGTH}
           aria-label="Search triggers"
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}

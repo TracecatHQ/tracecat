@@ -62,6 +62,7 @@ const RUN_STATUS_OPTIONS: { value: TriggerRunStatus; label: string }[] = [
   { value: "CANCELED", label: "Canceled" },
   { value: "TERMINATED", label: "Terminated" },
   { value: "TIMED_OUT", label: "Timed out" },
+  { value: "CONTINUED_AS_NEW", label: "Continued as new" },
 ]
 
 const RUN_STATUS_FILTER_OPTIONS: FilterOption<TriggerRunStatus>[] =
