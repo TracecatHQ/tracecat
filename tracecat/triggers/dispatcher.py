@@ -2,9 +2,10 @@
 
 Hosted like the case trigger dispatcher: each background-worker replica starts
 it on boot with ``USE_EXISTING``, so one run serves the deployment. The run
-long-polls the outbox in an activity, dispatches a batch while rows are ready,
-and continues as new when Temporal suggests it. A worker lost mid-batch costs
-only a lease: its claimed rows become ready again after 60 seconds.
+long-polls the outbox in an activity, then dispatches batch after batch in one
+activity while rows are ready, and continues as new when Temporal suggests it.
+A worker lost mid-batch costs only a lease: the batch in hand becomes ready
+again after 60 seconds; earlier batches already finished.
 """
 
 import asyncio
@@ -31,12 +32,18 @@ _POLL_INTERVAL_SECONDS = 1.0
 _IDLE_RETURN_SECONDS = 300.0
 _STOPPED_COUNT_INTERVAL_SECONDS = 60.0
 # When this worker last counted stopped rows. Kept across activity calls: the
-# workflow calls the wait activity before every batch, so a per-call timer
-# would count on every batch while rows keep arriving.
+# workflow calls the wait activity before every dispatch activity, so a
+# per-call timer would count on every one while rows keep arriving.
 _stopped_counted_at: float | None = None
 _RECONCILE_TIMEOUT_SECONDS = 30
 _RETRY_DELAY_SECONDS = 30
 _RECONCILE_INTERVAL_SECONDS = 600
+_DISPATCH_BUDGET_SECONDS = 300.0
+"""No new batch is claimed after this. The batch in hand still finishes; a batch
+stops starting targets after 5 minutes (``BATCH_START_DEADLINE_SECONDS``) and a
+start gives up after 30 seconds, so the activity ends within about 11 minutes,
+well inside its 30-minute timeout."""
+_HEARTBEAT_TIMEOUT = timedelta(seconds=60)
 # Retry forever: a stopped dispatcher stops every trigger. Failing rows do not
 # fail a batch, so this covers the batch itself failing (a database outage, a
 # lost worker); the cap keeps recovery within seconds.
@@ -74,25 +81,41 @@ async def wait_for_trigger_events() -> bool:
         await asyncio.sleep(_POLL_INTERVAL_SECONDS)
 
 
-@activity.defn
-async def dispatch_trigger_event_batch() -> int:
-    """Dispatch the next batch and return how many rows it claimed.
+# The activity's name predates the loop. Renaming it would make histories
+# recorded before the loop fail to replay.
+@activity.defn(name="dispatch_trigger_event_batch")
+async def dispatch_trigger_events() -> int:
+    """Dispatch batches while rows are ready and return how many rows it claimed.
+
+    Each batch picks again, taking every workspace's oldest ready rows in turn,
+    so a row that becomes ready in a quiet workspace waits for at most the
+    batch in hand, however large another workspace's backlog is. The activity
+    returns when a pick finds nothing ready or after the time budget; while
+    rows remain, the workflow's next wait returns at once and the next
+    activity carries on.
 
     A row whose starts fail is left with its error and a backoff; it does not
     fail the activity, so retry backoff never delays healthy rows.
     """
-    dispatcher = TriggerOutboxDispatcher(heartbeat=activity.heartbeat)
-    result = await dispatcher.dispatch_batch()
-    if result.claimed:
-        logger.info(
-            "Dispatched trigger events",
-            picked=result.picked,
-            claimed=result.claimed,
-            delivered=result.delivered,
-            retrying=result.retrying,
-            stopped=result.stopped,
-        )
-    return result.claimed
+    deadline = time.monotonic() + _DISPATCH_BUDGET_SECONDS
+    claimed = 0
+    while True:
+        activity.heartbeat()
+        # A new dispatcher per batch, so each batch reads entitlements afresh.
+        dispatcher = TriggerOutboxDispatcher(heartbeat=activity.heartbeat)
+        result = await dispatcher.dispatch_batch()
+        claimed += result.claimed
+        if result.claimed:
+            logger.info(
+                "Dispatched trigger events",
+                picked=result.picked,
+                claimed=result.claimed,
+                delivered=result.delivered,
+                retrying=result.retrying,
+                stopped=result.stopped,
+            )
+        if not result.picked or time.monotonic() >= deadline:
+            return claimed
 
 
 @workflow.defn
@@ -105,16 +128,16 @@ class TriggerEventDispatcher:
             has_rows = await workflow.execute_activity(
                 wait_for_trigger_events,
                 start_to_close_timeout=timedelta(minutes=6),
-                heartbeat_timeout=timedelta(seconds=60),
+                heartbeat_timeout=_HEARTBEAT_TIMEOUT,
                 retry_policy=_ACTIVITY_RETRY_POLICY,
             )
             if has_rows:
-                # A batch is bounded by its starts (at most 30 s each, 16 at
-                # once); heartbeats before every start detect a dead worker.
+                # Bounded by the dispatch budget; heartbeats before every
+                # batch and every start detect a dead worker.
                 await workflow.execute_activity(
-                    dispatch_trigger_event_batch,
+                    dispatch_trigger_events,
                     start_to_close_timeout=timedelta(minutes=30),
-                    heartbeat_timeout=timedelta(seconds=60),
+                    heartbeat_timeout=_HEARTBEAT_TIMEOUT,
                     retry_policy=_ACTIVITY_RETRY_POLICY,
                 )
         workflow.continue_as_new()
