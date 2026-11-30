@@ -39,6 +39,11 @@ import {
 } from "@/components/ai-elements/tool"
 import { ApprovalRequestPart } from "@/components/chat/approval-request-part"
 import { AgentReplyText } from "@/components/chat/artifact-mention"
+import {
+  getResourceToolDisplay,
+  getResourceToolLabel,
+  ResourceToolName,
+} from "@/components/chat/resource-tool-display"
 import { SmoothResponse } from "@/components/chat/smooth-response"
 import { UserBubble } from "@/components/chat/user-bubble"
 import { getIcon } from "@/components/icons"
@@ -71,6 +76,7 @@ import {
   isInterruptArtifactError,
   isUserPrompt,
   type MessageActor,
+  type ResourceToolLabel,
   type ToolDenial,
   USER_MESSAGE_DATA_PART_TYPE,
 } from "@/lib/chat"
@@ -313,7 +319,11 @@ export function MessagePart({
         />
       )
     }
-    const display = getToolDisplay(toolName, part.input)
+    const display = getToolDisplay(
+      toolName,
+      part.input,
+      getResourceToolLabel(part.callProviderMetadata)
+    )
     const visibleErrorText =
       typeof errorText === "string" ? errorText : undefined
     let content: ReactNode
@@ -349,6 +359,9 @@ export function MessagePart({
             <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
               {display.fullCommand}
             </pre>
+          ) : null}
+          {display.isResourceTool ? (
+            <ResourceToolName toolName={toolName} />
           ) : null}
           {display.isCommand ? null : <ToolInput input={part.input} />}
           {content}
@@ -858,10 +871,26 @@ type ToolDisplay = {
   isCommand?: boolean
   /** A command the title cuts short, shown whole above its output. */
   fullCommand?: string
+  /** A tool generated for a bound table or case; its raw name shows once opened. */
+  isResourceTool?: boolean
 }
 
-/** How a tool line reads: commands and file tools name what they act on. */
-function getToolDisplay(toolName: string, input: unknown): ToolDisplay {
+/** How a tool line reads: commands, file and resource tools name what they act on. */
+function getToolDisplay(
+  toolName: string,
+  input: unknown,
+  resourceLabel?: ResourceToolLabel
+): ToolDisplay {
+  const resourceTool = getResourceToolDisplay(
+    toolName,
+    input,
+    resourceLabel,
+    TOOL_ICON_PROPS
+  )
+  if (resourceTool) {
+    const { title, icon, verbs } = resourceTool
+    return { title, icon, verbs, isResourceTool: true }
+  }
   const record = asInputRecord(input)
   const command =
     toolName === "Bash" ? getNonEmptyString(record?.command) : null
@@ -983,6 +1012,8 @@ export const MemoizedMessagePart = memo(MessagePart, (prev, next) => {
       prevPart.input === nextPart.input &&
       prevPart.output === nextPart.output &&
       getToolDenial(prevPart)?.reason === getToolDenial(nextPart)?.reason &&
+      getResourceToolLabel(prevPart.callProviderMetadata)?.display_name ===
+        getResourceToolLabel(nextPart.callProviderMetadata)?.display_name &&
       ("errorText" in prevPart
         ? (prevPart as { errorText?: string }).errorText
         : undefined) ===

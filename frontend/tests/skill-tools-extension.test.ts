@@ -73,3 +73,17 @@ it("keeps tools hidden while a quoted description is incomplete", () => {
   expect(visibleSource(updated)).not.toContain("core.old")
   expect(updated.doc.toString()).toContain("core.old")
 })
+
+it.each([
+  'metadata:\n  resources: {"cases":[{"id":"c1","access":"read"}]}\nname: example',
+  "metadata:\n  tools: [core.old]\n  resources:\n    tables:\n      - name: alerts\n        access: read\nname: example",
+  "name: example\nmetadata:\n  resources:\n    tables: [{name: alerts, access: read}]\n  revision: 0123\n",
+])("hides picker-owned resources alongside tools: %s", (source) => {
+  const state = editor(source)
+  const visible = visibleSource(state)
+  expect(visible).not.toContain("resources")
+  expect(visible).not.toContain("tools")
+  expect(visible).toContain("name: example")
+  expect(parseDocument(visible).errors).toEqual([])
+  expect(state.doc.toString()).toBe(source)
+})

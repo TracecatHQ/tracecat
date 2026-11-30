@@ -7,7 +7,13 @@ from collections.abc import Sequence
 
 from sqlalchemy import select
 
-from tracecat.agent.preset.schemas import AgentPresetResourceBindingRead
+from tracecat.agent.preset.schemas import (
+    AgentPresetResourceBindingRead,
+    AgentPresetResourceToolRead,
+    AgentPresetSkillBindingRead,
+    AgentPresetSkillResourceBindingRead,
+)
+from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.resources.kinds import RESOURCE_KINDS, load_resources
 from tracecat.agent.resources.names import resource_tool_names
 from tracecat.agent.resources.types import (
@@ -98,18 +104,70 @@ class PresetResourceBindingService(BaseWorkspaceService):
     async def reads(
         self, bindings: Sequence[ResourceBinding]
     ) -> list[AgentPresetResourceBindingRead]:
-        """Attach current names and tool names; deleted resources are dropped."""
+        """Attach current names and tools; deleted resources are dropped."""
         found = await load_resources(
             self.session, self.workspace_id, [(b.kind, b.resource_id) for b in bindings]
+        )
+        tools = {
+            binding: resource_tool_names(binding, resource)
+            for binding in bindings
+            if (resource := found.get((binding.kind, binding.resource_id))) is not None
+        }
+        approval_defaults = await PresetToolPolicyService(
+            self.session, role=self.role
+        ).registry_approval_defaults(
+            op.action for operations in tools.values() for op in operations.values()
         )
         return [
             AgentPresetResourceBindingRead(
                 **binding.model_dump(),
-                name=RESOURCE_KINDS[binding.kind].name(resource),
-                tool_names=list(resource_tool_names(binding, resource)),
+                name=RESOURCE_KINDS[binding.kind].name(
+                    found[(binding.kind, binding.resource_id)]
+                ),
+                tool_names=list(operations),
+                tools=[
+                    AgentPresetResourceToolRead(
+                        name=name,
+                        operation=op.name,
+                        access=op.access,
+                        action=op.action,
+                        requires_approval=op.action in approval_defaults,
+                    )
+                    for name, op in operations.items()
+                ],
             )
-            for binding in bindings
-            if (resource := found.get((binding.kind, binding.resource_id))) is not None
+            for binding, operations in tools.items()
+        ]
+
+    async def skill_reads(
+        self, skills: Sequence[AgentPresetSkillBindingRead]
+    ) -> list[AgentPresetSkillResourceBindingRead]:
+        """Resolved resources each skill declares, in skill order."""
+        declared, _ = await self._resolve_skill_references(
+            [skill.skill_version_id for skill in skills]
+        )
+        by_version: dict[uuid.UUID, list[ResourceBinding]] = {}
+        for version_id, binding in declared:
+            by_version.setdefault(version_id, []).append(binding)
+        per_skill = {
+            version_id: merge_resource_bindings(bindings)
+            for version_id, bindings in by_version.items()
+        }
+        unique = list(dict.fromkeys(b for bs in per_skill.values() for b in bs))
+        reads = {
+            (read.kind, read.resource_id, read.access): read
+            for read in await self.reads(unique)
+        }
+        return [
+            AgentPresetSkillResourceBindingRead(
+                **read.model_dump(),
+                skill_id=skill.skill_id,
+                skill_name=skill.skill_name,
+            )
+            for skill in skills
+            for binding in per_skill.get(skill.skill_version_id, [])
+            if (read := reads.get((binding.kind, binding.resource_id, binding.access)))
+            is not None
         ]
 
     async def skill_bindings(
@@ -120,43 +178,61 @@ class PresetResourceBindingService(BaseWorkspaceService):
         Returns:
             The resolved bindings, and the unresolved resource names by kind.
         """
+        declared, missing = await self._resolve_skill_references(skill_version_ids)
+        return merge_resource_bindings([binding for _, binding in declared]), missing
+
+    async def _resolve_skill_references(
+        self, skill_version_ids: Sequence[uuid.UUID]
+    ) -> tuple[list[tuple[uuid.UUID, ResourceBinding]], dict[str, list[str]]]:
+        """Resolve each skill version's declared resources, unmerged.
+
+        Returns:
+            (skill version ID, binding) pairs, and unresolved names by kind.
+        """
         if not skill_version_ids:
             return [], {}
         declared = [
-            SkillResources.model_validate(resources)
-            for resources in await self.session.scalars(
-                select(SkillVersion.resources).where(
-                    SkillVersion.workspace_id == self.workspace_id,
-                    SkillVersion.id.in_(skill_version_ids),
-                    SkillVersion.resources.is_not(None),
+            (version_id, SkillResources.model_validate(resources))
+            for version_id, resources in (
+                await self.session.execute(
+                    select(SkillVersion.id, SkillVersion.resources).where(
+                        SkillVersion.workspace_id == self.workspace_id,
+                        SkillVersion.id.in_(skill_version_ids),
+                        SkillVersion.resources.is_not(None),
+                    )
                 )
-            )
+            ).tuples()
             if resources is not None
         ]
-        bindings: list[ResourceBinding] = []
+        bindings: list[tuple[uuid.UUID, ResourceBinding]] = []
         missing: dict[str, list[str]] = {}
         for kind, spec in RESOURCE_KINDS.items():
             references = [
-                reference
-                for resources in declared
+                (version_id, reference)
+                for version_id, resources in declared
                 for reference in spec.skill_references(resources)
             ]
             if not references:
                 continue
-            keys = {reference.key for reference in references}
+            keys = {reference.key for _, reference in references}
             ids = await spec.resolve_skill_references(
                 self.session, self.workspace_id, keys
             )
             bindings.extend(
-                ResourceBinding(
-                    kind=kind, resource_id=ids[reference.key], access=reference.access
+                (
+                    version_id,
+                    ResourceBinding(
+                        kind=kind,
+                        resource_id=ids[reference.key],
+                        access=reference.access,
+                    ),
                 )
-                for reference in references
+                for version_id, reference in references
                 if reference.key in ids
             )
             if unresolved := sorted(keys - ids.keys()):
                 missing[kind] = unresolved
-        return merge_resource_bindings(bindings), missing
+        return bindings, missing
 
     async def require_skill_resources(
         self, skill_version_ids: Sequence[uuid.UUID]

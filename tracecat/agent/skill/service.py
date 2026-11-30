@@ -1654,6 +1654,7 @@ class SkillService(SkillBindingService):
             name=validation.name,
             description=validation.description,
             files=file_entries,
+            resources=validation.resources,
             is_publishable=not validation.errors,
             validation_errors=validation.errors,
         )

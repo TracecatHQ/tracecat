@@ -8,7 +8,7 @@ from collections.abc import Collection, Sequence
 from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, with_config
-from sqlalchemy import select
+from sqlalchemy import String, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.resources.spec import (
@@ -187,6 +187,26 @@ class TableResourceKind(ResourceKindSpec[Table]):
 
     def name(self, resource: Table) -> str:
         return resource.name
+
+    async def names_for_slugs(
+        self,
+        session: AsyncSession,
+        workspace_id: WorkspaceID,
+        slugs: Collection[str],
+    ) -> dict[uuid.UUID, str]:
+        if not slugs:
+            return {}
+        # Mirrors the slug before truncation, which leaves the slug a prefix.
+        normalized = func.btrim(
+            func.regexp_replace(func.lower(Table.name), "[^a-z0-9]+", "_", "g"),
+            "_",
+            type_=String,
+        )
+        stmt = select(Table.id, Table.name).where(
+            Table.workspace_id == workspace_id,
+            or_(*(normalized.startswith(slug, autoescape=True) for slug in slugs)),
+        )
+        return dict((await session.execute(stmt)).tuples().all())
 
     def describe(self, resource: Table) -> str:
         columns = ", ".join(

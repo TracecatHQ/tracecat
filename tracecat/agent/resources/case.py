@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from tracecat.agent.skill.types import SkillResources
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.db.models import AgentPresetVersionResource, Case
 from tracecat.identifiers import WorkspaceID
+
+_SLUG_RE = re.compile(r"case_(\d+)")
 
 
 class _NoArguments(BaseModel):
@@ -119,3 +122,22 @@ class CaseResourceKind(ResourceKindSpec[CaseResource]):
 
     def name(self, resource: CaseResource) -> str:
         return f"CASE-{resource.case_number:04d}"
+
+    async def names_for_slugs(
+        self,
+        session: AsyncSession,
+        workspace_id: WorkspaceID,
+        slugs: Collection[str],
+    ) -> dict[uuid.UUID, str]:
+        numbers = {
+            int(match[1]) for slug in slugs if (match := _SLUG_RE.fullmatch(slug))
+        }
+        if not numbers:
+            return {}
+        stmt = select(Case.id, Case.case_number).where(
+            Case.workspace_id == workspace_id, Case.case_number.in_(numbers)
+        )
+        return {
+            case_id: self.name(CaseResource(id=case_id, case_number=number))
+            for case_id, number in (await session.execute(stmt)).tuples()
+        }

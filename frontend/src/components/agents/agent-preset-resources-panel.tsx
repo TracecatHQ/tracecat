@@ -1,39 +1,31 @@
 "use client"
 
-import { FolderKanban, type LucideIcon, Table2, X } from "lucide-react"
-import { type ComponentType, useState } from "react"
+import { ChevronDown, ChevronRight, X } from "lucide-react"
+import { type ReactNode, useState } from "react"
 import {
-  $ResourceAccess,
   $ResourceKind,
+  type AgentPresetResourceBindingRead,
+  type AgentPresetResourceToolRead,
+  type AgentPresetSkillResourceBindingRead,
   type ResourceAccess,
   type ResourceKind,
 } from "@/client"
 import {
+  ApprovalButton,
   LogoTile,
+  RAIL_FOCUS,
   RAIL_LIST_ROW,
   RAIL_REMOVE_BUTTON,
   RailEmpty,
   RailSectionHeader,
 } from "@/components/agents/agent-preset-rail-primitives"
-import { CasePickerDialog } from "@/components/cases/case-sub-cases"
+import {
+  ACCESS_LABELS,
+  RESOURCE_KIND_UI,
+  ResourceAccessSelect,
+} from "@/components/agents/resource-binding-controls"
 import { Button } from "@/components/ui/button"
-import {
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command"
-import { DialogDescription } from "@/components/ui/dialog"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { useListTables } from "@/lib/hooks"
+import { cn } from "@/lib/utils"
 
 export type ResourceBindingFormValue = {
   kind: ResourceKind
@@ -43,106 +35,185 @@ export type ResourceBindingFormValue = {
   name: string
 }
 
-type PickedResource = { id: string; name: string }
+/** One `tool_approvals` entry as the preset form holds it. */
+export type ToolApprovalRule = { tool: string; allow: boolean }
 
-type ResourcePickerProps = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  workspaceId: string
-  boundIds: ReadonlySet<string>
-  onPick: (resources: PickedResource[]) => void
-}
+const NO_SAVED: AgentPresetResourceBindingRead[] = []
+const NO_SKILL_BINDINGS: AgentPresetSkillResourceBindingRead[] = []
 
-const ACCESS_LABELS: Record<ResourceAccess, string> = {
-  read: "Read",
-  write: "Read & write",
-}
-
-function TablePicker({
-  open,
-  onOpenChange,
-  workspaceId,
-  boundIds,
-  onPick,
-}: ResourcePickerProps) {
-  const { tables } = useListTables({ workspaceId })
-  const available = (tables ?? []).filter((table) => !boundIds.has(table.id))
+/**
+ * Whether a resource tool needs approval: its own rule, else its action's
+ * rule, else the action's registry default.
+ */
+export function resourceToolAsks(
+  rules: ToolApprovalRule[],
+  tool: AgentPresetResourceToolRead
+): boolean {
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange}>
-      <DialogDescription className="sr-only">
-        Choose a table the agent can use.
-      </DialogDescription>
-      <CommandInput placeholder="Search tables..." />
-      <CommandList>
-        <CommandEmpty>No tables found.</CommandEmpty>
-        <CommandGroup heading="Tables">
-          {available.map((table) => (
-            <CommandItem
-              key={table.id}
-              value={`${table.name} ${table.id}`}
-              onSelect={() => {
-                onPick([{ id: table.id, name: table.name }])
-                onOpenChange(false)
-              }}
-            >
-              <span className="font-mono text-xs">{table.name}</span>
-            </CommandItem>
-          ))}
-        </CommandGroup>
-      </CommandList>
-    </CommandDialog>
+    rules.find((rule) => rule.tool === tool.name)?.allow ??
+    rules.find((rule) => rule.tool === tool.action)?.allow ??
+    tool.requires_approval
   )
 }
 
-function CasePicker({
-  open,
-  onOpenChange,
-  workspaceId,
-  boundIds,
-  onPick,
-}: ResourcePickerProps) {
+function setRule(
+  rules: ToolApprovalRule[],
+  tool: string,
+  allow: boolean
+): ToolApprovalRule[] {
+  const position = rules.findIndex((rule) => rule.tool === tool)
+  if (position < 0) return [...rules, { tool, allow }]
+  return rules.map((rule, i) => (i === position ? { tool, allow } : rule))
+}
+
+/** Expandable rail row whose drop-down lists the resource's tools. */
+function ResourceRow({
+  kind,
+  label,
+  title,
+  tools,
+  via,
+  pendingNote,
+  toolApprovals,
+  onToolApprovalsChange,
+  isSaving,
+  children,
+}: {
+  kind: ResourceKind
+  label: string
+  title?: string
+  tools: AgentPresetResourceToolRead[]
+  /** Secondary "via skill ..." annotation. */
+  via?: string
+  /** Shown when the saved preset does not yet have every tool. */
+  pendingNote?: string
+  toolApprovals: ToolApprovalRule[]
+  onToolApprovalsChange: (next: ToolApprovalRule[]) => void
+  isSaving: boolean
+  children?: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const Icon = RESOURCE_KIND_UI[kind].icon
+  const Chevron = open ? ChevronDown : ChevronRight
   return (
-    <CasePickerDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      workspaceId={workspaceId}
-      title="Add cases"
-      placeholder="Add cases the agent gets tools fixed to..."
-      hierarchy="all"
-      multiple
-      isCandidate={(item) => !boundIds.has(item.id)}
-      confirmLabel={(items) =>
-        items.length > 0 ? `Add ${items.length}` : "Add"
-      }
-      onConfirm={async (items) => {
-        onPick(items.map((item) => ({ id: item.id, name: item.short_id })))
-        return { close: true }
-      }}
-    />
+    <div>
+      <div className={RAIL_LIST_ROW}>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`${open ? "Hide" : "Show"} tools for ${label}`}
+          onClick={() => setOpen(!open)}
+          className={cn(
+            "-ml-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground",
+            RAIL_FOCUS
+          )}
+        >
+          <Chevron className="size-3.5" />
+        </button>
+        <LogoTile>
+          <Icon />
+        </LogoTile>
+        <span
+          className="min-w-0 shrink truncate font-mono text-[12.5px]"
+          title={title}
+        >
+          {label}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">
+          {via}
+        </span>
+        {children}
+      </div>
+      {open ? (
+        <div className="pb-1 pl-7">
+          {tools.map((tool) => {
+            const ask = resourceToolAsks(toolApprovals, tool)
+            return (
+              <div key={tool.name} className={cn(RAIL_LIST_ROW, "h-8 py-0")}>
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground"
+                  title={tool.name}
+                >
+                  {tool.operation}
+                </span>
+                <ApprovalButton
+                  tool={tool.name}
+                  ask={ask}
+                  disabled={isSaving}
+                  onToggle={() =>
+                    onToolApprovalsChange(
+                      setRule(toolApprovals, tool.name, !ask)
+                    )
+                  }
+                />
+              </div>
+            )
+          })}
+          {pendingNote ? (
+            <p className="px-2 py-1 text-xs text-muted-foreground/70">
+              {pendingNote}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
-const RESOURCE_KIND_UI: Record<
-  ResourceKind,
-  {
-    title: string
-    addLabel: string
-    icon: LucideIcon
-    Picker: ComponentType<ResourcePickerProps>
+/** Skill-declared bindings of one resource, across every skill declaring it. */
+type SkillResourceGroup = {
+  kind: ResourceKind
+  resourceId: string
+  name: string
+  access: ResourceAccess
+  skillNames: string[]
+  tools: AgentPresetResourceToolRead[]
+}
+
+function skillKey(kind: ResourceKind, resourceId: string): string {
+  return `${kind}:${resourceId}`
+}
+
+function viaLabel(skillNames: string[]): string {
+  return `via skill ${skillNames.join(", ")}`
+}
+
+/** Union by tool name, keeping first-seen order. */
+function mergeTools(
+  ...groups: AgentPresetResourceToolRead[][]
+): AgentPresetResourceToolRead[] {
+  const byName = new Map<string, AgentPresetResourceToolRead>()
+  for (const tool of groups.flat()) {
+    if (!byName.has(tool.name)) byName.set(tool.name, tool)
   }
-> = {
-  table: {
-    title: "Tables",
-    addLabel: "Add table",
-    icon: Table2,
-    Picker: TablePicker,
-  },
-  case: {
-    title: "Cases",
-    addLabel: "Add case",
-    icon: FolderKanban,
-    Picker: CasePicker,
-  },
+  return [...byName.values()]
+}
+
+/** One group per resource; the widest access wins, as at run time. */
+function groupSkillBindings(
+  bindings: AgentPresetSkillResourceBindingRead[]
+): Map<string, SkillResourceGroup> {
+  const groups = new Map<string, SkillResourceGroup>()
+  for (const binding of bindings) {
+    const key = skillKey(binding.kind, binding.resource_id)
+    const group = groups.get(key)
+    if (!group) {
+      groups.set(key, {
+        kind: binding.kind,
+        resourceId: binding.resource_id,
+        name: binding.name,
+        access: binding.access,
+        skillNames: [binding.skill_name],
+        tools: binding.tools ?? [],
+      })
+      continue
+    }
+    if (!group.skillNames.includes(binding.skill_name))
+      group.skillNames.push(binding.skill_name)
+    if (binding.access === "write") group.access = "write"
+    group.tools = mergeTools(group.tools, binding.tools ?? [])
+  }
+  return groups
 }
 
 /** Tables and cases the agent gets pinned tools for. */
@@ -151,18 +222,27 @@ export function AgentPresetResourcesPanel({
   value,
   onChange,
   isSaving,
+  savedBindings = NO_SAVED,
+  skillBindings = NO_SKILL_BINDINGS,
+  toolApprovals,
+  onToolApprovalsChange,
 }: {
   workspaceId: string
   value: ResourceBindingFormValue[]
   onChange: (next: ResourceBindingFormValue[]) => void
   isSaving: boolean
+  /** Saved bindings with their generated tools, from the preset read. */
+  savedBindings?: AgentPresetResourceBindingRead[]
+  /** Resources the preset's skills declare, from the preset read. */
+  skillBindings?: AgentPresetSkillResourceBindingRead[]
+  toolApprovals: ToolApprovalRule[]
+  onToolApprovalsChange: (next: ToolApprovalRule[]) => void
 }) {
   const [pickerKind, setPickerKind] = useState<ResourceKind | null>(null)
   const boundIds = new Set(value.map((binding) => binding.resourceId))
+  const viaSkill = groupSkillBindings(skillBindings)
 
-  function setAccess(resourceId: string, selected: string) {
-    const access = $ResourceAccess.enum.find((option) => option === selected)
-    if (!access) return
+  function setAccess(resourceId: string, access: ResourceAccess) {
     onChange(
       value.map((binding) =>
         binding.resourceId === resourceId ? { ...binding, access } : binding
@@ -176,37 +256,42 @@ export function AgentPresetResourcesPanel({
 
   function renderRow(binding: ResourceBindingFormValue) {
     const label = binding.name || binding.resourceId
-    const Icon = RESOURCE_KIND_UI[binding.kind].icon
+    const skills = viaSkill.get(skillKey(binding.kind, binding.resourceId))
+    const saved = savedBindings.find(
+      (candidate) =>
+        candidate.kind === binding.kind &&
+        candidate.resource_id === binding.resourceId
+    )
+    // Tool names come only from the server, so unsaved tools cannot be listed.
+    const tools = mergeTools(
+      (saved?.tools ?? []).filter(
+        (tool) => tool.access === "read" || binding.access === "write"
+      ),
+      skills?.tools ?? []
+    )
+    const pending =
+      !saved || (binding.access === "write" && saved.access === "read")
     return (
-      <div key={binding.resourceId} className={RAIL_LIST_ROW}>
-        <LogoTile>
-          <Icon />
-        </LogoTile>
-        <span
-          className="min-w-0 flex-1 truncate font-mono text-[12.5px]"
-          title={binding.resourceId}
-        >
-          {label}
-        </span>
-        <Select
+      <ResourceRow
+        key={binding.resourceId}
+        kind={binding.kind}
+        label={label}
+        title={binding.resourceId}
+        tools={tools}
+        via={skills ? viaLabel(skills.skillNames) : undefined}
+        pendingNote={
+          pending ? "Save to set approvals for its new tools." : undefined
+        }
+        toolApprovals={toolApprovals}
+        onToolApprovalsChange={onToolApprovalsChange}
+        isSaving={isSaving}
+      >
+        <ResourceAccessSelect
           value={binding.access}
-          onValueChange={(selected) => setAccess(binding.resourceId, selected)}
+          label={label}
           disabled={isSaving}
-        >
-          <SelectTrigger
-            className="h-7 w-[112px] shrink-0 text-xs"
-            aria-label={`Access to ${label}`}
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {$ResourceAccess.enum.map((access) => (
-              <SelectItem key={access} value={access}>
-                {ACCESS_LABELS[access]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          onChange={(access) => setAccess(binding.resourceId, access)}
+        />
         <Button
           type="button"
           variant="ghost"
@@ -218,7 +303,23 @@ export function AgentPresetResourcesPanel({
         >
           <X className="size-3" />
         </Button>
-      </div>
+      </ResourceRow>
+    )
+  }
+
+  function renderSkillRow(group: SkillResourceGroup) {
+    return (
+      <ResourceRow
+        key={skillKey(group.kind, group.resourceId)}
+        kind={group.kind}
+        label={group.name}
+        title={group.resourceId}
+        tools={group.tools}
+        via={`${viaLabel(group.skillNames)} · ${ACCESS_LABELS[group.access]}`}
+        toolApprovals={toolApprovals}
+        onToolApprovalsChange={onToolApprovalsChange}
+        isSaving={isSaving}
+      />
     )
   }
 
@@ -231,21 +332,28 @@ export function AgentPresetResourcesPanel({
       {$ResourceKind.enum.map((kind) => {
         const ui = RESOURCE_KIND_UI[kind]
         const bound = value.filter((binding) => binding.kind === kind)
+        // A resource bound directly shows once, as the editable row.
+        const skillOnly = [...viaSkill.values()].filter(
+          (group) => group.kind === kind && !boundIds.has(group.resourceId)
+        )
+        const count = bound.length + skillOnly.length
         return (
           <section key={kind}>
             <RailSectionHeader
               title={ui.title}
-              count={bound.length}
+              count={count}
               addLabel={ui.addLabel}
               onAdd={() => setPickerKind(kind)}
               addDisabled={isSaving}
             />
-            {bound.length === 0 ? <RailEmpty /> : bound.map(renderRow)}
+            {count === 0 ? <RailEmpty /> : null}
+            {bound.map(renderRow)}
+            {skillOnly.map(renderSkillRow)}
             <ui.Picker
               open={pickerKind === kind}
               onOpenChange={(open) => setPickerKind(open ? kind : null)}
               workspaceId={workspaceId}
-              boundIds={boundIds}
+              isBound={({ id }) => boundIds.has(id)}
               onPick={(picked) =>
                 onChange([
                   ...value,
@@ -263,6 +371,11 @@ export function AgentPresetResourcesPanel({
           </section>
         )
       })}
+      {viaSkill.size > 0 ? (
+        <p className="px-2 text-xs text-muted-foreground/70">
+          Remove the skill to drop its resources.
+        </p>
+      ) : null}
     </div>
   )
 }

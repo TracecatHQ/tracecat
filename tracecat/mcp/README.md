@@ -462,7 +462,8 @@ Notes:
 ### Skill file transfer notes
 
 - The staged flow is the only skill upload path: call `prepare_skill_upload`, send raw HTTP PUTs to the returned short-lived URLs, then call `complete_skill_upload`. Inline base64 skill uploads are not supported.
-- Skill reads are draft-only. `get_skill` returns the draft manifest, and with a `path` it returns small UTF-8 text inline and otherwise a short-lived presigned download URL.
+- Skill reads are draft-only. `get_skill` returns the draft manifest with the tables and cases declared in `metadata.resources`, and with a `path` it returns small UTF-8 text inline and otherwise a short-lived presigned download URL.
+- Declare a skill's tables and cases in SKILL.md frontmatter `metadata.resources` as `{tables: [{name, access}], cases: [{id, access}]}`: tables by name, cases by UUID, `access` `read` (default) or `write`, at most 16 of each.
 - For whole-directory hydration, call `prepare_skill_download` and pass its presigned GET plan to the local helper, which streams files to disk and verifies SHA-256 without putting file contents in model context.
 
 ## Variable and secret metadata tools
@@ -523,3 +524,8 @@ tables and cases (`kind`, `resource_id`, `access` of `read` or `write`).
 the agent gets tools pinned to each bound resource, named like
 `resource.table.<name>.search_rows`; skills add their own through
 `metadata.resources` in SKILL.md. Bedrock agents can bind at most 8.
+`get_agent_preset` lists those tools under `resource_bindings[].tools`, and
+the skills' resources under `skill_resource_bindings` (read-only). Each tool
+has its `action` and that action's registry `requires_approval` default; a
+`tool_approvals` rule keyed by the exact `tools[].name`, then for the action,
+overrides it.

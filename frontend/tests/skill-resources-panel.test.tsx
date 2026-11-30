@@ -1,0 +1,157 @@
+import { fireEvent, render, screen } from "@testing-library/react"
+import { parse } from "yaml"
+import { SkillResourcesPanel } from "@/components/skills/skill-resources-panel"
+import {
+  readSkillFrontmatterResources,
+  updateSkillFrontmatterResources,
+} from "@/lib/skill-resources"
+
+const CASE_ID = "00000000-0000-4000-8000-0000000000aa"
+
+jest.mock("@/components/cases/case-sub-cases", () => ({
+  CasePickerDialog: () => null,
+}))
+jest.mock("@/lib/hooks", () => ({
+  useListTables: () => ({
+    tables: [
+      { id: "t-1", name: "alerts" },
+      { id: "t-2", name: "assets" },
+    ],
+  }),
+  useGetCase: () => ({ caseData: { short_id: "CASE-0042" } }),
+}))
+
+beforeAll(() => {
+  // cmdk scrolls the active item into view.
+  Element.prototype.scrollIntoView = jest.fn()
+})
+
+const FRONTMATTER = [
+  "name: triage",
+  "# keep me",
+  "metadata:",
+  '  tools: ["core.cases.get_case"]',
+  "  resources:",
+  "    tables:",
+  "      - name: alerts",
+  "        access: write",
+  "    cases:",
+  `      - id: ${CASE_ID}`,
+].join("\n")
+
+describe("skill frontmatter resources", () => {
+  it("reads tables and cases with default read access", () => {
+    expect(
+      readSkillFrontmatterResources(
+        `metadata:\n  resources:\n    tables:\n      - name: alerts\n`
+      )
+    ).toEqual({
+      valid: true,
+      resources: { tables: [{ name: "alerts", access: "read" }], cases: [] },
+    })
+  })
+
+  it("rejects entries the backend model would reject", () => {
+    expect(
+      readSkillFrontmatterResources(
+        "metadata:\n  resources:\n    tables:\n      - id: x\n"
+      ).valid
+    ).toBe(false)
+  })
+
+  it("creates metadata.resources and keeps unrelated YAML", () => {
+    const next = updateSkillFrontmatterResources(
+      "name: triage # keep\nmetadata:\n  tools: []\n",
+      { tables: [{ name: "alerts", access: "read" }], cases: [] }
+    )
+    expect(next).toContain("name: triage # keep")
+    expect(parse(next).metadata).toEqual({
+      tools: [],
+      resources: { tables: [{ name: "alerts", access: "read" }] },
+    })
+  })
+})
+
+describe("SkillResourcesPanel", () => {
+  it("lists declared tables by name and cases by number", () => {
+    render(
+      <SkillResourcesPanel
+        workspaceId="ws"
+        frontmatter={FRONTMATTER}
+        onChange={jest.fn()}
+      />
+    )
+    expect(screen.getByText("alerts")).toBeInTheDocument()
+    expect(screen.getByText("CASE-0042")).toBeInTheDocument()
+  })
+
+  it("filters rows by table name or case number, and clearing restores them", () => {
+    render(
+      <SkillResourcesPanel
+        workspaceId="ws"
+        frontmatter={FRONTMATTER}
+        onChange={jest.fn()}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Search resources" }))
+    const input = screen.getByRole("textbox", { name: "Filter resources" })
+
+    fireEvent.change(input, { target: { value: "case-00" } })
+    expect(screen.queryByText("alerts")).toBeNull()
+    expect(screen.getByText("CASE-0042")).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: "ALE" } })
+    expect(screen.getByText("alerts")).toBeInTheDocument()
+    expect(screen.queryByText("CASE-0042")).toBeNull()
+
+    fireEvent.change(input, { target: { value: "" } })
+    expect(screen.getByText("alerts")).toBeInTheDocument()
+    expect(screen.getByText("CASE-0042")).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: "ale" } })
+    fireEvent.keyDown(input, { key: "Escape" })
+    expect(
+      screen.queryByRole("textbox", { name: "Filter resources" })
+    ).toBeNull()
+    expect(screen.getByText("CASE-0042")).toBeInTheDocument()
+  })
+
+  it("writes metadata.resources when a table is removed", () => {
+    const onChange = jest.fn()
+    render(
+      <SkillResourcesPanel
+        workspaceId="ws"
+        frontmatter={FRONTMATTER}
+        onChange={onChange}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Remove alerts" }))
+
+    const next: string = onChange.mock.calls[0][0]
+    expect(next).toContain("# keep me")
+    expect(parse(next).metadata).toEqual({
+      tools: ["core.cases.get_case"],
+      resources: { cases: [{ id: CASE_ID, access: "read" }] },
+    })
+  })
+
+  it("adds a picked table with read access", () => {
+    const onChange = jest.fn()
+    render(
+      <SkillResourcesPanel
+        workspaceId="ws"
+        frontmatter={FRONTMATTER}
+        onChange={onChange}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Add table" }))
+    // Already declared tables are not offered again.
+    expect(screen.queryByRole("option", { name: "alerts" })).toBeNull()
+    fireEvent.click(screen.getByRole("option", { name: "assets" }))
+
+    expect(parse(onChange.mock.calls[0][0]).metadata.resources.tables).toEqual([
+      { name: "alerts", access: "write" },
+      { name: "assets", access: "read" },
+    ])
+  })
+})

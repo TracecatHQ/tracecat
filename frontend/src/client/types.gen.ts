@@ -1097,6 +1097,10 @@ export type AgentPresetRead = {
   folder_id?: string | null
   skills?: Array<AgentPresetSkillBindingRead>
   resource_bindings?: Array<AgentPresetResourceBindingRead>
+  /**
+   * Tables and cases the attached skills declare; read-only.
+   */
+  skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
 }
@@ -1136,6 +1140,30 @@ export type AgentPresetResourceBindingRead = {
   access: ResourceAccess
   name: string
   tool_names: Array<string>
+  tools?: Array<AgentPresetResourceToolRead>
+}
+
+/**
+ * One tool generated for a bound table or case.
+ */
+export type AgentPresetResourceToolRead = {
+  /**
+   * Tool name, the `tool_approvals` key.
+   */
+  name: string
+  operation: string
+  /**
+   * Access the binding needs for it.
+   */
+  access: ResourceAccess
+  /**
+   * Registry action the tool runs.
+   */
+  action: string
+  /**
+   * Registry default for `action`; rules in `tool_approvals` for `name`, then `action`, take precedence.
+   */
+  requires_approval: boolean
 }
 
 /**
@@ -1168,6 +1196,20 @@ export type AgentPresetSkillBindingRead = {
   skill_version_id: string
   skill_name: string
   skill_version: number
+}
+
+/**
+ * A table or case an attached skill declares, resolved in this workspace.
+ */
+export type AgentPresetSkillResourceBindingRead = {
+  kind: ResourceKind
+  resource_id: string
+  access: ResourceAccess
+  name: string
+  tool_names: Array<string>
+  tools?: Array<AgentPresetResourceToolRead>
+  skill_id: string
+  skill_name: string
 }
 
 /**
@@ -1341,6 +1383,10 @@ export type AgentPresetVersionRead = {
   skills?: Array<AgentPresetSkillBindingRead>
   restore_skills: Array<AgentPresetSkillBindingRead>
   resource_bindings?: Array<AgentPresetResourceBindingRead>
+  /**
+   * Tables and cases the attached skills declare; read-only.
+   */
+  skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
 }
@@ -12869,6 +12915,14 @@ export type SeverityChangedEventRead = {
 }
 
 /**
+ * A case a skill uses, by ID.
+ */
+export type SkillCaseResource = {
+  id: string
+  access?: ResourceAccess
+}
+
+/**
  * Payload for creating a new logical skill.
  */
 export type SkillCreate = {
@@ -12957,6 +13011,10 @@ export type SkillDraftRead = {
   name?: string | null
   description?: string | null
   files?: Array<SkillFileEntry>
+  /**
+   * Resources declared in root SKILL.md metadata.resources.
+   */
+  resources?: SkillResources | null
   is_publishable: boolean
   validation_errors?: Array<SkillValidationErrorDetail>
 }
@@ -13069,6 +13127,22 @@ export type SkillReadMinimal = {
   created_at: string
   updated_at: string
   deleted_at?: string | null
+}
+
+/**
+ * Resources a skill binds; resolved to IDs when an agent runs.
+ */
+export type SkillResources = {
+  tables?: Array<SkillTableResource>
+  cases?: Array<SkillCaseResource>
+}
+
+/**
+ * A workspace table a skill uses, by its workspace-unique name.
+ */
+export type SkillTableResource = {
+  name: string
+  access?: ResourceAccess
 }
 
 /**

@@ -81,6 +81,11 @@ from tracecat.agent.skill.schemas import (
     SkillUploadSessionBatchRead,
     SkillUploadSessionRead,
 )
+from tracecat.agent.skill.types import (
+    SkillCaseResource,
+    SkillResources,
+    SkillTableResource,
+)
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
@@ -8301,6 +8306,7 @@ async def test_get_agent_preset_lists_channel_tools(
     assert payload["tool_approvals"] == {"internal.slack.post_message": True}
     assert payload["channel_tools"] == [group.model_dump(mode="json")]
     assert payload["channel_tools_failed_plugins"] == ["p1"]
+    assert payload["skill_resource_bindings"] == []
 
 
 @pytest.mark.anyio
@@ -8757,6 +8763,7 @@ async def test_get_skill_returns_mutable_manifest(
 ) -> None:
     workspace_id = uuid.uuid4()
     skill_id = uuid.uuid4()
+    case_id = uuid.uuid4()
     role = SimpleNamespace(
         workspace_id=workspace_id,
         scopes=frozenset({"agent:read"}),
@@ -8791,6 +8798,10 @@ async def test_get_skill_returns_mutable_manifest(
                 name="triage-skill",
                 description="Triage alerts",
                 files=files,
+                resources=SkillResources(
+                    tables=[SkillTableResource(name="alerts")],
+                    cases=[SkillCaseResource(id=case_id, access=ResourceAccess.WRITE)],
+                ),
                 is_publishable=True,
                 validation_errors=[],
             )
@@ -8810,6 +8821,10 @@ async def test_get_skill_returns_mutable_manifest(
     payload = _payload(result)
     assert payload["skill_id"] == str(skill_id)
     assert payload["draft_revision"] == 7
+    assert payload["resources"] == {
+        "tables": [{"name": "alerts", "access": "read"}],
+        "cases": [{"id": str(case_id), "access": "write"}],
+    }
     assert payload["is_publishable"] is True
     assert payload["validation_errors"] == []
     assert [file["path"] for file in payload["files"]] == [

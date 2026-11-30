@@ -3,7 +3,7 @@
 import asyncio
 import os
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -33,6 +33,7 @@ from tracecat.agent.preset.schemas import (
     AgentPresetUpdate,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.resources.types import (
     ResourceAccess,
@@ -5061,3 +5062,65 @@ async def test_republished_skill_with_missing_table_keeps_skill_set_saves(
             kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
         )
     ]
+
+
+@pytest.mark.anyio
+async def test_preset_read_lists_resource_tools_with_registry_approval_defaults(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _defaults(_self: object, actions: Iterable[str]) -> set[str]:
+        return {"core.table.insert_row"} & set(actions)
+
+    monkeypatch.setattr(
+        PresetToolPolicyService, "registry_approval_defaults", _defaults
+    )
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(session, svc_admin_role, "asset-skill", ["assets"])
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=alerts.id,
+                        access=ResourceAccess.WRITE,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+
+    read = await service.build_preset_read(preset)
+    [bound] = read.resource_bindings
+    assert [tool.name for tool in bound.tools] == bound.tool_names
+    assert [
+        (tool.operation, tool.access, tool.requires_approval) for tool in bound.tools
+    ] == [
+        ("search_rows", ResourceAccess.READ, False),
+        ("lookup_rows", ResourceAccess.READ, False),
+        ("insert_row", ResourceAccess.WRITE, True),
+        ("update_row", ResourceAccess.WRITE, False),
+    ]
+
+    # Skill-declared resources are listed per skill, with their own tools.
+    [from_skill] = read.skill_resource_bindings
+    assert (from_skill.skill_id, from_skill.skill_name) == (skill.id, "asset-skill")
+    assert (from_skill.name, from_skill.access) == ("assets", ResourceAccess.READ)
+    assert [tool.operation for tool in from_skill.tools] == [
+        "search_rows",
+        "lookup_rows",
+    ]
+    assert all(
+        tool.name.startswith("resource.table.assets_") for tool in from_skill.tools
+    )
+
+    version = await service.build_version_read(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert version.skill_resource_bindings == read.skill_resource_bindings

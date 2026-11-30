@@ -1,23 +1,30 @@
 import { EditorState, StateField } from "@codemirror/state"
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view"
 import { ExternalChange } from "@uiw/react-codemirror"
-import { isMap, isNode, isScalar, parseDocument } from "yaml"
+import {
+  isMap,
+  isNode,
+  isScalar,
+  type Pair,
+  parseDocument,
+  type YAMLMap,
+} from "yaml"
 
-function hiddenTools(source: string): DecorationSet {
-  const document = parseDocument(source)
-  const root = document.contents
-  if (!isMap(root)) return Decoration.none
-  const metadata = document.get("metadata", true)
-  if (!isMap(metadata) || !metadata.has("tools")) return Decoration.none
+// Metadata keys the skill editor's pickers own.
+const PICKER_KEYS = new Set(["tools", "resources"])
 
-  const mapping = metadata.items.length === 1 ? root : metadata
-  const key = metadata.items.length === 1 ? "metadata" : "tools"
-  const index = mapping.items.findIndex(
-    (pair) => isScalar(pair.key) && pair.key.value === key
-  )
+function isPickerKey(pair: Pair, keys: Set<string>): boolean {
+  return isScalar(pair.key) && keys.has(String(pair.key.value))
+}
+
+function hiddenRange(
+  source: string,
+  mapping: YAMLMap,
+  index: number
+): [number, number] | null {
   const pair = mapping.items[index]
-  if (!pair || !isNode(pair.key) || !pair.key.range) return Decoration.none
-  if (!isNode(pair.value) || !pair.value.range) return Decoration.none
+  if (!pair || !isNode(pair.key) || !pair.key.range) return null
+  if (!isNode(pair.value) || !pair.value.range) return null
   let from = pair.key.range[0]
   let to = pair.value.range[2]
   if (mapping.flow) {
@@ -36,17 +43,39 @@ function hiddenTools(source: string): DecorationSet {
       from -= source[from - 2] === "\r" ? 2 : 1
     }
   }
-  return Decoration.set([
-    Decoration.replace({ inclusive: false }).range(from, to),
-  ])
+  return [from, to]
+}
+
+function hiddenPickerKeys(source: string): DecorationSet {
+  const document = parseDocument(source)
+  const root = document.contents
+  if (!isMap(root)) return Decoration.none
+  const metadata = document.get("metadata", true)
+  if (!isMap(metadata)) return Decoration.none
+  const owned = metadata.items.filter((pair) => isPickerKey(pair, PICKER_KEYS))
+  if (owned.length === 0) return Decoration.none
+
+  // Metadata holding only picker keys hides as one block.
+  const [mapping, keys] =
+    owned.length === metadata.items.length
+      ? [root, new Set(["metadata"])]
+      : [metadata, PICKER_KEYS]
+  const ranges = mapping.items.flatMap((pair, index) => {
+    if (!isPickerKey(pair, keys)) return []
+    const range = hiddenRange(source, mapping, index)
+    return range
+      ? [Decoration.replace({ inclusive: false }).range(...range)]
+      : []
+  })
+  return Decoration.set(ranges, true)
 }
 
 const toolsField = StateField.define<DecorationSet>({
-  create: (state) => hiddenTools(state.doc.toString()),
+  create: (state) => hiddenPickerKeys(state.doc.toString()),
   update: (decorations, transaction) => {
     if (!transaction.docChanged) return decorations
     if (transaction.annotation(ExternalChange)) {
-      return hiddenTools(transaction.newDoc.toString())
+      return hiddenPickerKeys(transaction.newDoc.toString())
     }
     // Keep the picker-owned region hidden while visible YAML is mid-edit.
     return decorations.map(transaction.changes)
@@ -57,7 +86,7 @@ const toolsField = StateField.define<DecorationSet>({
   ],
 })
 
-/** Hide picker-owned tools without removing them from the saved YAML source. */
+/** Hide picker-owned tools and resources without removing them from the saved YAML source. */
 export const skillToolsExtension = [
   toolsField,
   EditorState.changeFilter.of((transaction) => {

@@ -9,7 +9,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import uuid
-from collections.abc import AsyncIterable, AsyncIterator, Iterator
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator, Mapping
 from datetime import datetime
 from typing import (
     TYPE_CHECKING,
@@ -48,6 +48,7 @@ from tracecat.agent.common.tool_inputs import (
 )
 from tracecat.agent.mcp.metadata import strip_proxy_tool_metadata
 from tracecat.agent.mcp.utils import normalize_mcp_tool_name
+from tracecat.agent.resources.types import ResourceToolLabel
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.stream.events import (
     StreamDelta,
@@ -1546,6 +1547,54 @@ def convert_chat_messages_to_ui(
         raw_messages.append(raw_message)
 
     return UIMessagesTA.validate_python(raw_messages)
+
+
+def _approval_items(part: UIMessagePart) -> list[dict[str, Any]]:
+    if not (isinstance(part, dict) and part.get("type") == APPROVAL_DATA_PART_TYPE):
+        return []
+    data = cast(DataUIPart, part)["data"]
+    return (
+        [item for item in data if isinstance(item, dict)]
+        if isinstance(data, list)
+        else []
+    )
+
+
+def ui_tool_names(messages: Iterable[UIMessage]) -> set[str]:
+    """Names of the tools called, or awaiting approval, in ``messages``."""
+    names: set[str] = set()
+    for message in messages:
+        for part in message.parts:
+            if is_tool_part(part):
+                names.add(part["type"].removeprefix("tool-"))
+            for item in _approval_items(part):
+                if isinstance(tool_name := item.get("tool_name"), str):
+                    names.add(tool_name)
+    return names
+
+
+def attach_resource_tool_labels(
+    messages: Iterable[UIMessage], labels: Mapping[str, ResourceToolLabel]
+) -> None:
+    """Add resource tool labels for display, as ``tracecat.resource`` call
+    metadata on tool parts and as ``resource`` on approval cards."""
+    if not labels:
+        return
+    for message in messages:
+        for part in message.parts:
+            if is_tool_part(part) and part["state"] != "input-streaming":
+                if label := labels.get(part["type"].removeprefix("tool-")):
+                    metadata = part.get("callProviderMetadata", {})
+                    part["callProviderMetadata"] = {
+                        **metadata,
+                        "tracecat": {
+                            **metadata.get("tracecat", {}),
+                            "resource": label.model_dump(mode="json"),
+                        },
+                    }
+            for item in _approval_items(part):
+                if label := labels.get(item.get("tool_name", "")):
+                    item["resource"] = label.model_dump(mode="json")
 
 
 async def _session_event_chunks(

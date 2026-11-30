@@ -758,6 +758,46 @@ class TestSkillService:
         assert len(blob_rows) == 1
         assert blob_rows[0].key == skill_service._storage_key_for(sha256)
 
+    async def test_draft_read_returns_declared_resources(
+        self,
+        skill_service: SkillService,
+    ) -> None:
+        """The draft read exposes root SKILL.md metadata.resources."""
+
+        created = await skill_service.create_skill(SkillCreate(name="resource-skill"))
+        draft = await skill_service.get_draft(created.id)
+        assert draft is not None
+        assert draft.resources is None
+        case_id = uuid.uuid4()
+
+        await skill_service.patch_draft(
+            skill_id=created.id,
+            params=SkillDraftPatch(
+                base_revision=draft.draft_revision,
+                operations=[
+                    SkillDraftUpsertTextFileOp(
+                        path="SKILL.md",
+                        content=(
+                            "---\nname: resource-skill\nmetadata:\n  resources:\n"
+                            "    tables:\n      - name: alerts\n        access: write\n"
+                            f"    cases:\n      - id: {case_id}\n"
+                            "---\n# Resource skill\n"
+                        ),
+                        content_type="text/markdown; charset=utf-8",
+                    )
+                ],
+            ),
+        )
+
+        updated = await skill_service.get_draft(created.id)
+        assert updated is not None
+        assert updated.is_publishable is True
+        assert updated.resources is not None
+        assert updated.resources.model_dump(mode="json") == {
+            "tables": [{"name": "alerts", "access": "write"}],
+            "cases": [{"id": str(case_id), "access": "read"}],
+        }
+
     async def test_invalid_skill_md_frontmatter_stays_in_validation_channel(
         self,
         skill_service: SkillService,

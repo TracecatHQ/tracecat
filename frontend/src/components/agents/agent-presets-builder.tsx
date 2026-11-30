@@ -2405,6 +2405,10 @@ function AgentPresetRail({
     control: form.control,
     name: "resourceBindings",
   })
+  const toolApprovals = useWatch({
+    control: form.control,
+    name: "toolApprovals",
+  })
   const { hasEntitlement } = useEntitlements()
   // Approver policy is enterprise; tool approvals themselves stay open.
   const approversEnabled = hasEntitlement("rbac_addons")
@@ -2603,6 +2607,14 @@ function AgentPresetRail({
                         })
                       }
                       isSaving={isSaving}
+                      savedBindings={preset?.resource_bindings}
+                      skillBindings={preset?.skill_resource_bindings}
+                      toolApprovals={toolApprovals ?? []}
+                      onToolApprovalsChange={(next) =>
+                        form.setValue("toolApprovals", next, {
+                          shouldDirty: true,
+                        })
+                      }
                     />
                   </ReadOnlyFieldset>
                 </TabsContent>

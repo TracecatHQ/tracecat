@@ -12366,6 +12366,9 @@ async def update_agent_preset(
 
     Use `resource_bindings` to replace the tables and cases the agent can use.
     Omit it to leave them unchanged, or pass an empty list to unbind all.
+    Approvals for generated resource tools go in `tool_approvals`, keyed by the
+    exact `name` from `get_agent_preset`'s `resource_bindings[].tools[]` or, for
+    tools from skill-declared resources, `skill_resource_bindings[].tools[]`.
 
     Set `clear_output_type=true` to remove an existing `output_type` (agent
     returns plain text). Omitting `output_type` leaves it unchanged.
@@ -13425,8 +13428,8 @@ async def get_skill(
     """Get skill details and the mutable draft manifest, or read one draft file.
 
     Without `path`, return the draft manifest: paths, SHA-256 digests, sizes,
-    `draft_revision`, `is_publishable`, and `validation_errors`; it never
-    returns file contents. Call this before updating an existing skill to
+    `draft_revision`, declared `resources`, `is_publishable`, and
+    `validation_errors`; it never returns file contents. Call this before updating an existing skill to
     reconcile after a `draft_revision_conflict` and to see what a complete-tree
     replacement would delete.
 
@@ -13552,6 +13555,12 @@ async def prepare_skill_upload(
     `base_revision`, paths, and upload IDs.
 
     Declare the skill's tools in its SKILL.md frontmatter `metadata.tools`.
+
+    Declare tables and cases in `metadata.resources` as
+    `{tables: [{name, access}], cases: [{id, access}]}`: tables by name
+    (matched in the workspace that runs the skill), cases by UUID (this
+    workspace only), `access` `read` (default) or `write`, and at most 16 of
+    each. No other keys are accepted.
     """
 
     try:
@@ -13841,8 +13850,11 @@ async def get_agent_preset(
 ) -> AgentPresetWithChannelToolsRead:
     """Get the full configuration for a saved agent preset by slug.
 
-    `channel_tools` lists tools the agent's channel connections grant; set their
-    approvals through `update_agent_preset`'s `tool_approvals`.
+    `channel_tools` lists tools the agent's channel connections grant.
+    `resource_bindings[].tools` lists each bound table's or case's tools, and
+    `skill_resource_bindings[].tools` lists the tools for resources that attached
+    skills declare. Set approvals for any of them in `update_agent_preset`'s
+    `tool_approvals`, keyed by the exact `tools[].name`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

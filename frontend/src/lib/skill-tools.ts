@@ -1,5 +1,6 @@
 import fuzzysort from "fuzzysort"
 import {
+  isCollection,
   isMap,
   isNode,
   isSeq,
@@ -51,46 +52,9 @@ export function readSkillFrontmatterTools(
   mcpIntegrations?: MCPIntegrationRead[],
   registryActions?: RegistryActionReadMinimal[]
 ): SkillFrontmatterToolsState {
-  const document = parseDocument(frontmatter, { keepSourceTokens: true })
-  if (document.errors.length > 0 || !isMap(document.contents)) {
-    return invalidToolsState("Fix the frontmatter YAML to edit tools here.")
-  }
-
-  const metadata = document.get("metadata", true)
-  if (document.contents.has("<<") || (isMap(metadata) && metadata.has("<<"))) {
-    return invalidToolsState(
-      "Edit tools in the YAML editor when metadata uses merge keys."
-    )
-  }
-  if (metadata === undefined || metadata === null) {
-    return { valid: true, tools: [] }
-  }
-  if (!isMap(metadata)) {
-    return invalidToolsState("metadata must be a YAML mapping.")
-  }
-
-  const tools = metadata.get("tools", true)
-  const editedNodes = new Set<Node>([metadata])
-  if (isNode(tools)) {
-    visit(tools, (_, node) => {
-      if (isNode(node)) editedNodes.add(node)
-    })
-  }
-  let hasReferencedValue = false
-  visit(document, {
-    Alias(_, alias) {
-      const target = alias.resolve(document)
-      if (target && editedNodes.has(target)) {
-        hasReferencedValue = true
-        return visit.BREAK
-      }
-    },
-  })
-  if (hasReferencedValue) {
-    return invalidToolsState(
-      "Edit tools in the YAML editor when other values reference metadata or its tools."
-    )
-  }
+  const entry = readFrontmatterMetadataEntry(frontmatter, "tools")
+  if (!entry.ok) return invalidToolsState(entry.message)
+  const tools = entry.node
   if (tools === undefined || tools === null) {
     return { valid: true, tools: [] }
   }
@@ -98,10 +62,10 @@ export function readSkillFrontmatterTools(
     return invalidToolsState("metadata.tools must be a YAML list.")
   }
 
-  const values = tools.toJSON()
+  const values: unknown = tools.toJSON()
   if (
     !Array.isArray(values) ||
-    values.some((value) => typeof value !== "string")
+    !values.every((value): value is string => typeof value === "string")
   ) {
     return invalidToolsState("metadata.tools must contain only tool IDs.")
   }
@@ -213,21 +177,97 @@ export function updateSkillFrontmatterTools(
     throw new Error("Tools must use canonical registry or MCP IDs.")
   }
 
+  return writeFrontmatterMetadataEntry(
+    frontmatter,
+    "tools",
+    JSON.stringify(normalized)
+  )
+}
+
+/** A `metadata.<key>` node, or why it cannot be edited outside the YAML editor. */
+export type FrontmatterMetadataEntry =
+  | { ok: true; node: unknown }
+  | { ok: false; message: string }
+
+/**
+ * Read `metadata.<key>` from raw frontmatter, refusing YAML the picker
+ * cannot rewrite safely (parse errors, merge keys, aliases into the entry).
+ */
+export function readFrontmatterMetadataEntry(
+  frontmatter: string,
+  key: string
+): FrontmatterMetadataEntry {
   const document = parseDocument(frontmatter, { keepSourceTokens: true })
-  const existing = document.getIn(["metadata", "tools"], true)
+  if (document.errors.length > 0 || !isMap(document.contents)) {
+    return {
+      ok: false,
+      message: `Fix the frontmatter YAML to edit ${key} here.`,
+    }
+  }
+
   const metadata = document.get("metadata", true)
-  const serialized = JSON.stringify(normalized)
+  if (document.contents.has("<<") || (isMap(metadata) && metadata.has("<<"))) {
+    return {
+      ok: false,
+      message: `Edit ${key} in the YAML editor when metadata uses merge keys.`,
+    }
+  }
+  if (metadata === undefined || metadata === null) {
+    return { ok: true, node: undefined }
+  }
+  if (!isMap(metadata)) {
+    return { ok: false, message: "metadata must be a YAML mapping." }
+  }
+
+  const node = metadata.get(key, true)
+  const editedNodes = new Set<Node>([metadata])
+  if (isNode(node)) {
+    visit(node, (_, child) => {
+      if (isNode(child)) editedNodes.add(child)
+    })
+  }
+  let hasReferencedValue = false
+  visit(document, {
+    Alias(_, alias) {
+      const target = alias.resolve(document)
+      if (target && editedNodes.has(target)) {
+        hasReferencedValue = true
+        return visit.BREAK
+      }
+    },
+  })
+  if (hasReferencedValue) {
+    return {
+      ok: false,
+      message: `Edit ${key} in the YAML editor when other values reference metadata or its ${key}.`,
+    }
+  }
+  return { ok: true, node }
+}
+
+/**
+ * Replace only `metadata.<key>` with already serialized flow YAML, keeping
+ * every other byte of the frontmatter source.
+ */
+export function writeFrontmatterMetadataEntry(
+  frontmatter: string,
+  key: string,
+  serialized: string
+): string {
+  const document = parseDocument(frontmatter, { keepSourceTokens: true })
+  const existing = document.getIn(["metadata", key], true)
+  const metadata = document.get("metadata", true)
   const newline = frontmatter.includes("\r\n") ? "\r\n" : "\n"
   const rootIsFlow = isMap(document.contents) && document.contents.flow
 
-  // Expand the tools-only flow mapping created by earlier picker edits.
+  // Expand the single-entry flow mapping created by earlier picker edits.
   // Leave user-authored flow mappings with other fields or comments intact.
   if (
     !rootIsFlow &&
     isMap(metadata) &&
     metadata.flow &&
     metadata.items.length === 1 &&
-    isSeq(existing) &&
+    isCollection(existing) &&
     metadata.range &&
     !frontmatter.slice(metadata.range[0], metadata.range[1]).includes("#")
   ) {
@@ -240,13 +280,14 @@ export function updateSkillFrontmatterTools(
       frontmatter.slice(0, start).replace(/[ \t]+$/, "") +
       newline +
       indent +
-      `tools: ${anchor}${serialized}` +
+      `${key}: ${anchor}${serialized}` +
       frontmatter.slice(end)
     )
   }
-  if (isSeq(existing) && existing.range) {
-    // Node ranges exclude the sequence's anchor. Keep it and all source
-    // outside the tools value verbatim, including YAML 1.1 scalar spellings.
+  // An empty `key:` is a null scalar; replace it rather than add a duplicate key.
+  if (isNode(existing) && existing.range) {
+    // Node ranges exclude the value's anchor. Keep it and all source
+    // outside the value verbatim, including YAML 1.1 scalar spellings.
     const [start, end] = existing.range
     const suffix = frontmatter.slice(start, end).endsWith("\n") ? newline : ""
     return (
@@ -258,7 +299,7 @@ export function updateSkillFrontmatterTools(
     return insertMappingEntry(
       frontmatter,
       metadata,
-      `tools: ${serialized}`,
+      `${key}: ${serialized}`,
       newline
     )
   }
@@ -267,8 +308,8 @@ export function updateSkillFrontmatterTools(
       frontmatter,
       document.contents,
       rootIsFlow
-        ? `metadata: { tools: ${serialized} }`
-        : `metadata:${newline}${mappingIndent(document.contents)}  tools: ${serialized}`,
+        ? `metadata: { ${key}: ${serialized} }`
+        : `metadata:${newline}${mappingIndent(document.contents)}  ${key}: ${serialized}`,
       newline
     )
   }

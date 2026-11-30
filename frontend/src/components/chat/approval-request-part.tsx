@@ -28,6 +28,10 @@ import {
   type ToolState,
 } from "@/components/ai-elements/tool"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  getResourceToolDisplay,
+  ResourceToolName,
+} from "@/components/chat/resource-tool-display"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { getIcon } from "@/components/icons"
 import { JsonViewWithControls } from "@/components/json-viewer"
@@ -350,6 +354,7 @@ export function ApprovalRequestPart({
 
   const isComposer = variant === "composer"
   const lone = pending.length === 1 ? pending[0] : undefined
+  const loneTool = lone ? getApprovalTool(lone) : undefined
   const loneDecision = lone ? decisions[lone.tool_call_id] : undefined
   const loneEditing = loneDecision?.action === "override"
   const decisionsLocked = disabled || !canSubmit
@@ -397,7 +402,7 @@ export function ApprovalRequestPart({
       <ul className="divide-y divide-border/60">
         {pending.map((approval) => {
           const toolCallId = approval.tool_call_id
-          const actionId = reconstructActionType(approval.tool_name)
+          const tool = getApprovalTool(approval)
           const decision = decisions[toolCallId]
           const isEditing = decision?.action === "override"
           const approved = decision?.action === "approve" || isEditing
@@ -412,9 +417,15 @@ export function ApprovalRequestPart({
                 <div className="flex items-center gap-2.5">
                   <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-2 text-left">
                     <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-                    {getIcon(actionId, TOOL_ICON_PROPS)}
-                    <span className="shrink-0 font-mono text-[12.5px] font-medium">
-                      {actionId}
+                    {tool.icon}
+                    <span
+                      title={tool.actionId}
+                      className={cn(
+                        "shrink-0 text-[12.5px] font-medium",
+                        !tool.resource && "font-mono"
+                      )}
+                    >
+                      {tool.name}
                     </span>
                     <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
                       {summarizeArgs(approval.args)}
@@ -422,7 +433,7 @@ export function ApprovalRequestPart({
                   </CollapsibleTrigger>
                   <div
                     role="group"
-                    aria-label={`Decision for ${actionId}`}
+                    aria-label={`Decision for ${tool.name}`}
                     className="flex shrink-0 overflow-hidden rounded-[7px] border"
                   >
                     <button
@@ -473,7 +484,7 @@ export function ApprovalRequestPart({
               {denied && (
                 <div className="pl-[50px]">
                   <Input
-                    aria-label={`Deny reason for ${actionId}`}
+                    aria-label={`Deny reason for ${tool.name}`}
                     value={decision.reason ?? ""}
                     onChange={(event) =>
                       setDecision(toolCallId, {
@@ -585,9 +596,15 @@ export function ApprovalRequestPart({
         {lone ? (
           <>
             <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
-              {getIcon(reconstructActionType(lone.tool_name), TOOL_ICON_PROPS)}
-              <span className="truncate font-mono text-xs">
-                {reconstructActionType(lone.tool_name)}
+              {loneTool?.icon}
+              <span
+                title={loneTool?.actionId}
+                className={cn(
+                  "truncate text-xs",
+                  !loneTool?.resource && "font-mono"
+                )}
+              >
+                {loneTool?.name}
               </span>
             </div>
             <p className="mt-2 text-sm font-medium">Allow this tool call?</p>
@@ -638,19 +655,23 @@ export function ApprovalRequestPart({
         .filter((approval) => !pending.includes(approval))
         .map((approval) => {
           const toolCallId = approval.tool_call_id
-          const actionId = reconstructActionType(approval.tool_name)
+          const tool = getApprovalTool(approval)
           return (
             <div key={toolCallId} data-testid={`approval-card-${toolCallId}`}>
               <Tool>
                 <ToolHeader
-                  title={actionId}
+                  title={tool.resource?.title ?? tool.actionId}
+                  verbs={tool.resource?.verbs}
                   state={getApprovalToolState(
                     submittedDecisions[toolCallId],
                     sendingIds.has(toolCallId)
                   )}
-                  icon={getIcon(actionId, TOOL_ICON_PROPS)}
+                  icon={tool.icon}
                 />
                 <ToolContent>
+                  {tool.resource ? (
+                    <ResourceToolName toolName={tool.actionId} />
+                  ) : null}
                   <ToolInput input={approval.args} />
                 </ToolContent>
               </Tool>
@@ -659,7 +680,7 @@ export function ApprovalRequestPart({
         })}
       {waitingInComposer &&
         pending.map((approval) => {
-          const actionId = reconstructActionType(approval.tool_name)
+          const tool = getApprovalTool(approval)
           const sent = composerContext.sentIds.has(approval.tool_call_id)
           const denied = composerContext.deniedIds.has(approval.tool_call_id)
           return (
@@ -673,7 +694,8 @@ export function ApprovalRequestPart({
             >
               <Tool>
                 <ToolHeader
-                  title={actionId}
+                  title={tool.resource?.title ?? tool.actionId}
+                  verbs={tool.resource?.verbs}
                   state={
                     denied
                       ? "output-denied"
@@ -681,9 +703,12 @@ export function ApprovalRequestPart({
                         ? "input-available"
                         : "approval-requested"
                   }
-                  icon={getIcon(actionId, TOOL_ICON_PROPS)}
+                  icon={tool.icon}
                 />
                 <ToolContent>
+                  {tool.resource ? (
+                    <ResourceToolName toolName={tool.actionId} />
+                  ) : null}
                   <ToolInput input={approval.args} />
                 </ToolContent>
               </Tool>
@@ -699,9 +724,15 @@ export function ApprovalRequestPart({
         >
           <header className="flex items-center justify-between gap-3 border-b px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
-              {getIcon(reconstructActionType(lone.tool_name), TOOL_ICON_PROPS)}
-              <span className="truncate font-mono text-[13px] font-medium">
-                {reconstructActionType(lone.tool_name)}
+              {loneTool?.icon}
+              <span
+                title={loneTool?.actionId}
+                className={cn(
+                  "truncate text-[13px] font-medium",
+                  !loneTool?.resource && "font-mono"
+                )}
+              >
+                {loneTool?.name}
               </span>
             </div>
             <ApprovalStatus>Needs your approval</ApprovalStatus>
@@ -909,6 +940,23 @@ function summarizeArgs(args: unknown): string {
     return `${key}: ${typeof item === "string" ? item : JSON.stringify(item)}`
   })
   return parts.length ? parts.join(", ") : "No arguments"
+}
+
+/** How an approval names its tool; resource tools read as their call. */
+function getApprovalTool(approval: ApprovalCard) {
+  const actionId = reconstructActionType(approval.tool_name)
+  const resource = getResourceToolDisplay(
+    actionId,
+    approval.args,
+    approval.resource,
+    TOOL_ICON_PROPS
+  )
+  return {
+    actionId,
+    resource,
+    icon: resource?.icon ?? getIcon(actionId, TOOL_ICON_PROPS),
+    name: resource?.label ?? actionId,
+  }
 }
 
 /** The tool line state for a call, from its decision and whether it is sending. */

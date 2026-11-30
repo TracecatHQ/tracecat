@@ -111,6 +111,18 @@ class ResourceKindSpec[R](ABC):
     def name(self, resource: R) -> str:
         """Name shown in the UI and used for tool names."""
 
+    @abstractmethod
+    async def names_for_slugs(
+        self,
+        session: AsyncSession,
+        workspace_id: WorkspaceID,
+        slugs: Collection[str],
+    ) -> dict[uuid.UUID, str]:
+        """Names by ID of resources whose tool-name slug may be in ``slugs``.
+
+        A superset is fine: callers keep only exact tool-name matches.
+        """
+
     def describe(self, resource: R) -> str:
         """Sentence naming the resource for tool descriptions."""
         return f"{self.kind.value.capitalize()} {self.name(resource)}."

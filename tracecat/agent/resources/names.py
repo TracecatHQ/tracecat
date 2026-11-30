@@ -9,6 +9,7 @@ import hashlib
 import re
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from tracecat.agent.mcp.utils import (
@@ -31,6 +32,7 @@ from tracecat.agent.resources.types import (
 
 _MCP_TOOL_NAME_MAX = 64
 _ID_HASH_CHARS = 8
+_LABEL_RE = re.compile(rf"(?P<slug>[a-z0-9_]+)_[0-9a-f]{{{_ID_HASH_CHARS}}}")
 
 
 def granted_operation(grant: ResourceToolGrant) -> ResourceOperation:
@@ -47,14 +49,15 @@ def granted_operation(grant: ResourceToolGrant) -> ResourceOperation:
     )
 
 
-def _resource_label(
-    spec: ResourceKindSpec[Any], resource_id: uuid.UUID, resource: Any
+def resource_label(
+    spec: ResourceKindSpec[Any], resource_id: uuid.UUID, name: str
 ) -> str:
+    """Tool-name label for a resource with this ID and display name."""
     # Slug keeps names readable; the ID hash keeps them unique after truncation.
     longest_operation = max(len(op.name) for op in spec.operations)
     fixed = len(f"{ReservedToolNamespace.RESOURCE}__{spec.kind}____")
     room = _MCP_TOOL_NAME_MAX - fixed - longest_operation - _ID_HASH_CHARS - 1
-    slug = re.sub(r"[^a-z0-9]+", "_", spec.name(resource).lower())
+    slug = re.sub(r"[^a-z0-9]+", "_", name.lower())
     slug = slug.strip("_")[:room].rstrip("_") or spec.kind.value
     digest = hashlib.sha256(resource_id.bytes).hexdigest()[:_ID_HASH_CHARS]
     return f"{slug}_{digest}"
@@ -73,11 +76,44 @@ def resource_tool_names(
 ) -> dict[str, ResourceOperation]:
     """Tools a binding generates, by canonical name."""
     spec = RESOURCE_KINDS[binding.kind]
-    label = _resource_label(spec, binding.resource_id, resource)
+    label = resource_label(spec, binding.resource_id, spec.name(resource))
     return {
         resource_tool_name(label, binding.kind, op.name): op
         for op in spec.operations_for(binding.access)
     }
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceToolNameParts:
+    """A generated tool name split into its parts."""
+
+    kind: ResourceKind
+    label: str
+    operation: str
+    slug: str
+    """The label without its ID hash suffix."""
+
+
+def parse_resource_tool_name(name: str) -> ResourceToolNameParts | None:
+    """Split a canonical resource tool name, or None for any other tool.
+
+    Display only: calls are authorized by their grant, never by the name.
+    """
+    match name.split("."):
+        case [namespace, kind, label, operation] if (
+            namespace == ReservedToolNamespace.RESOURCE
+            and kind in RESOURCE_KINDS
+            and RESOURCE_KINDS[ResourceKind(kind)].operation(operation) is not None
+            and (match := _LABEL_RE.fullmatch(label))
+        ):
+            return ResourceToolNameParts(
+                kind=ResourceKind(kind),
+                label=label,
+                operation=operation,
+                slug=match["slug"],
+            )
+        case _:
+            return None
 
 
 def resource_tool_count(bindings: Sequence[ResourceBinding]) -> int:

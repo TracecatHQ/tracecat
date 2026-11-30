@@ -553,6 +553,7 @@ class AgentPresetService(BaseWorkspaceService):
 
         policy = (await self.resolve_tool_policies([preset]))[preset.id]
         agents = AgentSubagentsConfig.model_validate(preset.agents)
+        skills = await self._list_head_skill_bindings(preset.id)
         return AgentPresetRead(
             id=preset.id,
             workspace_id=preset.workspace_id,
@@ -582,11 +583,12 @@ class AgentPresetService(BaseWorkspaceService):
             tool_policy=self._tool_policy_read(policy),
             created_at=preset.created_at,
             updated_at=preset.updated_at,
-            skills=await self._list_head_skill_bindings(preset.id),
+            skills=skills,
             # The head always matches its current version's execution fields.
             resource_bindings=await self.resources.reads(
                 await self.resources.for_version(preset.current_version_id)
             ),
+            skill_resource_bindings=await self.resources.skill_reads(skills),
         )
 
     async def build_version_read(
@@ -598,6 +600,7 @@ class AgentPresetService(BaseWorkspaceService):
             version, use_latest_skill_versions=False
         )
         agents = AgentSubagentsConfig.model_validate(version.agents)
+        skills = await self._list_version_skill_bindings(version.id)
         return AgentPresetVersionRead(
             id=version.id,
             preset_id=version.preset_id,
@@ -634,7 +637,7 @@ class AgentPresetService(BaseWorkspaceService):
             ),
             created_at=version.created_at,
             updated_at=version.updated_at,
-            skills=await self._list_version_skill_bindings(version.id),
+            skills=skills,
             restore_skills=await self._build_skill_binding_reads(
                 await self._current_skill_bindings_for_version(
                     version.id,
@@ -644,6 +647,7 @@ class AgentPresetService(BaseWorkspaceService):
             resource_bindings=await self.resources.reads(
                 await self.resources.for_version(version.id)
             ),
+            skill_resource_bindings=await self.resources.skill_reads(skills),
         )
 
     @require_scope("agent:create")
