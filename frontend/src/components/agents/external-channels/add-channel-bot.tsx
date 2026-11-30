@@ -45,7 +45,8 @@ export type PlatformOption =
 
 const PLATFORM_HELP: Record<PlatformOption, string> = {
   ready: "Quickest setup. One shared bot; pick the agent for each channel.",
-  missing: "Not available. Contact a platform admin for details.",
+  missing:
+    "Not available. A platform admin sets it up in Admin\u00a0›\u00a0Slack\u00a0App.",
   installed: "Already added to this workspace's Slack.",
   checking: "Checking whether Tracecat is already added…",
   failed: "Couldn't check whether Tracecat is set up here.",
