@@ -77,7 +77,13 @@ class PydanticORJSONPayloadConverter(JSONPlainPayloadConverter):
                 default=_serializer,
                 option=orjson.OPT_SORT_KEYS | orjson.OPT_NON_STR_KEYS,
             )
-        except Exception:
+        except Exception as error:
+            # orjson wraps BaseExceptions raised by ``default`` (such as
+            # Temporal's deadlock interrupt or cancellation) in an encode error.
+            if (cause := error.__cause__) is not None and not isinstance(
+                cause, Exception
+            ):
+                raise cause from None
             raise RuntimeError(
                 f"Failed to encode payload value of type {type(value).__name__}"
             ) from None

@@ -42,6 +42,24 @@ def test_to_payload_sanitizes_serializer_failures(monkeypatch) -> None:
     assert "secret-token" not in message
 
 
+class _InterruptError(BaseException):
+    pass
+
+
+def test_to_payload_propagates_base_exception_interrupts(monkeypatch) -> None:
+    """Thread interrupts raised while encoding must not become RuntimeErrors."""
+
+    def interrupt_serializer(_obj: object) -> object:
+        raise _InterruptError()
+
+    monkeypatch.setattr("tracecat.dsl._converter._serializer", interrupt_serializer)
+
+    converter = PydanticORJSONPayloadConverter()
+
+    with pytest.raises(_InterruptError):
+        converter.to_payload(_LeakyValue())
+
+
 def test_from_payload_sanitizes_type_conversion_failures() -> None:
     """Decode/type conversion failures should not expose payload data."""
     converter = PydanticORJSONPayloadConverter()
