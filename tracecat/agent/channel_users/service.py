@@ -6,9 +6,9 @@ A link is identity evidence only: membership and scopes are read live on every c
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Collection
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import assert_never
 
 from sqlalchemy import ColumnElement, and_, delete, exists, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -30,13 +30,16 @@ from tracecat.agent.channel_users.tokens import (
     ChannelLinkClaims,
     ChannelLinkInvalid,
     ChannelLinkSignIn,
-    ChannelSettingsSignIn,
+    link_token_sign_in,
     mint_link_token,
-    mint_settings_sign_in_state,
     mint_sign_in_state,
     read_link_token,
 )
-from tracecat.agent.channel_users.types import ChannelActor, ChannelIdentity
+from tracecat.agent.channel_users.types import (
+    ChannelActor,
+    ChannelIdentity,
+    ProviderSignIn,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -284,9 +287,9 @@ def _used_key(jti: str) -> str:
     return f"agent-channel-link:{jti}"
 
 
-async def _ensure_unused(claims: ChannelLinkClaims) -> None:
+async def _ensure_unused(jti: str) -> None:
     redis = await get_redis_client()
-    if await redis.exists(_used_key(claims.jti)):
+    if await redis.exists(_used_key(jti)):
         raise ChannelLinkInvalid("This link was already used")
 
 
@@ -298,9 +301,16 @@ async def _claim_once(jti: str, exp: int) -> None:
         raise ChannelLinkInvalid("This link was already used")
 
 
-async def _release_claim(jti: str) -> None:
-    redis = await get_redis_client()
-    await redis.delete(_used_key(jti))
+@asynccontextmanager
+async def _claimed_once(sign_in: ChannelLinkSignIn) -> AsyncIterator[None]:
+    """Hold the sign-in's single use; a failure or cancellation frees it for a retry."""
+    await _claim_once(sign_in.jti, sign_in.exp)
+    try:
+        yield
+    except BaseException:
+        redis = await get_redis_client()
+        await redis.delete(_used_key(sign_in.jti))
+        raise
 
 
 async def _ensure_channels_member(
@@ -316,9 +326,7 @@ async def _ensure_channels_member(
     return user
 
 
-def _ensure_started_by(
-    sign_in: ChannelLinkSignIn | ChannelSettingsSignIn, user_id: uuid.UUID
-) -> None:
+def _ensure_started_by(sign_in: ChannelLinkSignIn, user_id: uuid.UUID) -> None:
     if sign_in.user_id != user_id:
         raise ChannelLinkInvalid(
             "This sign-in was started by another Tracecat user",
@@ -333,7 +341,7 @@ async def _ensure_linkable(
     user = await _ensure_channels_member(
         session, organization_id=claims.organization_id, user_id=user_id
     )
-    await _ensure_unused(claims)
+    await _ensure_unused(claims.jti)
     return user
 
 
@@ -360,54 +368,36 @@ async def start_provider_sign_in(
         session,
         _bot_service_role(claims.organization_id, claims.workspace_id),
         claims.bot_id,
-        state=mint_sign_in_state(link_token=link_token, user_id=user_id),
+        state=mint_sign_in_state(link_token_sign_in(link_token, user_id)),
         redirect_uri=channel_link_callback_url(),
     )
 
 
-async def complete_channel_link(
-    session: AsyncSession,
-    *,
-    sign_in: ChannelLinkSignIn,
-    code: str,
-    user_id: uuid.UUID,
-) -> None:
-    """Link the provider user who signed in to `user_id`, replacing any earlier link.
-
-    Raises:
-        ChannelLinkInvalid: If another user confirmed, the user left the org, the
-            token was used, or the provider user differs from the token's.
-    """
-    claims = sign_in.claims
-    _ensure_started_by(sign_in, user_id)
-    await _ensure_linkable(session, claims=claims, user_id=user_id)
-    signed_in = await require_channel_bot_admin().verify_provider_sign_in(
+async def _verify_sign_in(
+    session: AsyncSession, sign_in: ChannelLinkSignIn, *, code: str
+) -> ProviderSignIn:
+    return await require_channel_bot_admin().verify_provider_sign_in(
         session,
-        _bot_service_role(claims.organization_id, claims.workspace_id),
-        claims.bot_id,
+        _bot_service_role(sign_in.organization_id, sign_in.workspace_id),
+        sign_in.bot_id,
         code=code,
         redirect_uri=channel_link_callback_url(),
     )
-    if signed_in.identity != claims.identity:
-        raise ChannelLinkInvalid(
-            "You signed in as a different provider user",
-            error=ChannelLinkError.WRONG_ACCOUNT,
-        )
-    # Claimed only after a matching sign-in, so a failed attempt can be retried.
-    await _claim_once(claims.jti, claims.exp)
-    try:
-        await _upsert_link(
-            session,
-            organization_id=claims.organization_id,
-            identity=signed_in.identity,
-            user_id=user_id,
-            provider_email=signed_in.email,
-        )
-        await session.commit()
-    except BaseException:
-        # The link was not stored (or the request was cancelled); a retry must find it unused.
-        await _release_claim(claims.jti)
-        raise
+
+
+async def _store_link(
+    session: AsyncSession,
+    sign_in: ChannelLinkSignIn,
+    signed_in: ProviderSignIn,
+) -> None:
+    await _upsert_link(
+        session,
+        organization_id=sign_in.organization_id,
+        identity=signed_in.identity,
+        user_id=sign_in.user_id,
+        provider_email=signed_in.email,
+    )
+    await session.commit()
 
 
 def _active_org_bots(organization_id: OrganizationID) -> ColumnElement[bool]:
@@ -461,11 +451,13 @@ async def start_settings_sign_in(
             session,
             _bot_service_role(organization_id, bot.workspace_id),
             bot.id,
-            state=mint_settings_sign_in_state(
-                organization_id=organization_id,
-                workspace_id=bot.workspace_id,
-                bot_id=bot.id,
-                user_id=user_id,
+            state=mint_sign_in_state(
+                ChannelLinkSignIn(
+                    organization_id=organization_id,
+                    workspace_id=bot.workspace_id,
+                    bot_id=bot.id,
+                    user_id=user_id,
+                )
             ),
             redirect_uri=channel_link_callback_url(),
         )
@@ -489,72 +481,46 @@ async def _has_active_bot(
         )
 
 
-async def complete_settings_link(
+async def complete_channel_link(
     session: AsyncSession,
     *,
-    sign_in: ChannelSettingsSignIn,
+    sign_in: ChannelLinkSignIn,
     code: str,
     user_id: uuid.UUID,
 ) -> None:
-    """Link the provider user who signed in from Settings to `user_id`.
+    """Link the provider user who signed in to `user_id`, replacing any earlier link.
 
     Raises:
         ChannelLinkInvalid: If another user started the sign-in, the user left the
-            org, the state was used, or the signed-in tenant has no active bot in
-            the org.
+            org, the link or state was used, the provider user differs from the
+            link token's, or (from Settings) the signed-in tenant has no active bot
+            in the org.
     """
     _ensure_started_by(sign_in, user_id)
-    organization_id = sign_in.organization_id
     await _ensure_channels_member(
-        session, organization_id=organization_id, user_id=user_id
+        session, organization_id=sign_in.organization_id, user_id=user_id
     )
-    # Nothing pins the provider user, so the state signs in once; a failure frees it.
-    await _claim_once(sign_in.jti, sign_in.exp)
-    try:
-        signed_in = await require_channel_bot_admin().verify_provider_sign_in(
-            session,
-            _bot_service_role(organization_id, sign_in.workspace_id),
-            sign_in.bot_id,
-            code=code,
-            redirect_uri=channel_link_callback_url(),
-        )
-        if not await _has_active_bot(organization_id, signed_in.identity):
+    if (link := sign_in.link) is not None:
+        await _ensure_unused(sign_in.jti)
+        signed_in = await _verify_sign_in(session, sign_in, code=code)
+        if signed_in.identity != link.claims.identity:
+            raise ChannelLinkInvalid(
+                "You signed in as a different provider user",
+                error=ChannelLinkError.WRONG_ACCOUNT,
+            )
+        # Claimed only after a matching sign-in, so a failed attempt can be retried.
+        async with _claimed_once(sign_in):
+            await _store_link(session, sign_in, signed_in)
+        return
+    # Nothing pins the provider user, so the state is claimed before the code exchange.
+    async with _claimed_once(sign_in):
+        signed_in = await _verify_sign_in(session, sign_in, code=code)
+        if not await _has_active_bot(sign_in.organization_id, signed_in.identity):
             raise ChannelLinkInvalid(
                 "Your organization has no active bot in that provider tenant",
                 error=ChannelLinkError.NO_BOT,
             )
-        await _upsert_link(
-            session,
-            organization_id=organization_id,
-            identity=signed_in.identity,
-            user_id=user_id,
-            provider_email=signed_in.email,
-        )
-        await session.commit()
-    except BaseException:
-        await _release_claim(sign_in.jti)
-        raise
-
-
-async def complete_sign_in(
-    session: AsyncSession,
-    *,
-    sign_in: ChannelLinkSignIn | ChannelSettingsSignIn,
-    code: str,
-    user_id: uuid.UUID,
-) -> None:
-    """Link the provider user who signed in, by the flow that started the sign-in."""
-    match sign_in:
-        case ChannelSettingsSignIn():
-            await complete_settings_link(
-                session, sign_in=sign_in, code=code, user_id=user_id
-            )
-        case ChannelLinkSignIn():
-            await complete_channel_link(
-                session, sign_in=sign_in, code=code, user_id=user_id
-            )
-        case _:
-            assert_never(sign_in)
+        await _store_link(session, sign_in, signed_in)
 
 
 async def unlink_channel_user(

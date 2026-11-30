@@ -11,6 +11,7 @@ from typing import get_args
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import jwt
 import pytest
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import select
@@ -31,7 +32,6 @@ from tracecat.agent.channel_users.service import (
     ChannelLinkRequired,
     check_channel_access,
     complete_channel_link,
-    complete_settings_link,
     linked_member_names,
     resolve_channel_actor,
     settings_sign_in_bot,
@@ -40,12 +40,11 @@ from tracecat.agent.channel_users.service import (
 )
 from tracecat.agent.channel_users.tokens import (
     ChannelLinkInvalid,
-    is_settings_sign_in_state,
+    ChannelLinkSignIn,
+    link_token_sign_in,
     mint_link_token,
-    mint_settings_sign_in_state,
     mint_sign_in_state,
     read_link_token,
-    read_settings_sign_in_state,
     read_sign_in_state,
 )
 from tracecat.agent.channel_users.types import ChannelIdentity, ProviderSignIn
@@ -324,7 +323,12 @@ def _sign_in(org: _Org, provider_user_id: str, user: User) -> str:
         identity=ChannelIdentity(PROVIDER, TENANT, provider_user_id),
         interaction_id="interaction",
     )
-    return mint_sign_in_state(link_token=token, user_id=user.id)
+    return mint_sign_in_state(link_token_sign_in(token, user.id))
+
+
+def _link_token(sign_in: ChannelLinkSignIn) -> str:
+    assert sign_in.link is not None
+    return sign_in.link.token
 
 
 async def test_challenge_links_once_and_replaces_an_earlier_link(
@@ -354,7 +358,7 @@ async def test_challenge_links_once_and_replaces_an_earlier_link(
     # A used link never reaches the provider again.
     with pytest.raises(ChannelLinkInvalid, match="already used"):
         await start_provider_sign_in(
-            session, link_token=sign_in.link_token, user_id=user.id
+            session, link_token=_link_token(sign_in), user_id=user.id
         )
 
 
@@ -464,6 +468,16 @@ async def test_expired_or_tampered_tokens_are_refused(
         read_link_token(mint_link_token(**kwargs))
 
 
+async def test_a_link_token_state_keeps_its_deployed_claims(
+    session: AsyncSession, org: _Org
+) -> None:
+    # States minted before a deploy must still read after it.
+    user = await _user(session, org)
+    claims = jwt.decode(_sign_in(org, "U14", user), options={"verify_signature": False})
+    assert claims["aud"] == "tracecat-channel-link-sign-in"
+    assert set(claims) == {"iss", "aud", "iat", "exp", "jti", "link_token", "user_id"}
+
+
 async def test_unlink_removes_future_authority(
     session: AsyncSession, org: _Org
 ) -> None:
@@ -538,7 +552,7 @@ async def test_callback_redirects_a_cancel_or_signed_out_browser_to_the_page(
     monkeypatch.setattr(config, "TRACECAT__PUBLIC_APP_URL", APP_URL)
     user = await _user(session, org)
     state = _sign_in(org, "U10", user)
-    token = read_sign_in_state(state).link_token
+    token = _link_token(read_sign_in_state(state))
     callback = channel_users_router.handle_channel_link_callback
 
     cancelled = await callback(user=user, state=state, error="access_denied")
@@ -572,12 +586,12 @@ async def test_callback_names_the_provider_and_tenant_on_success(
     monkeypatch.setattr(config, "TRACECAT__PUBLIC_APP_URL", APP_URL)
     user = await _user(session, org)
     state = _sign_in(org, "U11", user)
-    token = read_sign_in_state(state).link_token
+    token = _link_token(read_sign_in_state(state))
 
     async def _linked(*_args, **_kwargs) -> None:
         return None
 
-    monkeypatch.setattr(channel_users_service, "complete_channel_link", _linked)
+    monkeypatch.setattr(channel_users_router, "complete_channel_link", _linked)
     linked = await channel_users_router.handle_channel_link_callback(
         user=user, state=state, code="c"
     )
@@ -608,14 +622,14 @@ async def test_link_routes_enforce_the_org_ip_allowlist(
         raise AssertionError("linked from a blocked network")
 
     monkeypatch.setattr(channel_users_router, "enforce_org_ip_allowlist", _deny)
-    monkeypatch.setattr(channel_users_service, "complete_channel_link", _never)
+    monkeypatch.setattr(channel_users_router, "complete_channel_link", _never)
     blocked = await channel_users_router.handle_channel_link_callback(
         user=user, state=state, code="c"
     )
     assert _redirect_query(blocked)[1]["error"] == ["blocked_network"]
     with pytest.raises(HTTPException) as exc_info:
         await channel_users_router.start_channel_link_sign_in(
-            user=user, token=read_sign_in_state(state).link_token
+            user=user, token=_link_token(read_sign_in_state(state))
         )
     assert exc_info.value.status_code == 403
     assert checked == [org.organization_id, org.organization_id]
@@ -736,11 +750,13 @@ def _bots_read_in(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def _settings_sign_in(org: _Org, user: User, bot_id: uuid.UUID) -> str:
-    return mint_settings_sign_in_state(
-        organization_id=org.organization_id,
-        workspace_id=org.workspace_id,
-        bot_id=bot_id,
-        user_id=user.id,
+    return mint_sign_in_state(
+        ChannelLinkSignIn(
+            organization_id=org.organization_id,
+            workspace_id=org.workspace_id,
+            bot_id=bot_id,
+            user_id=user.id,
+        )
     )
 
 
@@ -771,19 +787,19 @@ async def test_settings_sign_in_links_only_a_tenant_with_an_active_bot(
     monkeypatch.setattr(
         channel_users_service, "require_channel_bot_admin", lambda: admin
     )
-    sign_in = read_settings_sign_in_state(_settings_sign_in(org, user, bot.id))
+    sign_in = read_sign_in_state(_settings_sign_in(org, user, bot.id))
 
     for tenant in ("T-paused", "T-elsewhere"):
         admin.identity = ChannelIdentity(PROVIDER, tenant, "U20")
         with pytest.raises(ChannelLinkInvalid) as exc_info:
-            await complete_settings_link(
+            await complete_channel_link(
                 session, sign_in=sign_in, code="c", user_id=user.id
             )
         assert exc_info.value.error == ChannelLinkError.NO_BOT
     assert await session.scalar(select(AgentChannelUser.id)) is None
 
     admin.identity = _identity("U20")
-    await complete_settings_link(session, sign_in=sign_in, code="c", user_id=user.id)
+    await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
     actor = await resolve_channel_actor(
         session, organization_id=org.organization_id, identity=_identity("U20")
     )
@@ -801,15 +817,13 @@ async def test_a_settings_sign_in_state_links_once(
     monkeypatch.setattr(
         channel_users_service, "require_channel_bot_admin", lambda: admin
     )
-    sign_in = read_settings_sign_in_state(_settings_sign_in(org, user, bot.id))
-    await complete_settings_link(session, sign_in=sign_in, code="c", user_id=user.id)
+    sign_in = read_sign_in_state(_settings_sign_in(org, user, bot.id))
+    await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
 
     # A replayed state is refused, even for another provider user.
     admin.identity = _identity("U23")
     with pytest.raises(ChannelLinkInvalid, match="already used"):
-        await complete_settings_link(
-            session, sign_in=sign_in, code="c", user_id=user.id
-        )
+        await complete_channel_link(session, sign_in=sign_in, code="c", user_id=user.id)
     actor = await resolve_channel_actor(
         session, organization_id=org.organization_id, identity=_identity("U23")
     )
@@ -841,36 +855,21 @@ async def test_settings_sign_in_refusals_write_nothing(
     monkeypatch.setattr(
         channel_users_service, "require_channel_bot_admin", lambda: admin
     )
-    sign_in = read_settings_sign_in_state(_settings_sign_in(org, user, bot.id))
+    sign_in = read_sign_in_state(_settings_sign_in(org, user, bot.id))
     confirming = uuid.uuid4() if refusal == "other_user" else user.id
 
     if error is None:
         with pytest.raises(EntitlementRequired):
-            await complete_settings_link(
+            await complete_channel_link(
                 session, sign_in=sign_in, code="c", user_id=confirming
             )
     else:
         with pytest.raises(ChannelLinkInvalid) as exc_info:
-            await complete_settings_link(
+            await complete_channel_link(
                 session, sign_in=sign_in, code="c", user_id=confirming
             )
         assert exc_info.value.error == error
     assert await session.scalar(select(AgentChannelUser.id)) is None
-
-
-async def test_a_settings_state_is_not_a_link_state() -> None:
-    state = mint_settings_sign_in_state(
-        organization_id=uuid.uuid4(),
-        workspace_id=uuid.uuid4(),
-        bot_id=uuid.uuid4(),
-        user_id=uuid.uuid4(),
-    )
-    with pytest.raises(ChannelLinkInvalid):
-        read_sign_in_state(state)
-    with pytest.raises(ChannelLinkInvalid):
-        read_settings_sign_in_state(f"{state}x")
-    assert is_settings_sign_in_state(state)
-    assert not is_settings_sign_in_state("garbage")
 
 
 async def test_callback_returns_a_settings_sign_in_to_settings(
@@ -888,11 +887,7 @@ async def test_callback_returns_a_settings_sign_in_to_settings(
         if (error := outcomes.pop(0)) is not None:
             raise ChannelLinkInvalid("refused", error=error)
 
-    async def _never(*_args, **_kwargs) -> None:
-        raise AssertionError("a Settings sign-in took the link-token path")
-
-    monkeypatch.setattr(channel_users_service, "complete_settings_link", _complete)
-    monkeypatch.setattr(channel_users_service, "complete_channel_link", _never)
+    monkeypatch.setattr(channel_users_router, "complete_channel_link", _complete)
     callback = channel_users_router.handle_channel_link_callback
     linked = await callback(user=user, state=state, code="c")
     no_bot = await callback(user=user, state=state, code="c")
@@ -913,9 +908,10 @@ async def test_callback_returns_a_settings_sign_in_to_settings(
     expired = await callback(
         user=user, state=_settings_sign_in(org, user, uuid.uuid4()), code="c"
     )
+    # An unreadable state names no flow, so it lands on the link page's error.
     assert _redirect_query(expired) == (
-        "/workspaces",
-        {"settings": ["linked-accounts"], "result": ["error"], "error": ["invalid"]},
+        "/channel-links/invalid",
+        {"result": ["error"], "error": ["invalid"]},
     )
 
 

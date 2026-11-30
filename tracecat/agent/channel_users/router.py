@@ -19,19 +19,17 @@ from tracecat.agent.channel_users.schemas import (
     channel_link_settings_url,
 )
 from tracecat.agent.channel_users.service import (
-    complete_sign_in,
+    complete_channel_link,
     list_channel_users,
     start_provider_sign_in,
     start_settings_sign_in,
     unlink_channel_user,
 )
 from tracecat.agent.channel_users.tokens import (
+    ChannelLinkChallenge,
     ChannelLinkInvalid,
     ChannelLinkSignIn,
-    ChannelSettingsSignIn,
-    is_settings_sign_in_state,
     read_link_token,
-    read_settings_sign_in_state,
     read_sign_in_state,
 )
 from tracecat.auth.credentials import OptionalUserDep
@@ -76,16 +74,16 @@ def _not_found() -> HTTPException:
 
 
 def _link_page(
-    sign_in: ChannelLinkSignIn | None, error: ChannelLinkError | None
+    link: ChannelLinkChallenge | None, error: ChannelLinkError | None
 ) -> RedirectResponse:
     query: dict[str, str] = (
         {"result": "linked"} if error is None else {"result": "error", "error": error}
     )
-    if sign_in is not None:
-        identity = sign_in.claims.identity
+    if link is not None:
+        identity = link.claims.identity
         query |= {"provider": identity.provider, "tenant": identity.provider_tenant_id}
     # An unreadable state has no token; the page shows the error without fetching.
-    page_url = channel_link_page_url(sign_in.link_token if sign_in else "invalid")
+    page_url = channel_link_page_url(link.token if link else "invalid")
     return RedirectResponse(f"{page_url}?{urlencode(query)}")
 
 
@@ -97,7 +95,7 @@ def _settings_page(error: ChannelLinkError | None) -> RedirectResponse:
 
 
 async def _link_signed_in_user(
-    sign_in: ChannelLinkSignIn | ChannelSettingsSignIn,
+    sign_in: ChannelLinkSignIn,
     *,
     user: User | None,
     code: str | None,
@@ -118,7 +116,9 @@ async def _link_signed_in_user(
         async with get_async_session_tenant_context_manager(
             workspace_id=sign_in.workspace_id
         ) as session:
-            await complete_sign_in(session, sign_in=sign_in, code=code, user_id=user.id)
+            await complete_channel_link(
+                session, sign_in=sign_in, code=code, user_id=user.id
+            )
     except ChannelLinkInvalid as exc:
         return exc.error
     except (TracecatValidationError, EntitlementRequired):
@@ -142,25 +142,16 @@ async def handle_channel_link_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     """The provider's return after sign-in: link, then back to where it started."""
-    state = state or ""
-    if is_settings_sign_in_state(state):
-        try:
-            settings_sign_in = read_settings_sign_in_state(state)
-        except ChannelLinkInvalid as exc:
-            return _settings_page(exc.error)
-        return _settings_page(
-            await _link_signed_in_user(
-                settings_sign_in, user=user, code=code, provider_error=error
-            )
-        )
     try:
-        sign_in = read_sign_in_state(state)
+        sign_in = read_sign_in_state(state or "")
     except ChannelLinkInvalid as exc:
         return _link_page(None, exc.error)
     outcome = await _link_signed_in_user(
         sign_in, user=user, code=code, provider_error=error
     )
-    return _link_page(sign_in, outcome)
+    if sign_in.link is None:
+        return _settings_page(outcome)
+    return _link_page(sign_in.link, outcome)
 
 
 @link_router.post("/{token}/sign-in", response_model=ChannelLinkSignInRead)

@@ -9,7 +9,7 @@ from typing import Any
 
 import jwt
 from jwt import PyJWTError
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tracecat.agent.channel_users.enums import ChannelLinkError
 from tracecat.agent.channel_users.types import ChannelIdentity
@@ -20,7 +20,6 @@ LINK_TOKEN_TTL = timedelta(minutes=10)
 _ISSUER = "tracecat-api"
 _LINK_TOKEN_AUDIENCE = "tracecat-channel-link"
 _SIGN_IN_STATE_AUDIENCE = "tracecat-channel-link-sign-in"
-_SETTINGS_SIGN_IN_STATE_AUDIENCE = "tracecat-channel-link-settings-sign-in"
 _REQUIRED_CLAIMS = ["iss", "aud", "iat", "exp", "jti"]
 
 
@@ -48,39 +47,46 @@ class ChannelLinkClaims(BaseModel):
     interaction_id: str
 
 
-class _SignInStateClaims(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
+class ChannelLinkChallenge(BaseModel):
+    """A verified link token, naming the provider user who must sign in."""
 
-    link_token: str
-    user_id: uuid.UUID
+    model_config = ConfigDict(frozen=True)
 
-
-class ChannelLinkSignIn(_SignInStateClaims):
-    """A sign-in state: the link token's claims and the Tracecat user who confirmed."""
-
+    token: str
     claims: ChannelLinkClaims
 
-    @property
-    def organization_id(self) -> uuid.UUID:
-        return self.claims.organization_id
 
-    @property
-    def workspace_id(self) -> uuid.UUID:
-        return self.claims.workspace_id
+def _expires_after_link_ttl() -> int:
+    return int((datetime.now(UTC) + LINK_TOKEN_TTL).timestamp())
 
 
-class ChannelSettingsSignIn(BaseModel):
-    """A sign-in started from Settings: no provider user yet, only the bot whose app
-    signs in and the Tracecat user who started it."""
+class ChannelLinkSignIn(BaseModel):
+    """A provider sign-in: the Tracecat user who started it and the bot whose app
+    signs in. `link` is set when it confirms a link token, None from Settings."""
+
+    model_config = ConfigDict(frozen=True)
+
+    jti: str = Field(default_factory=lambda: secrets.token_urlsafe(16))
+    exp: int = Field(default_factory=_expires_after_link_ttl)
+    organization_id: uuid.UUID
+    workspace_id: uuid.UUID
+    bot_id: uuid.UUID
+    user_id: uuid.UUID
+    link: ChannelLinkChallenge | None = None
+
+
+class _SignInStateClaims(BaseModel):
+    """A state confirming a link token carries only it; the token holds the rest."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     jti: str
     exp: int
-    organization_id: uuid.UUID
-    workspace_id: uuid.UUID
-    bot_id: uuid.UUID
     user_id: uuid.UUID
+    link_token: str | None = None
+    organization_id: uuid.UUID | None = None
+    workspace_id: uuid.UUID | None = None
+    bot_id: uuid.UUID | None = None
 
 
 def _encode(*, audience: str, iat: datetime, claims: dict[str, Any]) -> str:
@@ -143,68 +149,66 @@ def read_link_token(token: str) -> ChannelLinkClaims:
     return _decode(token, _LINK_TOKEN_AUDIENCE, ChannelLinkClaims)
 
 
-def mint_sign_in_state(*, link_token: str, user_id: uuid.UUID) -> str:
-    """Bind a link token to the confirming user; expires with the link token."""
-    link = read_link_token(link_token)
-    state = _SignInStateClaims(link_token=link_token, user_id=user_id)
+def link_token_sign_in(link_token: str, user_id: uuid.UUID) -> ChannelLinkSignIn:
+    """The sign-in confirming `link_token`; it expires and is used with the token.
+
+    Raises:
+        ChannelLinkInvalid: If the token is malformed or expired.
+    """
+    claims = read_link_token(link_token)
+    return ChannelLinkSignIn(
+        jti=claims.jti,
+        exp=claims.exp,
+        organization_id=claims.organization_id,
+        workspace_id=claims.workspace_id,
+        bot_id=claims.bot_id,
+        user_id=user_id,
+        link=ChannelLinkChallenge(token=link_token, claims=claims),
+    )
+
+
+def mint_sign_in_state(sign_in: ChannelLinkSignIn) -> str:
+    """Sign a sign-in state for the provider to hand back to the callback."""
+    if sign_in.link is not None:
+        bound: dict[str, Any] = {"link_token": sign_in.link.token}
+    else:
+        bound = {
+            "organization_id": str(sign_in.organization_id),
+            "workspace_id": str(sign_in.workspace_id),
+            "bot_id": str(sign_in.bot_id),
+        }
     return _encode(
         audience=_SIGN_IN_STATE_AUDIENCE,
         iat=datetime.now(UTC),
-        claims={"exp": link.exp, "jti": link.jti, **state.model_dump(mode="json")},
+        claims={
+            "exp": sign_in.exp,
+            "jti": sign_in.jti,
+            "user_id": str(sign_in.user_id),
+            **bound,
+        },
     )
 
 
 def read_sign_in_state(state: str) -> ChannelLinkSignIn:
-    """Verify a sign-in state and the link token inside it.
+    """Verify a sign-in state and any link token inside it.
 
     Raises:
         ChannelLinkInvalid: If either is malformed or expired.
     """
     signed = _decode(state, _SIGN_IN_STATE_AUDIENCE, _SignInStateClaims)
+    if signed.link_token is not None:
+        return link_token_sign_in(signed.link_token, signed.user_id)
+    if (
+        signed.organization_id is None
+        or signed.workspace_id is None
+        or signed.bot_id is None
+    ):
+        raise ChannelLinkInvalid("This link is invalid or has expired")
     return ChannelLinkSignIn(
-        link_token=signed.link_token,
-        claims=read_link_token(signed.link_token),
+        jti=signed.jti,
+        exp=signed.exp,
+        organization_id=signed.organization_id,
+        workspace_id=signed.workspace_id,
+        bot_id=signed.bot_id,
         user_id=signed.user_id,
     )
-
-
-def mint_settings_sign_in_state(
-    *,
-    organization_id: uuid.UUID,
-    workspace_id: uuid.UUID,
-    bot_id: uuid.UUID,
-    user_id: uuid.UUID,
-) -> str:
-    """Sign a Settings sign-in state that expires after `LINK_TOKEN_TTL`."""
-    now = datetime.now(UTC)
-    state = ChannelSettingsSignIn(
-        jti=secrets.token_urlsafe(16),
-        exp=int((now + LINK_TOKEN_TTL).timestamp()),
-        organization_id=organization_id,
-        workspace_id=workspace_id,
-        bot_id=bot_id,
-        user_id=user_id,
-    )
-    return _encode(
-        audience=_SETTINGS_SIGN_IN_STATE_AUDIENCE,
-        iat=now,
-        claims=state.model_dump(mode="json"),
-    )
-
-
-def read_settings_sign_in_state(state: str) -> ChannelSettingsSignIn:
-    """Verify a sign-in state started from Settings.
-
-    Raises:
-        ChannelLinkInvalid: If it is malformed or expired.
-    """
-    return _decode(state, _SETTINGS_SIGN_IN_STATE_AUDIENCE, ChannelSettingsSignIn)
-
-
-def is_settings_sign_in_state(state: str) -> bool:
-    """Whether a state names the Settings audience; picks the reader, verifies nothing."""
-    try:
-        claims = jwt.decode(state, options={"verify_signature": False})
-    except PyJWTError:
-        return False
-    return claims.get("aud") == _SETTINGS_SIGN_IN_STATE_AUDIENCE
