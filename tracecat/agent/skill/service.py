@@ -26,10 +26,8 @@ from tracecat import config
 from tracecat.agent.skill.bindings import SkillBindingService
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.frontmatter import (
-    MAX_SKILL_RESOURCES,
     MAX_SKILL_TOOLS,
     SkillFrontmatter,
-    SkillResources,
     normalize_skill_markdown,
     parse_skill_markdown,
     split_skill_markdown_frontmatter,
@@ -68,8 +66,10 @@ from tracecat.agent.skill.schemas import (
     SkillVersionSnapshotRead,
 )
 from tracecat.agent.skill.types import (
+    MAX_SKILL_RESOURCES,
     ResolvedSkillMcpTool,
     ResolvedSkillRef,
+    SkillResources,
     SkillToolProjection,
 )
 from tracecat.agent.skill.validation import (

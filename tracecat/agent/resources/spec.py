@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import KeyedColumnElement
 
 from tracecat.agent.resources.types import ResourceAccess, ResourceBinding, ResourceKind
-from tracecat.agent.skill.frontmatter import SkillResources
+from tracecat.agent.skill.types import SkillResources
 from tracecat.identifiers import WorkspaceID
 
 

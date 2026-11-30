@@ -16,7 +16,7 @@ from tracecat.agent.resources.spec import (
     SkillReferences,
 )
 from tracecat.agent.resources.types import ResourceAccess, ResourceBinding, ResourceKind
-from tracecat.agent.skill.frontmatter import SkillResources
+from tracecat.agent.skill.types import SkillResources
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.db.models import AgentPresetVersionResource, Case
 from tracecat.identifiers import WorkspaceID

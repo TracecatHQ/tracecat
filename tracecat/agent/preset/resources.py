@@ -16,7 +16,7 @@ from tracecat.agent.resources.types import (
     ResourceKind,
     merge_resource_bindings,
 )
-from tracecat.agent.skill.frontmatter import SkillResources
+from tracecat.agent.skill.types import SkillResources
 from tracecat.db.models import AgentPresetVersionResource, SkillVersion
 from tracecat.exceptions import TracecatValidationError
 from tracecat.service import BaseWorkspaceService
