@@ -54,6 +54,7 @@ from tracecat.mcp.schemas import (
 )
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.triggers.chain_context import current_trigger_chain
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookRead, WebhookUpdate
 from tracecat.workflow.case_triggers.schemas import (
@@ -891,6 +892,8 @@ async def execute_workflow(
         if params.parent_workflow_execution_id:
             memo = {"parent_workflow_execution_id": params.parent_workflow_execution_id}
 
+        # A run started by an action or agent tool call continues its chain.
+        trigger_chain = await current_trigger_chain(session, role.workspace_id)
         response = exec_service.create_workflow_execution_nowait(
             dsl=dsl,
             wf_id=wf_id,
@@ -898,6 +901,7 @@ async def execute_workflow(
             trigger_type=TriggerType.MANUAL,
             registry_lock=registry_lock,
             memo=memo,
+            trigger_chain=trigger_chain,
         )
         logger.info(
             "Workflow execution started via internal API",

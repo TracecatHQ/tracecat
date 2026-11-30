@@ -1660,6 +1660,7 @@ class WorkflowExecutionsService:
         memo: dict[str, Any] | None = None,
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
         """Create a new workflow execution.
 
@@ -1671,6 +1672,8 @@ class WorkflowExecutionsService:
             correlation_id: Optional `TracecatCorrelationId` search attribute value.
             trigger_id: The trigger row that started the run, set as
                   ``TracecatTriggerId`` once the namespace has it.
+            trigger_chain: The run's trigger chain (``tracecat.triggers.chain``);
+                  empty when no trigger led to the run.
         """
         wf_exec_id = generate_exec_id(wf_id)
         coro = self._start_workflow(
@@ -1685,6 +1688,7 @@ class WorkflowExecutionsService:
             execution_type=ExecutionType.PUBLISHED,
             correlation_id=correlation_id,
             trigger_id=trigger_id,
+            trigger_chain=trigger_chain,
         )
         task = asyncio.ensure_future(coro)
         task.add_done_callback(self._handle_background_task_exception)

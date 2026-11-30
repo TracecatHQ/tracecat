@@ -1526,6 +1526,45 @@ class TestCreateSessionActivity:
         session_service.session.commit.assert_awaited_once()
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize("created", [True, False])
+    async def test_a_continued_session_takes_the_run_trigger_chain(
+        self,
+        session_service: AsyncMock,
+        mock_role: Role,
+        mock_session_id: uuid.UUID,
+        created: bool,
+    ):
+        """A new session gets the chain at creation; an existing one adopts it."""
+        chain = [uuid.uuid4(), uuid.uuid4()]
+        input = CreateSessionInput(
+            role=mock_role,
+            session_id=mock_session_id,
+            entity_type=AgentSessionEntity.WORKFLOW,
+            entity_id=uuid.uuid4(),
+            trigger_chain=chain,
+        )
+        mock_agent_session = _agent_session()
+        session_service.get_or_create_session.return_value = (
+            mock_agent_session,
+            created,
+        )
+        session_service.session = MagicMock()
+        session_service.session.commit = AsyncMock()
+
+        result = await create_session_activity(input)
+
+        assert result.success is True
+        create_call = session_service.get_or_create_session.await_args
+        assert create_call is not None
+        assert create_call.kwargs["trigger_chain"] == chain
+        if created:
+            session_service.adopt_trigger_chain.assert_not_awaited()
+        else:
+            session_service.adopt_trigger_chain.assert_awaited_once_with(
+                mock_agent_session, chain
+            )
+
+    @pytest.mark.anyio
     async def test_announces_the_run_once_the_workflow_owns_it(
         self,
         session_service: AsyncMock,

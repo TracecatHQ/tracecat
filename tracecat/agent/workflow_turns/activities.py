@@ -325,6 +325,7 @@ async def prepare_workflow_agent_turn_activity(
             config = await _with_gateway_provider_config(
                 args.role, await _turn_config(service, args)
             )
+            created = False
             if agent_session is None:
                 agent_session, created = await service.get_or_create_session(
                     AgentSessionCreate(
@@ -346,6 +347,8 @@ async def prepare_workflow_agent_turn_activity(
                         agent_args.user_prompt,
                         expected_title=agent_session.title,
                     )
+            if not created:
+                await service.adopt_trigger_chain(agent_session, args.trigger_chain)
             admitting = SessionTurnContext(
                 db=service.session,
                 session=agent_session,

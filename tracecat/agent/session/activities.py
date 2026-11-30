@@ -212,6 +212,9 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     invalid_agent_configuration()
                 )
 
+            if not created:
+                await service.adopt_trigger_chain(agent_session, input.trigger_chain)
+
             # Legacy workflows reconcile bindings on pre-existing sessions.
             # New turns bypass this session-wide contract. Chat-created
             # sessions may be inserted before the durable workflow resolves the

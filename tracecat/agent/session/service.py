@@ -1003,6 +1003,25 @@ class AgentSessionService(BaseWorkspaceService):
         )
         return new_session, True
 
+    async def adopt_trigger_chain(
+        self, agent_session: AgentSession, trigger_chain: Sequence[uuid.UUID]
+    ) -> None:
+        """Give an existing session the chain of the triggered run continuing it.
+
+        A workflow agent action can continue a session that an earlier run, a
+        person or another trigger created. Its tool calls read the chain from
+        the session row, so the session takes the current run's chain. An empty
+        chain (a chat turn, a run no trigger started) leaves the row as it is:
+        a chain only ever makes a trigger fire less, never more.
+        """
+        if not trigger_chain or list(agent_session.trigger_chain) == list(
+            trigger_chain
+        ):
+            return
+        agent_session.trigger_chain = list(trigger_chain)
+        self.session.add(agent_session)
+        await self.session.commit()
+
     async def list_sessions(
         self,
         *,

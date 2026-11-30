@@ -220,6 +220,7 @@ def _service(
         get_or_create_session=AsyncMock(side_effect=get_or_create_session),
         auto_title_session_on_first_prompt=AsyncMock(),
         prepare_new_turn=AsyncMock(side_effect=prepare_new_turn),
+        adopt_trigger_chain=AsyncMock(),
     )
 
 
@@ -257,8 +258,14 @@ def _existing(**overrides: Any) -> SimpleNamespace:
     return SimpleNamespace(**(fields | overrides))
 
 
-def _continuing(existing: SimpleNamespace) -> AgentWorkflowArgs:
-    return _args(session_id=existing.id, continue_existing_session=True)
+def _continuing(
+    existing: SimpleNamespace, trigger_chain: list[uuid.UUID] | None = None
+) -> AgentWorkflowArgs:
+    return _args(
+        session_id=existing.id,
+        continue_existing_session=True,
+        trigger_chain=trigger_chain,
+    )
 
 
 async def _select(args: AgentWorkflowArgs) -> str | None:
@@ -341,6 +348,17 @@ async def test_existing_session_keeps_its_own_backend() -> None:
     service.get_or_create_session.assert_not_awaited()
     service.auto_title_session_on_first_prompt.assert_not_awaited()
     assert turn.session_id == existing.id
+
+
+@pytest.mark.anyio
+async def test_a_triggered_run_continuing_a_session_hands_it_its_chain() -> None:
+    """The turn's tool calls read the chain from the session row."""
+    existing = _existing()
+    service = _service(existing=existing)
+    chain = [uuid.uuid4(), uuid.uuid4()]
+    with _activity_env(service, selected="oss"):
+        await _prepare(_continuing(existing, trigger_chain=chain))
+    service.adopt_trigger_chain.assert_awaited_once_with(existing, chain)
 
 
 @pytest.mark.anyio

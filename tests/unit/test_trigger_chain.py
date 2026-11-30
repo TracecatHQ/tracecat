@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import jwt
 import pytest
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 from starlette.requests import Request
 
 from tracecat import config
+from tracecat.agent.session.service import AgentSessionService
 from tracecat.auth import credentials
 from tracecat.auth.credentials import _role_dependency
 from tracecat.auth.executor_tokens import (
@@ -23,6 +25,7 @@ from tracecat.auth.executor_tokens import (
 )
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_agent_session_id, ctx_run, ctx_trigger_chain
+from tracecat.db.models import AgentSession
 from tracecat.dsl.common import DSLRunArgs
 from tracecat.dsl.schemas import (
     ActionStatement,
@@ -31,7 +34,7 @@ from tracecat.dsl.schemas import (
     RunContext,
 )
 from tracecat.executor.service import _mint_action_executor_token
-from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.triggers.chain import (
     TRIGGER_CHAIN_MAX_LENGTH,
@@ -39,6 +42,10 @@ from tracecat.triggers.chain import (
     extend_trigger_chain,
 )
 from tracecat.triggers.chain_context import current_trigger_chain
+from tracecat.workflow.executions import internal_router
+from tracecat.workflow.executions.internal_router import (
+    InternalWorkflowExecuteRequest,
+)
 
 SERVICE_KEY = "test-service-key"
 
@@ -218,7 +225,7 @@ async def test_api_keeps_the_token_chain_for_the_request(
     try:
         await _authenticate(token, workspace_id)
         assert ctx_trigger_chain.get() == tuple(chain)
-        assert await current_trigger_chain(AsyncMock()) == tuple(chain)
+        assert await current_trigger_chain(AsyncMock(), uuid.uuid4()) == tuple(chain)
 
         # A later authentication in the same context does not inherit it.
         plain = mint_executor_token(
@@ -236,7 +243,7 @@ async def test_api_keeps_the_token_chain_for_the_request(
 @pytest.mark.anyio
 async def test_current_chain_is_empty_outside_any_trigger() -> None:
     session = AsyncMock()
-    assert await current_trigger_chain(session) == ()
+    assert await current_trigger_chain(session, uuid.uuid4()) == ()
     session.scalar.assert_not_awaited()
 
 
@@ -248,7 +255,7 @@ async def test_current_chain_reads_an_agent_session_row() -> None:
     session.scalar.return_value = chain
     reset = ctx_agent_session_id.set(uuid.uuid4())
     try:
-        assert await current_trigger_chain(session) == tuple(chain)
+        assert await current_trigger_chain(session, uuid.uuid4()) == tuple(chain)
     finally:
         ctx_agent_session_id.reset(reset)
     session.scalar.assert_awaited_once()
@@ -263,7 +270,7 @@ async def test_current_chain_prefers_the_token_over_the_session_row() -> None:
         ctx_agent_session_id.set(uuid.uuid4()),
     )
     try:
-        assert await current_trigger_chain(session) == tuple(chain)
+        assert await current_trigger_chain(session, uuid.uuid4()) == tuple(chain)
     finally:
         ctx_trigger_chain.reset(resets[0])
         ctx_agent_session_id.reset(resets[1])
@@ -276,6 +283,131 @@ async def test_current_chain_reads_the_run_context_inside_a_run() -> None:
     chain = _ids(3)
     reset = ctx_run.set(_run_context(chain))
     try:
-        assert await current_trigger_chain(AsyncMock()) == tuple(chain)
+        assert await current_trigger_chain(AsyncMock(), uuid.uuid4()) == tuple(chain)
     finally:
         ctx_run.reset(reset)
+
+
+@pytest.mark.anyio
+async def test_current_chain_never_reads_a_session_outside_the_workspace() -> None:
+    """Without a workspace there is nothing to scope the read to."""
+    session = AsyncMock()
+    reset = ctx_agent_session_id.set(uuid.uuid4())
+    try:
+        assert await current_trigger_chain(session, None) == ()
+    finally:
+        ctx_agent_session_id.reset(reset)
+    session.scalar.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_current_chain_session_read_names_the_workspace() -> None:
+    workspace_id = uuid.uuid4()
+    session = AsyncMock()
+    session.scalar.return_value = None
+    reset = ctx_agent_session_id.set(uuid.uuid4())
+    try:
+        assert await current_trigger_chain(session, workspace_id) == ()
+    finally:
+        ctx_agent_session_id.reset(reset)
+    (stmt,) = session.scalar.await_args.args
+    compiled = stmt.compile()
+    assert "agent_session.workspace_id" in str(compiled)
+    assert workspace_id in compiled.params.values()
+
+
+# Runs an action or an agent starts through the SDK
+
+
+@pytest.mark.anyio
+async def test_sdk_started_run_continues_the_request_chain() -> None:
+    """``core.workflow.execute`` from an agent goes through the internal route."""
+    chain = _ids(2)
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="service",
+        service_id="tracecat-executor",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"workflow:execute"}),
+    )
+    wf_id = WorkflowUUID.new_uuid4()
+    definition = SimpleNamespace(
+        content={
+            "title": "t",
+            "description": "d",
+            "entrypoint": {"ref": "a"},
+            "actions": [{"ref": "a", "action": "core.transform.reshape", "args": {}}],
+        },
+        registry_lock=None,
+    )
+    executions = SimpleNamespace(
+        create_workflow_execution_nowait=Mock(
+            return_value={
+                "wf_id": wf_id,
+                "wf_exec_id": generate_exec_id(wf_id),
+                "message": "ok",
+            }
+        )
+    )
+    reset = ctx_trigger_chain.set(tuple(chain))
+    try:
+        with (
+            patch.object(
+                internal_router,
+                "WorkflowDefinitionsService",
+                return_value=SimpleNamespace(
+                    get_definition_by_workflow_id=AsyncMock(return_value=definition)
+                ),
+            ),
+            patch.object(
+                internal_router.WorkflowExecutionsService,
+                "connect",
+                AsyncMock(return_value=executions),
+            ),
+        ):
+            await internal_router.execute_workflow(
+                role=role,
+                session=MagicMock(),
+                params=InternalWorkflowExecuteRequest(workflow_id=wf_id),
+            )
+    finally:
+        ctx_trigger_chain.reset(reset)
+    call = executions.create_workflow_execution_nowait.call_args
+    assert call.kwargs["trigger_chain"] == tuple(chain)
+
+
+# Agent sessions continued by a triggered run
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("stored", "incoming", "expected", "writes"),
+    [
+        pytest.param([], [1, 2], [1, 2], True, id="adopts-the-run-chain"),
+        pytest.param([9], [1], [1], True, id="replaces-an-older-chain"),
+        pytest.param([1], [], [1], False, id="empty-chain-leaves-it"),
+        pytest.param([1, 2], [1, 2], [1, 2], False, id="same-chain-no-write"),
+    ],
+)
+async def test_adopt_trigger_chain(
+    stored: list[int], incoming: list[int], expected: list[int], writes: bool
+) -> None:
+    ids = {n: uuid.UUID(int=n) for n in range(10)}
+    db = AsyncMock()
+    db.add = Mock()
+    service = AgentSessionService(
+        db,
+        role=Role(
+            type="service",
+            service_id="tracecat-runner",
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+    )
+    agent_session = AgentSession(trigger_chain=[ids[n] for n in stored])
+
+    await service.adopt_trigger_chain(agent_session, [ids[n] for n in incoming])
+
+    assert agent_session.trigger_chain == [ids[n] for n in expected]
+    assert db.commit.await_count == int(writes)
