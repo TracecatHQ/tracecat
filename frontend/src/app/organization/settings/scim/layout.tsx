@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "SCIM | Organization",
+  title: "Organization › SCIM",
 }
 
 export default function ScimLayout({

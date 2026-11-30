@@ -24,6 +24,10 @@ import {
 import { ArtifactPanel } from "@/components/workspace-chat/artifacts/artifact-panel"
 import { useArtifactInvalidation } from "@/hooks/use-artifact-invalidation"
 import { useRemoveSessionArtifact } from "@/hooks/use-chat"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceChatArtifacts } from "@/hooks/use-workspace-chat-artifacts"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -111,6 +115,12 @@ export function WorkspaceChatView({ chatId }: { chatId?: string }) {
     AgentSessionsGetSessionVercelResponse | undefined
   >()
   const [isPanelCollapsed, setIsPanelCollapsed] = useState(true)
+  useDocumentTitle(
+    formatDocumentTitle(
+      "Chat",
+      chatId && chat?.id === chatId ? chat.title : null
+    )
+  )
   const [artifactTab, setArtifactTab] = useState<string | null>(
     initialArtifactTabRef.current
   )

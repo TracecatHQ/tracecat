@@ -1,7 +1,7 @@
 "use client"
 
 import { useSearchParams } from "next/navigation"
-import { useEffect, useMemo } from "react"
+import { useMemo } from "react"
 import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
@@ -114,12 +114,6 @@ export default function CasesPage() {
   const activeView = useActiveCaseView(workspaceId, viewsEnabled)
   const searchParams = useSearchParams()
   const hasViewParam = Boolean(searchParams?.get(VIEW_PARAM))
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      document.title = "Cases"
-    }
-  }, [])
 
   // A ?view= link waits for its view before mounting the list, so the list
   // starts from the view's filters and never shows another search first.
