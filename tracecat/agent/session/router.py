@@ -356,10 +356,8 @@ async def create_retitle_job(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Background job service is temporarily unavailable.",
         ) from exc
-    if progress.id is not None and role.workspace_id is not None:
-        response.headers["Location"] = (
-            f"/workspaces/{role.workspace_id}/agent/sessions/retitle-jobs/{progress.id}"
-        )
+    if progress.id is not None:
+        response.headers["Location"] = f"retitle-jobs/{progress.id}"
     return _to_retitle_job_read(progress)
 
 
