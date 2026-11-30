@@ -7126,7 +7126,7 @@ async def list_triggers(
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPTriggerListResponse:
-    """List triggers newest first, each with its config and bindings.
+    """List triggers with their config and bindings, newest first by default.
 
     A trigger is a rule over events; its bindings start a Workflow or an Agent
     for each matching event. Kind `object_storage` fires once per object

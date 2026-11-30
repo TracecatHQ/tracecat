@@ -668,13 +668,14 @@ describe("WorkspaceTriggers sort", () => {
     const user = userEvent.setup()
     renderWithClient(<WorkspaceTriggers />)
 
-    await user.click(
-      await screen.findByRole("button", { name: "Sort by Name" })
-    )
-
+    const name = await screen.findByRole("button", { name: "Sort by Name" })
+    // Before any click the list asks for the default order.
+    expect(triggersListTriggers).toHaveBeenCalledTimes(1)
     expect(triggersListTriggers).toHaveBeenCalledWith(
       expect.objectContaining({ orderBy: undefined, sort: undefined })
     )
+    await user.click(name)
+
     expect(replace).toHaveBeenLastCalledWith(
       "/workspaces/workspace-1/triggers?order_by=name&sort=asc",
       { scroll: false }

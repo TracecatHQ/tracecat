@@ -161,7 +161,8 @@ in `get_webhook`), and a `case_trigger` trigger needs `workflow:read` too (as in
 them; `list_forms` does. `list_triggers` also filters by `status` and by
 `search` (part of the name, any case), sorts by `order_by` (`created_at`,
 the default, newest first; `name`, any case; `kind`; `status`) in direction
-`sort` (`asc`/`desc`; ties stay newest first, and a cursor only continues its
+`sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
+ties stay newest first, and a cursor only continues its
 own sort), and returns `counts`: the workspace's listable triggers per kind,
 ignoring every filter.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and

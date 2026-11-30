@@ -706,19 +706,20 @@ async def test_list_triggers_pages_a_sort_with_filters_on(
 ) -> None:
     ids = await _sort_fixture(service, session, monkeypatch)
     names = {trigger_id: name for name, trigger_id in ids.items()}
-    filters = {"status": TriggerStatus.OFFLINE, "search": "a"}
+    offline = TriggerStatus.OFFLINE
 
     whole = await service.list_triggers(
-        PageParams(), order_by=order_by, sort=sort, **filters
+        PageParams(), order_by=order_by, sort=sort, status=offline, search="a"
     )
     first = await service.list_triggers(
-        PageParams(limit=2), order_by=order_by, sort=sort, **filters
+        PageParams(limit=2), order_by=order_by, sort=sort, status=offline, search="a"
     )
     second = await service.list_triggers(
         PageParams(limit=2, cursor=first.next_cursor),
         order_by=order_by,
         sort=sort,
-        **filters,
+        status=offline,
+        search="a",
     )
 
     assert sorted(names[t.id] for t in whole.items) == ["Alpha", "Delta", "alpha"]

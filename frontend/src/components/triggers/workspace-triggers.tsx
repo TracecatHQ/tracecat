@@ -127,9 +127,10 @@ function nextSort(current: ListSort | null, column: TriggerOrderBy) {
 
 /**
  * Forms under the list's sort. They come from their own request and follow
- * the trigger rows; they sort among themselves as the API sorts triggers
- * (name ignoring case, status by value, ties in their own order). They are
- * all one kind, so a Kind sort leaves them as they are.
+ * the trigger rows, sorted among themselves by the same field: title
+ * ignoring case (compared here, so punctuation may order differently from
+ * the database's collation), status by value, ties in their own order. They
+ * are all one kind, so a Kind sort leaves them as they are.
  */
 function sortForms(
   forms: FormReadMinimal[],
