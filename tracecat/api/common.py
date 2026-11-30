@@ -368,6 +368,29 @@ def custom_generate_unique_id(route: APIRoute):
     return route.name
 
 
+def route_name_unique_id(route: APIRoute) -> str:
+    """Use the route name as the operation ID, ignoring the route's tags."""
+    return route.name
+
+
+def sort_openapi_paths_by_tag(paths: dict[str, Any]) -> dict[str, Any]:
+    """Order OpenAPI paths by their first tag, keeping route order within a tag.
+
+    Mintlify creates API reference sidebar groups in the order tags first
+    appear in `paths`, so this sorts the groups alphabetically.
+    """
+
+    def first_tag(path_item: tuple[str, Any]) -> str:
+        tags = [
+            operation["tags"][0]
+            for operation in path_item[1].values()
+            if isinstance(operation, dict) and operation.get("tags")
+        ]
+        return min(tags, default="")
+
+    return dict(sorted(paths.items(), key=first_tag))
+
+
 @retry(
     stop=stop_after_attempt(5),
     wait=wait_exponential(multiplier=5, min=5, max=20),
