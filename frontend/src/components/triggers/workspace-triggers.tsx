@@ -1,6 +1,9 @@
 "use client"
 
 import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
   CircleDotIcon,
   ClipboardListIcon,
   MousePointerClickIcon,
@@ -49,7 +52,12 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAgentPresets } from "@/hooks/use-agent-presets"
 import { useDebounce } from "@/hooks/use-debounce"
-import { type TriggerListFilters, useTriggers } from "@/hooks/use-triggers"
+import {
+  type TriggerListFilters,
+  type TriggerOrderBy,
+  type TriggerSortDirection,
+  useTriggers,
+} from "@/hooks/use-triggers"
 import { useWorkflowManager } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
@@ -87,6 +95,62 @@ const STATUS_OPTIONS: FilterOption<TriggerStatus>[] = [
     iconClassName: "text-muted-foreground",
   },
 ]
+
+/** The list's sort: a column and direction, or null for newest first. */
+interface ListSort {
+  orderBy: TriggerOrderBy
+  sort: TriggerSortDirection
+}
+
+const SORTABLE: readonly TriggerOrderBy[] = ["name", "kind", "status"]
+
+/** `?order_by=&sort=`; anything else is newest first. */
+function parseSort(params: URLSearchParams | null): ListSort | null {
+  const orderBy = params?.get("order_by") ?? null
+  if (!(SORTABLE as readonly (string | null)[]).includes(orderBy)) {
+    return null
+  }
+  return {
+    orderBy: orderBy as TriggerOrderBy,
+    sort: params?.get("sort") === "desc" ? "desc" : "asc",
+  }
+}
+
+/** A header click: ascending, then descending, then back to newest first. */
+function nextSort(current: ListSort | null, column: TriggerOrderBy) {
+  if (current?.orderBy !== column) {
+    return { orderBy: column, sort: "asc" } as const
+  }
+  return current.sort === "asc"
+    ? ({ orderBy: column, sort: "desc" } as const)
+    : null
+}
+
+/**
+ * Forms under the list's sort. They come from their own request and follow
+ * the trigger rows, sorted among themselves by the same field: title
+ * ignoring case (compared here, so punctuation may order differently from
+ * the database's collation), status by value, ties in their own order. They
+ * are all one kind, so a Kind sort leaves them as they are.
+ */
+function sortForms(
+  forms: FormReadMinimal[],
+  listSort: ListSort | null
+): FormReadMinimal[] {
+  if (listSort === null || listSort.orderBy === "kind") {
+    return forms
+  }
+  const key = (form: FormReadMinimal) =>
+    listSort.orderBy === "name" ? form.title.toLowerCase() : form.status
+  const sign = listSort.sort === "asc" ? 1 : -1
+  return [...forms].sort((a, b) => {
+    const [x, y] = [key(a), key(b)]
+    if (x === y) {
+      return 0
+    }
+    return x < y ? -sign : sign
+  })
+}
 
 /** A Target filter value: `workflow:<short ID>` or `agent:<preset ID>`. */
 type TargetValue = `workflow:${string}` | `agent:${string}`
@@ -178,6 +242,7 @@ export function WorkspaceTriggers() {
   const canCreate = useScopeCheck("trigger:create")
   const kindParam = searchParams?.get("kind") ?? null
   const requested = isKindTab(kindParam) ? kindParam : null
+  const listSort = parseSort(searchParams)
 
   const [searchInput, setSearchInput] = useState("")
   const [search] = useDebounce(searchInput.trim(), SEARCH_DEBOUNCE_MS)
@@ -203,7 +268,14 @@ export function WorkspaceTriggers() {
     isFetchingNextPage,
     fetchNextPage,
   } = useTriggers(workspaceId, {
-    filters: { kind: queryKind, status, search, ...targetFilters(target) },
+    filters: {
+      kind: queryKind,
+      status,
+      search,
+      ...targetFilters(target),
+      orderBy: listSort?.orderBy,
+      sort: listSort?.sort,
+    },
   })
   const targetOptions = useTargetOptions(workspaceId)
 
@@ -223,20 +295,44 @@ export function WorkspaceTriggers() {
 
   useEffect(() => {
     if (redirecting) {
-      router.replace(pathname ?? "")
-    }
-  }, [redirecting, router, pathname])
-
-  function selectTab(next: string) {
-    const params = new URLSearchParams(searchParams?.toString())
-    if (next === "all") {
+      // Only the kind goes; the sort stays.
+      const params = new URLSearchParams(searchParams?.toString())
       params.delete("kind")
-    } else {
-      params.set("kind", next)
+      const query = params.toString()
+      router.replace(query ? `${pathname}?${query}` : (pathname ?? ""))
     }
+  }, [redirecting, router, pathname, searchParams])
+
+  // Tabs and sort share the URL; each change keeps the other's params.
+  function replaceParams(update: (params: URLSearchParams) => void) {
+    const params = new URLSearchParams(searchParams?.toString())
+    update(params)
     const query = params.toString()
     router.replace(query ? `${pathname}?${query}` : (pathname ?? ""), {
       scroll: false,
+    })
+  }
+
+  function selectTab(next: string) {
+    replaceParams((params) => {
+      if (next === "all") {
+        params.delete("kind")
+      } else {
+        params.set("kind", next)
+      }
+    })
+  }
+
+  function sortBy(column: TriggerOrderBy) {
+    const next = nextSort(listSort, column)
+    replaceParams((params) => {
+      if (next === null) {
+        params.delete("order_by")
+        params.delete("sort")
+      } else {
+        params.set("order_by", next.orderBy)
+        params.set("sort", next.sort)
+      }
     })
   }
 
@@ -248,7 +344,10 @@ export function WorkspaceTriggers() {
 
   const shownForms =
     tab === "all" || tab === "form"
-      ? filterForms(forms.forms, { search, status, target })
+      ? sortForms(
+          filterForms(forms.forms, { search, status, target }),
+          listSort
+        )
       : []
   const shownTriggers = tab === "form" ? [] : triggers
   // A tab opened from another kind's tab keeps only the counts while its
@@ -316,15 +415,36 @@ export function WorkspaceTriggers() {
         ) : null}
         <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
           <span className="w-4 shrink-0" />
-          <span className="w-[220px] shrink-0">Name</span>
-          {kindColumn ? <span className="w-[120px] shrink-0">Kind</span> : null}
+          <SortableHead
+            label="Name"
+            column="name"
+            listSort={listSort}
+            onSort={sortBy}
+            className="w-[220px]"
+          />
+          {kindColumn ? (
+            <SortableHead
+              label="Kind"
+              column="kind"
+              listSort={listSort}
+              onSort={sortBy}
+              className="w-[120px]"
+            />
+          ) : null}
+          {/* Source and Targets are read per page, so the API can't sort them. */}
           <span
             className={cn("shrink-0", kindColumn ? "w-[220px]" : "w-[300px]")}
           >
             {sourceColumn}
           </span>
           <span className="min-w-0 flex-1">Targets</span>
-          <span className="w-16 shrink-0">Status</span>
+          <SortableHead
+            label="Status"
+            column="status"
+            listSort={listSort}
+            onSort={sortBy}
+            className="w-16"
+          />
         </div>
         {shownTriggers.map((trigger) => (
           <TriggerRow
@@ -485,6 +605,54 @@ function useTargetOptions(workspaceId: string): FilterOption<TargetValue>[] {
       ),
     ],
     [canReadWorkflows, canReadAgents, workflows, presets]
+  )
+}
+
+/**
+ * A column heading that sorts the list by it, on the server, so every page
+ * follows the order. As in the inbox's runs table.
+ */
+function SortableHead({
+  label,
+  column,
+  listSort,
+  onSort,
+  className,
+}: {
+  label: string
+  column: TriggerOrderBy
+  listSort: ListSort | null
+  onSort: (column: TriggerOrderBy) => void
+  className?: string
+}) {
+  const direction = listSort?.orderBy === column ? listSort.sort : null
+  let SortIcon = ArrowUpDownIcon
+  let description = `Sort by ${label}`
+  if (direction === "asc") {
+    SortIcon = ArrowUpIcon
+    description = `${label}, sorted ascending. Activate to sort descending.`
+  } else if (direction === "desc") {
+    SortIcon = ArrowDownIcon
+    description = `${label}, sorted descending. Activate to remove sorting.`
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(column)}
+      aria-pressed={direction !== null}
+      aria-label={description}
+      className={cn(
+        "flex shrink-0 items-center gap-1 text-left transition-colors hover:text-foreground",
+        direction ? "text-foreground" : "text-muted-foreground",
+        className
+      )}
+    >
+      {label}
+      <SortIcon
+        className={cn("size-3", direction ? "" : "opacity-50")}
+        aria-hidden="true"
+      />
+    </button>
   )
 }
 

@@ -1,7 +1,7 @@
 """Add table triggers.
 
 Revision ID: 9ee742b54399
-Revises: 3c8e5a1d7f42
+Revises: 1fc19228fcb7
 Create Date: 2026-11-30 12:00:00.000000
 
 Expand only:
@@ -11,21 +11,20 @@ Expand only:
   it; the build locks ``tables`` (one metadata row per user table) briefly.
 - Creates ``table_trigger``, the settings of the ``table`` trigger kind: the
   table, the row changes it fires on, and a filter. Its rows cascade from
-  their ``trigger`` row and from the table, which must be in its workspace. A database trigger deletes the
-  ``trigger`` row when its settings row goes, so deleting a table never
-  leaves a trigger without settings.
-- Adds ``event_outbox.trigger_ids`` (empty by default): the triggers a table
-  event matched when it was written.
-- Makes ``event_outbox.source_id`` nullable: a table event has no source.
+  their ``trigger`` row and from the table, which must be in its workspace.
+  A database trigger deletes the ``trigger`` row when its settings row goes,
+  so deleting a table never leaves a trigger without settings.
 
-Rolling deploy: the previous release never writes these rows or columns, and
-nothing in this release writes table events yet. The ``event_outbox`` changes
-are catalog-only (a column with a constant default, a dropped NOT NULL), so no
-row of it is scanned or rewritten.
+A table event is an ``event_outbox`` row for one matched trigger
+(``trigger_id``, added by 1fc19228fcb7); this revision does not change
+``event_outbox``.
 
-The downgrade deletes the ``table`` triggers with their bindings and settings
-(the previous release cannot read that kind) and every outbox row without a
-source, then drops what the upgrade added.
+Rolling deploy: the previous release never writes these rows, and nothing in
+this release writes table events yet.
+
+The downgrade deletes the ``table`` triggers with their bindings, settings
+and queued events (the previous release cannot read that kind; the outbox
+rows cascade from their trigger), then drops what the upgrade added.
 """
 
 from collections.abc import Sequence
@@ -40,7 +39,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "9ee742b54399"
-down_revision: str | None = "3c8e5a1d7f42"
+down_revision: str | None = "1fc19228fcb7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -112,29 +111,14 @@ def upgrade() -> None:
     op.execute(DROP_SYNC_TRIGGER_SQL)
     op.execute(SYNC_TRIGGER_SQL)
 
-    op.add_column(
-        "event_outbox",
-        sa.Column(
-            "trigger_ids",
-            postgresql.ARRAY(sa.UUID()),
-            server_default=sa.text("'{}'::uuid[]"),
-            nullable=False,
-        ),
-    )
-    op.alter_column("event_outbox", "source_id", nullable=True)
-
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
-    # The previous release requires a source on every row.
-    op.execute("DELETE FROM event_outbox WHERE source_id IS NULL")
-    op.alter_column("event_outbox", "source_id", nullable=False)
-    op.drop_column("event_outbox", "trigger_ids")
-
     op.execute(DROP_SYNC_TRIGGER_SQL)
     op.execute(f"DROP FUNCTION IF EXISTS public.{_SYNC_FUNCTION}()")
     # The previous release has no table kind and leaves such rows out; delete
-    # them so a later upgrade starts clean. Bindings and settings cascade.
+    # them so a later upgrade starts clean. Bindings, settings and queued
+    # outbox rows cascade.
     op.execute("""DELETE FROM "trigger" WHERE kind = 'table'""")
     op.execute(disable_workspace_table_rls(_TABLE))
     op.drop_table(_TABLE)

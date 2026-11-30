@@ -134,9 +134,16 @@ def _model_drift(engine: Engine) -> list[Any]:
         ]
 
 
-# ``event_outbox`` columns a later revision changed (9ee742b54399, which its
-# own test checks), so this revision's schema differs from the models there.
-_LATER_OUTBOX_COLUMNS = frozenset({"trigger_ids", "source_id"})
+# ``event_outbox`` columns a later revision changed (1fc19228fcb7), so this
+# revision's schema differs from the models there.
+_LATER_OUTBOX_COLUMNS = frozenset({"trigger_id", "source_id"})
+_LATER_OUTBOX_KEYS = frozenset(
+    {
+        "fk_event_outbox_trigger_id_workspace_id_trigger",
+        "ck_event_outbox_source_or_trigger",
+        "ix_event_outbox_trigger_id",
+    }
+)
 
 
 def _changed_later(diff: Any) -> bool:
@@ -147,6 +154,8 @@ def _changed_later(diff: Any) -> bool:
             return column.name in _LATER_OUTBOX_COLUMNS
         case ("modify_nullable", _, "event_outbox", column, *_):
             return column in _LATER_OUTBOX_COLUMNS
+        case ("add_fk" | "add_index" | "add_constraint", item):
+            return item.name in _LATER_OUTBOX_KEYS
     return False
 
 

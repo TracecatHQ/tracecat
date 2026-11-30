@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
+from dataclasses import dataclass
 
 import orjson
 
 from tracecat import config
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers.enums import EventSourceKind, TriggerKind, TriggerTargetType
+from tracecat.triggers.enums import (
+    BindingChange,
+    EventSourceKind,
+    TriggerKind,
+    TriggerTargetType,
+)
 
 # Public ingest path per source kind. Customers are handed URLs under these,
 # so a path must not change once released.
@@ -34,12 +41,44 @@ ENTITLEMENT_BY_TRIGGER_KIND: dict[TriggerKind, Entitlement | None] = {
     TriggerKind.TABLE: Entitlement.TABLE_TRIGGERS,
 }
 
+# The kinds whose trigger belongs to one workflow (its own workflow) and
+# starts only that workflow without the ``trigger_targets`` plan feature.
+# With it, such a trigger may start other targets too, and may exist without
+# a workflow of its own. Object storage triggers start any targets under
+# their kind's own feature.
+TARGETS_ENTITLEMENT_BY_TRIGGER_KIND: dict[TriggerKind, Entitlement] = {
+    TriggerKind.SCHEDULE: Entitlement.TRIGGER_TARGETS,
+    TriggerKind.WEBHOOK: Entitlement.TRIGGER_TARGETS,
+    TriggerKind.CASE_TRIGGER: Entitlement.TRIGGER_TARGETS,
+}
+
 # Binding a target means every matching event runs it, so the caller needs
 # the right to run it as well as ``trigger:update``.
 EXECUTE_SCOPE_BY_TARGET: dict[TriggerTargetType, str] = {
     TriggerTargetType.WORKFLOW: "workflow:execute",
     TriggerTargetType.AGENT: "agent:execute",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class TargetsChange:
+    """One write to a trigger's bindings, as the "targets changed" hooks see it.
+
+    The hooks run after the write is flushed and before it commits, so the
+    bindings read in the transaction already show it.
+    """
+
+    trigger_id: uuid.UUID
+    kind: TriggerKind
+    binding_id: uuid.UUID
+    change: BindingChange
+    target_type: TriggerTargetType
+    workflow_id: uuid.UUID | None
+    """The bound workflow, for a workflow binding."""
+    makes_live: bool
+    """Whether the write puts a target to work: a new binding, or one turned
+    online or given a new instruction. Removing a target or turning it off
+    does not."""
 
 
 def event_source_endpoint_url(kind: EventSourceKind, endpoint_token: str) -> str:

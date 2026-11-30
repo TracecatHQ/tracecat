@@ -1,5 +1,6 @@
 "use client"
 
+import type { Editor } from "@tiptap/react"
 import * as React from "react"
 
 import { SimpleEditor } from "@/components/tiptap-templates/simple/simple-editor"
@@ -20,6 +21,8 @@ interface CaseDescriptionEditorProps {
     caseId: string
     workspaceId: string
   }
+  /** Receives the editor instance (or `null` when it unmounts). */
+  onEditorReady?: (editor: Editor | null) => void
 }
 
 export function CaseDescriptionEditor({
@@ -30,6 +33,7 @@ export function CaseDescriptionEditor({
   toolbarStatus,
   autoFocus = false,
   imageTarget,
+  onEditorReady,
 }: CaseDescriptionEditorProps) {
   const [value, setValue] = React.useState(initialContent ?? "")
   const [isEditorActive, setIsEditorActive] = React.useState(false)
@@ -97,6 +101,7 @@ export function CaseDescriptionEditor({
         enableImages={imagesEnabled}
         imageWorkspaceId={imageTarget?.workspaceId ?? null}
         onImageUpload={imagesEnabled ? handleImageUpload : undefined}
+        onEditorReady={onEditorReady}
       />
     </div>
   )

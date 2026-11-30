@@ -10,13 +10,18 @@ from tracecat.agent.access.schemas import (
     AgentModelAccessRead,
 )
 from tracecat.agent.access.service import AgentModelAccessService
+from tracecat.api.common import route_name_unique_id
 from tracecat.auth.dependencies import OrgUserRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.pagination import CursorPaginationParams
 
-router = APIRouter(prefix="/organization/agent-model-access")
+router = APIRouter(
+    prefix="/organization/agent-model-access",
+    tags=["agent-model-access"],
+    generate_unique_id_function=route_name_unique_id,
+)
 
 
 @router.post(

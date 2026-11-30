@@ -17,6 +17,7 @@ from tracecat.agent.catalog.schemas import (
     WorkspaceAgentModelListResponse,
 )
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.api.common import route_name_unique_id
 from tracecat.auth.dependencies import (
     OrgActorRole,
     OrgUserRole,
@@ -27,11 +28,12 @@ from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.pagination import CursorPaginationParams
 
-router = APIRouter()
+router = APIRouter(generate_unique_id_function=route_name_unique_id)
 
 
 @router.get(
     "/organization/agent-catalog",
+    tags=["agent-catalog"],
     response_model=AgentCatalogListResponse,
 )
 @require_scope("agent:read")
@@ -66,6 +68,7 @@ async def list_catalog(
 
 @router.get(
     "/organization/agent-catalog/{catalog_id}",
+    tags=["agent-catalog"],
     response_model=AgentCatalogRead,
 )
 @require_scope("agent:read")
@@ -95,6 +98,7 @@ async def get_catalog_entry(
 
 @router.post(
     "/organization/agent-catalog",
+    tags=["agent-catalog"],
     response_model=AgentCatalogRead,
     status_code=status.HTTP_201_CREATED,
 )
@@ -131,6 +135,7 @@ async def create_catalog_entry(
 
 @router.patch(
     "/organization/agent-catalog/{catalog_id}",
+    tags=["agent-catalog"],
     response_model=AgentCatalogRead,
 )
 @require_scope("agent:update")
@@ -176,6 +181,7 @@ async def update_catalog_entry(
 
 @router.delete(
     "/organization/agent-catalog/{catalog_id}",
+    tags=["agent-catalog"],
     status_code=status.HTTP_204_NO_CONTENT,
 )
 @require_scope("agent:delete")
@@ -208,6 +214,7 @@ async def delete_catalog_entry(
 
 @router.get(
     "/workspaces/{workspace_id}/agent-models",
+    tags=["agent-model-access"],
     response_model=WorkspaceAgentModelListResponse,
 )
 @require_scope("agent:read")
@@ -240,6 +247,7 @@ async def get_workspace_models(
 
 @router.get(
     "/workspaces/{workspace_id}/agent-model-access",
+    tags=["agent-model-access"],
     response_model=WorkspaceAgentModelAccessRead,
 )
 @require_scope("agent:read")
@@ -261,6 +269,7 @@ async def get_workspace_model_access(
 
 @router.put(
     "/workspaces/{workspace_id}/agent-model-access",
+    tags=["agent-model-access"],
     response_model=WorkspaceAgentModelAccessRead,
 )
 @require_scope("agent:update")

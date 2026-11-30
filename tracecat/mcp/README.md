@@ -163,8 +163,12 @@ query filter language over column names). Its table is fixed after create, and
 `filter_error` is set when a column the filter uses was deleted or no longer
 fits, in which case it matches no rows. Forms are not triggers and `list_triggers` does not list
 them; `list_forms` does. `list_triggers` also filters by `status` and by
-`search` (part of the name, any case), and returns `counts`: the workspace's
-listable triggers per kind, ignoring every filter.
+`search` (part of the name, any case), sorts by `order_by` (`created_at`,
+the default, newest first; `name`, any case; `kind`; `status`) in direction
+`sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
+ties stay newest first, and a cursor only continues its
+own sort), and returns `counts`: the workspace's listable triggers per kind,
+ignoring every filter.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
@@ -188,7 +192,7 @@ conditions remain the ownership controls.
 - `get_event_source(workspace_id, source_id)`
 - `create_event_source(workspace_id, name, config, status="offline")`
 - `update_event_source(workspace_id, source_id, name=None, config=None, status=None)`
-- `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, limit=..., cursor=None)`
+- `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, order_by="created_at", sort=None, limit=..., cursor=None)`
 - `get_trigger(workspace_id, trigger_id)`
 - `create_trigger(workspace_id, name, config, status=None)`
 - `update_trigger(workspace_id, trigger_id, name=None, config=None, status=None)`

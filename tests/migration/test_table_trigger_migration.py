@@ -130,14 +130,13 @@ def _seed(engine: Engine) -> dict[str, uuid.UUID]:
         """INSERT INTO trigger_binding (id, workspace_id, trigger_id, target_type,
             workflow_id, status)
         VALUES (gen_random_uuid(), :ws, :trigger, 'workflow', :workflow, 'online')""",
-        # As the previous release's ingest writes it: no trigger IDs.
         """INSERT INTO event_outbox (workspace_id, kind, source_id, occurrence_key,
             payload)
         VALUES (:ws, 'object_storage', :source, 'object-event', '{}')""",
-        """INSERT INTO event_outbox (workspace_id, kind, source_id, trigger_ids,
+        # One row per matched trigger, written for the trigger, not a source.
+        """INSERT INTO event_outbox (workspace_id, kind, trigger_id,
             occurrence_key, payload)
-        VALUES (:ws, 'table', NULL, ARRAY[CAST(:trigger AS uuid)], 'table-event',
-            '{}')""",
+        VALUES (:ws, 'table', :trigger, 'table-event', '{}')""",
     )
     params = {**ids, "workflow": workflow_id, "token": uuid.uuid4().hex}
     with engine.begin() as conn:
@@ -151,7 +150,7 @@ def _cleanup(engine: Engine, ids: dict[str, uuid.UUID]) -> None:
     _run(engine, "DELETE FROM organization WHERE id = :org", org=ids["org"])
 
 
-def test_upgrade_matches_the_models_and_keeps_old_writes_working(
+def test_upgrade_matches_the_models_and_takes_table_events(
     engine: Engine,
 ) -> None:
     assert _model_drift(engine) == []
@@ -161,13 +160,12 @@ def test_upgrade_matches_the_models_and_keeps_old_writes_working(
     ) == [(True,)]
 
     ids = _seed(engine)
-    # The previous release's ingest names no trigger IDs: they default empty.
     assert _run(
         engine,
-        "SELECT kind, trigger_ids FROM event_outbox WHERE workspace_id = :ws"
+        "SELECT kind, trigger_id FROM event_outbox WHERE workspace_id = :ws"
         " ORDER BY kind",
         ws=ids["ws"],
-    ) == [("object_storage", []), ("table", [ids["trigger"]])]
+    ) == [("object_storage", None), ("table", ids["trigger"])]
     _cleanup(engine, ids)
 
 
@@ -227,7 +225,7 @@ def test_deleting_a_table_deletes_its_triggers_and_bindings(engine: Engine) -> N
     _cleanup(engine, ids)
 
 
-def test_downgrade_removes_table_triggers_and_sourceless_events(
+def test_downgrade_removes_table_triggers_and_their_events(
     db_url: str, engine: Engine
 ) -> None:
     ids = _seed(engine)
@@ -240,17 +238,12 @@ def test_downgrade_removes_table_triggers_and_sourceless_events(
     assert (
         _run(engine, 'SELECT id FROM "trigger" WHERE id = :t', t=ids["trigger"]) == []
     )
-    # The object storage event stays; the table event (no source) is gone.
+    # The object storage event stays; the table event went with its trigger.
     assert _run(
         engine,
         "SELECT kind FROM event_outbox WHERE workspace_id = :ws",
         ws=ids["ws"],
     ) == [("object_storage",)]
-    assert _run(
-        engine,
-        "SELECT is_nullable FROM information_schema.columns"
-        " WHERE table_name = 'event_outbox' AND column_name = 'source_id'",
-    ) == [("NO",)]
 
     _alembic(db_url, "upgrade", MIGRATION_REVISION)
     assert _model_drift(engine) == []

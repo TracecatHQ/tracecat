@@ -6344,6 +6344,10 @@ export type EffectiveEntitlements = {
    */
   object_triggers?: boolean
   /**
+   * Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one
+   */
+  trigger_targets?: boolean
+  /**
    * Whether inserted and updated table rows may start workflows and agents
    */
   table_triggers?: boolean
@@ -6443,6 +6447,7 @@ export type Entitlement =
   | "agent_runtime_workflows"
   | "agent_channels_preview"
   | "object_triggers"
+  | "trigger_targets"
   | "table_triggers"
   | "custom_branding"
 
@@ -6520,6 +6525,10 @@ export type EntitlementsDict = {
    * Whether object storage events (S3 object created, over SNS) may start workflows and agents
    */
   object_triggers?: boolean
+  /**
+   * Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one
+   */
+  trigger_targets?: boolean
   /**
    * Whether inserted and updated table rows may start workflows and agents
    */
@@ -16833,703 +16842,6 @@ export type tracecat_ee__admin__organizations__schemas__OrgRead = {
   updated_at?: string | null
 }
 
-export type PublicIncomingWebhookPostData = {
-  contentType?: string | null
-  /**
-   * Echo back to the caller
-   */
-  echo?: boolean
-  /**
-   * Return an empty response. Assumes `echo` to be `True`.
-   */
-  emptyEcho?: boolean
-  secret: string
-  /**
-   * Vendor specific webhook verification. Supported vendors: `okta`.
-   */
-  vendor?: string | null
-  workflowId: string
-}
-
-export type PublicIncomingWebhookPostResponse = unknown
-
-export type PublicIncomingWebhookGetData = {
-  contentType?: string | null
-  /**
-   * Echo back to the caller
-   */
-  echo?: boolean
-  /**
-   * Return an empty response. Assumes `echo` to be `True`.
-   */
-  emptyEcho?: boolean
-  secret: string
-  /**
-   * Vendor specific webhook verification. Supported vendors: `okta`.
-   */
-  vendor?: string | null
-  workflowId: string
-}
-
-export type PublicIncomingWebhookGetResponse = unknown
-
-export type PublicIncomingWebhookWaitData = {
-  contentType?: string | null
-  secret: string
-  /**
-   * Return the workflow result directly as the response body, without the `{kind, value}` envelope. Requires the result to fit inline. If the result was externalized, returns 413 with the download envelope in `detail`.
-   */
-  unwrap?: boolean
-  workflowId: string
-}
-
-export type PublicIncomingWebhookWaitResponse = WaitResultOutput
-
-export type PublicIncomingWebhookDraftData = {
-  contentType?: string | null
-  secret: string
-  workflowId: string
-}
-
-export type PublicIncomingWebhookDraftResponse = unknown
-
-export type PublicHandleChannelEventData = {
-  channelType: ChannelType
-  token: string
-}
-
-export type PublicHandleChannelEventResponse = unknown
-
-export type PublicHandleSlackOauthCallbackData = {
-  code?: string | null
-  error?: string | null
-  errorDescription?: string | null
-  state: string
-}
-
-export type PublicHandleSlackOauthCallbackResponse = unknown
-
-export type AgentChannelUsersStartChannelLinkSignInData = {
-  token: string
-}
-
-export type AgentChannelUsersStartChannelLinkSignInResponse =
-  ChannelLinkSignInRead
-
-export type AgentChannelUsersListMyChannelUsersData = {
-  cursor?: string | null
-  limit?: number
-}
-
-export type AgentChannelUsersListMyChannelUsersResponse =
-  CursorPaginatedResponse_AgentChannelUserRead_
-
-export type AgentChannelUsersUnlinkMyChannelUserData = {
-  linkId: string
-}
-
-export type AgentChannelUsersUnlinkMyChannelUserResponse = void
-
-export type AgentChannelUsersListOrganizationChannelUsersData = {
-  cursor?: string | null
-  limit?: number
-  userId?: string | null
-}
-
-export type AgentChannelUsersListOrganizationChannelUsersResponse =
-  CursorPaginatedResponse_AgentChannelUserRead_
-
-export type AgentChannelUsersUnlinkOrganizationChannelUserData = {
-  linkId: string
-}
-
-export type AgentChannelUsersUnlinkOrganizationChannelUserResponse = void
-
-export type WorkspacesListWorkspacesResponse = Array<WorkspaceReadMinimal>
-
-export type WorkspacesCreateWorkspaceData = {
-  requestBody: WorkspaceCreate
-}
-
-export type WorkspacesCreateWorkspaceResponse = WorkspaceReadMinimal
-
-export type WorkspacesSearchWorkspacesData = {
-  name?: string | null
-}
-
-export type WorkspacesSearchWorkspacesResponse = Array<WorkspaceReadMinimal>
-
-export type WorkspacesGetWorkspaceData = {
-  workspaceId: string
-}
-
-export type WorkspacesGetWorkspaceResponse = WorkspaceRead
-
-export type WorkspacesUpdateWorkspaceData = {
-  requestBody: WorkspaceUpdate
-  workspaceId: string
-}
-
-export type WorkspacesUpdateWorkspaceResponse = WorkspaceRead
-
-export type WorkspacesDeleteWorkspaceData = {
-  workspaceId: string
-}
-
-export type WorkspacesDeleteWorkspaceResponse = void
-
-export type WorkspacesListWorkspaceMembersData = {
-  workspaceId: string
-}
-
-export type WorkspacesListWorkspaceMembersResponse = Array<WorkspaceMember>
-
-export type WorkspacesListWorkspaceMembershipsData = {
-  workspaceId: string
-}
-
-export type WorkspacesListWorkspaceMembershipsResponse =
-  Array<WorkspaceMembershipRead>
-
-export type WorkspacesCreateWorkspaceMembershipData = {
-  requestBody: WorkspaceMembershipCreate
-  workspaceId: string
-}
-
-export type WorkspacesCreateWorkspaceMembershipResponse =
-  WorkspaceMembershipRead
-
-export type WorkspacesGetWorkspaceMembershipData = {
-  userId: string
-  workspaceId: string
-}
-
-export type WorkspacesGetWorkspaceMembershipResponse = WorkspaceMembershipRead
-
-export type WorkspacesDeleteWorkspaceMembershipData = {
-  userId: string
-  workspaceId: string
-}
-
-export type WorkspacesDeleteWorkspaceMembershipResponse = void
-
-export type SearchGetEmbeddingConfigurationData = {
-  workspaceId: string
-}
-
-export type SearchGetEmbeddingConfigurationResponse = EmbeddingConfigurationRead
-
-export type ServiceAccountsListWorkspaceServiceAccountsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type ServiceAccountsListWorkspaceServiceAccountsResponse =
-  CursorPaginatedResponse_ServiceAccountRead_
-
-export type ServiceAccountsCreateWorkspaceServiceAccountData = {
-  requestBody: ServiceAccountCreate
-  workspaceId: string
-}
-
-export type ServiceAccountsCreateWorkspaceServiceAccountResponse =
-  ServiceAccountApiKeyIssueResponse
-
-export type ServiceAccountsListWorkspaceServiceAccountScopesData = {
-  workspaceId: string
-}
-
-export type ServiceAccountsListWorkspaceServiceAccountScopesResponse =
-  ServiceAccountScopeList
-
-export type ServiceAccountsGetWorkspaceServiceAccountData = {
-  serviceAccountId: string
-  workspaceId: string
-}
-
-export type ServiceAccountsGetWorkspaceServiceAccountResponse =
-  ServiceAccountRead
-
-export type ServiceAccountsUpdateWorkspaceServiceAccountData = {
-  requestBody: ServiceAccountUpdate
-  serviceAccountId: string
-  workspaceId: string
-}
-
-export type ServiceAccountsUpdateWorkspaceServiceAccountResponse =
-  ServiceAccountRead
-
-export type ServiceAccountsListWorkspaceServiceAccountApiKeysData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  serviceAccountId: string
-  workspaceId: string
-}
-
-export type ServiceAccountsListWorkspaceServiceAccountApiKeysResponse =
-  CursorPaginatedResponse_ServiceAccountApiKeyRead_
-
-export type ServiceAccountsCreateWorkspaceServiceAccountApiKeyData = {
-  requestBody: ServiceAccountApiKeyCreate
-  serviceAccountId: string
-  workspaceId: string
-}
-
-export type ServiceAccountsCreateWorkspaceServiceAccountApiKeyResponse =
-  ServiceAccountApiKeyIssueResponse
-
-export type ServiceAccountsDisableWorkspaceServiceAccountData = {
-  serviceAccountId: string
-  workspaceId: string
-}
-
-export type ServiceAccountsDisableWorkspaceServiceAccountResponse = void
-
-export type ServiceAccountsEnableWorkspaceServiceAccountData = {
-  serviceAccountId: string
-  workspaceId: string
-}
-
-export type ServiceAccountsEnableWorkspaceServiceAccountResponse = void
-
-export type ServiceAccountsRevokeWorkspaceServiceAccountApiKeyData = {
-  apiKeyId: string
-  serviceAccountId: string
-  workspaceId: string
-}
-
-export type ServiceAccountsRevokeWorkspaceServiceAccountApiKeyResponse = void
-
-export type McpPersonalAccessTokensListMcpPersonalAccessTokensData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type McpPersonalAccessTokensListMcpPersonalAccessTokensResponse =
-  CursorPaginatedResponse_MCPPersonalAccessTokenRead_
-
-export type McpPersonalAccessTokensCreateMcpPersonalAccessTokenData = {
-  requestBody: MCPPersonalAccessTokenCreate
-  workspaceId: string
-}
-
-export type McpPersonalAccessTokensCreateMcpPersonalAccessTokenResponse =
-  MCPPersonalAccessTokenIssueResponse
-
-export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData = {
-  tokenId: string
-  workspaceId: string
-}
-
-export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse = void
-
-export type McpAccessListMcpAccessUsersData = {
-  credentialType?: MCPCredentialType | null
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  status?: MCPAccessStatus | null
-  workspaceId: string
-}
-
-export type McpAccessListMcpAccessUsersResponse =
-  CursorPaginatedResponse_MCPAccessUserRead_
-
-export type WorkflowsListWorkflowsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  /**
-   * Filter workflows by tags
-   */
-  tag?: Array<string> | null
-  workspaceId: string
-}
-
-export type WorkflowsListWorkflowsResponse =
-  CursorPaginatedResponse_WorkflowReadMinimal_
-
-export type WorkflowsCreateWorkflowData = {
-  formData?: Body_workflows_create_workflow
-  workspaceId: string
-}
-
-export type WorkflowsCreateWorkflowResponse = WorkflowReadMinimal
-
-export type WorkflowsValidateWorkflowEntrypointData = {
-  requestBody: WorkflowEntrypointValidationRequest
-  workspaceId: string
-}
-
-export type WorkflowsValidateWorkflowEntrypointResponse =
-  WorkflowEntrypointValidationResponse
-
-export type WorkflowsGetWorkflowData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsGetWorkflowResponse = WorkflowRead
-
-export type WorkflowsUpdateWorkflowData = {
-  requestBody: WorkflowUpdate
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsUpdateWorkflowResponse = WorkflowRead
-
-export type WorkflowsDeleteWorkflowData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsDeleteWorkflowResponse = void
-
-export type WorkflowsCommitWorkflowData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsCommitWorkflowResponse = WorkflowCommitResponse
-
-export type WorkflowsExportWorkflowData = {
-  /**
-   * Export current draft state instead of saved definition.
-   */
-  draft?: boolean
-  /**
-   * Export format: 'json' or 'yaml'
-   */
-  format?: "json" | "yaml"
-  /**
-   * Workflow definition version. If not provided, the latest version is exported.
-   */
-  version?: number | null
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsExportWorkflowResponse = unknown
-
-export type WorkflowsListWorkflowDefinitionsData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsListWorkflowDefinitionsResponse =
-  Array<WorkflowDefinitionRead>
-
-export type WorkflowsRestoreWorkflowDefinitionData = {
-  version: number
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsRestoreWorkflowDefinitionResponse = WorkflowRead
-
-export type WorkflowsGetWorkflowDefinitionData = {
-  version?: number | null
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsGetWorkflowDefinitionResponse = WorkflowDefinitionRead
-
-export type WorkflowsGetWorkflowDraftData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsGetWorkflowDraftResponse = WorkflowDraftRead
-
-export type WorkflowsReplaceWorkflowDraftData = {
-  requestBody: WorkflowDraftUpdate
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsReplaceWorkflowDraftResponse = WorkflowDraftRead
-
-export type TriggersCreateWebhookData = {
-  requestBody: WebhookCreate
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersCreateWebhookResponse = WebhookRead
-
-export type TriggersGetWebhookData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersGetWebhookResponse = WebhookRead
-
-export type TriggersUpdateWebhookData = {
-  requestBody: WebhookUpdate
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersUpdateWebhookResponse = WebhookRead
-
-export type TriggersCreateCaseTriggerData = {
-  requestBody: CaseTriggerCreate
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersCreateCaseTriggerResponse = CaseTriggerRead
-
-export type TriggersGetCaseTriggerData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersGetCaseTriggerResponse = CaseTriggerRead
-
-export type TriggersUpdateCaseTriggerData = {
-  requestBody: CaseTriggerUpdate
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersUpdateCaseTriggerResponse = CaseTriggerRead
-
-export type TriggersGenerateWebhookApiKeyData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersGenerateWebhookApiKeyResponse =
-  WebhookApiKeyGenerateResponse
-
-export type TriggersDeleteWebhookApiKeyData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersDeleteWebhookApiKeyResponse = void
-
-export type TriggersRevokeWebhookApiKeyData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type TriggersRevokeWebhookApiKeyResponse = void
-
-export type WorkflowsMoveWorkflowToFolderData = {
-  requestBody: WorkflowMoveToFolder
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsMoveWorkflowToFolderResponse = void
-
-export type WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData = {
-  executionId: string
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowExecutionsGetWorkflowExecutionByWorkflowIdResponse =
-  WorkflowExecutionRead
-
-export type GraphGetGraphData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type GraphGetGraphResponse = GraphResponse
-
-export type GraphApplyGraphOperationsData = {
-  requestBody: GraphOperationsRequest
-  workflowId: string
-  workspaceId: string
-}
-
-export type GraphApplyGraphOperationsResponse = GraphResponse
-
-export type GraphPreviewAutoLayoutData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type GraphPreviewAutoLayoutResponse = GraphResponse
-
-export type WorkflowExecutionsListWorkflowExecutionsData = {
-  limit?: number | null
-  trigger?: Array<TriggerType> | null
-  userId?: string | SpecialUserID | null
-  workflowId?: string | null
-  workspaceId: string
-}
-
-export type WorkflowExecutionsListWorkflowExecutionsResponse =
-  Array<WorkflowExecutionReadMinimal>
-
-export type WorkflowExecutionsCreateWorkflowExecutionData = {
-  requestBody: WorkflowExecutionCreate
-  workspaceId: string
-}
-
-export type WorkflowExecutionsCreateWorkflowExecutionResponse =
-  WorkflowExecutionCreateResponse
-
-export type WorkflowExecutionsSearchWorkflowExecutionsData = {
-  /**
-   * Filter by the case task that started the run.
-   */
-  caseTaskId?: string | null
-  closeTimeFrom?: string | null
-  closeTimeTo?: string | null
-  cursor?: string | null
-  durationGteSeconds?: number | null
-  durationLteSeconds?: number | null
-  limit?: number
-  relation?: WorkflowExecutionRelationFilter
-  reverse?: boolean
-  /**
-   * Filter by workflow title or alias.
-   */
-  searchTerm?: string | null
-  startTimeFrom?: string | null
-  startTimeTo?: string | null
-  status?: Array<
-    | "RUNNING"
-    | "COMPLETED"
-    | "FAILED"
-    | "CANCELED"
-    | "TERMINATED"
-    | "CONTINUED_AS_NEW"
-    | "TIMED_OUT"
-  > | null
-  statusMode?: WorkflowExecutionStatusFilterMode
-  trigger?: Array<TriggerType> | null
-  userId?: string | SpecialUserID | null
-  workflowId?: string | null
-  workspaceId: string
-}
-
-export type WorkflowExecutionsSearchWorkflowExecutionsResponse =
-  CursorPaginatedResponse_WorkflowRunReadMinimal_
-
-export type WorkflowExecutionsListWorkflowExecutionResetPointsData = {
-  executionId: string
-  limit?: number
-  workspaceId: string
-}
-
-export type WorkflowExecutionsListWorkflowExecutionResetPointsResponse =
-  Array<WorkflowExecutionResetPointRead>
-
-export type WorkflowExecutionsResetWorkflowExecutionData = {
-  executionId: string
-  requestBody: WorkflowExecutionResetRequest
-  workspaceId: string
-}
-
-export type WorkflowExecutionsResetWorkflowExecutionResponse =
-  WorkflowExecutionResetResponse
-
-export type WorkflowExecutionsPreviewWorkflowExecutionRerunData = {
-  executionId: string
-  requestBody: WorkflowRerunRequest
-  workspaceId: string
-}
-
-export type WorkflowExecutionsPreviewWorkflowExecutionRerunResponse =
-  WorkflowRerunPlan
-
-export type WorkflowExecutionsRerunWorkflowExecutionData = {
-  executionId: string
-  requestBody: WorkflowRerunRequest
-  workspaceId: string
-}
-
-export type WorkflowExecutionsRerunWorkflowExecutionResponse =
-  WorkflowRerunResponse
-
-export type WorkflowExecutionsBulkResetWorkflowExecutionsData = {
-  requestBody: WorkflowExecutionBulkResetRequest
-  workspaceId: string
-}
-
-export type WorkflowExecutionsBulkResetWorkflowExecutionsResponse =
-  WorkflowExecutionBulkResetResponse
-
-export type WorkflowExecutionsGetWorkflowExecutionData = {
-  executionId: string
-  workspaceId: string
-}
-
-export type WorkflowExecutionsGetWorkflowExecutionResponse =
-  WorkflowExecutionRead
-
-export type WorkflowExecutionsGetWorkflowExecutionCompactData = {
-  executionId: string
-  workspaceId: string
-}
-
-export type WorkflowExecutionsGetWorkflowExecutionCompactResponse =
-  WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_
-
-export type WorkflowExecutionsGetWorkflowExecutionObjectDownloadData = {
-  executionId: string
-  requestBody: WorkflowExecutionObjectRequest
-  workspaceId: string
-}
-
-export type WorkflowExecutionsGetWorkflowExecutionObjectDownloadResponse =
-  WorkflowExecutionObjectDownloadResponse
-
-export type WorkflowExecutionsGetWorkflowExecutionObjectPreviewData = {
-  executionId: string
-  requestBody: WorkflowExecutionObjectRequest
-  workspaceId: string
-}
-
-export type WorkflowExecutionsGetWorkflowExecutionObjectPreviewResponse =
-  WorkflowExecutionObjectPreviewResponse
-
-export type WorkflowExecutionsGetWorkflowExecutionCollectionPageData = {
-  executionId: string
-  requestBody: WorkflowExecutionCollectionPageRequest
-  workspaceId: string
-}
-
-export type WorkflowExecutionsGetWorkflowExecutionCollectionPageResponse =
-  WorkflowExecutionCollectionPageResponse
-
-export type WorkflowExecutionsCreateDraftWorkflowExecutionData = {
-  requestBody: WorkflowExecutionCreate
-  workspaceId: string
-}
-
-export type WorkflowExecutionsCreateDraftWorkflowExecutionResponse =
-  WorkflowExecutionCreateResponse
-
-export type WorkflowExecutionsCancelWorkflowExecutionData = {
-  executionId: string
-  workspaceId: string
-}
-
-export type WorkflowExecutionsCancelWorkflowExecutionResponse = void
-
-export type WorkflowExecutionsTerminateWorkflowExecutionData = {
-  executionId: string
-  requestBody: WorkflowExecutionTerminate
-  workspaceId: string
-}
-
-export type WorkflowExecutionsTerminateWorkflowExecutionResponse = void
-
 export type ActionsBatchUpdatePositionsData = {
   requestBody: BatchPositionUpdate
   workflowId: string
@@ -17583,1900 +16895,6 @@ export type ActionsDeleteActionData = {
 }
 
 export type ActionsDeleteActionResponse = void
-
-export type WorkflowsListTagsData = {
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsListTagsResponse = Array<TagRead>
-
-export type WorkflowsAddTagData = {
-  requestBody: WorkflowTagCreate
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsAddTagResponse = unknown
-
-export type WorkflowsRemoveTagData = {
-  tagId: string
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsRemoveTagResponse = void
-
-export type WorkflowsPublishWorkflowData = {
-  requestBody: WorkflowDslPublish
-  workflowId: string
-  workspaceId: string
-}
-
-export type WorkflowsPublishWorkflowResponse = WorkflowDslPublishResult
-
-export type WorkflowsListWorkflowRepositoriesData = {
-  workspaceId: string
-}
-
-export type WorkflowsListWorkflowRepositoriesResponse =
-  Array<GitHubAppRepository>
-
-export type WorkflowsListWorkflowCommitsData = {
-  /**
-   * Branch name to fetch commits from
-   */
-  branch?: string
-  /**
-   * Maximum number of commits to return
-   */
-  limit?: number
-  workspaceId: string
-}
-
-export type WorkflowsListWorkflowCommitsResponse = Array<GitCommitInfo>
-
-export type WorkflowsListWorkflowBranchesData = {
-  /**
-   * Maximum number of branches to return
-   */
-  limit?: number
-  workspaceId: string
-}
-
-export type WorkflowsListWorkflowBranchesResponse = Array<GitBranchInfo>
-
-export type WorkflowsExportWorkspaceSyncData = {
-  requestBody: WorkspaceSyncExportRequest_Input
-  workspaceId: string
-}
-
-export type WorkflowsExportWorkspaceSyncResponse = WorkspaceSyncExportResult
-
-export type WorkflowsGetWorkspaceSyncPackageData = {
-  ref?: string | null
-  workspaceId: string
-}
-
-export type WorkflowsGetWorkspaceSyncPackageResponse = WorkspacePackageRead
-
-export type WorkflowsPreviewExportWorkspaceSyncData = {
-  requestBody: WorkspaceSyncExportPreviewRequest
-  workspaceId: string
-}
-
-export type WorkflowsPreviewExportWorkspaceSyncResponse =
-  WorkspaceSyncExportPreview
-
-export type WorkflowsPullWorkflowsData = {
-  requestBody: WorkflowSyncPullRequest
-  workspaceId: string
-}
-
-export type WorkflowsPullWorkflowsResponse = PullResult
-
-export type ManagedResourcesListManagedResourcesData = {
-  cursor?: string | null
-  limit?: number
-  resourceType?: SyncResourceType | null
-  workspaceId: string
-}
-
-export type ManagedResourcesListManagedResourcesResponse =
-  Page_ManagedResourceRead_
-
-export type ManagedResourcesListDetachedCopiesData = {
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type ManagedResourcesListDetachedCopiesResponse = Page_DetachedCopyRead_
-
-export type ManagedResourcesDetachManagedResourceData = {
-  requestBody: ManagedResourceDetach
-  workspaceId: string
-}
-
-export type ManagedResourcesDetachManagedResourceResponse = DetachedCopy
-
-export type WorkflowsCreateSyncOperationData = {
-  requestBody: SyncOperationCreate_Input
-  workspaceId: string
-}
-
-export type WorkflowsCreateSyncOperationResponse = SyncOperationRead
-
-export type WorkflowsListSyncOperationsData = {
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type WorkflowsListSyncOperationsResponse = Page_SyncOperationRead_
-
-export type WorkflowsGetSyncOperationData = {
-  operationId: string
-  workspaceId: string
-}
-
-export type WorkflowsGetSyncOperationResponse = SyncOperationRead
-
-export type WorkflowsApplySyncOperationData = {
-  operationId: string
-  requestBody: SyncOperationCommand
-  workspaceId: string
-}
-
-export type WorkflowsApplySyncOperationResponse = SyncOperationRead
-
-export type WorkflowsRetrySyncOperationData = {
-  operationId: string
-  requestBody: SyncOperationCommand
-  workspaceId: string
-}
-
-export type WorkflowsRetrySyncOperationResponse = SyncOperationRead
-
-export type WorkflowsListSyncDiffsData = {
-  cursor?: string | null
-  operationId: string
-  workspaceId: string
-}
-
-export type WorkflowsListSyncDiffsResponse = SyncDiffPage
-
-export type WorkflowsGetSyncDiffData = {
-  index: number
-  operationId: string
-  workspaceId: string
-}
-
-export type WorkflowsGetSyncDiffResponse = PullResourceDiff
-
-export type SecretsCreateSecretReferenceData = {
-  requestBody: SecretReferenceCreate
-  workspaceId: string
-}
-
-export type SecretsCreateSecretReferenceResponse = unknown
-
-export type SecretsUpdateSecretReferenceData = {
-  requestBody: SecretReferenceUpdate
-  secretId: string
-  workspaceId: string
-}
-
-export type SecretsUpdateSecretReferenceResponse = void
-
-export type SecretsCheckSecretReferenceData = {
-  secretId: string
-  workspaceId: string
-}
-
-export type SecretsCheckSecretReferenceResponse = SecretReferenceCheckResult
-
-export type SecretsCreateAwsSecretReferenceData = {
-  requestBody: AwsSecretReferenceCreate
-  workspaceId: string
-}
-
-export type SecretsCreateAwsSecretReferenceResponse = unknown
-
-export type SecretsUpdateAwsSecretReferenceData = {
-  requestBody: AwsSecretReferenceUpdate
-  secretId: string
-  workspaceId: string
-}
-
-export type SecretsUpdateAwsSecretReferenceResponse = void
-
-export type SecretsCheckAwsSecretReferenceData = {
-  secretId: string
-  workspaceId: string
-}
-
-export type SecretsCheckAwsSecretReferenceResponse = SecretReferenceCheckResult
-
-export type SecretsListAuthorizedSecretStoresData = {
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type SecretsListAuthorizedSecretStoresResponse =
-  Page_WorkspaceSecretStoreRead_
-
-export type SecretsSearchSecretsData = {
-  environment: string
-  /**
-   * Filter by secret ID
-   */
-  id?: Array<string> | null
-  /**
-   * Filter by secret name
-   */
-  name?: Array<string> | null
-  /**
-   * Filter by secret type
-   */
-  type?: Array<SecretType> | null
-  workspaceId: string
-}
-
-export type SecretsSearchSecretsResponse = Array<SecretRead>
-
-export type SecretsListSecretsData = {
-  /**
-   * Filter by secret type
-   */
-  type?: Array<SecretType> | null
-  workspaceId: string
-}
-
-export type SecretsListSecretsResponse = Array<SecretReadMinimal>
-
-export type SecretsCreateSecretData = {
-  requestBody: SecretCreate
-  workspaceId: string
-}
-
-export type SecretsCreateSecretResponse = SecretReadMinimal
-
-export type SecretsListSecretDefinitionsData = {
-  workspaceId: string
-}
-
-export type SecretsListSecretDefinitionsResponse = Array<SecretDefinition>
-
-export type SecretsGetAwsAssumeRoleAccessData = {
-  workspaceId: string
-}
-
-export type SecretsGetAwsAssumeRoleAccessResponse = AwsAssumeRoleAccessRead
-
-export type SecretsGetSecretByNameData = {
-  secretName: string
-  workspaceId: string
-}
-
-export type SecretsGetSecretByNameResponse = SecretRead
-
-export type SecretsUpdateSecretByIdData = {
-  requestBody: SecretUpdate
-  secretId: string
-  workspaceId: string
-}
-
-export type SecretsUpdateSecretByIdResponse = SecretReadMinimal
-
-export type SecretsDeleteSecretByIdData = {
-  secretId: string
-  workspaceId: string
-}
-
-export type SecretsDeleteSecretByIdResponse = void
-
-export type VariablesSearchVariablesData = {
-  environment?: string | null
-  /**
-   * Filter by variable ID
-   */
-  id?: Array<string> | null
-  /**
-   * Filter by variable name
-   */
-  name?: Array<string> | null
-  workspaceId: string
-}
-
-export type VariablesSearchVariablesResponse = Array<VariableRead>
-
-export type VariablesListVariablesData = {
-  environment?: string | null
-  workspaceId: string
-}
-
-export type VariablesListVariablesResponse = Array<VariableReadMinimal>
-
-export type VariablesCreateVariableData = {
-  requestBody: VariableCreate
-  workspaceId: string
-}
-
-export type VariablesCreateVariableResponse = VariableRead
-
-export type VariablesGetVariableByNameData = {
-  environment?: string | null
-  variableName: string
-  workspaceId: string
-}
-
-export type VariablesGetVariableByNameResponse = VariableRead
-
-export type VariablesUpdateVariableByIdData = {
-  requestBody: VariableUpdate
-  variableId: string
-  workspaceId: string
-}
-
-export type VariablesUpdateVariableByIdResponse = VariableRead
-
-export type VariablesDeleteVariableByIdData = {
-  variableId: string
-  workspaceId: string
-}
-
-export type VariablesDeleteVariableByIdResponse = void
-
-export type TunnelsListTunnelsData = {
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type TunnelsListTunnelsResponse = Page_TunnelRead_
-
-export type TunnelsCreateTunnelData = {
-  requestBody: TunnelCreate
-  workspaceId: string
-}
-
-export type TunnelsCreateTunnelResponse = TunnelRead
-
-export type TunnelsGetTunnelAvailabilityData = {
-  workspaceId: string
-}
-
-export type TunnelsGetTunnelAvailabilityResponse = TunnelAvailabilityRead
-
-export type TunnelsCreateManagedTunnelData = {
-  requestBody: ManagedTunnelCreate
-  workspaceId: string
-}
-
-export type TunnelsCreateManagedTunnelResponse = ManagedTunnelCreated
-
-export type TunnelsGetTunnelStatusData = {
-  tunnelId: string
-  workspaceId: string
-}
-
-export type TunnelsGetTunnelStatusResponse = TunnelStatusRead
-
-export type TunnelsGetTunnelData = {
-  tunnelId: string
-  workspaceId: string
-}
-
-export type TunnelsGetTunnelResponse = TunnelDetailRead
-
-export type TunnelsUpdateTunnelData = {
-  requestBody: TunnelUpdate
-  tunnelId: string
-  workspaceId: string
-}
-
-export type TunnelsUpdateTunnelResponse = TunnelRead
-
-export type TunnelsDeleteTunnelData = {
-  tunnelId: string
-  workspaceId: string
-}
-
-export type TunnelsDeleteTunnelResponse = void
-
-export type TunnelsIssueTunnelGatewayKeyData = {
-  tunnelId: string
-  workspaceId: string
-}
-
-export type TunnelsIssueTunnelGatewayKeyResponse = TunnelGatewayKeyRead
-
-export type SchedulesListSchedulesData = {
-  workflowId?: string | null
-  workspaceId: string
-}
-
-export type SchedulesListSchedulesResponse = Array<ScheduleRead>
-
-export type SchedulesCreateScheduleData = {
-  requestBody: ScheduleCreate
-  workspaceId: string
-}
-
-export type SchedulesCreateScheduleResponse = ScheduleRead
-
-export type SchedulesGetScheduleData = {
-  scheduleId: string
-  workspaceId: string
-}
-
-export type SchedulesGetScheduleResponse = ScheduleRead
-
-export type SchedulesUpdateScheduleData = {
-  requestBody: ScheduleUpdate
-  scheduleId: string
-  workspaceId: string
-}
-
-export type SchedulesUpdateScheduleResponse = ScheduleRead
-
-export type SchedulesDeleteScheduleData = {
-  scheduleId: string
-  workspaceId: string
-}
-
-export type SchedulesDeleteScheduleResponse = void
-
-export type SchedulesSearchSchedulesData = {
-  requestBody: ScheduleSearch
-  workspaceId: string
-}
-
-export type SchedulesSearchSchedulesResponse = Array<ScheduleRead>
-
-export type TagsListTagsData = {
-  workspaceId: string
-}
-
-export type TagsListTagsResponse = Array<TagRead>
-
-export type TagsCreateTagData = {
-  requestBody: TagCreate
-  workspaceId: string
-}
-
-export type TagsCreateTagResponse = TagRead
-
-export type TagsGetTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type TagsGetTagResponse = TagRead
-
-export type TagsUpdateTagData = {
-  requestBody: TagUpdate
-  tagId: string
-  workspaceId: string
-}
-
-export type TagsUpdateTagResponse = TagRead
-
-export type TagsDeleteTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type TagsDeleteTagResponse = unknown
-
-export type UsersUsersCurrentUserResponse = UserRead
-
-export type UsersUsersPatchCurrentUserData = {
-  requestBody: UserSelfUpdate
-}
-
-export type UsersUsersPatchCurrentUserResponse = UserRead
-
-export type UsersGetCurrentUserLoginMethodsResponse = LoginMethodsRead
-
-export type UsersChangeCurrentUserPasswordData = {
-  requestBody: PasswordChange
-}
-
-export type UsersChangeCurrentUserPasswordResponse = void
-
-export type UsersSearchUserData = {
-  email?: string | null
-  workspaceId?: string | null
-}
-
-export type UsersSearchUserResponse = UserSearchRead
-
-export type OrganizationGetOrganizationResponse =
-  tracecat__organization__schemas__OrgRead
-
-export type OrganizationDeleteOrganizationData = {
-  /**
-   * Must exactly match the organization name.
-   */
-  confirm?: string | null
-}
-
-export type OrganizationDeleteOrganizationResponse = void
-
-export type OrganizationListCurrentUserOrganizationMembershipsResponse =
-  Array<tracecat__organization__schemas__OrgRead>
-
-export type OrganizationListOrganizationDomainsResponse =
-  Array<tracecat__organization__schemas__OrgDomainRead>
-
-export type OrganizationGetOrganizationEntitlementsResponse =
-  EffectiveEntitlements
-
-export type OrganizationGetOrganizationLimitsResponse = OrganizationLimitsRead
-
-export type OrganizationGetCurrentOrgMemberResponse = OrgMemberDetail
-
-export type OrganizationListOrgMembersResponse = Array<OrgMemberRead>
-
-export type OrganizationTraceOrgMemberAccessData = {
-  userId: string
-}
-
-export type OrganizationTraceOrgMemberAccessResponse = MemberAccessTrace
-
-export type OrganizationDeleteOrgMemberData = {
-  userId: string
-}
-
-export type OrganizationDeleteOrgMemberResponse = void
-
-export type OrganizationUpdateOrgMemberData = {
-  requestBody: OrgMemberUpdate
-  userId: string
-}
-
-export type OrganizationUpdateOrgMemberResponse = OrgMemberDetail
-
-export type OrganizationChangeOrgMemberEmailData = {
-  requestBody: OrgMemberEmailUpdate
-  userId: string
-}
-
-export type OrganizationChangeOrgMemberEmailResponse = void
-
-export type OrganizationListSessionsResponse = Array<SessionRead>
-
-export type OrganizationDeleteSessionData = {
-  sessionId: string
-}
-
-export type OrganizationDeleteSessionResponse = void
-
-export type InvitationsCreateInvitationData = {
-  requestBody: InvitationCreate
-}
-
-export type InvitationsCreateInvitationResponse = InvitationRead
-
-export type InvitationsAcceptInvitationData = {
-  requestBody: InvitationAccept
-}
-
-export type InvitationsAcceptInvitationResponse = {
-  [key: string]: string
-}
-
-export type InvitationsListMyPendingInvitationsResponse =
-  Array<PendingInvitationRead>
-
-export type InvitationsGetInvitationByTokenData = {
-  token: string
-}
-
-export type InvitationsGetInvitationByTokenResponse = InvitationReadMinimal
-
-export type InvitationsRevokeInvitationData = {
-  invitationId: string
-}
-
-export type InvitationsRevokeInvitationResponse = void
-
-export type InvitationsResendInvitationData = {
-  invitationId: string
-}
-
-export type InvitationsResendInvitationResponse = InvitationRead
-
-export type InvitationsGetInvitationTokenData = {
-  invitationId: string
-}
-
-export type InvitationsGetInvitationTokenResponse = InvitationTokenRead
-
-export type ServiceAccountsListOrganizationServiceAccountsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-}
-
-export type ServiceAccountsListOrganizationServiceAccountsResponse =
-  CursorPaginatedResponse_ServiceAccountRead_
-
-export type ServiceAccountsCreateOrganizationServiceAccountData = {
-  requestBody: ServiceAccountCreate
-}
-
-export type ServiceAccountsCreateOrganizationServiceAccountResponse =
-  ServiceAccountApiKeyIssueResponse
-
-export type ServiceAccountsListOrganizationServiceAccountScopesResponse =
-  ServiceAccountScopeList
-
-export type ServiceAccountsGetOrganizationServiceAccountData = {
-  serviceAccountId: string
-}
-
-export type ServiceAccountsGetOrganizationServiceAccountResponse =
-  ServiceAccountRead
-
-export type ServiceAccountsUpdateOrganizationServiceAccountData = {
-  requestBody: ServiceAccountUpdate
-  serviceAccountId: string
-}
-
-export type ServiceAccountsUpdateOrganizationServiceAccountResponse =
-  ServiceAccountRead
-
-export type ServiceAccountsListOrganizationServiceAccountApiKeysData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  serviceAccountId: string
-}
-
-export type ServiceAccountsListOrganizationServiceAccountApiKeysResponse =
-  CursorPaginatedResponse_ServiceAccountApiKeyRead_
-
-export type ServiceAccountsCreateOrganizationServiceAccountApiKeyData = {
-  requestBody: ServiceAccountApiKeyCreate
-  serviceAccountId: string
-}
-
-export type ServiceAccountsCreateOrganizationServiceAccountApiKeyResponse =
-  ServiceAccountApiKeyIssueResponse
-
-export type ServiceAccountsDisableOrganizationServiceAccountData = {
-  serviceAccountId: string
-}
-
-export type ServiceAccountsDisableOrganizationServiceAccountResponse = void
-
-export type ServiceAccountsEnableOrganizationServiceAccountData = {
-  serviceAccountId: string
-}
-
-export type ServiceAccountsEnableOrganizationServiceAccountResponse = void
-
-export type ServiceAccountsRevokeOrganizationServiceAccountApiKeyData = {
-  apiKeyId: string
-  serviceAccountId: string
-}
-
-export type ServiceAccountsRevokeOrganizationServiceAccountApiKeyResponse = void
-
-export type AgentListModelsResponse = {
-  [key: string]: ModelConfig
-}
-
-export type AgentListProvidersResponse = Array<string>
-
-export type AgentGetProvidersStatusResponse = {
-  [key: string]: boolean
-}
-
-export type AgentListProviderCredentialConfigsResponse =
-  Array<ProviderCredentialConfig>
-
-export type AgentGetProviderCredentialConfigData = {
-  provider: string
-}
-
-export type AgentGetProviderCredentialConfigResponse = ProviderCredentialConfig
-
-export type AgentCreateProviderCredentialsData = {
-  requestBody: ModelCredentialCreate
-}
-
-export type AgentCreateProviderCredentialsResponse = {
-  [key: string]: string
-}
-
-export type AgentUpdateProviderCredentialsData = {
-  provider: string
-  requestBody: ModelCredentialUpdate
-}
-
-export type AgentUpdateProviderCredentialsResponse = {
-  [key: string]: string
-}
-
-export type AgentDeleteProviderCredentialsData = {
-  provider: string
-}
-
-export type AgentDeleteProviderCredentialsResponse = {
-  [key: string]: string
-}
-
-export type AgentRefreshProviderModelsData = {
-  provider: string
-}
-
-export type AgentRefreshProviderModelsResponse = {
-  [key: string]: number
-}
-
-export type AgentSubscribeBedrockModelData = {
-  catalogId: string
-}
-
-export type AgentSubscribeBedrockModelResponse = BedrockSubscriptionRead
-
-export type AgentGetDefaultModelResponse = string | null
-
-export type AgentSetDefaultModelData = {
-  requestBody: DefaultModelSelectionUpdate
-}
-
-export type AgentSetDefaultModelResponse = DefaultModelSelection
-
-export type AgentGetDefaultModelSelectionResponse = DefaultModelSelection | null
-
-export type AgentSetDefaultModelSelectionData = {
-  requestBody: DefaultModelSelectionUpdate
-}
-
-export type AgentSetDefaultModelSelectionResponse = DefaultModelSelection
-
-export type ListCatalogData = {
-  cursor?: string | null
-  limit?: number
-  modelName?: string | null
-  provider?: string | null
-}
-
-export type ListCatalogResponse = AgentCatalogListResponse
-
-export type CreateCatalogEntryData = {
-  requestBody:
-    | BedrockCatalogCreate
-    | AzureOpenAICatalogCreate
-    | AzureAICatalogCreate
-    | VertexAICatalogCreate
-}
-
-export type CreateCatalogEntryResponse = AgentCatalogRead
-
-export type GetCatalogEntryData = {
-  catalogId: string
-}
-
-export type GetCatalogEntryResponse = AgentCatalogRead
-
-export type UpdateCatalogEntryData = {
-  catalogId: string
-  requestBody:
-    | BedrockCatalogUpdate
-    | AzureOpenAICatalogUpdate
-    | AzureAICatalogUpdate
-    | VertexAICatalogUpdate
-}
-
-export type UpdateCatalogEntryResponse = AgentCatalogRead
-
-export type DeleteCatalogEntryData = {
-  catalogId: string
-}
-
-export type DeleteCatalogEntryResponse = void
-
-export type GetWorkspaceModelsData = {
-  workspaceId: string
-}
-
-export type GetWorkspaceModelsResponse = WorkspaceAgentModelListResponse
-
-export type GetWorkspaceModelAccessData = {
-  workspaceId: string
-}
-
-export type GetWorkspaceModelAccessResponse = WorkspaceAgentModelAccessRead
-
-export type UpdateWorkspaceModelAccessData = {
-  requestBody: WorkspaceAgentModelAccessUpdate
-  workspaceId: string
-}
-
-export type UpdateWorkspaceModelAccessResponse = WorkspaceAgentModelAccessRead
-
-export type EnableModelData = {
-  requestBody: AgentModelAccessCreate
-}
-
-export type EnableModelResponse = AgentModelAccessRead
-
-export type ListEnabledModelsData = {
-  cursor?: string | null
-  limit?: number
-  workspaceId?: string | null
-}
-
-export type ListEnabledModelsResponse = AgentModelAccessListResponse
-
-export type DisableModelData = {
-  accessId: string
-}
-
-export type DisableModelResponse = void
-
-export type CreateCustomProviderData = {
-  requestBody: AgentCustomProviderCreate
-}
-
-export type CreateCustomProviderResponse = AgentCustomProviderRead
-
-export type ListCustomProvidersData = {
-  cursor?: string | null
-  limit?: number
-}
-
-export type ListCustomProvidersResponse = AgentCustomProviderListResponse
-
-export type GetCustomProviderData = {
-  providerId: string
-}
-
-export type GetCustomProviderResponse = AgentCustomProviderRead
-
-export type UpdateCustomProviderData = {
-  providerId: string
-  requestBody: AgentCustomProviderUpdate
-}
-
-export type UpdateCustomProviderResponse = AgentCustomProviderRead
-
-export type DeleteCustomProviderData = {
-  providerId: string
-}
-
-export type DeleteCustomProviderResponse = void
-
-export type RefreshCustomProviderCatalogData = {
-  providerId: string
-}
-
-export type RefreshCustomProviderCatalogResponse = unknown
-
-export type ValidateCustomProviderConnectionData = {
-  requestBody: AgentCustomProviderCreate
-}
-
-export type ValidateCustomProviderConnectionResponse = {
-  [key: string]: boolean
-}
-
-export type AgentGetWorkspaceProvidersStatusData = {
-  workspaceId: string
-}
-
-export type AgentGetWorkspaceProvidersStatusResponse = {
-  [key: string]: boolean
-}
-
-export type AgentChannelsCreateChannelTokenData = {
-  requestBody: AgentChannelTokenCreate
-  workspaceId: string
-}
-
-export type AgentChannelsCreateChannelTokenResponse = AgentChannelTokenRead
-
-export type AgentChannelsListChannelTokensData = {
-  /**
-   * Filter by agent preset
-   */
-  agentPresetId?: string | null
-  /**
-   * Filter by channel type
-   */
-  channelType?: ChannelType | null
-  workspaceId: string
-}
-
-export type AgentChannelsListChannelTokensResponse =
-  Array<AgentChannelTokenRead>
-
-export type AgentChannelsUpdateChannelTokenData = {
-  requestBody: AgentChannelTokenUpdate
-  tokenId: string
-  workspaceId: string
-}
-
-export type AgentChannelsUpdateChannelTokenResponse = AgentChannelTokenRead
-
-export type AgentChannelsDeleteChannelTokenData = {
-  tokenId: string
-  workspaceId: string
-}
-
-export type AgentChannelsDeleteChannelTokenResponse = void
-
-export type AgentChannelsRotateChannelTokenData = {
-  tokenId: string
-  workspaceId: string
-}
-
-export type AgentChannelsRotateChannelTokenResponse = AgentChannelTokenRead
-
-export type AgentChannelsStartSlackOauthData = {
-  requestBody: SlackOAuthStartRequest
-  workspaceId: string
-}
-
-export type AgentChannelsStartSlackOauthResponse = SlackOAuthStartResponse
-
-export type AgentChannelBotsListBotsData = {
-  agentPresetId?: string | null
-  appOwner?: ChannelBotAppOwner | null
-  cursor?: string | null
-  limit?: number
-  provider?: ChannelBotProvider | null
-  workspaceId: string
-}
-
-export type AgentChannelBotsListBotsResponse =
-  CursorPaginatedResponse_AgentChannelBotRead_
-
-export type AgentChannelBotsCreateBotData = {
-  requestBody: AgentChannelBotCreate
-  workspaceId: string
-}
-
-export type AgentChannelBotsCreateBotResponse = AgentChannelBotRead
-
-export type AgentChannelBotsUpdateBotData = {
-  botId: string
-  requestBody: AgentChannelBotUpdate
-  workspaceId: string
-}
-
-export type AgentChannelBotsUpdateBotResponse = AgentChannelBotRead
-
-export type AgentChannelBotsRotateBotEndpointData = {
-  botId: string
-  workspaceId: string
-}
-
-export type AgentChannelBotsRotateBotEndpointResponse = AgentChannelBotRead
-
-export type AgentChannelBotsDisconnectBotData = {
-  botId: string
-  workspaceId: string
-}
-
-export type AgentChannelBotsDisconnectBotResponse = AgentChannelBotRead
-
-export type AgentChannelBotsInstallBotData = {
-  requestBody: ChannelBotInstall
-  workspaceId: string
-}
-
-export type AgentChannelBotsInstallBotResponse = ChannelBotInstallResult
-
-export type AgentChannelBotsListPlatformAppsData = {
-  workspaceId: string
-}
-
-export type AgentChannelBotsListPlatformAppsResponse =
-  Array<ChannelBotPlatformApp>
-
-export type AgentChannelBotsInstallPlatformBotData = {
-  requestBody: ChannelBotPlatformInstall
-  workspaceId: string
-}
-
-export type AgentChannelBotsInstallPlatformBotResponse = ChannelBotInstallResult
-
-export type AgentChannelBotsGetBotAppManifestData = {
-  appName: string
-  botId: string
-  workspaceId: string
-}
-
-export type AgentChannelBotsGetBotAppManifestResponse = ChannelBotAppManifest
-
-export type AgentChannelBotsListWorkspaceRoutesData = {
-  cursor?: string | null
-  limit?: number
-  q?: string | null
-  workspaceId: string
-}
-
-export type AgentChannelBotsListWorkspaceRoutesResponse =
-  AgentChannelWorkspaceRoutesPage
-
-export type AgentChannelBotsListBotRoutesData = {
-  agentPresetId?: string | null
-  botId: string
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type AgentChannelBotsListBotRoutesResponse =
-  CursorPaginatedResponse_AgentChannelRouteRead_
-
-export type AgentChannelBotsAddBotRouteData = {
-  botId: string
-  requestBody: AgentChannelRouteSet
-  workspaceId: string
-}
-
-export type AgentChannelBotsAddBotRouteResponse = AgentChannelRouteRead
-
-export type AgentChannelBotsSetBotRouteData = {
-  botId: string
-  requestBody: AgentChannelRouteSet
-  workspaceId: string
-}
-
-export type AgentChannelBotsSetBotRouteResponse = AgentChannelRouteRead
-
-export type AgentChannelBotsDeleteBotRouteData = {
-  botId: string
-  providerChannelId: string
-  workspaceId: string
-}
-
-export type AgentChannelBotsDeleteBotRouteResponse = void
-
-export type AgentChannelBotsListBotChannelsData = {
-  botId: string
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type AgentChannelBotsListBotChannelsResponse =
-  CursorPaginatedResponse_ChannelBotChannel_
-
-export type AgentChannelBotsListBotRoutableChannelsData = {
-  botId: string
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type AgentChannelBotsListBotRoutableChannelsResponse =
-  CursorPaginatedResponse_ChannelBotChannel_
-
-export type AgentPresetsListAgentPresetsData = {
-  useInChat?: boolean | null
-  workspaceId: string
-}
-
-export type AgentPresetsListAgentPresetsResponse = Array<AgentPresetReadMinimal>
-
-export type AgentPresetsCreateAgentPresetData = {
-  requestBody: AgentPresetCreate
-  workspaceId: string
-}
-
-export type AgentPresetsCreateAgentPresetResponse = AgentPresetRead
-
-export type AgentPresetsListAgentPresetWorkflowReferencesData = {
-  cursor?: string | null
-  limit?: number
-  workspaceId: string
-}
-
-export type AgentPresetsListAgentPresetWorkflowReferencesResponse =
-  CursorPaginatedResponse_AgentPresetWorkflowReference_
-
-export type AgentPresetsPreviewToolPolicyData = {
-  requestBody: AgentPresetToolPolicyPreview
-  workspaceId: string
-}
-
-export type AgentPresetsPreviewToolPolicyResponse = AgentPresetToolPolicyRead
-
-export type AgentPresetsListAgentPresetApproverOptionsData = {
-  cursor?: string | null
-  limit?: number
-  search?: string | null
-  workspaceId: string
-}
-
-export type AgentPresetsListAgentPresetApproverOptionsResponse =
-  CursorPaginatedResponse_AgentPresetApproverRead_
-
-export type AgentPresetsListAgentPresetApproversData = {
-  cursor?: string | null
-  limit?: number
-  presetId: string
-  workspaceId: string
-}
-
-export type AgentPresetsListAgentPresetApproversResponse =
-  CursorPaginatedResponse_AgentPresetApproverRead_
-
-export type AgentPresetsAddAgentPresetApproversData = {
-  presetId: string
-  requestBody: AgentPresetApproversUpdate
-  workspaceId: string
-}
-
-export type AgentPresetsAddAgentPresetApproversResponse =
-  Array<AgentPresetApproverRead>
-
-export type AgentPresetsRemoveAgentPresetApproversData = {
-  presetId: string
-  requestBody: AgentPresetApproversUpdate
-  workspaceId: string
-}
-
-export type AgentPresetsRemoveAgentPresetApproversResponse = void
-
-export type AgentPresetsGetAgentPresetData = {
-  presetId: string
-  workspaceId: string
-}
-
-export type AgentPresetsGetAgentPresetResponse = AgentPresetRead
-
-export type AgentPresetsUpdateAgentPresetData = {
-  presetId: string
-  requestBody: AgentPresetUpdate
-  workspaceId: string
-}
-
-export type AgentPresetsUpdateAgentPresetResponse = AgentPresetRead
-
-export type AgentPresetsDeleteAgentPresetData = {
-  presetId: string
-  workspaceId: string
-}
-
-export type AgentPresetsDeleteAgentPresetResponse = void
-
-export type AgentPresetsGetAgentPresetBySlugData = {
-  slug: string
-  workspaceId: string
-}
-
-export type AgentPresetsGetAgentPresetBySlugResponse = AgentPresetRead
-
-export type AgentPresetsListAgentPresetChannelToolsData = {
-  presetId: string
-  workspaceId: string
-}
-
-export type AgentPresetsListAgentPresetChannelToolsResponse =
-  AgentPresetChannelToolsRead
-
-export type AgentPresetsListAgentPresetVersionsData = {
-  cursor?: string | null
-  limit?: number
-  presetId: string
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type AgentPresetsListAgentPresetVersionsResponse =
-  CursorPaginatedResponse_AgentPresetVersionReadMinimal_
-
-export type AgentPresetsGetAgentPresetVersionData = {
-  presetId: string
-  versionId: string
-  workspaceId: string
-}
-
-export type AgentPresetsGetAgentPresetVersionResponse = AgentPresetVersionRead
-
-export type AgentPresetsCompareAgentPresetVersionsData = {
-  /**
-   * Version ID to compare against
-   */
-  compareTo: string
-  presetId: string
-  versionId: string
-  workspaceId: string
-}
-
-export type AgentPresetsCompareAgentPresetVersionsResponse =
-  AgentPresetVersionDiff
-
-export type AgentPresetsRestoreAgentPresetVersionData = {
-  presetId: string
-  versionId: string
-  workspaceId: string
-}
-
-export type AgentPresetsRestoreAgentPresetVersionResponse = AgentPresetRead
-
-export type AgentPresetsMoveAgentPresetToFolderData = {
-  presetId: string
-  requestBody: AgentPresetMoveToFolder
-  workspaceId: string
-}
-
-export type AgentPresetsMoveAgentPresetToFolderResponse = void
-
-export type AgentPresetsListPresetTagsData = {
-  cursor?: string | null
-  limit?: number
-  presetId: string
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type AgentPresetsListPresetTagsResponse =
-  CursorPaginatedResponse_AgentTagRead_
-
-export type AgentPresetsAddPresetTagData = {
-  presetId: string
-  requestBody: AgentPresetTagCreate
-  workspaceId: string
-}
-
-export type AgentPresetsAddPresetTagResponse = unknown
-
-export type AgentPresetsRemovePresetTagData = {
-  presetId: string
-  tagId: string
-  workspaceId: string
-}
-
-export type AgentPresetsRemovePresetTagResponse = void
-
-export type AgentFoldersGetDirectoryData = {
-  /**
-   * Folder path
-   */
-  path?: string
-  workspaceId: string
-}
-
-export type AgentFoldersGetDirectoryResponse = Array<
-  AgentPresetDirectoryItem | AgentFolderDirectoryItem
->
-
-export type AgentFoldersListFoldersData = {
-  cursor?: string | null
-  limit?: number
-  /**
-   * Parent folder path
-   */
-  parentPath?: string
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type AgentFoldersListFoldersResponse =
-  CursorPaginatedResponse_AgentFolderRead_
-
-export type AgentFoldersCreateFolderData = {
-  requestBody: AgentFolderCreate
-  workspaceId: string
-}
-
-export type AgentFoldersCreateFolderResponse = AgentFolderRead
-
-export type AgentFoldersGetFolderData = {
-  folderId: string
-  workspaceId: string
-}
-
-export type AgentFoldersGetFolderResponse = AgentFolderRead
-
-export type AgentFoldersUpdateFolderData = {
-  folderId: string
-  requestBody: AgentFolderUpdate
-  workspaceId: string
-}
-
-export type AgentFoldersUpdateFolderResponse = AgentFolderRead
-
-export type AgentFoldersDeleteFolderData = {
-  folderId: string
-  requestBody?: AgentFolderDelete | null
-  workspaceId: string
-}
-
-export type AgentFoldersDeleteFolderResponse = void
-
-export type AgentFoldersMoveFolderData = {
-  folderId: string
-  requestBody: AgentFolderMove
-  workspaceId: string
-}
-
-export type AgentFoldersMoveFolderResponse = AgentFolderRead
-
-export type AgentTagsListAgentTagsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type AgentTagsListAgentTagsResponse =
-  CursorPaginatedResponse_AgentTagRead_
-
-export type AgentTagsCreateAgentTagData = {
-  requestBody: TagCreate
-  workspaceId: string
-}
-
-export type AgentTagsCreateAgentTagResponse = AgentTagRead
-
-export type AgentTagsGetAgentTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type AgentTagsGetAgentTagResponse = AgentTagRead
-
-export type AgentTagsUpdateAgentTagData = {
-  requestBody: TagUpdate
-  tagId: string
-  workspaceId: string
-}
-
-export type AgentTagsUpdateAgentTagResponse = AgentTagRead
-
-export type AgentTagsDeleteAgentTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type AgentTagsDeleteAgentTagResponse = void
-
-export type AgentSkillsListSkillsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type AgentSkillsListSkillsResponse =
-  CursorPaginatedResponse_SkillReadMinimal_
-
-export type AgentSkillsCreateSkillData = {
-  requestBody: SkillCreate
-  workspaceId: string
-}
-
-export type AgentSkillsCreateSkillResponse = SkillRead
-
-export type AgentSkillsUploadSkillData = {
-  requestBody: SkillUpload
-  workspaceId: string
-}
-
-export type AgentSkillsUploadSkillResponse = SkillRead
-
-export type AgentSkillsGetSkillData = {
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsGetSkillResponse = SkillRead
-
-export type AgentSkillsArchiveSkillData = {
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsArchiveSkillResponse = void
-
-export type AgentSkillsMoveSkillData = {
-  requestBody: SkillMoveToFolder
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsMoveSkillResponse = void
-
-export type AgentSkillsGetSkillDraftData = {
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsGetSkillDraftResponse = SkillDraftRead
-
-export type AgentSkillsPatchSkillDraftData = {
-  requestBody: SkillDraftPatch
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsPatchSkillDraftResponse = SkillDraftRead
-
-export type AgentSkillsGetSkillDraftFileData = {
-  path: string
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsGetSkillDraftFileResponse = SkillDraftFileRead
-
-export type AgentSkillsCreateSkillDraftUploadData = {
-  requestBody: SkillUploadSessionCreate
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsCreateSkillDraftUploadResponse = SkillUploadSessionRead
-
-export type AgentSkillsPublishSkillData = {
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsPublishSkillResponse = SkillVersionRead
-
-export type AgentSkillsListSkillVersionsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsListSkillVersionsResponse =
-  CursorPaginatedResponse_SkillVersionReadMinimal_
-
-export type AgentSkillsGetSkillVersionData = {
-  skillId: string
-  versionId: string
-  workspaceId: string
-}
-
-export type AgentSkillsGetSkillVersionResponse = SkillVersionRead
-
-export type AgentSkillsGetSkillVersionFileData = {
-  path: string
-  skillId: string
-  versionId: string
-  workspaceId: string
-}
-
-export type AgentSkillsGetSkillVersionFileResponse = SkillDraftFileRead
-
-export type AgentSkillsRestoreSkillVersionData = {
-  skillId: string
-  versionId: string
-  workspaceId: string
-}
-
-export type AgentSkillsRestoreSkillVersionResponse = SkillReadMinimal
-
-export type SkillFoldersGetDirectoryData = {
-  /**
-   * Folder path
-   */
-  path?: string
-  workspaceId: string
-}
-
-export type SkillFoldersGetDirectoryResponse = Array<
-  SkillDirectoryItem | SkillFolderDirectoryItem
->
-
-export type SkillFoldersListFoldersData = {
-  cursor?: string | null
-  limit?: number
-  /**
-   * Parent folder path
-   */
-  parentPath?: string
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type SkillFoldersListFoldersResponse =
-  CursorPaginatedResponse_SkillFolderRead_
-
-export type SkillFoldersCreateFolderData = {
-  requestBody: SkillFolderCreate
-  workspaceId: string
-}
-
-export type SkillFoldersCreateFolderResponse = SkillFolderRead
-
-export type SkillFoldersGetFolderData = {
-  folderId: string
-  workspaceId: string
-}
-
-export type SkillFoldersGetFolderResponse = SkillFolderRead
-
-export type SkillFoldersUpdateFolderData = {
-  folderId: string
-  requestBody: SkillFolderUpdate
-  workspaceId: string
-}
-
-export type SkillFoldersUpdateFolderResponse = SkillFolderRead
-
-export type SkillFoldersDeleteFolderData = {
-  folderId: string
-  requestBody?: SkillFolderDelete | null
-  workspaceId: string
-}
-
-export type SkillFoldersDeleteFolderResponse = void
-
-export type SkillFoldersMoveFolderData = {
-  folderId: string
-  requestBody: SkillFolderMove
-  workspaceId: string
-}
-
-export type SkillFoldersMoveFolderResponse = SkillFolderRead
-
-export type SkillLibraryListLibrarySkillsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type SkillLibraryListLibrarySkillsResponse =
-  CursorPaginatedResponse_LibrarySkillRead_
-
-export type SkillLibraryBatchInstallLibrarySkillsData = {
-  requestBody: LibrarySkillBatchInstall
-  workspaceId: string
-}
-
-export type SkillLibraryBatchInstallLibrarySkillsResponse =
-  Array<LibrarySkillRead>
-
-export type SkillLibraryBatchUninstallLibrarySkillsData = {
-  requestBody: LibrarySkillBatchUninstall
-  workspaceId: string
-}
-
-export type SkillLibraryBatchUninstallLibrarySkillsResponse = void
-
-export type SkillLibraryGetLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryGetLibrarySkillResponse = LibrarySkillDetailRead
-
-export type SkillLibraryInstallLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryInstallLibrarySkillResponse = LibrarySkillRead
-
-export type SkillLibraryUninstallLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryUninstallLibrarySkillResponse = void
-
-export type SkillLibraryForkLibrarySkillData = {
-  slug: string
-  workspaceId: string
-}
-
-export type SkillLibraryForkLibrarySkillResponse = SkillRead
-
-export type SkillTagsListSkillTagsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  workspaceId: string
-}
-
-export type SkillTagsListSkillTagsResponse =
-  CursorPaginatedResponse_SkillTagRead_
-
-export type SkillTagsCreateSkillTagData = {
-  requestBody: TagCreate
-  workspaceId: string
-}
-
-export type SkillTagsCreateSkillTagResponse = SkillTagRead
-
-export type SkillTagsGetSkillTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type SkillTagsGetSkillTagResponse = SkillTagRead
-
-export type SkillTagsUpdateSkillTagData = {
-  requestBody: TagUpdate
-  tagId: string
-  workspaceId: string
-}
-
-export type SkillTagsUpdateSkillTagResponse = SkillTagRead
-
-export type SkillTagsDeleteSkillTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type SkillTagsDeleteSkillTagResponse = void
-
-export type AgentSkillsListSkillTagsData = {
-  cursor?: string | null
-  limit?: number
-  reverse?: boolean
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsListSkillTagsResponse =
-  CursorPaginatedResponse_SkillTagRead_
-
-export type AgentSkillsAddSkillTagData = {
-  requestBody: SkillTagCreate
-  skillId: string
-  workspaceId: string
-}
-
-export type AgentSkillsAddSkillTagResponse = unknown
-
-export type AgentSkillsRemoveSkillTagData = {
-  skillId: string
-  tagId: string
-  workspaceId: string
-}
-
-export type AgentSkillsRemoveSkillTagResponse = void
-
-export type AgentSessionsListAgentBackendsData = {
-  workspaceId: string
-}
-
-export type AgentSessionsListAgentBackendsResponse = Array<AgentBackendRead>
-
-export type AgentSessionsGetCurrentRetitleJobData = {
-  workspaceId: string
-}
-
-export type AgentSessionsGetCurrentRetitleJobResponse = RetitleJobRead
-
-export type AgentSessionsGetRetitleJobData = {
-  jobId: string
-  workspaceId: string
-}
-
-export type AgentSessionsGetRetitleJobResponse = RetitleJobRead
-
-export type AgentSessionsCreateRetitleJobData = {
-  workspaceId: string
-}
-
-export type AgentSessionsCreateRetitleJobResponse = RetitleJobRead
-
-export type AgentSessionsCreateSessionData = {
-  requestBody: AgentSessionCreate
-  workspaceId: string
-}
-
-export type AgentSessionsCreateSessionResponse = AgentSessionRead
-
-export type AgentSessionsListSessionsData = {
-  /**
-   * Filter by session creator. Omit to list the entire workspace.
-   */
-  createdBy?: string | null
-  /**
-   * Filter by entity ID
-   */
-  entityId?: string | null
-  /**
-   * Filter by entity type
-   */
-  entityType?: AgentSessionEntity | null
-  /**
-   * Entity types to exclude from results
-   */
-  excludeEntityTypes?: Array<AgentSessionEntity> | null
-  /**
-   * Filter by history source session ID
-   */
-  forkedFromSessionId?: string | null
-  /**
-   * Include spawned children without a parent filter
-   */
-  includeChildren?: boolean
-  /**
-   * Maximum number of sessions to return
-   */
-  limit?: number
-  /**
-   * Legacy alias for forked_from_session_id
-   * @deprecated
-   */
-  parentSessionId?: string | null
-  /**
-   * Only your chats: copilot sessions you created, and copilot or channel sessions you sent a message in.
-   */
-  participating?: boolean
-  /**
-   * Filter by spawning parent session ID
-   */
-  spawnedBySessionId?: string | null
-  workspaceId: string
-}
-
-export type AgentSessionsListSessionsResponse = Array<
-  AgentSessionRead | ChatReadMinimal
->
-
-export type AgentSessionsGetSessionData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsGetSessionResponse =
-  | AgentSessionReadWithMessages
-  | ChatRead
-
-export type AgentSessionsUpdateSessionData = {
-  requestBody: AgentSessionUpdate
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsUpdateSessionResponse = AgentSessionRead
-
-export type AgentSessionsDeleteSessionData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsDeleteSessionResponse = void
-
-export type AgentSessionsGetSessionVercelData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsGetSessionVercelResponse =
-  | AgentSessionReadVercel
-  | ChatReadVercel
-
-export type AgentSessionsRemoveSessionArtifactData = {
-  artifactId: string
-  artifactType:
-    | "case"
-    | "workflow"
-    | "run"
-    | "table"
-    | "agent"
-    | "form"
-    | "alert"
-    | "integration"
-    | "secret"
-    | "generic"
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsRemoveSessionArtifactResponse =
-  AgentSessionArtifactsRead
-
-export type AgentSessionsSendMessageData = {
-  requestBody: VercelChatRequest | ContinueRunRequest
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsSendMessageResponse = unknown
-
-export type AgentSessionsStreamSessionEventsData = {
-  /**
-   * Streaming format (e.g. 'vercel')
-   */
-  format?: "vercel" | "basic"
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsStreamSessionEventsResponse = unknown
-
-export type AgentSessionsStreamSessionFeedData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsStreamSessionFeedResponse = unknown
-
-export type AgentSessionsListPendingMessagesData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsListPendingMessagesResponse = AgentSessionPendingRead
-
-export type AgentSessionsGetSessionChannelSyncData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsGetSessionChannelSyncResponse =
-  AgentSessionChannelSyncRead
-
-export type AgentSessionsUpdateSessionChannelSyncData = {
-  requestBody: AgentSessionChannelSyncUpdate
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsUpdateSessionChannelSyncResponse =
-  AgentSessionChannelSyncRead
-
-export type AgentSessionsListSessionChannelDestinationsData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsListSessionChannelDestinationsResponse =
-  AgentSessionChannelDestinationsRead
-
-export type AgentSessionsForkSessionData = {
-  requestBody?: AgentSessionForkRequest | null
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsForkSessionResponse = AgentSessionRead
-
-export type AgentSessionsCancelSessionData = {
-  requestBody?: AgentSessionCancelRequest | null
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsCancelSessionResponse = AgentSessionCancelResponse
-
-export type AgentSessionsControlSessionData = {
-  requestBody: AgentControlRequest
-  sessionId: string
-  workspaceId: string
-}
-
-export type AgentSessionsControlSessionResponse = AgentControlReceipt
-
-export type ApprovalsSubmitApprovalsData = {
-  requestBody: ApprovalSubmission
-  sessionId: string
-  workspaceId: string
-}
-
-export type ApprovalsSubmitApprovalsResponse = void
-
-export type ApprovalsDeleteApprovalData = {
-  sessionId: string
-  workspaceId: string
-}
-
-export type ApprovalsDeleteApprovalResponse = void
 
 export type AdminGetSourceResponse = ManagedSourceSettingRead
 
@@ -19953,549 +17371,399 @@ export type AdminSlackAppMarkSlackAppSetupStepsData = {
 
 export type AdminSlackAppMarkSlackAppSetupStepsResponse = SlackPlatformAppRead
 
-export type InboxGetPendingCountData = {
+export type AgentListModelsResponse = {
+  [key: string]: ModelConfig
+}
+
+export type AgentListProvidersResponse = Array<string>
+
+export type AgentGetProvidersStatusResponse = {
+  [key: string]: boolean
+}
+
+export type AgentListProviderCredentialConfigsResponse =
+  Array<ProviderCredentialConfig>
+
+export type AgentGetProviderCredentialConfigData = {
+  provider: string
+}
+
+export type AgentGetProviderCredentialConfigResponse = ProviderCredentialConfig
+
+export type AgentCreateProviderCredentialsData = {
+  requestBody: ModelCredentialCreate
+}
+
+export type AgentCreateProviderCredentialsResponse = {
+  [key: string]: string
+}
+
+export type AgentUpdateProviderCredentialsData = {
+  provider: string
+  requestBody: ModelCredentialUpdate
+}
+
+export type AgentUpdateProviderCredentialsResponse = {
+  [key: string]: string
+}
+
+export type AgentDeleteProviderCredentialsData = {
+  provider: string
+}
+
+export type AgentDeleteProviderCredentialsResponse = {
+  [key: string]: string
+}
+
+export type AgentRefreshProviderModelsData = {
+  provider: string
+}
+
+export type AgentRefreshProviderModelsResponse = {
+  [key: string]: number
+}
+
+export type AgentSubscribeBedrockModelData = {
+  catalogId: string
+}
+
+export type AgentSubscribeBedrockModelResponse = BedrockSubscriptionRead
+
+export type AgentGetDefaultModelResponse = string | null
+
+export type AgentSetDefaultModelData = {
+  requestBody: DefaultModelSelectionUpdate
+}
+
+export type AgentSetDefaultModelResponse = DefaultModelSelection
+
+export type AgentGetDefaultModelSelectionResponse = DefaultModelSelection | null
+
+export type AgentSetDefaultModelSelectionData = {
+  requestBody: DefaultModelSelectionUpdate
+}
+
+export type AgentSetDefaultModelSelectionResponse = DefaultModelSelection
+
+export type AgentGetWorkspaceProvidersStatusData = {
   workspaceId: string
 }
 
-export type InboxGetPendingCountResponse = InboxPendingCount
+export type AgentGetWorkspaceProvidersStatusResponse = {
+  [key: string]: boolean
+}
 
-export type InboxListItemsData = {
-  /**
-   * Filter items to root sessions associated with this case
-   */
-  caseId?: string | null
-  /**
-   * Only items created at or after this time (ISO 8601)
-   */
-  createdAfter?: string | null
+export type ListCatalogData = {
   cursor?: string | null
-  /**
-   * Filter items to a single entity type
-   */
-  entityType?: AgentSessionEntity | null
-  /**
-   * Filter items to a single display group
-   */
-  group?: InboxGroup | null
   limit?: number
-  /**
-   * Column name to order by (created_at, updated_at)
-   */
-  orderBy?: "created_at" | "updated_at" | null
-  reverse?: boolean
-  /**
-   * Case-insensitive search on item title
-   */
-  search?: string | null
-  /**
-   * Sort direction (asc or desc)
-   */
-  sort?: "asc" | "desc" | null
-  /**
-   * Only items updated at or after this time (ISO 8601)
-   */
-  updatedAfter?: string | null
-  workspaceId: string
+  modelName?: string | null
+  provider?: string | null
 }
 
-export type InboxListItemsResponse = CursorPaginatedResponse_InboxItemRead_
+export type ListCatalogResponse = AgentCatalogListResponse
 
-export type EditorListFunctionsData = {
-  workspaceId: string
+export type CreateCatalogEntryData = {
+  requestBody:
+    | BedrockCatalogCreate
+    | AzureOpenAICatalogCreate
+    | AzureAICatalogCreate
+    | VertexAICatalogCreate
 }
 
-export type EditorListFunctionsResponse = Array<EditorFunctionRead>
+export type CreateCatalogEntryResponse = AgentCatalogRead
 
-export type EditorListActionsData = {
-  workflowId: string
-  workspaceId: string
+export type GetCatalogEntryData = {
+  catalogId: string
 }
 
-export type EditorListActionsResponse = Array<EditorActionRead>
+export type GetCatalogEntryResponse = AgentCatalogRead
 
-export type EditorValidateExpressionData = {
-  requestBody: ExpressionValidationRequest
-  workspaceId: string
+export type UpdateCatalogEntryData = {
+  catalogId: string
+  requestBody:
+    | BedrockCatalogUpdate
+    | AzureOpenAICatalogUpdate
+    | AzureAICatalogUpdate
+    | VertexAICatalogUpdate
 }
 
-export type EditorValidateExpressionResponse = ExpressionValidationResponse
+export type UpdateCatalogEntryResponse = AgentCatalogRead
 
-export type EditorFieldSchemaData = {
-  workspaceId: string
+export type DeleteCatalogEntryData = {
+  catalogId: string
 }
 
-export type EditorFieldSchemaResponse = EditorComponent
+export type DeleteCatalogEntryResponse = void
 
-export type RegistryRepositoriesSyncRegistryRepositoryData = {
-  repositoryId: string
-  requestBody?: RegistryRepositorySync | null
-}
-
-export type RegistryRepositoriesSyncRegistryRepositoryResponse =
-  tracecat__registry__repositories__schemas__RegistrySyncResponse
-
-export type RegistryRepositoriesListRepositoryVersionsData = {
-  repositoryId: string
-}
-
-export type RegistryRepositoriesListRepositoryVersionsResponse =
-  Array<tracecat__registry__repositories__schemas__RegistryVersionRead>
-
-export type RegistryRepositoriesListRegistryRepositoriesResponse =
-  Array<RegistryRepositoryReadMinimal>
-
-export type RegistryRepositoriesCreateRegistryRepositoryData = {
-  requestBody: RegistryRepositoryCreate
-}
-
-export type RegistryRepositoriesCreateRegistryRepositoryResponse =
-  RegistryRepositoryRead
-
-export type RegistryRepositoriesGetRegistryRepositoryData = {
-  repositoryId: string
-}
-
-export type RegistryRepositoriesGetRegistryRepositoryResponse =
-  RegistryRepositoryRead
-
-export type RegistryRepositoriesUpdateRegistryRepositoryData = {
-  repositoryId: string
-  requestBody: RegistryRepositoryUpdate
-}
-
-export type RegistryRepositoriesUpdateRegistryRepositoryResponse =
-  RegistryRepositoryRead
-
-export type RegistryRepositoriesDeleteRegistryRepositoryData = {
-  repositoryId: string
-}
-
-export type RegistryRepositoriesDeleteRegistryRepositoryResponse = void
-
-export type RegistryRepositoriesListRepositoryCommitsData = {
-  branch?: string
+export type AgentChannelBotsListBotsData = {
+  agentPresetId?: string | null
+  appOwner?: ChannelBotAppOwner | null
+  cursor?: string | null
   limit?: number
-  repositoryId: string
+  provider?: ChannelBotProvider | null
+  workspaceId: string
 }
 
-export type RegistryRepositoriesListRepositoryCommitsResponse =
-  Array<GitCommitInfo>
+export type AgentChannelBotsListBotsResponse =
+  CursorPaginatedResponse_AgentChannelBotRead_
 
-export type RegistryRepositoriesPromoteRegistryVersionData = {
-  repositoryId: string
-  versionId: string
+export type AgentChannelBotsCreateBotData = {
+  requestBody: AgentChannelBotCreate
+  workspaceId: string
 }
 
-export type RegistryRepositoriesPromoteRegistryVersionResponse =
-  tracecat__registry__repositories__schemas__RegistryVersionPromoteResponse
+export type AgentChannelBotsCreateBotResponse = AgentChannelBotRead
 
-export type RegistryRepositoriesDeleteRegistryVersionData = {
-  repositoryId: string
-  versionId: string
+export type AgentChannelBotsUpdateBotData = {
+  botId: string
+  requestBody: AgentChannelBotUpdate
+  workspaceId: string
 }
 
-export type RegistryRepositoriesDeleteRegistryVersionResponse = void
+export type AgentChannelBotsUpdateBotResponse = AgentChannelBotRead
 
-export type RegistryRepositoriesCompareRegistryVersionsData = {
-  compareTo: string
-  repositoryId: string
-  versionId: string
+export type AgentChannelBotsRotateBotEndpointData = {
+  botId: string
+  workspaceId: string
 }
 
-export type RegistryRepositoriesCompareRegistryVersionsResponse = VersionDiff
+export type AgentChannelBotsRotateBotEndpointResponse = AgentChannelBotRead
 
-export type RegistryRepositoriesGetPreviousRegistryVersionData = {
-  repositoryId: string
-  versionId: string
+export type AgentChannelBotsDisconnectBotData = {
+  botId: string
+  workspaceId: string
 }
 
-export type RegistryRepositoriesGetPreviousRegistryVersionResponse =
-  tracecat__registry__repositories__schemas__RegistryVersionRead | null
+export type AgentChannelBotsDisconnectBotResponse = AgentChannelBotRead
 
-export type RegistryActionsListRegistryActionsData = {
-  /**
-   * Include actions locked by missing entitlements
-   */
-  includeLocked?: boolean
+export type AgentChannelBotsInstallBotData = {
+  requestBody: ChannelBotInstall
+  workspaceId: string
 }
 
-export type RegistryActionsListRegistryActionsResponse =
-  Array<RegistryActionReadMinimal>
+export type AgentChannelBotsInstallBotResponse = ChannelBotInstallResult
 
-export type RegistryActionsGetRegistryActionData = {
-  actionName: string
+export type AgentChannelBotsListPlatformAppsData = {
+  workspaceId: string
 }
 
-export type RegistryActionsGetRegistryActionResponse = RegistryActionRead
+export type AgentChannelBotsListPlatformAppsResponse =
+  Array<ChannelBotPlatformApp>
 
-export type SettingsGetGitSettingsResponse = GitSettingsRead
-
-export type SettingsUpdateGitSettingsData = {
-  requestBody: GitSettingsUpdate
+export type AgentChannelBotsInstallPlatformBotData = {
+  requestBody: ChannelBotPlatformInstall
+  workspaceId: string
 }
 
-export type SettingsUpdateGitSettingsResponse = void
+export type AgentChannelBotsInstallPlatformBotResponse = ChannelBotInstallResult
 
-export type SettingsGetSamlSettingsResponse = SAMLSettingsRead
-
-export type SettingsUpdateSamlSettingsData = {
-  requestBody: SAMLSettingsUpdate
+export type AgentChannelBotsGetBotAppManifestData = {
+  appName: string
+  botId: string
+  workspaceId: string
 }
 
-export type SettingsUpdateSamlSettingsResponse = void
+export type AgentChannelBotsGetBotAppManifestResponse = ChannelBotAppManifest
 
-export type SettingsGetAppSettingsResponse = AppSettingsRead
-
-export type SettingsUpdateAppSettingsData = {
-  requestBody: AppSettingsUpdate
+export type AgentChannelBotsListWorkspaceRoutesData = {
+  cursor?: string | null
+  limit?: number
+  q?: string | null
+  workspaceId: string
 }
 
-export type SettingsUpdateAppSettingsResponse = void
+export type AgentChannelBotsListWorkspaceRoutesResponse =
+  AgentChannelWorkspaceRoutesPage
 
-export type SettingsGetBrandingSettingsResponse = BrandingSettingsRead
-
-export type SettingsUpdateBrandingSettingsData = {
-  requestBody: BrandingSettingsUpdate
+export type AgentChannelBotsListBotRoutesData = {
+  agentPresetId?: string | null
+  botId: string
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
 }
 
-export type SettingsUpdateBrandingSettingsResponse = void
+export type AgentChannelBotsListBotRoutesResponse =
+  CursorPaginatedResponse_AgentChannelRouteRead_
 
-export type SettingsGetAuditSettingsResponse = AuditSettingsRead
-
-export type SettingsUpdateAuditSettingsData = {
-  requestBody: AuditSettingsUpdate
+export type AgentChannelBotsAddBotRouteData = {
+  botId: string
+  requestBody: AgentChannelRouteSet
+  workspaceId: string
 }
 
-export type SettingsUpdateAuditSettingsResponse = void
+export type AgentChannelBotsAddBotRouteResponse = AgentChannelRouteRead
 
-export type SettingsGetSecuritySettingsResponse = SecuritySettingsRead
-
-export type SettingsUpdateSecuritySettingsData = {
-  requestBody: SecuritySettingsUpdate
+export type AgentChannelBotsSetBotRouteData = {
+  botId: string
+  requestBody: AgentChannelRouteSet
+  workspaceId: string
 }
 
-export type SettingsUpdateSecuritySettingsResponse = void
+export type AgentChannelBotsSetBotRouteResponse = AgentChannelRouteRead
 
-export type SettingsGetMfaPolicyResponse = MfaPolicyRead
-
-export type SettingsUpdateMfaPolicyData = {
-  requestBody: MfaPolicyUpdate
+export type AgentChannelBotsDeleteBotRouteData = {
+  botId: string
+  providerChannelId: string
+  workspaceId: string
 }
 
-export type SettingsUpdateMfaPolicyResponse = MfaPolicyRead
+export type AgentChannelBotsDeleteBotRouteResponse = void
 
-export type SettingsCheckIpAllowlistData = {
-  requestBody: IPAllowlistCheckRequest
+export type AgentChannelBotsListBotChannelsData = {
+  botId: string
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
 }
 
-export type SettingsCheckIpAllowlistResponse = IPAllowlistCheckResult
+export type AgentChannelBotsListBotChannelsResponse =
+  CursorPaginatedResponse_ChannelBotChannel_
 
-export type SettingsTestAuditWebhookData = {
-  requestBody: AuditSettingsUpdate
+export type AgentChannelBotsListBotRoutableChannelsData = {
+  botId: string
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
 }
 
-export type SettingsTestAuditWebhookResponse = AuditWebhookTestResult
+export type AgentChannelBotsListBotRoutableChannelsResponse =
+  CursorPaginatedResponse_ChannelBotChannel_
 
-export type SettingsGetAgentSettingsResponse = AgentSettingsRead
-
-export type SettingsUpdateAgentSettingsData = {
-  requestBody: AgentSettingsUpdate
+export type AgentChannelUsersStartChannelLinkSignInData = {
+  token: string
 }
 
-export type SettingsUpdateAgentSettingsResponse = void
+export type AgentChannelUsersStartChannelLinkSignInResponse =
+  ChannelLinkSignInRead
 
-export type SettingsGetAgentOtelSettingsResponse = AgentOtelSettingsRead
-
-export type SettingsUpdateAgentOtelSettingsData = {
-  requestBody: AgentOtelSettingsUpdate
-}
-
-export type SettingsUpdateAgentOtelSettingsResponse = void
-
-export type OrganizationSecretsListOrgSecretsData = {
-  /**
-   * Filter by secret type
-   */
-  type?: Array<SecretType> | null
-}
-
-export type OrganizationSecretsListOrgSecretsResponse = Array<SecretReadMinimal>
-
-export type OrganizationSecretsCreateOrgSecretData = {
-  requestBody: SecretCreate
-}
-
-export type OrganizationSecretsCreateOrgSecretResponse = SecretReadMinimal
-
-export type OrganizationSecretsGetOrgSecretByNameData = {
-  environment?: string | null
-  secretName: string
-}
-
-export type OrganizationSecretsGetOrgSecretByNameResponse =
-  OrganizationSecretRead
-
-export type OrganizationSecretsUpdateOrgSecretByIdData = {
-  requestBody: SecretUpdate
-  secretId: string
-}
-
-export type OrganizationSecretsUpdateOrgSecretByIdResponse = SecretReadMinimal
-
-export type OrganizationSecretsDeleteOrgSecretByIdData = {
-  secretId: string
-}
-
-export type OrganizationSecretsDeleteOrgSecretByIdResponse = void
-
-export type OrganizationSecretStoresListSecretStoresData = {
+export type AgentChannelUsersListMyChannelUsersData = {
   cursor?: string | null
   limit?: number
 }
 
-export type OrganizationSecretStoresListSecretStoresResponse =
-  Page_SecretStoreRead_
+export type AgentChannelUsersListMyChannelUsersResponse =
+  CursorPaginatedResponse_AgentChannelUserRead_
 
-export type OrganizationSecretStoresCreateSecretStoreData = {
-  requestBody: SecretStoreCreate
+export type AgentChannelUsersUnlinkMyChannelUserData = {
+  linkId: string
 }
 
-export type OrganizationSecretStoresCreateSecretStoreResponse = SecretStoreRead
+export type AgentChannelUsersUnlinkMyChannelUserResponse = void
 
-export type OrganizationSecretStoresGetSecretStoreData = {
-  storeId: string
-}
-
-export type OrganizationSecretStoresGetSecretStoreResponse = SecretStoreRead
-
-export type OrganizationSecretStoresUpdateSecretStoreData = {
-  requestBody: SecretStoreUpdate
-  storeId: string
-}
-
-export type OrganizationSecretStoresUpdateSecretStoreResponse = void
-
-export type OrganizationSecretStoresDeleteSecretStoreData = {
-  storeId: string
-}
-
-export type OrganizationSecretStoresDeleteSecretStoreResponse = void
-
-export type OrganizationSecretStoresAuthorizeSecretStoreWorkspaceData = {
-  requestBody: SecretStoreAuthorizationCreate
-  storeId: string
-}
-
-export type OrganizationSecretStoresAuthorizeSecretStoreWorkspaceResponse =
-  SecretStoreAuthorizationRead
-
-export type OrganizationSecretStoresRevokeSecretStoreWorkspaceData = {
-  storeId: string
-  workspaceId: string
-}
-
-export type OrganizationSecretStoresRevokeSecretStoreWorkspaceResponse = void
-
-export type TablesListTablesData = {
-  workspaceId: string
-}
-
-export type TablesListTablesResponse = Array<TableReadMinimal>
-
-export type TablesCreateTableData = {
-  requestBody: TableCreate
-  workspaceId: string
-}
-
-export type TablesCreateTableResponse = TableRead
-
-export type TablesGetTableData = {
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesGetTableResponse = TableRead
-
-export type TablesUpdateTableData = {
-  requestBody: TableUpdate
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesUpdateTableResponse = TableRead
-
-export type TablesDeleteTableData = {
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesDeleteTableResponse = void
-
-export type TablesMoveTableData = {
-  requestBody: TableMoveToFolder
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesMoveTableResponse = void
-
-export type TablesCreateColumnData = {
-  requestBody: TableColumnCreate
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesCreateColumnResponse = TableColumnRead
-
-export type TablesUpdateColumnData = {
-  columnId: string
-  requestBody: TableColumnUpdate
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesUpdateColumnResponse = TableColumnRead
-
-export type TablesDeleteColumnData = {
-  columnId: string
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesDeleteColumnResponse = void
-
-export type TablesListRowsData = {
+export type AgentChannelUsersListOrganizationChannelUsersData = {
   cursor?: string | null
   limit?: number
+  userId?: string | null
+}
+
+export type AgentChannelUsersListOrganizationChannelUsersResponse =
+  CursorPaginatedResponse_AgentChannelUserRead_
+
+export type AgentChannelUsersUnlinkOrganizationChannelUserData = {
+  linkId: string
+}
+
+export type AgentChannelUsersUnlinkOrganizationChannelUserResponse = void
+
+export type AgentChannelsCreateChannelTokenData = {
+  requestBody: AgentChannelTokenCreate
+  workspaceId: string
+}
+
+export type AgentChannelsCreateChannelTokenResponse = AgentChannelTokenRead
+
+export type AgentChannelsListChannelTokensData = {
   /**
-   * Column name to order by
+   * Filter by agent preset
    */
-  orderBy?: string | null
-  reverse?: boolean
+  agentPresetId?: string | null
   /**
-   * Restrict search_term to this column
+   * Filter by channel type
    */
-  searchColumn?: string | null
-  /**
-   * Text to search for in text-searchable columns
-   */
-  searchTerm?: string | null
-  /**
-   * Sort direction (asc or desc)
-   */
-  sort?: "asc" | "desc" | null
-  tableId: string
+  channelType?: ChannelType | null
   workspaceId: string
 }
 
-export type TablesListRowsResponse = CursorPaginatedResponse_TableRowRead_
+export type AgentChannelsListChannelTokensResponse =
+  Array<AgentChannelTokenRead>
 
-export type TablesInsertRowData = {
-  requestBody: TableRowInsert
-  tableId: string
+export type AgentChannelsUpdateChannelTokenData = {
+  requestBody: AgentChannelTokenUpdate
+  tokenId: string
   workspaceId: string
 }
 
-export type TablesInsertRowResponse = TableRowRead
+export type AgentChannelsUpdateChannelTokenResponse = AgentChannelTokenRead
 
-export type TablesGetRowData = {
-  rowId: string
-  tableId: string
+export type AgentChannelsDeleteChannelTokenData = {
+  tokenId: string
   workspaceId: string
 }
 
-export type TablesGetRowResponse = TableRowRead
+export type AgentChannelsDeleteChannelTokenResponse = void
 
-export type TablesDeleteRowData = {
-  rowId: string
-  tableId: string
+export type AgentChannelsRotateChannelTokenData = {
+  tokenId: string
   workspaceId: string
 }
 
-export type TablesDeleteRowResponse = void
+export type AgentChannelsRotateChannelTokenResponse = AgentChannelTokenRead
 
-export type TablesUpdateRowData = {
-  requestBody: TableRowUpdate
-  rowId: string
-  tableId: string
+export type AgentChannelsStartSlackOauthData = {
+  requestBody: SlackOAuthStartRequest
   workspaceId: string
 }
 
-export type TablesUpdateRowResponse = TableRowRead
+export type AgentChannelsStartSlackOauthResponse = SlackOAuthStartResponse
 
-export type TablesBatchInsertRowsData = {
-  requestBody: TableRowInsertBatch
-  tableId: string
-  workspaceId: string
+export type CreateCustomProviderData = {
+  requestBody: AgentCustomProviderCreate
 }
 
-export type TablesBatchInsertRowsResponse = TableRowInsertBatchResponse
+export type CreateCustomProviderResponse = AgentCustomProviderRead
 
-export type TablesBatchDeleteRowsData = {
-  requestBody: TableRowBatchDelete
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesBatchDeleteRowsResponse = TableRowBatchDeleteResponse
-
-export type TablesBatchUpdateRowsData = {
-  requestBody: TableRowBatchUpdate
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesBatchUpdateRowsResponse = TableRowBatchUpdateResponse
-
-export type TablesImportTableFromCsvData = {
-  formData: Body_tables_import_table_from_csv
-  workspaceId: string
-}
-
-export type TablesImportTableFromCsvResponse = TableImportResponse
-
-export type TablesImportCsvData = {
-  formData: Body_tables_import_csv
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesImportCsvResponse = TableRowInsertBatchResponse
-
-export type TablesGetTableSearchData = {
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesGetTableSearchResponse = TableSearchConfiguration
-
-export type TablesSelectTableSearchColumnData = {
-  requestBody: TableSearchSelection
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesSelectTableSearchColumnResponse = TableSearchConfiguration
-
-export type TablesRetryTableSearchData = {
-  requestBody: TableSearchRetry
-  tableId: string
-  workspaceId: string
-}
-
-export type TablesRetryTableSearchResponse = void
-
-export type TablesGetTableSearchProgressData = {
+export type ListCustomProvidersData = {
   cursor?: string | null
-  generation: number
   limit?: number
-  tableId: string
-  workspaceId: string
 }
 
-export type TablesGetTableSearchProgressResponse = TableSearchProgressPage
+export type ListCustomProvidersResponse = AgentCustomProviderListResponse
 
-export type TableFoldersGetDirectoryData = {
+export type GetCustomProviderData = {
+  providerId: string
+}
+
+export type GetCustomProviderResponse = AgentCustomProviderRead
+
+export type UpdateCustomProviderData = {
+  providerId: string
+  requestBody: AgentCustomProviderUpdate
+}
+
+export type UpdateCustomProviderResponse = AgentCustomProviderRead
+
+export type DeleteCustomProviderData = {
+  providerId: string
+}
+
+export type DeleteCustomProviderResponse = void
+
+export type RefreshCustomProviderCatalogData = {
+  providerId: string
+}
+
+export type RefreshCustomProviderCatalogResponse = unknown
+
+export type ValidateCustomProviderConnectionData = {
+  requestBody: AgentCustomProviderCreate
+}
+
+export type ValidateCustomProviderConnectionResponse = {
+  [key: string]: boolean
+}
+
+export type AgentFoldersGetDirectoryData = {
   /**
    * Folder path
    */
@@ -20503,11 +17771,11 @@ export type TableFoldersGetDirectoryData = {
   workspaceId: string
 }
 
-export type TableFoldersGetDirectoryResponse = Array<
-  TableDirectoryItem | TableFolderDirectoryItem
+export type AgentFoldersGetDirectoryResponse = Array<
+  AgentPresetDirectoryItem | AgentFolderDirectoryItem
 >
 
-export type TableFoldersListFoldersData = {
+export type AgentFoldersListFoldersData = {
   cursor?: string | null
   limit?: number
   /**
@@ -20518,334 +17786,1085 @@ export type TableFoldersListFoldersData = {
   workspaceId: string
 }
 
-export type TableFoldersListFoldersResponse =
-  CursorPaginatedResponse_TableFolderRead_
+export type AgentFoldersListFoldersResponse =
+  CursorPaginatedResponse_AgentFolderRead_
 
-export type TableFoldersCreateFolderData = {
-  requestBody: TableFolderCreate
+export type AgentFoldersCreateFolderData = {
+  requestBody: AgentFolderCreate
   workspaceId: string
 }
 
-export type TableFoldersCreateFolderResponse = TableFolderRead
+export type AgentFoldersCreateFolderResponse = AgentFolderRead
 
-export type TableFoldersGetFolderData = {
+export type AgentFoldersGetFolderData = {
   folderId: string
   workspaceId: string
 }
 
-export type TableFoldersGetFolderResponse = TableFolderRead
+export type AgentFoldersGetFolderResponse = AgentFolderRead
 
-export type TableFoldersUpdateFolderData = {
+export type AgentFoldersUpdateFolderData = {
   folderId: string
-  requestBody: TableFolderUpdate
+  requestBody: AgentFolderUpdate
   workspaceId: string
 }
 
-export type TableFoldersUpdateFolderResponse = TableFolderRead
+export type AgentFoldersUpdateFolderResponse = AgentFolderRead
 
-export type TableFoldersDeleteFolderData = {
+export type AgentFoldersDeleteFolderData = {
   folderId: string
-  requestBody?: TableFolderDelete | null
+  requestBody?: AgentFolderDelete | null
   workspaceId: string
 }
 
-export type TableFoldersDeleteFolderResponse = void
+export type AgentFoldersDeleteFolderResponse = void
 
-export type TableFoldersMoveFolderData = {
+export type AgentFoldersMoveFolderData = {
   folderId: string
-  requestBody: TableFolderMove
+  requestBody: AgentFolderMove
   workspaceId: string
 }
 
-export type TableFoldersMoveFolderResponse = TableFolderRead
+export type AgentFoldersMoveFolderResponse = AgentFolderRead
 
-export type FormsListFormsData = {
+export type GetWorkspaceModelsData = {
+  workspaceId: string
+}
+
+export type GetWorkspaceModelsResponse = WorkspaceAgentModelListResponse
+
+export type GetWorkspaceModelAccessData = {
+  workspaceId: string
+}
+
+export type GetWorkspaceModelAccessResponse = WorkspaceAgentModelAccessRead
+
+export type UpdateWorkspaceModelAccessData = {
+  requestBody: WorkspaceAgentModelAccessUpdate
+  workspaceId: string
+}
+
+export type UpdateWorkspaceModelAccessResponse = WorkspaceAgentModelAccessRead
+
+export type EnableModelData = {
+  requestBody: AgentModelAccessCreate
+}
+
+export type EnableModelResponse = AgentModelAccessRead
+
+export type ListEnabledModelsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId?: string | null
+}
+
+export type ListEnabledModelsResponse = AgentModelAccessListResponse
+
+export type DisableModelData = {
+  accessId: string
+}
+
+export type DisableModelResponse = void
+
+export type AgentPresetsListAgentPresetsData = {
+  useInChat?: boolean | null
+  workspaceId: string
+}
+
+export type AgentPresetsListAgentPresetsResponse = Array<AgentPresetReadMinimal>
+
+export type AgentPresetsCreateAgentPresetData = {
+  requestBody: AgentPresetCreate
+  workspaceId: string
+}
+
+export type AgentPresetsCreateAgentPresetResponse = AgentPresetRead
+
+export type AgentPresetsListAgentPresetWorkflowReferencesData = {
   cursor?: string | null
   limit?: number
   workspaceId: string
 }
 
-export type FormsListFormsResponse = CursorPaginatedResponse_FormReadMinimal_
+export type AgentPresetsListAgentPresetWorkflowReferencesResponse =
+  CursorPaginatedResponse_AgentPresetWorkflowReference_
 
-export type FormsCreateFormData = {
-  requestBody: FormCreate
+export type AgentPresetsPreviewToolPolicyData = {
+  requestBody: AgentPresetToolPolicyPreview
   workspaceId: string
 }
 
-export type FormsCreateFormResponse = FormRead
+export type AgentPresetsPreviewToolPolicyResponse = AgentPresetToolPolicyRead
 
-export type FormsGetFormData = {
-  formId: string
-  workspaceId: string
-}
-
-export type FormsGetFormResponse = FormRead
-
-export type FormsUpdateFormData = {
-  formId: string
-  requestBody: FormUpdate
-  workspaceId: string
-}
-
-export type FormsUpdateFormResponse = FormRead
-
-export type FormsDeleteFormData = {
-  formId: string
-  workspaceId: string
-}
-
-export type FormsDeleteFormResponse = void
-
-export type FormsValidateFormData = {
-  formId: string
-  requestBody: FormValidateRequest
-  workspaceId: string
-}
-
-export type FormsValidateFormResponse = FormValidateResponse
-
-export type FormsRenderFormData = {
-  formId: string
-  workspaceId: string
-}
-
-export type FormsRenderFormResponse = FormPreview
-
-export type FormsSearchFormUsersData = {
+export type AgentPresetsListAgentPresetApproverOptionsData = {
   cursor?: string | null
-  formId: string
   limit?: number
   search?: string | null
   workspaceId: string
 }
 
-export type FormsSearchFormUsersResponse = CursorPaginatedResponse_FormUserRead_
+export type AgentPresetsListAgentPresetApproverOptionsResponse =
+  CursorPaginatedResponse_AgentPresetApproverRead_
 
-export type FormsSubmitFormData = {
-  formId: string
-  requestBody: FormSubmissionCreate
+export type AgentPresetsListAgentPresetApproversData = {
+  cursor?: string | null
+  limit?: number
+  presetId: string
   workspaceId: string
 }
 
-export type FormsSubmitFormResponse = FormSubmissionReceipt
+export type AgentPresetsListAgentPresetApproversResponse =
+  CursorPaginatedResponse_AgentPresetApproverRead_
 
-export type FormsListFormSubmissionsData = {
+export type AgentPresetsAddAgentPresetApproversData = {
+  presetId: string
+  requestBody: AgentPresetApproversUpdate
+  workspaceId: string
+}
+
+export type AgentPresetsAddAgentPresetApproversResponse =
+  Array<AgentPresetApproverRead>
+
+export type AgentPresetsRemoveAgentPresetApproversData = {
+  presetId: string
+  requestBody: AgentPresetApproversUpdate
+  workspaceId: string
+}
+
+export type AgentPresetsRemoveAgentPresetApproversResponse = void
+
+export type AgentPresetsGetAgentPresetData = {
+  presetId: string
+  workspaceId: string
+}
+
+export type AgentPresetsGetAgentPresetResponse = AgentPresetRead
+
+export type AgentPresetsUpdateAgentPresetData = {
+  presetId: string
+  requestBody: AgentPresetUpdate
+  workspaceId: string
+}
+
+export type AgentPresetsUpdateAgentPresetResponse = AgentPresetRead
+
+export type AgentPresetsDeleteAgentPresetData = {
+  presetId: string
+  workspaceId: string
+}
+
+export type AgentPresetsDeleteAgentPresetResponse = void
+
+export type AgentPresetsGetAgentPresetBySlugData = {
+  slug: string
+  workspaceId: string
+}
+
+export type AgentPresetsGetAgentPresetBySlugResponse = AgentPresetRead
+
+export type AgentPresetsListAgentPresetChannelToolsData = {
+  presetId: string
+  workspaceId: string
+}
+
+export type AgentPresetsListAgentPresetChannelToolsResponse =
+  AgentPresetChannelToolsRead
+
+export type AgentPresetsListAgentPresetVersionsData = {
   cursor?: string | null
-  formId: string
+  limit?: number
+  presetId: string
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type AgentPresetsListAgentPresetVersionsResponse =
+  CursorPaginatedResponse_AgentPresetVersionReadMinimal_
+
+export type AgentPresetsGetAgentPresetVersionData = {
+  presetId: string
+  versionId: string
+  workspaceId: string
+}
+
+export type AgentPresetsGetAgentPresetVersionResponse = AgentPresetVersionRead
+
+export type AgentPresetsCompareAgentPresetVersionsData = {
+  /**
+   * Version ID to compare against
+   */
+  compareTo: string
+  presetId: string
+  versionId: string
+  workspaceId: string
+}
+
+export type AgentPresetsCompareAgentPresetVersionsResponse =
+  AgentPresetVersionDiff
+
+export type AgentPresetsRestoreAgentPresetVersionData = {
+  presetId: string
+  versionId: string
+  workspaceId: string
+}
+
+export type AgentPresetsRestoreAgentPresetVersionResponse = AgentPresetRead
+
+export type AgentPresetsMoveAgentPresetToFolderData = {
+  presetId: string
+  requestBody: AgentPresetMoveToFolder
+  workspaceId: string
+}
+
+export type AgentPresetsMoveAgentPresetToFolderResponse = void
+
+export type AgentPresetsListPresetTagsData = {
+  cursor?: string | null
+  limit?: number
+  presetId: string
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type AgentPresetsListPresetTagsResponse =
+  CursorPaginatedResponse_AgentTagRead_
+
+export type AgentPresetsAddPresetTagData = {
+  presetId: string
+  requestBody: AgentPresetTagCreate
+  workspaceId: string
+}
+
+export type AgentPresetsAddPresetTagResponse = unknown
+
+export type AgentPresetsRemovePresetTagData = {
+  presetId: string
+  tagId: string
+  workspaceId: string
+}
+
+export type AgentPresetsRemovePresetTagResponse = void
+
+export type AgentSessionsListAgentBackendsData = {
+  workspaceId: string
+}
+
+export type AgentSessionsListAgentBackendsResponse = Array<AgentBackendRead>
+
+export type AgentSessionsGetCurrentRetitleJobData = {
+  workspaceId: string
+}
+
+export type AgentSessionsGetCurrentRetitleJobResponse = RetitleJobRead
+
+export type AgentSessionsGetRetitleJobData = {
+  jobId: string
+  workspaceId: string
+}
+
+export type AgentSessionsGetRetitleJobResponse = RetitleJobRead
+
+export type AgentSessionsCreateRetitleJobData = {
+  workspaceId: string
+}
+
+export type AgentSessionsCreateRetitleJobResponse = RetitleJobRead
+
+export type AgentSessionsCreateSessionData = {
+  requestBody: AgentSessionCreate
+  workspaceId: string
+}
+
+export type AgentSessionsCreateSessionResponse = AgentSessionRead
+
+export type AgentSessionsListSessionsData = {
+  /**
+   * Filter by session creator. Omit to list the entire workspace.
+   */
+  createdBy?: string | null
+  /**
+   * Filter by entity ID
+   */
+  entityId?: string | null
+  /**
+   * Filter by entity type
+   */
+  entityType?: AgentSessionEntity | null
+  /**
+   * Entity types to exclude from results
+   */
+  excludeEntityTypes?: Array<AgentSessionEntity> | null
+  /**
+   * Filter by history source session ID
+   */
+  forkedFromSessionId?: string | null
+  /**
+   * Include spawned children without a parent filter
+   */
+  includeChildren?: boolean
+  /**
+   * Maximum number of sessions to return
+   */
   limit?: number
   /**
-   * Only submissions at or after this time.
+   * Legacy alias for forked_from_session_id
+   * @deprecated
    */
-  submittedAfter?: string | null
+  parentSessionId?: string | null
   /**
-   * Only submissions before this time.
+   * Only your chats: copilot sessions you created, and copilot or channel sessions you sent a message in.
    */
-  submittedBefore?: string | null
-  workspaceId: string
-}
-
-export type FormsListFormSubmissionsResponse =
-  CursorPaginatedResponse_FormSubmissionRead_
-
-export type FormsUploadFormFileData = {
+  participating?: boolean
   /**
-   * Name of the file field the upload is for.
+   * Filter by spawning parent session ID
    */
-  field: string
-  formData: Body_forms_upload_form_file
-  formId: string
+  spawnedBySessionId?: string | null
   workspaceId: string
 }
 
-export type FormsUploadFormFileResponse = FormFileRead
+export type AgentSessionsListSessionsResponse = Array<
+  AgentSessionRead | ChatReadMinimal
+>
 
-export type FormsDownloadFormFileData = {
-  fileId: string
-  formId: string
+export type AgentSessionsGetSessionData = {
+  sessionId: string
   workspaceId: string
 }
 
-export type FormsDownloadFormFileResponse = FormFileDownload
+export type AgentSessionsGetSessionResponse =
+  | AgentSessionReadWithMessages
+  | ChatRead
 
-export type FormsGetFormSubmissionData = {
-  formId: string
-  submissionId: string
+export type AgentSessionsUpdateSessionData = {
+  requestBody: AgentSessionUpdate
+  sessionId: string
   workspaceId: string
 }
 
-export type FormsGetFormSubmissionResponse = FormSubmissionRead
+export type AgentSessionsUpdateSessionResponse = AgentSessionRead
 
-export type FormsDeleteFormSubmissionData = {
-  formId: string
-  submissionId: string
+export type AgentSessionsDeleteSessionData = {
+  sessionId: string
   workspaceId: string
 }
 
-export type FormsDeleteFormSubmissionResponse = void
+export type AgentSessionsDeleteSessionResponse = void
 
-export type TriggersListEventSourcesData = {
-  cursor?: string | null
-  limit?: number
+export type AgentSessionsGetSessionVercelData = {
+  sessionId: string
   workspaceId: string
 }
 
-export type TriggersListEventSourcesResponse =
-  CursorPaginatedResponse_EventSourceRead_
+export type AgentSessionsGetSessionVercelResponse =
+  | AgentSessionReadVercel
+  | ChatReadVercel
 
-export type TriggersCreateEventSourceData = {
-  requestBody: EventSourceCreate
+export type AgentSessionsRemoveSessionArtifactData = {
+  artifactId: string
+  artifactType:
+    | "case"
+    | "workflow"
+    | "run"
+    | "table"
+    | "agent"
+    | "form"
+    | "alert"
+    | "integration"
+    | "secret"
+    | "generic"
+  sessionId: string
   workspaceId: string
 }
 
-export type TriggersCreateEventSourceResponse = EventSourceRead
+export type AgentSessionsRemoveSessionArtifactResponse =
+  AgentSessionArtifactsRead
 
-export type TriggersGetEventSourceData = {
-  sourceId: string
+export type AgentSessionsSendMessageData = {
+  requestBody: VercelChatRequest | ContinueRunRequest
+  sessionId: string
   workspaceId: string
 }
 
-export type TriggersGetEventSourceResponse = EventSourceRead
+export type AgentSessionsSendMessageResponse = unknown
 
-export type TriggersUpdateEventSourceData = {
-  requestBody: EventSourceUpdate
-  sourceId: string
-  workspaceId: string
-}
-
-export type TriggersUpdateEventSourceResponse = EventSourceRead
-
-export type TriggersListTriggersData = {
-  agentPresetId?: string | null
-  cursor?: string | null
-  kind?: TriggerKind | null
-  limit?: number
-  search?: string | null
-  sourceId?: string | null
-  status?: TriggerStatus | null
-  workflowId?: string | null
-  workspaceId: string
-}
-
-export type TriggersListTriggersResponse = TriggerListResponse
-
-export type TriggersCreateTriggerData = {
-  requestBody: TriggerCreate
-  workspaceId: string
-}
-
-export type TriggersCreateTriggerResponse = TriggerRead
-
-export type TriggersGetTriggerData = {
-  triggerId: string
-  workspaceId: string
-}
-
-export type TriggersGetTriggerResponse = TriggerRead
-
-export type TriggersUpdateTriggerData = {
-  requestBody: TriggerUpdate
-  triggerId: string
-  workspaceId: string
-}
-
-export type TriggersUpdateTriggerResponse = TriggerRead
-
-export type TriggersDeleteTriggerData = {
-  triggerId: string
-  workspaceId: string
-}
-
-export type TriggersDeleteTriggerResponse = void
-
-export type TriggersCreateTriggerBindingData = {
-  requestBody: TriggerBindingCreate
-  triggerId: string
-  workspaceId: string
-}
-
-export type TriggersCreateTriggerBindingResponse = TriggerBindingRead
-
-export type TriggersUpdateTriggerBindingData = {
-  bindingId: string
-  requestBody: TriggerBindingUpdate
-  triggerId: string
-  workspaceId: string
-}
-
-export type TriggersUpdateTriggerBindingResponse = TriggerBindingRead
-
-export type TriggersDeleteTriggerBindingData = {
-  bindingId: string
-  triggerId: string
-  workspaceId: string
-}
-
-export type TriggersDeleteTriggerBindingResponse = void
-
-export type TriggersGetTriggerRunOriginData = {
-  sessionId?: string | null
-  wfExecId?: string | null
-  workspaceId: string
-}
-
-export type TriggersGetTriggerRunOriginResponse = TriggerRunOrigin | null
-
-export type TriggersListTriggerRunsData = {
-  cursor?: string | null
+export type AgentSessionsStreamSessionEventsData = {
   /**
-   * Maximum items per page
+   * Streaming format (e.g. 'vercel')
    */
-  limit?: number
-  status?: Array<
-    | "RUNNING"
-    | "COMPLETED"
-    | "FAILED"
-    | "CANCELED"
-    | "TERMINATED"
-    | "CONTINUED_AS_NEW"
-    | "TIMED_OUT"
-  > | null
-  targetType?: TriggerTargetType | null
-  triggerId: string
-  workflowId?: string | null
+  format?: "vercel" | "basic"
+  sessionId: string
   workspaceId: string
 }
 
-export type TriggersListTriggerRunsResponse = TriggerRunsPage
+export type AgentSessionsStreamSessionEventsResponse = unknown
 
-export type TriggersListTriggerStoppedEventsData = {
+export type AgentSessionsStreamSessionFeedData = {
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsStreamSessionFeedResponse = unknown
+
+export type AgentSessionsListPendingMessagesData = {
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsListPendingMessagesResponse = AgentSessionPendingRead
+
+export type AgentSessionsGetSessionChannelSyncData = {
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsGetSessionChannelSyncResponse =
+  AgentSessionChannelSyncRead
+
+export type AgentSessionsUpdateSessionChannelSyncData = {
+  requestBody: AgentSessionChannelSyncUpdate
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsUpdateSessionChannelSyncResponse =
+  AgentSessionChannelSyncRead
+
+export type AgentSessionsListSessionChannelDestinationsData = {
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsListSessionChannelDestinationsResponse =
+  AgentSessionChannelDestinationsRead
+
+export type AgentSessionsForkSessionData = {
+  requestBody?: AgentSessionForkRequest | null
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsForkSessionResponse = AgentSessionRead
+
+export type AgentSessionsCancelSessionData = {
+  requestBody?: AgentSessionCancelRequest | null
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsCancelSessionResponse = AgentSessionCancelResponse
+
+export type AgentSessionsControlSessionData = {
+  requestBody: AgentControlRequest
+  sessionId: string
+  workspaceId: string
+}
+
+export type AgentSessionsControlSessionResponse = AgentControlReceipt
+
+export type AgentSkillsListSkillsData = {
   cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type AgentSkillsListSkillsResponse =
+  CursorPaginatedResponse_SkillReadMinimal_
+
+export type AgentSkillsCreateSkillData = {
+  requestBody: SkillCreate
+  workspaceId: string
+}
+
+export type AgentSkillsCreateSkillResponse = SkillRead
+
+export type AgentSkillsUploadSkillData = {
+  requestBody: SkillUpload
+  workspaceId: string
+}
+
+export type AgentSkillsUploadSkillResponse = SkillRead
+
+export type AgentSkillsGetSkillData = {
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsGetSkillResponse = SkillRead
+
+export type AgentSkillsArchiveSkillData = {
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsArchiveSkillResponse = void
+
+export type AgentSkillsMoveSkillData = {
+  requestBody: SkillMoveToFolder
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsMoveSkillResponse = void
+
+export type AgentSkillsGetSkillDraftData = {
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsGetSkillDraftResponse = SkillDraftRead
+
+export type AgentSkillsPatchSkillDraftData = {
+  requestBody: SkillDraftPatch
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsPatchSkillDraftResponse = SkillDraftRead
+
+export type AgentSkillsGetSkillDraftFileData = {
+  path: string
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsGetSkillDraftFileResponse = SkillDraftFileRead
+
+export type AgentSkillsCreateSkillDraftUploadData = {
+  requestBody: SkillUploadSessionCreate
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsCreateSkillDraftUploadResponse = SkillUploadSessionRead
+
+export type AgentSkillsPublishSkillData = {
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsPublishSkillResponse = SkillVersionRead
+
+export type AgentSkillsListSkillVersionsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsListSkillVersionsResponse =
+  CursorPaginatedResponse_SkillVersionReadMinimal_
+
+export type AgentSkillsGetSkillVersionData = {
+  skillId: string
+  versionId: string
+  workspaceId: string
+}
+
+export type AgentSkillsGetSkillVersionResponse = SkillVersionRead
+
+export type AgentSkillsGetSkillVersionFileData = {
+  path: string
+  skillId: string
+  versionId: string
+  workspaceId: string
+}
+
+export type AgentSkillsGetSkillVersionFileResponse = SkillDraftFileRead
+
+export type AgentSkillsRestoreSkillVersionData = {
+  skillId: string
+  versionId: string
+  workspaceId: string
+}
+
+export type AgentSkillsRestoreSkillVersionResponse = SkillReadMinimal
+
+export type AgentSkillsListSkillTagsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsListSkillTagsResponse =
+  CursorPaginatedResponse_SkillTagRead_
+
+export type AgentSkillsAddSkillTagData = {
+  requestBody: SkillTagCreate
+  skillId: string
+  workspaceId: string
+}
+
+export type AgentSkillsAddSkillTagResponse = unknown
+
+export type AgentSkillsRemoveSkillTagData = {
+  skillId: string
+  tagId: string
+  workspaceId: string
+}
+
+export type AgentSkillsRemoveSkillTagResponse = void
+
+export type AgentTagsListAgentTagsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type AgentTagsListAgentTagsResponse =
+  CursorPaginatedResponse_AgentTagRead_
+
+export type AgentTagsCreateAgentTagData = {
+  requestBody: TagCreate
+  workspaceId: string
+}
+
+export type AgentTagsCreateAgentTagResponse = AgentTagRead
+
+export type AgentTagsGetAgentTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type AgentTagsGetAgentTagResponse = AgentTagRead
+
+export type AgentTagsUpdateAgentTagData = {
+  requestBody: TagUpdate
+  tagId: string
+  workspaceId: string
+}
+
+export type AgentTagsUpdateAgentTagResponse = AgentTagRead
+
+export type AgentTagsDeleteAgentTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type AgentTagsDeleteAgentTagResponse = void
+
+export type ApprovalsSubmitApprovalsData = {
+  requestBody: ApprovalSubmission
+  sessionId: string
+  workspaceId: string
+}
+
+export type ApprovalsSubmitApprovalsResponse = void
+
+export type ApprovalsDeleteApprovalData = {
+  sessionId: string
+  workspaceId: string
+}
+
+export type ApprovalsDeleteApprovalResponse = void
+
+export type AuthAuthDatabaseLoginData = {
+  formData: login
+}
+
+export type AuthAuthDatabaseLoginResponse = unknown | void
+
+export type AuthAuthDatabaseLogoutResponse = unknown | void
+
+export type AuthRegisterRegisterData = {
+  requestBody: UserCreate
+}
+
+export type AuthRegisterRegisterResponse = UserRead
+
+export type AuthResetForgotPasswordData = {
+  requestBody: Body_auth_reset_forgot_password
+}
+
+export type AuthResetForgotPasswordResponse = unknown
+
+export type AuthResetResetPasswordData = {
+  requestBody: Body_auth_reset_reset_password
+}
+
+export type AuthResetResetPasswordResponse = unknown
+
+export type AuthVerifyRequestTokenData = {
+  requestBody: Body_auth_verify_request_token
+}
+
+export type AuthVerifyRequestTokenResponse = unknown
+
+export type AuthVerifyVerifyData = {
+  requestBody: Body_auth_verify_verify
+}
+
+export type AuthVerifyVerifyResponse = UserRead
+
+export type AuthOauthOidcDatabaseAuthorizeData = {
+  scopes?: Array<string>
+}
+
+export type AuthOauthOidcDatabaseAuthorizeResponse = OAuth2AuthorizeResponse
+
+export type AuthOauthOidcDatabaseCallbackData = {
+  code?: string | null
+  codeVerifier?: string | null
+  error?: string | null
+  state?: string | null
+}
+
+export type AuthOauthOidcDatabaseCallbackResponse = unknown
+
+export type AuthSamlDatabaseLoginResponse = SAMLDatabaseLoginResponse
+
+export type AuthSsoAcsData = {
+  formData: Body_auth_sso_acs
+}
+
+export type AuthSsoAcsResponse = unknown
+
+export type AuthGetMfaStatusResponse = MfaStatusRead
+
+export type AuthSignOutPendingSessionResponse = void
+
+export type AuthBeginRegistrationResponse = WebAuthnOptionsRead
+
+export type AuthCompleteRegistrationData = {
+  requestBody: WebAuthnRegistrationVerify
+}
+
+export type AuthCompleteRegistrationResponse = WebAuthnRegistrationResult
+
+export type AuthBeginAuthenticationResponse = WebAuthnOptionsRead
+
+export type AuthCompleteAuthenticationData = {
+  requestBody: WebAuthnAuthenticationVerify
+}
+
+export type AuthCompleteAuthenticationResponse = MfaStatusRead
+
+export type AuthVerifyRecoveryCodeData = {
+  requestBody: RecoveryCodeVerify
+}
+
+export type AuthVerifyRecoveryCodeResponse = MfaStatusRead
+
+export type AuthRegenerateRecoveryCodesResponse = RecoveryCodesRead
+
+export type AuthListCredentialsResponse = Array<WebAuthnCredentialRead>
+
+export type AuthRenameCredentialData = {
+  credentialId: string
+  requestBody: WebAuthnCredentialUpdate
+}
+
+export type AuthRenameCredentialResponse = WebAuthnCredentialRead
+
+export type AuthDeleteCredentialData = {
+  credentialId: string
+}
+
+export type AuthDeleteCredentialResponse = void
+
+export type AuthDiscoverAuthMethodData = {
+  requestBody: AuthDiscoverRequest
+}
+
+export type AuthDiscoverAuthMethodResponse = AuthDiscoverResponse
+
+export type AuthGetPublicBrandingData = {
+  org?: string | null
+}
+
+export type AuthGetPublicBrandingResponse = BrandingRead
+
+export type CaseAttachmentsListAttachmentsData = {
+  caseId: string
+  workspaceId: string
+}
+
+export type CaseAttachmentsListAttachmentsResponse = Array<CaseAttachmentRead>
+
+export type CaseAttachmentsCreateAttachmentData = {
+  caseId: string
+  formData: Body_case_attachments_create_attachment
+  workspaceId: string
+}
+
+export type CaseAttachmentsCreateAttachmentResponse = CaseAttachmentRead
+
+export type CaseAttachmentsDownloadAttachmentData = {
+  attachmentId: string
+  caseId: string
   /**
-   * Maximum items per page
+   * If true, allows inline preview for safe image types
    */
-  limit?: number
-  triggerId: string
+  preview?: boolean
   workspaceId: string
 }
 
-export type TriggersListTriggerStoppedEventsResponse = TriggerStoppedEventsPage
+export type CaseAttachmentsDownloadAttachmentResponse =
+  CaseAttachmentDownloadResponse
 
-export type FormsListIntakeFormsData = {
+export type CaseAttachmentsDeleteAttachmentData = {
+  attachmentId: string
+  caseId: string
+  workspaceId: string
+}
+
+export type CaseAttachmentsDeleteAttachmentResponse = void
+
+export type CaseDropdownsListDropdownDefinitionsData = {
+  workspaceId: string
+}
+
+export type CaseDropdownsListDropdownDefinitionsResponse =
+  Array<CaseDropdownDefinitionRead>
+
+export type CaseDropdownsCreateDropdownDefinitionData = {
+  requestBody: CaseDropdownDefinitionCreate
+  workspaceId: string
+}
+
+export type CaseDropdownsCreateDropdownDefinitionResponse =
+  CaseDropdownDefinitionRead
+
+export type CaseDropdownsGetDropdownDefinitionData = {
+  definitionId: string
+  workspaceId: string
+}
+
+export type CaseDropdownsGetDropdownDefinitionResponse =
+  CaseDropdownDefinitionRead
+
+export type CaseDropdownsUpdateDropdownDefinitionData = {
+  definitionId: string
+  requestBody: CaseDropdownDefinitionUpdate
+  workspaceId: string
+}
+
+export type CaseDropdownsUpdateDropdownDefinitionResponse =
+  CaseDropdownDefinitionRead
+
+export type CaseDropdownsDeleteDropdownDefinitionData = {
+  definitionId: string
+  workspaceId: string
+}
+
+export type CaseDropdownsDeleteDropdownDefinitionResponse = void
+
+export type CaseDropdownsAddDropdownOptionData = {
+  definitionId: string
+  requestBody: CaseDropdownOptionCreate
+  workspaceId: string
+}
+
+export type CaseDropdownsAddDropdownOptionResponse = CaseDropdownOptionRead
+
+export type CaseDropdownsUpdateDropdownOptionData = {
+  definitionId: string
+  optionId: string
+  requestBody: CaseDropdownOptionUpdate
+  workspaceId: string
+}
+
+export type CaseDropdownsUpdateDropdownOptionResponse = CaseDropdownOptionRead
+
+export type CaseDropdownsDeleteDropdownOptionData = {
+  definitionId: string
+  optionId: string
+  workspaceId: string
+}
+
+export type CaseDropdownsDeleteDropdownOptionResponse = void
+
+export type CaseDropdownsReorderDropdownOptionsData = {
+  definitionId: string
+  requestBody: Array<string>
+  workspaceId: string
+}
+
+export type CaseDropdownsReorderDropdownOptionsResponse = void
+
+export type CaseDurationsListCaseDurationDefinitionsData = {
+  workspaceId: string
+}
+
+export type CaseDurationsListCaseDurationDefinitionsResponse =
+  Array<CaseDurationDefinitionRead>
+
+export type CaseDurationsCreateCaseDurationDefinitionData = {
+  requestBody: CaseDurationDefinitionCreate
+  workspaceId: string
+}
+
+export type CaseDurationsCreateCaseDurationDefinitionResponse =
+  CaseDurationDefinitionRead
+
+export type CaseDurationsGetCaseDurationDefinitionData = {
+  durationId: string
+  workspaceId: string
+}
+
+export type CaseDurationsGetCaseDurationDefinitionResponse =
+  CaseDurationDefinitionRead
+
+export type CaseDurationsUpdateCaseDurationDefinitionData = {
+  durationId: string
+  requestBody: CaseDurationDefinitionUpdate
+  workspaceId: string
+}
+
+export type CaseDurationsUpdateCaseDurationDefinitionResponse =
+  CaseDurationDefinitionRead
+
+export type CaseDurationsDeleteCaseDurationDefinitionData = {
+  durationId: string
+  workspaceId: string
+}
+
+export type CaseDurationsDeleteCaseDurationDefinitionResponse = void
+
+export type CaseDurationsListCaseDurationsData = {
+  caseId: string
+  workspaceId: string
+}
+
+export type CaseDurationsListCaseDurationsResponse = Array<CaseDurationRead>
+
+export type CaseDurationsCreateCaseDurationData = {
+  caseId: string
+  requestBody: CaseDurationCreate
+  workspaceId: string
+}
+
+export type CaseDurationsCreateCaseDurationResponse = CaseDurationRead
+
+export type CaseDurationsGetCaseDurationData = {
+  caseId: string
+  durationId: string
+  workspaceId: string
+}
+
+export type CaseDurationsGetCaseDurationResponse = CaseDurationRead
+
+export type CaseDurationsUpdateCaseDurationData = {
+  caseId: string
+  durationId: string
+  requestBody: CaseDurationUpdate
+  workspaceId: string
+}
+
+export type CaseDurationsUpdateCaseDurationResponse = CaseDurationRead
+
+export type CaseDurationsDeleteCaseDurationData = {
+  caseId: string
+  durationId: string
+  workspaceId: string
+}
+
+export type CaseDurationsDeleteCaseDurationResponse = void
+
+export type CaseTagsListCaseTagsData = {
+  workspaceId: string
+}
+
+export type CaseTagsListCaseTagsResponse = Array<CaseTagRead>
+
+export type CaseTagsCreateCaseTagData = {
+  requestBody: TagCreate
+  workspaceId: string
+}
+
+export type CaseTagsCreateCaseTagResponse = CaseTagRead
+
+export type CaseTagsGetCaseTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type CaseTagsGetCaseTagResponse = CaseTagRead
+
+export type CaseTagsUpdateCaseTagData = {
+  requestBody: TagUpdate
+  tagId: string
+  workspaceId: string
+}
+
+export type CaseTagsUpdateCaseTagResponse = CaseTagRead
+
+export type CaseTagsDeleteCaseTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type CaseTagsDeleteCaseTagResponse = void
+
+export type CaseViewsListCaseViewsData = {
+  /**
+   * Continuation cursor
+   */
   cursor?: string | null
   limit?: number
+  /**
+   * Only views the requesting user pinned, in pin order
+   */
+  pinned?: boolean
+  workspaceId: string
 }
 
-export type FormsListIntakeFormsResponse =
-  CursorPaginatedResponse_FormIntakeRead_
+export type CaseViewsListCaseViewsResponse =
+  CursorPaginatedResponse_CaseViewRead_
 
-export type FormsLocateIntakeFormData = {
-  formId: string
+export type CaseViewsCreateCaseViewData = {
+  requestBody: CaseViewCreate
+  workspaceId: string
 }
 
-export type FormsLocateIntakeFormResponse = FormIntakeLocation
+export type CaseViewsCreateCaseViewResponse = CaseViewRead
 
-export type FormsListIntakeSubmissionsData = {
-  cursor?: string | null
-  limit?: number
+export type CaseViewsListBuiltinCaseViewsData = {
+  workspaceId: string
 }
 
-export type FormsListIntakeSubmissionsResponse =
-  CursorPaginatedResponse_FormIntakeSubmissionRead_
+export type CaseViewsListBuiltinCaseViewsResponse = Array<CaseViewRead>
+
+export type CaseViewsGetCaseViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type CaseViewsGetCaseViewResponse = CaseViewDetail
+
+export type CaseViewsUpdateCaseViewData = {
+  requestBody: CaseViewUpdate
+  viewId: string
+  workspaceId: string
+}
+
+export type CaseViewsUpdateCaseViewResponse = CaseViewRead
+
+export type CaseViewsDeleteCaseViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type CaseViewsDeleteCaseViewResponse = void
+
+export type CaseViewsPinCaseViewData = {
+  requestBody: CaseViewPinUpdate
+  viewId: string
+  workspaceId: string
+}
+
+export type CaseViewsPinCaseViewResponse = CaseViewRead
+
+export type CaseViewsUnpinCaseViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type CaseViewsUnpinCaseViewResponse = void
 
 export type CasesListCasesData = {
   /**
@@ -21475,215 +19494,6 @@ export type CasesRemoveTagData = {
 
 export type CasesRemoveTagResponse = void
 
-export type CaseTagsListCaseTagsData = {
-  workspaceId: string
-}
-
-export type CaseTagsListCaseTagsResponse = Array<CaseTagRead>
-
-export type CaseTagsCreateCaseTagData = {
-  requestBody: TagCreate
-  workspaceId: string
-}
-
-export type CaseTagsCreateCaseTagResponse = CaseTagRead
-
-export type CaseTagsGetCaseTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type CaseTagsGetCaseTagResponse = CaseTagRead
-
-export type CaseTagsUpdateCaseTagData = {
-  requestBody: TagUpdate
-  tagId: string
-  workspaceId: string
-}
-
-export type CaseTagsUpdateCaseTagResponse = CaseTagRead
-
-export type CaseTagsDeleteCaseTagData = {
-  tagId: string
-  workspaceId: string
-}
-
-export type CaseTagsDeleteCaseTagResponse = void
-
-export type CaseViewsListCaseViewsData = {
-  /**
-   * Continuation cursor
-   */
-  cursor?: string | null
-  limit?: number
-  /**
-   * Only views the requesting user pinned, in pin order
-   */
-  pinned?: boolean
-  workspaceId: string
-}
-
-export type CaseViewsListCaseViewsResponse =
-  CursorPaginatedResponse_CaseViewRead_
-
-export type CaseViewsCreateCaseViewData = {
-  requestBody: CaseViewCreate
-  workspaceId: string
-}
-
-export type CaseViewsCreateCaseViewResponse = CaseViewRead
-
-export type CaseViewsListBuiltinCaseViewsData = {
-  workspaceId: string
-}
-
-export type CaseViewsListBuiltinCaseViewsResponse = Array<CaseViewRead>
-
-export type CaseViewsGetCaseViewData = {
-  viewId: string
-  workspaceId: string
-}
-
-export type CaseViewsGetCaseViewResponse = CaseViewDetail
-
-export type CaseViewsUpdateCaseViewData = {
-  requestBody: CaseViewUpdate
-  viewId: string
-  workspaceId: string
-}
-
-export type CaseViewsUpdateCaseViewResponse = CaseViewRead
-
-export type CaseViewsDeleteCaseViewData = {
-  viewId: string
-  workspaceId: string
-}
-
-export type CaseViewsDeleteCaseViewResponse = void
-
-export type CaseViewsPinCaseViewData = {
-  requestBody: CaseViewPinUpdate
-  viewId: string
-  workspaceId: string
-}
-
-export type CaseViewsPinCaseViewResponse = CaseViewRead
-
-export type CaseViewsUnpinCaseViewData = {
-  viewId: string
-  workspaceId: string
-}
-
-export type CaseViewsUnpinCaseViewResponse = void
-
-export type CaseAttachmentsListAttachmentsData = {
-  caseId: string
-  workspaceId: string
-}
-
-export type CaseAttachmentsListAttachmentsResponse = Array<CaseAttachmentRead>
-
-export type CaseAttachmentsCreateAttachmentData = {
-  caseId: string
-  formData: Body_case_attachments_create_attachment
-  workspaceId: string
-}
-
-export type CaseAttachmentsCreateAttachmentResponse = CaseAttachmentRead
-
-export type CaseAttachmentsDownloadAttachmentData = {
-  attachmentId: string
-  caseId: string
-  /**
-   * If true, allows inline preview for safe image types
-   */
-  preview?: boolean
-  workspaceId: string
-}
-
-export type CaseAttachmentsDownloadAttachmentResponse =
-  CaseAttachmentDownloadResponse
-
-export type CaseAttachmentsDeleteAttachmentData = {
-  attachmentId: string
-  caseId: string
-  workspaceId: string
-}
-
-export type CaseAttachmentsDeleteAttachmentResponse = void
-
-export type CaseDropdownsListDropdownDefinitionsData = {
-  workspaceId: string
-}
-
-export type CaseDropdownsListDropdownDefinitionsResponse =
-  Array<CaseDropdownDefinitionRead>
-
-export type CaseDropdownsCreateDropdownDefinitionData = {
-  requestBody: CaseDropdownDefinitionCreate
-  workspaceId: string
-}
-
-export type CaseDropdownsCreateDropdownDefinitionResponse =
-  CaseDropdownDefinitionRead
-
-export type CaseDropdownsGetDropdownDefinitionData = {
-  definitionId: string
-  workspaceId: string
-}
-
-export type CaseDropdownsGetDropdownDefinitionResponse =
-  CaseDropdownDefinitionRead
-
-export type CaseDropdownsUpdateDropdownDefinitionData = {
-  definitionId: string
-  requestBody: CaseDropdownDefinitionUpdate
-  workspaceId: string
-}
-
-export type CaseDropdownsUpdateDropdownDefinitionResponse =
-  CaseDropdownDefinitionRead
-
-export type CaseDropdownsDeleteDropdownDefinitionData = {
-  definitionId: string
-  workspaceId: string
-}
-
-export type CaseDropdownsDeleteDropdownDefinitionResponse = void
-
-export type CaseDropdownsAddDropdownOptionData = {
-  definitionId: string
-  requestBody: CaseDropdownOptionCreate
-  workspaceId: string
-}
-
-export type CaseDropdownsAddDropdownOptionResponse = CaseDropdownOptionRead
-
-export type CaseDropdownsUpdateDropdownOptionData = {
-  definitionId: string
-  optionId: string
-  requestBody: CaseDropdownOptionUpdate
-  workspaceId: string
-}
-
-export type CaseDropdownsUpdateDropdownOptionResponse = CaseDropdownOptionRead
-
-export type CaseDropdownsDeleteDropdownOptionData = {
-  definitionId: string
-  optionId: string
-  workspaceId: string
-}
-
-export type CaseDropdownsDeleteDropdownOptionResponse = void
-
-export type CaseDropdownsReorderDropdownOptionsData = {
-  definitionId: string
-  requestBody: Array<string>
-  workspaceId: string
-}
-
-export type CaseDropdownsReorderDropdownOptionsResponse = void
-
 export type CasesListCaseDropdownValuesData = {
   caseId: string
   workspaceId: string
@@ -21700,84 +19510,33 @@ export type CasesSetCaseDropdownValueData = {
 
 export type CasesSetCaseDropdownValueResponse = CaseDropdownValueRead
 
-export type CaseDurationsListCaseDurationDefinitionsData = {
+export type EditorListFunctionsData = {
   workspaceId: string
 }
 
-export type CaseDurationsListCaseDurationDefinitionsResponse =
-  Array<CaseDurationDefinitionRead>
+export type EditorListFunctionsResponse = Array<EditorFunctionRead>
 
-export type CaseDurationsCreateCaseDurationDefinitionData = {
-  requestBody: CaseDurationDefinitionCreate
+export type EditorListActionsData = {
+  workflowId: string
   workspaceId: string
 }
 
-export type CaseDurationsCreateCaseDurationDefinitionResponse =
-  CaseDurationDefinitionRead
+export type EditorListActionsResponse = Array<EditorActionRead>
 
-export type CaseDurationsGetCaseDurationDefinitionData = {
-  durationId: string
+export type EditorValidateExpressionData = {
+  requestBody: ExpressionValidationRequest
   workspaceId: string
 }
 
-export type CaseDurationsGetCaseDurationDefinitionResponse =
-  CaseDurationDefinitionRead
+export type EditorValidateExpressionResponse = ExpressionValidationResponse
 
-export type CaseDurationsUpdateCaseDurationDefinitionData = {
-  durationId: string
-  requestBody: CaseDurationDefinitionUpdate
+export type EditorFieldSchemaData = {
   workspaceId: string
 }
 
-export type CaseDurationsUpdateCaseDurationDefinitionResponse =
-  CaseDurationDefinitionRead
+export type EditorFieldSchemaResponse = EditorComponent
 
-export type CaseDurationsDeleteCaseDurationDefinitionData = {
-  durationId: string
-  workspaceId: string
-}
-
-export type CaseDurationsDeleteCaseDurationDefinitionResponse = void
-
-export type CaseDurationsListCaseDurationsData = {
-  caseId: string
-  workspaceId: string
-}
-
-export type CaseDurationsListCaseDurationsResponse = Array<CaseDurationRead>
-
-export type CaseDurationsCreateCaseDurationData = {
-  caseId: string
-  requestBody: CaseDurationCreate
-  workspaceId: string
-}
-
-export type CaseDurationsCreateCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsGetCaseDurationData = {
-  caseId: string
-  durationId: string
-  workspaceId: string
-}
-
-export type CaseDurationsGetCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsUpdateCaseDurationData = {
-  caseId: string
-  durationId: string
-  requestBody: CaseDurationUpdate
-  workspaceId: string
-}
-
-export type CaseDurationsUpdateCaseDurationResponse = CaseDurationRead
-
-export type CaseDurationsDeleteCaseDurationData = {
-  caseId: string
-  durationId: string
-  workspaceId: string
-}
-
-export type CaseDurationsDeleteCaseDurationResponse = void
+export type FeatureFlagsGetFeatureFlagsResponse = FeatureFlagsRead
 
 export type FoldersGetDirectoryData = {
   /**
@@ -21838,6 +19597,223 @@ export type FoldersMoveFolderData = {
 }
 
 export type FoldersMoveFolderResponse = WorkflowFolderRead
+
+export type FormsListFormsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type FormsListFormsResponse = CursorPaginatedResponse_FormReadMinimal_
+
+export type FormsCreateFormData = {
+  requestBody: FormCreate
+  workspaceId: string
+}
+
+export type FormsCreateFormResponse = FormRead
+
+export type FormsGetFormData = {
+  formId: string
+  workspaceId: string
+}
+
+export type FormsGetFormResponse = FormRead
+
+export type FormsUpdateFormData = {
+  formId: string
+  requestBody: FormUpdate
+  workspaceId: string
+}
+
+export type FormsUpdateFormResponse = FormRead
+
+export type FormsDeleteFormData = {
+  formId: string
+  workspaceId: string
+}
+
+export type FormsDeleteFormResponse = void
+
+export type FormsValidateFormData = {
+  formId: string
+  requestBody: FormValidateRequest
+  workspaceId: string
+}
+
+export type FormsValidateFormResponse = FormValidateResponse
+
+export type FormsRenderFormData = {
+  formId: string
+  workspaceId: string
+}
+
+export type FormsRenderFormResponse = FormPreview
+
+export type FormsSearchFormUsersData = {
+  cursor?: string | null
+  formId: string
+  limit?: number
+  search?: string | null
+  workspaceId: string
+}
+
+export type FormsSearchFormUsersResponse = CursorPaginatedResponse_FormUserRead_
+
+export type FormsSubmitFormData = {
+  formId: string
+  requestBody: FormSubmissionCreate
+  workspaceId: string
+}
+
+export type FormsSubmitFormResponse = FormSubmissionReceipt
+
+export type FormsListFormSubmissionsData = {
+  cursor?: string | null
+  formId: string
+  limit?: number
+  /**
+   * Only submissions at or after this time.
+   */
+  submittedAfter?: string | null
+  /**
+   * Only submissions before this time.
+   */
+  submittedBefore?: string | null
+  workspaceId: string
+}
+
+export type FormsListFormSubmissionsResponse =
+  CursorPaginatedResponse_FormSubmissionRead_
+
+export type FormsUploadFormFileData = {
+  /**
+   * Name of the file field the upload is for.
+   */
+  field: string
+  formData: Body_forms_upload_form_file
+  formId: string
+  workspaceId: string
+}
+
+export type FormsUploadFormFileResponse = FormFileRead
+
+export type FormsDownloadFormFileData = {
+  fileId: string
+  formId: string
+  workspaceId: string
+}
+
+export type FormsDownloadFormFileResponse = FormFileDownload
+
+export type FormsGetFormSubmissionData = {
+  formId: string
+  submissionId: string
+  workspaceId: string
+}
+
+export type FormsGetFormSubmissionResponse = FormSubmissionRead
+
+export type FormsDeleteFormSubmissionData = {
+  formId: string
+  submissionId: string
+  workspaceId: string
+}
+
+export type FormsDeleteFormSubmissionResponse = void
+
+export type FormsListIntakeFormsData = {
+  cursor?: string | null
+  limit?: number
+}
+
+export type FormsListIntakeFormsResponse =
+  CursorPaginatedResponse_FormIntakeRead_
+
+export type FormsLocateIntakeFormData = {
+  formId: string
+}
+
+export type FormsLocateIntakeFormResponse = FormIntakeLocation
+
+export type FormsListIntakeSubmissionsData = {
+  cursor?: string | null
+  limit?: number
+}
+
+export type FormsListIntakeSubmissionsResponse =
+  CursorPaginatedResponse_FormIntakeSubmissionRead_
+
+export type GraphGetGraphData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type GraphGetGraphResponse = GraphResponse
+
+export type GraphApplyGraphOperationsData = {
+  requestBody: GraphOperationsRequest
+  workflowId: string
+  workspaceId: string
+}
+
+export type GraphApplyGraphOperationsResponse = GraphResponse
+
+export type GraphPreviewAutoLayoutData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type GraphPreviewAutoLayoutResponse = GraphResponse
+
+export type InboxGetPendingCountData = {
+  workspaceId: string
+}
+
+export type InboxGetPendingCountResponse = InboxPendingCount
+
+export type InboxListItemsData = {
+  /**
+   * Filter items to root sessions associated with this case
+   */
+  caseId?: string | null
+  /**
+   * Only items created at or after this time (ISO 8601)
+   */
+  createdAfter?: string | null
+  cursor?: string | null
+  /**
+   * Filter items to a single entity type
+   */
+  entityType?: AgentSessionEntity | null
+  /**
+   * Filter items to a single display group
+   */
+  group?: InboxGroup | null
+  limit?: number
+  /**
+   * Column name to order by (created_at, updated_at)
+   */
+  orderBy?: "created_at" | "updated_at" | null
+  reverse?: boolean
+  /**
+   * Case-insensitive search on item title
+   */
+  search?: string | null
+  /**
+   * Sort direction (asc or desc)
+   */
+  sort?: "asc" | "desc" | null
+  /**
+   * Only items updated at or after this time (ISO 8601)
+   */
+  updatedAfter?: string | null
+  workspaceId: string
+}
+
+export type InboxListItemsResponse = CursorPaginatedResponse_InboxItemRead_
+
+export type InfoGetAppVersionResponse = AppVersionRead
 
 export type IntegrationsOauthCallbackData = {
   /**
@@ -21906,26 +19882,71 @@ export type IntegrationsTestConnectionData = {
 export type IntegrationsTestConnectionResponse =
   IntegrationTestConnectionResponse
 
-export type ProvidersCreateCustomProviderData = {
-  requestBody: CustomOAuthProviderCreate
+export type InvitationsCreateInvitationData = {
+  requestBody: InvitationCreate
+}
+
+export type InvitationsCreateInvitationResponse = InvitationRead
+
+export type InvitationsAcceptInvitationData = {
+  requestBody: InvitationAccept
+}
+
+export type InvitationsAcceptInvitationResponse = {
+  [key: string]: string
+}
+
+export type InvitationsListMyPendingInvitationsResponse =
+  Array<PendingInvitationRead>
+
+export type InvitationsGetInvitationByTokenData = {
+  token: string
+}
+
+export type InvitationsGetInvitationByTokenResponse = InvitationReadMinimal
+
+export type InvitationsRevokeInvitationData = {
+  invitationId: string
+}
+
+export type InvitationsRevokeInvitationResponse = void
+
+export type InvitationsResendInvitationData = {
+  invitationId: string
+}
+
+export type InvitationsResendInvitationResponse = InvitationRead
+
+export type InvitationsGetInvitationTokenData = {
+  invitationId: string
+}
+
+export type InvitationsGetInvitationTokenResponse = InvitationTokenRead
+
+export type ManagedResourcesListManagedResourcesData = {
+  cursor?: string | null
+  limit?: number
+  resourceType?: SyncResourceType | null
   workspaceId: string
 }
 
-export type ProvidersCreateCustomProviderResponse = ProviderReadMinimal
+export type ManagedResourcesListManagedResourcesResponse =
+  Page_ManagedResourceRead_
 
-export type ProvidersListProvidersData = {
+export type ManagedResourcesListDetachedCopiesData = {
+  cursor?: string | null
+  limit?: number
   workspaceId: string
 }
 
-export type ProvidersListProvidersResponse = Array<ProviderReadMinimal>
+export type ManagedResourcesListDetachedCopiesResponse = Page_DetachedCopyRead_
 
-export type ProvidersGetProviderData = {
-  grantType?: OAuthGrantType
-  providerId: string
+export type ManagedResourcesDetachManagedResourceData = {
+  requestBody: ManagedResourceDetach
   workspaceId: string
 }
 
-export type ProvidersGetProviderResponse = ProviderRead
+export type ManagedResourcesDetachManagedResourceResponse = DetachedCopy
 
 export type McpIntegrationsCreateMcpIntegrationData = {
   requestBody: MCPIntegrationCreate
@@ -22048,82 +20069,288 @@ export type McpIntegrationsDisconnectMcpIntegrationData = {
 
 export type McpIntegrationsDisconnectMcpIntegrationResponse = void
 
-export type FeatureFlagsGetFeatureFlagsResponse = FeatureFlagsRead
+export type McpAccessListMcpAccessUsersData = {
+  credentialType?: MCPCredentialType | null
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  status?: MCPAccessStatus | null
+  workspaceId: string
+}
 
-export type VcsGetGithubAppManifestResponse = GitHubAppManifestResponse
+export type McpAccessListMcpAccessUsersResponse =
+  CursorPaginatedResponse_MCPAccessUserRead_
 
-export type VcsGithubAppInstallCallbackData = {
+export type McpPersonalAccessTokensListMcpPersonalAccessTokensData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type McpPersonalAccessTokensListMcpPersonalAccessTokensResponse =
+  CursorPaginatedResponse_MCPPersonalAccessTokenRead_
+
+export type McpPersonalAccessTokensCreateMcpPersonalAccessTokenData = {
+  requestBody: MCPPersonalAccessTokenCreate
+  workspaceId: string
+}
+
+export type McpPersonalAccessTokensCreateMcpPersonalAccessTokenResponse =
+  MCPPersonalAccessTokenIssueResponse
+
+export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData = {
+  tokenId: string
+  workspaceId: string
+}
+
+export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse = void
+
+export type OrganizationGetOrganizationResponse =
+  tracecat__organization__schemas__OrgRead
+
+export type OrganizationDeleteOrganizationData = {
   /**
-   * Temporary code from GitHub manifest flow
+   * Must exactly match the organization name.
    */
-  code: string
+  confirm?: string | null
 }
 
-export type VcsGithubAppInstallCallbackResponse = unknown
+export type OrganizationDeleteOrganizationResponse = void
 
-export type VcsGithubWebhookData = {
-  requestBody: {
-    [key: string]: unknown
-  }
+export type OrganizationListCurrentUserOrganizationMembershipsResponse =
+  Array<tracecat__organization__schemas__OrgRead>
+
+export type OrganizationListOrganizationDomainsResponse =
+  Array<tracecat__organization__schemas__OrgDomainRead>
+
+export type OrganizationGetOrganizationEntitlementsResponse =
+  EffectiveEntitlements
+
+export type OrganizationGetOrganizationLimitsResponse = OrganizationLimitsRead
+
+export type OrganizationGetCurrentOrgMemberResponse = OrgMemberDetail
+
+export type OrganizationListOrgMembersResponse = Array<OrgMemberRead>
+
+export type OrganizationTraceOrgMemberAccessData = {
+  userId: string
 }
 
-export type VcsGithubWebhookResponse = {
-  [key: string]: string
+export type OrganizationTraceOrgMemberAccessResponse = MemberAccessTrace
+
+export type OrganizationDeleteOrgMemberData = {
+  userId: string
 }
 
-export type VcsSaveGithubAppCredentialsData = {
-  requestBody: GitHubAppCredentialsRequest
+export type OrganizationDeleteOrgMemberResponse = void
+
+export type OrganizationUpdateOrgMemberData = {
+  requestBody: OrgMemberUpdate
+  userId: string
 }
 
-export type VcsSaveGithubAppCredentialsResponse =
-  GitHubAppCredentialsSaveResponse
+export type OrganizationUpdateOrgMemberResponse = OrgMemberDetail
 
-export type VcsDeleteGithubAppCredentialsResponse = void
-
-export type VcsGetGithubAppCredentialsStatusResponse =
-  GitHubAppCredentialsStatus
-
-export type VcsSaveGitlabTokenCredentialsData = {
-  requestBody: GitLabTokenCredentialsRequest
+export type OrganizationChangeOrgMemberEmailData = {
+  requestBody: OrgMemberEmailUpdate
+  userId: string
 }
 
-export type VcsSaveGitlabTokenCredentialsResponse =
-  GitLabTokenCredentialsSaveResponse
+export type OrganizationChangeOrgMemberEmailResponse = void
 
-export type VcsDeleteGitlabTokenCredentialsResponse = void
+export type OrganizationListSessionsResponse = Array<SessionRead>
 
-export type VcsGetGitlabTokenCredentialsStatusResponse =
-  GitLabTokenCredentialsStatus
-
-export type VcsSaveBitbucketTokenCredentialsData = {
-  requestBody: BitbucketTokenCredentialsRequest
+export type OrganizationDeleteSessionData = {
+  sessionId: string
 }
 
-export type VcsSaveBitbucketTokenCredentialsResponse =
-  BitbucketTokenCredentialsSaveResponse
+export type OrganizationDeleteSessionResponse = void
 
-export type VcsDeleteBitbucketTokenCredentialsResponse = void
+export type OrganizationGetOrganizationBrandingResponse = BrandingRead
 
-export type VcsGetBitbucketTokenCredentialsStatusResponse =
-  BitbucketTokenCredentialsStatus
-
-export type VcsSaveBitbucketDataCenterTokenCredentialsData = {
-  requestBody: BitbucketDataCenterTokenCredentialsRequest
+export type OrganizationSecretStoresListSecretStoresData = {
+  cursor?: string | null
+  limit?: number
 }
 
-export type VcsSaveBitbucketDataCenterTokenCredentialsResponse =
-  BitbucketDataCenterTokenCredentialsSaveResponse
+export type OrganizationSecretStoresListSecretStoresResponse =
+  Page_SecretStoreRead_
 
-export type VcsDeleteBitbucketDataCenterTokenCredentialsResponse = void
-
-export type VcsGetBitbucketDataCenterTokenCredentialsStatusResponse =
-  BitbucketDataCenterTokenCredentialsStatus
-
-export type UsersGetMyScopesData = {
-  workspaceId?: string | null
+export type OrganizationSecretStoresCreateSecretStoreData = {
+  requestBody: SecretStoreCreate
 }
 
-export type UsersGetMyScopesResponse = UserScopesRead
+export type OrganizationSecretStoresCreateSecretStoreResponse = SecretStoreRead
+
+export type OrganizationSecretStoresGetSecretStoreData = {
+  storeId: string
+}
+
+export type OrganizationSecretStoresGetSecretStoreResponse = SecretStoreRead
+
+export type OrganizationSecretStoresUpdateSecretStoreData = {
+  requestBody: SecretStoreUpdate
+  storeId: string
+}
+
+export type OrganizationSecretStoresUpdateSecretStoreResponse = void
+
+export type OrganizationSecretStoresDeleteSecretStoreData = {
+  storeId: string
+}
+
+export type OrganizationSecretStoresDeleteSecretStoreResponse = void
+
+export type OrganizationSecretStoresAuthorizeSecretStoreWorkspaceData = {
+  requestBody: SecretStoreAuthorizationCreate
+  storeId: string
+}
+
+export type OrganizationSecretStoresAuthorizeSecretStoreWorkspaceResponse =
+  SecretStoreAuthorizationRead
+
+export type OrganizationSecretStoresRevokeSecretStoreWorkspaceData = {
+  storeId: string
+  workspaceId: string
+}
+
+export type OrganizationSecretStoresRevokeSecretStoreWorkspaceResponse = void
+
+export type OrganizationSecretsListOrgSecretsData = {
+  /**
+   * Filter by secret type
+   */
+  type?: Array<SecretType> | null
+}
+
+export type OrganizationSecretsListOrgSecretsResponse = Array<SecretReadMinimal>
+
+export type OrganizationSecretsCreateOrgSecretData = {
+  requestBody: SecretCreate
+}
+
+export type OrganizationSecretsCreateOrgSecretResponse = SecretReadMinimal
+
+export type OrganizationSecretsGetOrgSecretByNameData = {
+  environment?: string | null
+  secretName: string
+}
+
+export type OrganizationSecretsGetOrgSecretByNameResponse =
+  OrganizationSecretRead
+
+export type OrganizationSecretsUpdateOrgSecretByIdData = {
+  requestBody: SecretUpdate
+  secretId: string
+}
+
+export type OrganizationSecretsUpdateOrgSecretByIdResponse = SecretReadMinimal
+
+export type OrganizationSecretsDeleteOrgSecretByIdData = {
+  secretId: string
+}
+
+export type OrganizationSecretsDeleteOrgSecretByIdResponse = void
+
+export type ProvidersCreateCustomProviderData = {
+  requestBody: CustomOAuthProviderCreate
+  workspaceId: string
+}
+
+export type ProvidersCreateCustomProviderResponse = ProviderReadMinimal
+
+export type ProvidersListProvidersData = {
+  workspaceId: string
+}
+
+export type ProvidersListProvidersResponse = Array<ProviderReadMinimal>
+
+export type ProvidersGetProviderData = {
+  grantType?: OAuthGrantType
+  providerId: string
+  workspaceId: string
+}
+
+export type ProvidersGetProviderResponse = ProviderRead
+
+export type PublicIncomingWebhookPostData = {
+  contentType?: string | null
+  /**
+   * Echo back to the caller
+   */
+  echo?: boolean
+  /**
+   * Return an empty response. Assumes `echo` to be `True`.
+   */
+  emptyEcho?: boolean
+  secret: string
+  /**
+   * Vendor specific webhook verification. Supported vendors: `okta`.
+   */
+  vendor?: string | null
+  workflowId: string
+}
+
+export type PublicIncomingWebhookPostResponse = unknown
+
+export type PublicIncomingWebhookGetData = {
+  contentType?: string | null
+  /**
+   * Echo back to the caller
+   */
+  echo?: boolean
+  /**
+   * Return an empty response. Assumes `echo` to be `True`.
+   */
+  emptyEcho?: boolean
+  secret: string
+  /**
+   * Vendor specific webhook verification. Supported vendors: `okta`.
+   */
+  vendor?: string | null
+  workflowId: string
+}
+
+export type PublicIncomingWebhookGetResponse = unknown
+
+export type PublicIncomingWebhookWaitData = {
+  contentType?: string | null
+  secret: string
+  /**
+   * Return the workflow result directly as the response body, without the `{kind, value}` envelope. Requires the result to fit inline. If the result was externalized, returns 413 with the download envelope in `detail`.
+   */
+  unwrap?: boolean
+  workflowId: string
+}
+
+export type PublicIncomingWebhookWaitResponse = WaitResultOutput
+
+export type PublicIncomingWebhookDraftData = {
+  contentType?: string | null
+  secret: string
+  workflowId: string
+}
+
+export type PublicIncomingWebhookDraftResponse = unknown
+
+export type PublicHandleChannelEventData = {
+  channelType: ChannelType
+  token: string
+}
+
+export type PublicHandleChannelEventResponse = unknown
+
+export type PublicHandleSlackOauthCallbackData = {
+  code?: string | null
+  error?: string | null
+  errorDescription?: string | null
+  state: string
+}
+
+export type PublicHandleSlackOauthCallbackResponse = unknown
+
+export type PublicCheckHealthResponse = HealthResponse
 
 export type RbacListRolesResponse = RoleList
 
@@ -22312,6 +20539,151 @@ export type RbacDeleteAssignmentData = {
 
 export type RbacDeleteAssignmentResponse = void
 
+export type RegistryActionsListRegistryActionsData = {
+  /**
+   * Include actions locked by missing entitlements
+   */
+  includeLocked?: boolean
+}
+
+export type RegistryActionsListRegistryActionsResponse =
+  Array<RegistryActionReadMinimal>
+
+export type RegistryActionsGetRegistryActionData = {
+  actionName: string
+}
+
+export type RegistryActionsGetRegistryActionResponse = RegistryActionRead
+
+export type RegistryRepositoriesSyncRegistryRepositoryData = {
+  repositoryId: string
+  requestBody?: RegistryRepositorySync | null
+}
+
+export type RegistryRepositoriesSyncRegistryRepositoryResponse =
+  tracecat__registry__repositories__schemas__RegistrySyncResponse
+
+export type RegistryRepositoriesListRepositoryVersionsData = {
+  repositoryId: string
+}
+
+export type RegistryRepositoriesListRepositoryVersionsResponse =
+  Array<tracecat__registry__repositories__schemas__RegistryVersionRead>
+
+export type RegistryRepositoriesListRegistryRepositoriesResponse =
+  Array<RegistryRepositoryReadMinimal>
+
+export type RegistryRepositoriesCreateRegistryRepositoryData = {
+  requestBody: RegistryRepositoryCreate
+}
+
+export type RegistryRepositoriesCreateRegistryRepositoryResponse =
+  RegistryRepositoryRead
+
+export type RegistryRepositoriesGetRegistryRepositoryData = {
+  repositoryId: string
+}
+
+export type RegistryRepositoriesGetRegistryRepositoryResponse =
+  RegistryRepositoryRead
+
+export type RegistryRepositoriesUpdateRegistryRepositoryData = {
+  repositoryId: string
+  requestBody: RegistryRepositoryUpdate
+}
+
+export type RegistryRepositoriesUpdateRegistryRepositoryResponse =
+  RegistryRepositoryRead
+
+export type RegistryRepositoriesDeleteRegistryRepositoryData = {
+  repositoryId: string
+}
+
+export type RegistryRepositoriesDeleteRegistryRepositoryResponse = void
+
+export type RegistryRepositoriesListRepositoryCommitsData = {
+  branch?: string
+  limit?: number
+  repositoryId: string
+}
+
+export type RegistryRepositoriesListRepositoryCommitsResponse =
+  Array<GitCommitInfo>
+
+export type RegistryRepositoriesPromoteRegistryVersionData = {
+  repositoryId: string
+  versionId: string
+}
+
+export type RegistryRepositoriesPromoteRegistryVersionResponse =
+  tracecat__registry__repositories__schemas__RegistryVersionPromoteResponse
+
+export type RegistryRepositoriesDeleteRegistryVersionData = {
+  repositoryId: string
+  versionId: string
+}
+
+export type RegistryRepositoriesDeleteRegistryVersionResponse = void
+
+export type RegistryRepositoriesCompareRegistryVersionsData = {
+  compareTo: string
+  repositoryId: string
+  versionId: string
+}
+
+export type RegistryRepositoriesCompareRegistryVersionsResponse = VersionDiff
+
+export type RegistryRepositoriesGetPreviousRegistryVersionData = {
+  repositoryId: string
+  versionId: string
+}
+
+export type RegistryRepositoriesGetPreviousRegistryVersionResponse =
+  tracecat__registry__repositories__schemas__RegistryVersionRead | null
+
+export type SchedulesListSchedulesData = {
+  workflowId?: string | null
+  workspaceId: string
+}
+
+export type SchedulesListSchedulesResponse = Array<ScheduleRead>
+
+export type SchedulesCreateScheduleData = {
+  requestBody: ScheduleCreate
+  workspaceId: string
+}
+
+export type SchedulesCreateScheduleResponse = ScheduleRead
+
+export type SchedulesGetScheduleData = {
+  scheduleId: string
+  workspaceId: string
+}
+
+export type SchedulesGetScheduleResponse = ScheduleRead
+
+export type SchedulesUpdateScheduleData = {
+  requestBody: ScheduleUpdate
+  scheduleId: string
+  workspaceId: string
+}
+
+export type SchedulesUpdateScheduleResponse = ScheduleRead
+
+export type SchedulesDeleteScheduleData = {
+  scheduleId: string
+  workspaceId: string
+}
+
+export type SchedulesDeleteScheduleResponse = void
+
+export type SchedulesSearchSchedulesData = {
+  requestBody: ScheduleSearch
+  workspaceId: string
+}
+
+export type SchedulesSearchSchedulesResponse = Array<ScheduleRead>
+
 export type ScimGetScimConnectionResponse = ScimConnectionRead
 
 export type ScimIssueScimTokenResponse = ScimConnectionTokenRead
@@ -22452,6 +20824,1139 @@ export type ScimResourceTypesResponse = ScimListResponse
 
 export type ScimSchemasDocumentResponse = ScimListResponse
 
+export type SearchGetEmbeddingConfigurationData = {
+  workspaceId: string
+}
+
+export type SearchGetEmbeddingConfigurationResponse = EmbeddingConfigurationRead
+
+export type SecretsCreateSecretReferenceData = {
+  requestBody: SecretReferenceCreate
+  workspaceId: string
+}
+
+export type SecretsCreateSecretReferenceResponse = unknown
+
+export type SecretsUpdateSecretReferenceData = {
+  requestBody: SecretReferenceUpdate
+  secretId: string
+  workspaceId: string
+}
+
+export type SecretsUpdateSecretReferenceResponse = void
+
+export type SecretsCheckSecretReferenceData = {
+  secretId: string
+  workspaceId: string
+}
+
+export type SecretsCheckSecretReferenceResponse = SecretReferenceCheckResult
+
+export type SecretsCreateAwsSecretReferenceData = {
+  requestBody: AwsSecretReferenceCreate
+  workspaceId: string
+}
+
+export type SecretsCreateAwsSecretReferenceResponse = unknown
+
+export type SecretsUpdateAwsSecretReferenceData = {
+  requestBody: AwsSecretReferenceUpdate
+  secretId: string
+  workspaceId: string
+}
+
+export type SecretsUpdateAwsSecretReferenceResponse = void
+
+export type SecretsCheckAwsSecretReferenceData = {
+  secretId: string
+  workspaceId: string
+}
+
+export type SecretsCheckAwsSecretReferenceResponse = SecretReferenceCheckResult
+
+export type SecretsListAuthorizedSecretStoresData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type SecretsListAuthorizedSecretStoresResponse =
+  Page_WorkspaceSecretStoreRead_
+
+export type SecretsSearchSecretsData = {
+  environment: string
+  /**
+   * Filter by secret ID
+   */
+  id?: Array<string> | null
+  /**
+   * Filter by secret name
+   */
+  name?: Array<string> | null
+  /**
+   * Filter by secret type
+   */
+  type?: Array<SecretType> | null
+  workspaceId: string
+}
+
+export type SecretsSearchSecretsResponse = Array<SecretRead>
+
+export type SecretsListSecretsData = {
+  /**
+   * Filter by secret type
+   */
+  type?: Array<SecretType> | null
+  workspaceId: string
+}
+
+export type SecretsListSecretsResponse = Array<SecretReadMinimal>
+
+export type SecretsCreateSecretData = {
+  requestBody: SecretCreate
+  workspaceId: string
+}
+
+export type SecretsCreateSecretResponse = SecretReadMinimal
+
+export type SecretsListSecretDefinitionsData = {
+  workspaceId: string
+}
+
+export type SecretsListSecretDefinitionsResponse = Array<SecretDefinition>
+
+export type SecretsGetAwsAssumeRoleAccessData = {
+  workspaceId: string
+}
+
+export type SecretsGetAwsAssumeRoleAccessResponse = AwsAssumeRoleAccessRead
+
+export type SecretsGetSecretByNameData = {
+  secretName: string
+  workspaceId: string
+}
+
+export type SecretsGetSecretByNameResponse = SecretRead
+
+export type SecretsUpdateSecretByIdData = {
+  requestBody: SecretUpdate
+  secretId: string
+  workspaceId: string
+}
+
+export type SecretsUpdateSecretByIdResponse = SecretReadMinimal
+
+export type SecretsDeleteSecretByIdData = {
+  secretId: string
+  workspaceId: string
+}
+
+export type SecretsDeleteSecretByIdResponse = void
+
+export type ServiceAccountsListWorkspaceServiceAccountsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type ServiceAccountsListWorkspaceServiceAccountsResponse =
+  CursorPaginatedResponse_ServiceAccountRead_
+
+export type ServiceAccountsCreateWorkspaceServiceAccountData = {
+  requestBody: ServiceAccountCreate
+  workspaceId: string
+}
+
+export type ServiceAccountsCreateWorkspaceServiceAccountResponse =
+  ServiceAccountApiKeyIssueResponse
+
+export type ServiceAccountsListWorkspaceServiceAccountScopesData = {
+  workspaceId: string
+}
+
+export type ServiceAccountsListWorkspaceServiceAccountScopesResponse =
+  ServiceAccountScopeList
+
+export type ServiceAccountsGetWorkspaceServiceAccountData = {
+  serviceAccountId: string
+  workspaceId: string
+}
+
+export type ServiceAccountsGetWorkspaceServiceAccountResponse =
+  ServiceAccountRead
+
+export type ServiceAccountsUpdateWorkspaceServiceAccountData = {
+  requestBody: ServiceAccountUpdate
+  serviceAccountId: string
+  workspaceId: string
+}
+
+export type ServiceAccountsUpdateWorkspaceServiceAccountResponse =
+  ServiceAccountRead
+
+export type ServiceAccountsListWorkspaceServiceAccountApiKeysData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  serviceAccountId: string
+  workspaceId: string
+}
+
+export type ServiceAccountsListWorkspaceServiceAccountApiKeysResponse =
+  CursorPaginatedResponse_ServiceAccountApiKeyRead_
+
+export type ServiceAccountsCreateWorkspaceServiceAccountApiKeyData = {
+  requestBody: ServiceAccountApiKeyCreate
+  serviceAccountId: string
+  workspaceId: string
+}
+
+export type ServiceAccountsCreateWorkspaceServiceAccountApiKeyResponse =
+  ServiceAccountApiKeyIssueResponse
+
+export type ServiceAccountsDisableWorkspaceServiceAccountData = {
+  serviceAccountId: string
+  workspaceId: string
+}
+
+export type ServiceAccountsDisableWorkspaceServiceAccountResponse = void
+
+export type ServiceAccountsEnableWorkspaceServiceAccountData = {
+  serviceAccountId: string
+  workspaceId: string
+}
+
+export type ServiceAccountsEnableWorkspaceServiceAccountResponse = void
+
+export type ServiceAccountsRevokeWorkspaceServiceAccountApiKeyData = {
+  apiKeyId: string
+  serviceAccountId: string
+  workspaceId: string
+}
+
+export type ServiceAccountsRevokeWorkspaceServiceAccountApiKeyResponse = void
+
+export type ServiceAccountsListOrganizationServiceAccountsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+}
+
+export type ServiceAccountsListOrganizationServiceAccountsResponse =
+  CursorPaginatedResponse_ServiceAccountRead_
+
+export type ServiceAccountsCreateOrganizationServiceAccountData = {
+  requestBody: ServiceAccountCreate
+}
+
+export type ServiceAccountsCreateOrganizationServiceAccountResponse =
+  ServiceAccountApiKeyIssueResponse
+
+export type ServiceAccountsListOrganizationServiceAccountScopesResponse =
+  ServiceAccountScopeList
+
+export type ServiceAccountsGetOrganizationServiceAccountData = {
+  serviceAccountId: string
+}
+
+export type ServiceAccountsGetOrganizationServiceAccountResponse =
+  ServiceAccountRead
+
+export type ServiceAccountsUpdateOrganizationServiceAccountData = {
+  requestBody: ServiceAccountUpdate
+  serviceAccountId: string
+}
+
+export type ServiceAccountsUpdateOrganizationServiceAccountResponse =
+  ServiceAccountRead
+
+export type ServiceAccountsListOrganizationServiceAccountApiKeysData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  serviceAccountId: string
+}
+
+export type ServiceAccountsListOrganizationServiceAccountApiKeysResponse =
+  CursorPaginatedResponse_ServiceAccountApiKeyRead_
+
+export type ServiceAccountsCreateOrganizationServiceAccountApiKeyData = {
+  requestBody: ServiceAccountApiKeyCreate
+  serviceAccountId: string
+}
+
+export type ServiceAccountsCreateOrganizationServiceAccountApiKeyResponse =
+  ServiceAccountApiKeyIssueResponse
+
+export type ServiceAccountsDisableOrganizationServiceAccountData = {
+  serviceAccountId: string
+}
+
+export type ServiceAccountsDisableOrganizationServiceAccountResponse = void
+
+export type ServiceAccountsEnableOrganizationServiceAccountData = {
+  serviceAccountId: string
+}
+
+export type ServiceAccountsEnableOrganizationServiceAccountResponse = void
+
+export type ServiceAccountsRevokeOrganizationServiceAccountApiKeyData = {
+  apiKeyId: string
+  serviceAccountId: string
+}
+
+export type ServiceAccountsRevokeOrganizationServiceAccountApiKeyResponse = void
+
+export type SettingsGetGitSettingsResponse = GitSettingsRead
+
+export type SettingsUpdateGitSettingsData = {
+  requestBody: GitSettingsUpdate
+}
+
+export type SettingsUpdateGitSettingsResponse = void
+
+export type SettingsGetSamlSettingsResponse = SAMLSettingsRead
+
+export type SettingsUpdateSamlSettingsData = {
+  requestBody: SAMLSettingsUpdate
+}
+
+export type SettingsUpdateSamlSettingsResponse = void
+
+export type SettingsGetAppSettingsResponse = AppSettingsRead
+
+export type SettingsUpdateAppSettingsData = {
+  requestBody: AppSettingsUpdate
+}
+
+export type SettingsUpdateAppSettingsResponse = void
+
+export type SettingsGetBrandingSettingsResponse = BrandingSettingsRead
+
+export type SettingsUpdateBrandingSettingsData = {
+  requestBody: BrandingSettingsUpdate
+}
+
+export type SettingsUpdateBrandingSettingsResponse = void
+
+export type SettingsGetAuditSettingsResponse = AuditSettingsRead
+
+export type SettingsUpdateAuditSettingsData = {
+  requestBody: AuditSettingsUpdate
+}
+
+export type SettingsUpdateAuditSettingsResponse = void
+
+export type SettingsGetSecuritySettingsResponse = SecuritySettingsRead
+
+export type SettingsUpdateSecuritySettingsData = {
+  requestBody: SecuritySettingsUpdate
+}
+
+export type SettingsUpdateSecuritySettingsResponse = void
+
+export type SettingsGetMfaPolicyResponse = MfaPolicyRead
+
+export type SettingsUpdateMfaPolicyData = {
+  requestBody: MfaPolicyUpdate
+}
+
+export type SettingsUpdateMfaPolicyResponse = MfaPolicyRead
+
+export type SettingsCheckIpAllowlistData = {
+  requestBody: IPAllowlistCheckRequest
+}
+
+export type SettingsCheckIpAllowlistResponse = IPAllowlistCheckResult
+
+export type SettingsTestAuditWebhookData = {
+  requestBody: AuditSettingsUpdate
+}
+
+export type SettingsTestAuditWebhookResponse = AuditWebhookTestResult
+
+export type SettingsGetAgentSettingsResponse = AgentSettingsRead
+
+export type SettingsUpdateAgentSettingsData = {
+  requestBody: AgentSettingsUpdate
+}
+
+export type SettingsUpdateAgentSettingsResponse = void
+
+export type SettingsGetAgentOtelSettingsResponse = AgentOtelSettingsRead
+
+export type SettingsUpdateAgentOtelSettingsData = {
+  requestBody: AgentOtelSettingsUpdate
+}
+
+export type SettingsUpdateAgentOtelSettingsResponse = void
+
+export type SkillFoldersGetDirectoryData = {
+  /**
+   * Folder path
+   */
+  path?: string
+  workspaceId: string
+}
+
+export type SkillFoldersGetDirectoryResponse = Array<
+  SkillDirectoryItem | SkillFolderDirectoryItem
+>
+
+export type SkillFoldersListFoldersData = {
+  cursor?: string | null
+  limit?: number
+  /**
+   * Parent folder path
+   */
+  parentPath?: string
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type SkillFoldersListFoldersResponse =
+  CursorPaginatedResponse_SkillFolderRead_
+
+export type SkillFoldersCreateFolderData = {
+  requestBody: SkillFolderCreate
+  workspaceId: string
+}
+
+export type SkillFoldersCreateFolderResponse = SkillFolderRead
+
+export type SkillFoldersGetFolderData = {
+  folderId: string
+  workspaceId: string
+}
+
+export type SkillFoldersGetFolderResponse = SkillFolderRead
+
+export type SkillFoldersUpdateFolderData = {
+  folderId: string
+  requestBody: SkillFolderUpdate
+  workspaceId: string
+}
+
+export type SkillFoldersUpdateFolderResponse = SkillFolderRead
+
+export type SkillFoldersDeleteFolderData = {
+  folderId: string
+  requestBody?: SkillFolderDelete | null
+  workspaceId: string
+}
+
+export type SkillFoldersDeleteFolderResponse = void
+
+export type SkillFoldersMoveFolderData = {
+  folderId: string
+  requestBody: SkillFolderMove
+  workspaceId: string
+}
+
+export type SkillFoldersMoveFolderResponse = SkillFolderRead
+
+export type SkillLibraryListLibrarySkillsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type SkillLibraryListLibrarySkillsResponse =
+  CursorPaginatedResponse_LibrarySkillRead_
+
+export type SkillLibraryBatchInstallLibrarySkillsData = {
+  requestBody: LibrarySkillBatchInstall
+  workspaceId: string
+}
+
+export type SkillLibraryBatchInstallLibrarySkillsResponse =
+  Array<LibrarySkillRead>
+
+export type SkillLibraryBatchUninstallLibrarySkillsData = {
+  requestBody: LibrarySkillBatchUninstall
+  workspaceId: string
+}
+
+export type SkillLibraryBatchUninstallLibrarySkillsResponse = void
+
+export type SkillLibraryGetLibrarySkillData = {
+  slug: string
+  workspaceId: string
+}
+
+export type SkillLibraryGetLibrarySkillResponse = LibrarySkillDetailRead
+
+export type SkillLibraryInstallLibrarySkillData = {
+  slug: string
+  workspaceId: string
+}
+
+export type SkillLibraryInstallLibrarySkillResponse = LibrarySkillRead
+
+export type SkillLibraryUninstallLibrarySkillData = {
+  slug: string
+  workspaceId: string
+}
+
+export type SkillLibraryUninstallLibrarySkillResponse = void
+
+export type SkillLibraryForkLibrarySkillData = {
+  slug: string
+  workspaceId: string
+}
+
+export type SkillLibraryForkLibrarySkillResponse = SkillRead
+
+export type SkillTagsListSkillTagsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type SkillTagsListSkillTagsResponse =
+  CursorPaginatedResponse_SkillTagRead_
+
+export type SkillTagsCreateSkillTagData = {
+  requestBody: TagCreate
+  workspaceId: string
+}
+
+export type SkillTagsCreateSkillTagResponse = SkillTagRead
+
+export type SkillTagsGetSkillTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type SkillTagsGetSkillTagResponse = SkillTagRead
+
+export type SkillTagsUpdateSkillTagData = {
+  requestBody: TagUpdate
+  tagId: string
+  workspaceId: string
+}
+
+export type SkillTagsUpdateSkillTagResponse = SkillTagRead
+
+export type SkillTagsDeleteSkillTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type SkillTagsDeleteSkillTagResponse = void
+
+export type TableFoldersGetDirectoryData = {
+  /**
+   * Folder path
+   */
+  path?: string
+  workspaceId: string
+}
+
+export type TableFoldersGetDirectoryResponse = Array<
+  TableDirectoryItem | TableFolderDirectoryItem
+>
+
+export type TableFoldersListFoldersData = {
+  cursor?: string | null
+  limit?: number
+  /**
+   * Parent folder path
+   */
+  parentPath?: string
+  reverse?: boolean
+  workspaceId: string
+}
+
+export type TableFoldersListFoldersResponse =
+  CursorPaginatedResponse_TableFolderRead_
+
+export type TableFoldersCreateFolderData = {
+  requestBody: TableFolderCreate
+  workspaceId: string
+}
+
+export type TableFoldersCreateFolderResponse = TableFolderRead
+
+export type TableFoldersGetFolderData = {
+  folderId: string
+  workspaceId: string
+}
+
+export type TableFoldersGetFolderResponse = TableFolderRead
+
+export type TableFoldersUpdateFolderData = {
+  folderId: string
+  requestBody: TableFolderUpdate
+  workspaceId: string
+}
+
+export type TableFoldersUpdateFolderResponse = TableFolderRead
+
+export type TableFoldersDeleteFolderData = {
+  folderId: string
+  requestBody?: TableFolderDelete | null
+  workspaceId: string
+}
+
+export type TableFoldersDeleteFolderResponse = void
+
+export type TableFoldersMoveFolderData = {
+  folderId: string
+  requestBody: TableFolderMove
+  workspaceId: string
+}
+
+export type TableFoldersMoveFolderResponse = TableFolderRead
+
+export type TablesListTablesData = {
+  workspaceId: string
+}
+
+export type TablesListTablesResponse = Array<TableReadMinimal>
+
+export type TablesCreateTableData = {
+  requestBody: TableCreate
+  workspaceId: string
+}
+
+export type TablesCreateTableResponse = TableRead
+
+export type TablesGetTableData = {
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetTableResponse = TableRead
+
+export type TablesUpdateTableData = {
+  requestBody: TableUpdate
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesUpdateTableResponse = TableRead
+
+export type TablesDeleteTableData = {
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesDeleteTableResponse = void
+
+export type TablesMoveTableData = {
+  requestBody: TableMoveToFolder
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesMoveTableResponse = void
+
+export type TablesCreateColumnData = {
+  requestBody: TableColumnCreate
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesCreateColumnResponse = TableColumnRead
+
+export type TablesUpdateColumnData = {
+  columnId: string
+  requestBody: TableColumnUpdate
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesUpdateColumnResponse = TableColumnRead
+
+export type TablesDeleteColumnData = {
+  columnId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesDeleteColumnResponse = void
+
+export type TablesListRowsData = {
+  cursor?: string | null
+  limit?: number
+  /**
+   * Column name to order by
+   */
+  orderBy?: string | null
+  reverse?: boolean
+  /**
+   * Restrict search_term to this column
+   */
+  searchColumn?: string | null
+  /**
+   * Text to search for in text-searchable columns
+   */
+  searchTerm?: string | null
+  /**
+   * Sort direction (asc or desc)
+   */
+  sort?: "asc" | "desc" | null
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesListRowsResponse = CursorPaginatedResponse_TableRowRead_
+
+export type TablesInsertRowData = {
+  requestBody: TableRowInsert
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesInsertRowResponse = TableRowRead
+
+export type TablesGetRowData = {
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetRowResponse = TableRowRead
+
+export type TablesDeleteRowData = {
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesDeleteRowResponse = void
+
+export type TablesUpdateRowData = {
+  requestBody: TableRowUpdate
+  rowId: string
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesUpdateRowResponse = TableRowRead
+
+export type TablesBatchInsertRowsData = {
+  requestBody: TableRowInsertBatch
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesBatchInsertRowsResponse = TableRowInsertBatchResponse
+
+export type TablesBatchDeleteRowsData = {
+  requestBody: TableRowBatchDelete
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesBatchDeleteRowsResponse = TableRowBatchDeleteResponse
+
+export type TablesBatchUpdateRowsData = {
+  requestBody: TableRowBatchUpdate
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesBatchUpdateRowsResponse = TableRowBatchUpdateResponse
+
+export type TablesImportTableFromCsvData = {
+  formData: Body_tables_import_table_from_csv
+  workspaceId: string
+}
+
+export type TablesImportTableFromCsvResponse = TableImportResponse
+
+export type TablesImportCsvData = {
+  formData: Body_tables_import_csv
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesImportCsvResponse = TableRowInsertBatchResponse
+
+export type TablesGetTableSearchData = {
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetTableSearchResponse = TableSearchConfiguration
+
+export type TablesSelectTableSearchColumnData = {
+  requestBody: TableSearchSelection
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesSelectTableSearchColumnResponse = TableSearchConfiguration
+
+export type TablesRetryTableSearchData = {
+  requestBody: TableSearchRetry
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesRetryTableSearchResponse = void
+
+export type TablesGetTableSearchProgressData = {
+  cursor?: string | null
+  generation: number
+  limit?: number
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetTableSearchProgressResponse = TableSearchProgressPage
+
+export type TagsListTagsData = {
+  workspaceId: string
+}
+
+export type TagsListTagsResponse = Array<TagRead>
+
+export type TagsCreateTagData = {
+  requestBody: TagCreate
+  workspaceId: string
+}
+
+export type TagsCreateTagResponse = TagRead
+
+export type TagsGetTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type TagsGetTagResponse = TagRead
+
+export type TagsUpdateTagData = {
+  requestBody: TagUpdate
+  tagId: string
+  workspaceId: string
+}
+
+export type TagsUpdateTagResponse = TagRead
+
+export type TagsDeleteTagData = {
+  tagId: string
+  workspaceId: string
+}
+
+export type TagsDeleteTagResponse = unknown
+
+export type TriggersCreateWebhookData = {
+  requestBody: WebhookCreate
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersCreateWebhookResponse = WebhookRead
+
+export type TriggersGetWebhookData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersGetWebhookResponse = WebhookRead
+
+export type TriggersUpdateWebhookData = {
+  requestBody: WebhookUpdate
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersUpdateWebhookResponse = WebhookRead
+
+export type TriggersCreateCaseTriggerData = {
+  requestBody: CaseTriggerCreate
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersCreateCaseTriggerResponse = CaseTriggerRead
+
+export type TriggersGetCaseTriggerData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersGetCaseTriggerResponse = CaseTriggerRead
+
+export type TriggersUpdateCaseTriggerData = {
+  requestBody: CaseTriggerUpdate
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersUpdateCaseTriggerResponse = CaseTriggerRead
+
+export type TriggersGenerateWebhookApiKeyData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersGenerateWebhookApiKeyResponse =
+  WebhookApiKeyGenerateResponse
+
+export type TriggersDeleteWebhookApiKeyData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersDeleteWebhookApiKeyResponse = void
+
+export type TriggersRevokeWebhookApiKeyData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type TriggersRevokeWebhookApiKeyResponse = void
+
+export type TriggersListEventSourcesData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type TriggersListEventSourcesResponse =
+  CursorPaginatedResponse_EventSourceRead_
+
+export type TriggersCreateEventSourceData = {
+  requestBody: EventSourceCreate
+  workspaceId: string
+}
+
+export type TriggersCreateEventSourceResponse = EventSourceRead
+
+export type TriggersGetEventSourceData = {
+  sourceId: string
+  workspaceId: string
+}
+
+export type TriggersGetEventSourceResponse = EventSourceRead
+
+export type TriggersUpdateEventSourceData = {
+  requestBody: EventSourceUpdate
+  sourceId: string
+  workspaceId: string
+}
+
+export type TriggersUpdateEventSourceResponse = EventSourceRead
+
+export type TriggersListTriggersData = {
+  agentPresetId?: string | null
+  cursor?: string | null
+  kind?: TriggerKind | null
+  limit?: number
+  /**
+   * Field to sort by: created_at (default), name, kind or status
+   */
+  orderBy?: "created_at" | "name" | "kind" | "status"
+  search?: string | null
+  /**
+   * asc or desc. Default: desc for created_at, asc otherwise
+   */
+  sort?: "asc" | "desc" | null
+  sourceId?: string | null
+  status?: TriggerStatus | null
+  workflowId?: string | null
+  workspaceId: string
+}
+
+export type TriggersListTriggersResponse = TriggerListResponse
+
+export type TriggersCreateTriggerData = {
+  requestBody: TriggerCreate
+  workspaceId: string
+}
+
+export type TriggersCreateTriggerResponse = TriggerRead
+
+export type TriggersGetTriggerData = {
+  triggerId: string
+  workspaceId: string
+}
+
+export type TriggersGetTriggerResponse = TriggerRead
+
+export type TriggersUpdateTriggerData = {
+  requestBody: TriggerUpdate
+  triggerId: string
+  workspaceId: string
+}
+
+export type TriggersUpdateTriggerResponse = TriggerRead
+
+export type TriggersDeleteTriggerData = {
+  triggerId: string
+  workspaceId: string
+}
+
+export type TriggersDeleteTriggerResponse = void
+
+export type TriggersCreateTriggerBindingData = {
+  requestBody: TriggerBindingCreate
+  triggerId: string
+  workspaceId: string
+}
+
+export type TriggersCreateTriggerBindingResponse = TriggerBindingRead
+
+export type TriggersUpdateTriggerBindingData = {
+  bindingId: string
+  requestBody: TriggerBindingUpdate
+  triggerId: string
+  workspaceId: string
+}
+
+export type TriggersUpdateTriggerBindingResponse = TriggerBindingRead
+
+export type TriggersDeleteTriggerBindingData = {
+  bindingId: string
+  triggerId: string
+  workspaceId: string
+}
+
+export type TriggersDeleteTriggerBindingResponse = void
+
+export type TriggersGetTriggerRunOriginData = {
+  sessionId?: string | null
+  wfExecId?: string | null
+  workspaceId: string
+}
+
+export type TriggersGetTriggerRunOriginResponse = TriggerRunOrigin | null
+
+export type TriggersListTriggerRunsData = {
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  status?: Array<
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED"
+    | "CANCELED"
+    | "TERMINATED"
+    | "CONTINUED_AS_NEW"
+    | "TIMED_OUT"
+  > | null
+  targetType?: TriggerTargetType | null
+  triggerId: string
+  workflowId?: string | null
+  workspaceId: string
+}
+
+export type TriggersListTriggerRunsResponse = TriggerRunsPage
+
+export type TriggersListTriggerStoppedEventsData = {
+  cursor?: string | null
+  /**
+   * Maximum items per page
+   */
+  limit?: number
+  triggerId: string
+  workspaceId: string
+}
+
+export type TriggersListTriggerStoppedEventsResponse = TriggerStoppedEventsPage
+
+export type TunnelsListTunnelsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type TunnelsListTunnelsResponse = Page_TunnelRead_
+
+export type TunnelsCreateTunnelData = {
+  requestBody: TunnelCreate
+  workspaceId: string
+}
+
+export type TunnelsCreateTunnelResponse = TunnelRead
+
+export type TunnelsGetTunnelAvailabilityData = {
+  workspaceId: string
+}
+
+export type TunnelsGetTunnelAvailabilityResponse = TunnelAvailabilityRead
+
+export type TunnelsCreateManagedTunnelData = {
+  requestBody: ManagedTunnelCreate
+  workspaceId: string
+}
+
+export type TunnelsCreateManagedTunnelResponse = ManagedTunnelCreated
+
+export type TunnelsGetTunnelStatusData = {
+  tunnelId: string
+  workspaceId: string
+}
+
+export type TunnelsGetTunnelStatusResponse = TunnelStatusRead
+
+export type TunnelsGetTunnelData = {
+  tunnelId: string
+  workspaceId: string
+}
+
+export type TunnelsGetTunnelResponse = TunnelDetailRead
+
+export type TunnelsUpdateTunnelData = {
+  requestBody: TunnelUpdate
+  tunnelId: string
+  workspaceId: string
+}
+
+export type TunnelsUpdateTunnelResponse = TunnelRead
+
+export type TunnelsDeleteTunnelData = {
+  tunnelId: string
+  workspaceId: string
+}
+
+export type TunnelsDeleteTunnelResponse = void
+
+export type TunnelsIssueTunnelGatewayKeyData = {
+  tunnelId: string
+  workspaceId: string
+}
+
+export type TunnelsIssueTunnelGatewayKeyResponse = TunnelGatewayKeyRead
+
+export type UsersUsersCurrentUserResponse = UserRead
+
+export type UsersUsersPatchCurrentUserData = {
+  requestBody: UserSelfUpdate
+}
+
+export type UsersUsersPatchCurrentUserResponse = UserRead
+
+export type UsersGetCurrentUserLoginMethodsResponse = LoginMethodsRead
+
+export type UsersChangeCurrentUserPasswordData = {
+  requestBody: PasswordChange
+}
+
+export type UsersChangeCurrentUserPasswordResponse = void
+
+export type UsersSearchUserData = {
+  email?: string | null
+  workspaceId?: string | null
+}
+
+export type UsersSearchUserResponse = UserSearchRead
+
+export type UsersGetMyScopesData = {
+  workspaceId?: string | null
+}
+
+export type UsersGetMyScopesResponse = UserScopesRead
+
 export type UsersUsersUserData = {
   id: string
 }
@@ -22471,1318 +21976,641 @@ export type UsersUsersDeleteUserData = {
 
 export type UsersUsersDeleteUserResponse = void
 
-export type AuthAuthDatabaseLoginData = {
-  formData: login
+export type VariablesSearchVariablesData = {
+  environment?: string | null
+  /**
+   * Filter by variable ID
+   */
+  id?: Array<string> | null
+  /**
+   * Filter by variable name
+   */
+  name?: Array<string> | null
+  workspaceId: string
 }
 
-export type AuthAuthDatabaseLoginResponse = unknown | void
+export type VariablesSearchVariablesResponse = Array<VariableRead>
 
-export type AuthAuthDatabaseLogoutResponse = unknown | void
-
-export type AuthRegisterRegisterData = {
-  requestBody: UserCreate
+export type VariablesListVariablesData = {
+  environment?: string | null
+  workspaceId: string
 }
 
-export type AuthRegisterRegisterResponse = UserRead
+export type VariablesListVariablesResponse = Array<VariableReadMinimal>
 
-export type AuthResetForgotPasswordData = {
-  requestBody: Body_auth_reset_forgot_password
+export type VariablesCreateVariableData = {
+  requestBody: VariableCreate
+  workspaceId: string
 }
 
-export type AuthResetForgotPasswordResponse = unknown
+export type VariablesCreateVariableResponse = VariableRead
 
-export type AuthResetResetPasswordData = {
-  requestBody: Body_auth_reset_reset_password
+export type VariablesGetVariableByNameData = {
+  environment?: string | null
+  variableName: string
+  workspaceId: string
 }
 
-export type AuthResetResetPasswordResponse = unknown
+export type VariablesGetVariableByNameResponse = VariableRead
 
-export type AuthVerifyRequestTokenData = {
-  requestBody: Body_auth_verify_request_token
+export type VariablesUpdateVariableByIdData = {
+  requestBody: VariableUpdate
+  variableId: string
+  workspaceId: string
 }
 
-export type AuthVerifyRequestTokenResponse = unknown
+export type VariablesUpdateVariableByIdResponse = VariableRead
 
-export type AuthVerifyVerifyData = {
-  requestBody: Body_auth_verify_verify
+export type VariablesDeleteVariableByIdData = {
+  variableId: string
+  workspaceId: string
 }
 
-export type AuthVerifyVerifyResponse = UserRead
+export type VariablesDeleteVariableByIdResponse = void
 
-export type AuthOauthOidcDatabaseAuthorizeData = {
-  scopes?: Array<string>
+export type VcsGetGithubAppManifestResponse = GitHubAppManifestResponse
+
+export type VcsGithubAppInstallCallbackData = {
+  /**
+   * Temporary code from GitHub manifest flow
+   */
+  code: string
 }
 
-export type AuthOauthOidcDatabaseAuthorizeResponse = OAuth2AuthorizeResponse
+export type VcsGithubAppInstallCallbackResponse = unknown
 
-export type AuthOauthOidcDatabaseCallbackData = {
-  code?: string | null
-  codeVerifier?: string | null
-  error?: string | null
-  state?: string | null
+export type VcsGithubWebhookData = {
+  requestBody: {
+    [key: string]: unknown
+  }
 }
 
-export type AuthOauthOidcDatabaseCallbackResponse = unknown
-
-export type AuthSamlDatabaseLoginResponse = SAMLDatabaseLoginResponse
-
-export type AuthSsoAcsData = {
-  formData: Body_auth_sso_acs
+export type VcsGithubWebhookResponse = {
+  [key: string]: string
 }
 
-export type AuthSsoAcsResponse = unknown
-
-export type AuthGetMfaStatusResponse = MfaStatusRead
-
-export type AuthSignOutPendingSessionResponse = void
-
-export type AuthBeginRegistrationResponse = WebAuthnOptionsRead
-
-export type AuthCompleteRegistrationData = {
-  requestBody: WebAuthnRegistrationVerify
+export type VcsSaveGithubAppCredentialsData = {
+  requestBody: GitHubAppCredentialsRequest
 }
 
-export type AuthCompleteRegistrationResponse = WebAuthnRegistrationResult
+export type VcsSaveGithubAppCredentialsResponse =
+  GitHubAppCredentialsSaveResponse
 
-export type AuthBeginAuthenticationResponse = WebAuthnOptionsRead
+export type VcsDeleteGithubAppCredentialsResponse = void
 
-export type AuthCompleteAuthenticationData = {
-  requestBody: WebAuthnAuthenticationVerify
+export type VcsGetGithubAppCredentialsStatusResponse =
+  GitHubAppCredentialsStatus
+
+export type VcsSaveGitlabTokenCredentialsData = {
+  requestBody: GitLabTokenCredentialsRequest
 }
 
-export type AuthCompleteAuthenticationResponse = MfaStatusRead
+export type VcsSaveGitlabTokenCredentialsResponse =
+  GitLabTokenCredentialsSaveResponse
 
-export type AuthVerifyRecoveryCodeData = {
-  requestBody: RecoveryCodeVerify
+export type VcsDeleteGitlabTokenCredentialsResponse = void
+
+export type VcsGetGitlabTokenCredentialsStatusResponse =
+  GitLabTokenCredentialsStatus
+
+export type VcsSaveBitbucketTokenCredentialsData = {
+  requestBody: BitbucketTokenCredentialsRequest
 }
 
-export type AuthVerifyRecoveryCodeResponse = MfaStatusRead
+export type VcsSaveBitbucketTokenCredentialsResponse =
+  BitbucketTokenCredentialsSaveResponse
 
-export type AuthRegenerateRecoveryCodesResponse = RecoveryCodesRead
+export type VcsDeleteBitbucketTokenCredentialsResponse = void
 
-export type AuthListCredentialsResponse = Array<WebAuthnCredentialRead>
+export type VcsGetBitbucketTokenCredentialsStatusResponse =
+  BitbucketTokenCredentialsStatus
 
-export type AuthRenameCredentialData = {
-  credentialId: string
-  requestBody: WebAuthnCredentialUpdate
+export type VcsSaveBitbucketDataCenterTokenCredentialsData = {
+  requestBody: BitbucketDataCenterTokenCredentialsRequest
 }
 
-export type AuthRenameCredentialResponse = WebAuthnCredentialRead
+export type VcsSaveBitbucketDataCenterTokenCredentialsResponse =
+  BitbucketDataCenterTokenCredentialsSaveResponse
 
-export type AuthDeleteCredentialData = {
-  credentialId: string
+export type VcsDeleteBitbucketDataCenterTokenCredentialsResponse = void
+
+export type VcsGetBitbucketDataCenterTokenCredentialsStatusResponse =
+  BitbucketDataCenterTokenCredentialsStatus
+
+export type WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData = {
+  executionId: string
+  workflowId: string
+  workspaceId: string
 }
 
-export type AuthDeleteCredentialResponse = void
+export type WorkflowExecutionsGetWorkflowExecutionByWorkflowIdResponse =
+  WorkflowExecutionRead
 
-export type AuthDiscoverAuthMethodData = {
-  requestBody: AuthDiscoverRequest
+export type WorkflowExecutionsListWorkflowExecutionsData = {
+  limit?: number | null
+  trigger?: Array<TriggerType> | null
+  userId?: string | SpecialUserID | null
+  workflowId?: string | null
+  workspaceId: string
 }
 
-export type AuthDiscoverAuthMethodResponse = AuthDiscoverResponse
+export type WorkflowExecutionsListWorkflowExecutionsResponse =
+  Array<WorkflowExecutionReadMinimal>
 
-export type AuthGetPublicBrandingData = {
-  org?: string | null
+export type WorkflowExecutionsCreateWorkflowExecutionData = {
+  requestBody: WorkflowExecutionCreate
+  workspaceId: string
 }
 
-export type AuthGetPublicBrandingResponse = BrandingRead
+export type WorkflowExecutionsCreateWorkflowExecutionResponse =
+  WorkflowExecutionCreateResponse
 
-export type OrganizationGetOrganizationBrandingResponse = BrandingRead
+export type WorkflowExecutionsSearchWorkflowExecutionsData = {
+  /**
+   * Filter by the case task that started the run.
+   */
+  caseTaskId?: string | null
+  closeTimeFrom?: string | null
+  closeTimeTo?: string | null
+  cursor?: string | null
+  durationGteSeconds?: number | null
+  durationLteSeconds?: number | null
+  limit?: number
+  relation?: WorkflowExecutionRelationFilter
+  reverse?: boolean
+  /**
+   * Filter by workflow title or alias.
+   */
+  searchTerm?: string | null
+  startTimeFrom?: string | null
+  startTimeTo?: string | null
+  status?: Array<
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED"
+    | "CANCELED"
+    | "TERMINATED"
+    | "CONTINUED_AS_NEW"
+    | "TIMED_OUT"
+  > | null
+  statusMode?: WorkflowExecutionStatusFilterMode
+  trigger?: Array<TriggerType> | null
+  userId?: string | SpecialUserID | null
+  workflowId?: string | null
+  workspaceId: string
+}
 
-export type PublicCheckHealthResponse = HealthResponse
+export type WorkflowExecutionsSearchWorkflowExecutionsResponse =
+  CursorPaginatedResponse_WorkflowRunReadMinimal_
 
-export type InfoGetAppVersionResponse = AppVersionRead
+export type WorkflowExecutionsListWorkflowExecutionResetPointsData = {
+  executionId: string
+  limit?: number
+  workspaceId: string
+}
+
+export type WorkflowExecutionsListWorkflowExecutionResetPointsResponse =
+  Array<WorkflowExecutionResetPointRead>
+
+export type WorkflowExecutionsResetWorkflowExecutionData = {
+  executionId: string
+  requestBody: WorkflowExecutionResetRequest
+  workspaceId: string
+}
+
+export type WorkflowExecutionsResetWorkflowExecutionResponse =
+  WorkflowExecutionResetResponse
+
+export type WorkflowExecutionsPreviewWorkflowExecutionRerunData = {
+  executionId: string
+  requestBody: WorkflowRerunRequest
+  workspaceId: string
+}
+
+export type WorkflowExecutionsPreviewWorkflowExecutionRerunResponse =
+  WorkflowRerunPlan
+
+export type WorkflowExecutionsRerunWorkflowExecutionData = {
+  executionId: string
+  requestBody: WorkflowRerunRequest
+  workspaceId: string
+}
+
+export type WorkflowExecutionsRerunWorkflowExecutionResponse =
+  WorkflowRerunResponse
+
+export type WorkflowExecutionsBulkResetWorkflowExecutionsData = {
+  requestBody: WorkflowExecutionBulkResetRequest
+  workspaceId: string
+}
+
+export type WorkflowExecutionsBulkResetWorkflowExecutionsResponse =
+  WorkflowExecutionBulkResetResponse
+
+export type WorkflowExecutionsGetWorkflowExecutionData = {
+  executionId: string
+  workspaceId: string
+}
+
+export type WorkflowExecutionsGetWorkflowExecutionResponse =
+  WorkflowExecutionRead
+
+export type WorkflowExecutionsGetWorkflowExecutionCompactData = {
+  executionId: string
+  workspaceId: string
+}
+
+export type WorkflowExecutionsGetWorkflowExecutionCompactResponse =
+  WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_
+
+export type WorkflowExecutionsGetWorkflowExecutionObjectDownloadData = {
+  executionId: string
+  requestBody: WorkflowExecutionObjectRequest
+  workspaceId: string
+}
+
+export type WorkflowExecutionsGetWorkflowExecutionObjectDownloadResponse =
+  WorkflowExecutionObjectDownloadResponse
+
+export type WorkflowExecutionsGetWorkflowExecutionObjectPreviewData = {
+  executionId: string
+  requestBody: WorkflowExecutionObjectRequest
+  workspaceId: string
+}
+
+export type WorkflowExecutionsGetWorkflowExecutionObjectPreviewResponse =
+  WorkflowExecutionObjectPreviewResponse
+
+export type WorkflowExecutionsGetWorkflowExecutionCollectionPageData = {
+  executionId: string
+  requestBody: WorkflowExecutionCollectionPageRequest
+  workspaceId: string
+}
+
+export type WorkflowExecutionsGetWorkflowExecutionCollectionPageResponse =
+  WorkflowExecutionCollectionPageResponse
+
+export type WorkflowExecutionsCreateDraftWorkflowExecutionData = {
+  requestBody: WorkflowExecutionCreate
+  workspaceId: string
+}
+
+export type WorkflowExecutionsCreateDraftWorkflowExecutionResponse =
+  WorkflowExecutionCreateResponse
+
+export type WorkflowExecutionsCancelWorkflowExecutionData = {
+  executionId: string
+  workspaceId: string
+}
+
+export type WorkflowExecutionsCancelWorkflowExecutionResponse = void
+
+export type WorkflowExecutionsTerminateWorkflowExecutionData = {
+  executionId: string
+  requestBody: WorkflowExecutionTerminate
+  workspaceId: string
+}
+
+export type WorkflowExecutionsTerminateWorkflowExecutionResponse = void
+
+export type WorkflowsListWorkflowsData = {
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  /**
+   * Filter workflows by tags
+   */
+  tag?: Array<string> | null
+  workspaceId: string
+}
+
+export type WorkflowsListWorkflowsResponse =
+  CursorPaginatedResponse_WorkflowReadMinimal_
+
+export type WorkflowsCreateWorkflowData = {
+  formData?: Body_workflows_create_workflow
+  workspaceId: string
+}
+
+export type WorkflowsCreateWorkflowResponse = WorkflowReadMinimal
+
+export type WorkflowsValidateWorkflowEntrypointData = {
+  requestBody: WorkflowEntrypointValidationRequest
+  workspaceId: string
+}
+
+export type WorkflowsValidateWorkflowEntrypointResponse =
+  WorkflowEntrypointValidationResponse
+
+export type WorkflowsGetWorkflowData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetWorkflowResponse = WorkflowRead
+
+export type WorkflowsUpdateWorkflowData = {
+  requestBody: WorkflowUpdate
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsUpdateWorkflowResponse = WorkflowRead
+
+export type WorkflowsDeleteWorkflowData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsDeleteWorkflowResponse = void
+
+export type WorkflowsCommitWorkflowData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsCommitWorkflowResponse = WorkflowCommitResponse
+
+export type WorkflowsExportWorkflowData = {
+  /**
+   * Export current draft state instead of saved definition.
+   */
+  draft?: boolean
+  /**
+   * Export format: 'json' or 'yaml'
+   */
+  format?: "json" | "yaml"
+  /**
+   * Workflow definition version. If not provided, the latest version is exported.
+   */
+  version?: number | null
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsExportWorkflowResponse = unknown
+
+export type WorkflowsListWorkflowDefinitionsData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsListWorkflowDefinitionsResponse =
+  Array<WorkflowDefinitionRead>
+
+export type WorkflowsRestoreWorkflowDefinitionData = {
+  version: number
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsRestoreWorkflowDefinitionResponse = WorkflowRead
+
+export type WorkflowsGetWorkflowDefinitionData = {
+  version?: number | null
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetWorkflowDefinitionResponse = WorkflowDefinitionRead
+
+export type WorkflowsGetWorkflowDraftData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetWorkflowDraftResponse = WorkflowDraftRead
+
+export type WorkflowsReplaceWorkflowDraftData = {
+  requestBody: WorkflowDraftUpdate
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsReplaceWorkflowDraftResponse = WorkflowDraftRead
+
+export type WorkflowsMoveWorkflowToFolderData = {
+  requestBody: WorkflowMoveToFolder
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsMoveWorkflowToFolderResponse = void
+
+export type WorkflowsListTagsData = {
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsListTagsResponse = Array<TagRead>
+
+export type WorkflowsAddTagData = {
+  requestBody: WorkflowTagCreate
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsAddTagResponse = unknown
+
+export type WorkflowsRemoveTagData = {
+  tagId: string
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsRemoveTagResponse = void
+
+export type WorkflowsPublishWorkflowData = {
+  requestBody: WorkflowDslPublish
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsPublishWorkflowResponse = WorkflowDslPublishResult
+
+export type WorkflowsListWorkflowRepositoriesData = {
+  workspaceId: string
+}
+
+export type WorkflowsListWorkflowRepositoriesResponse =
+  Array<GitHubAppRepository>
+
+export type WorkflowsListWorkflowCommitsData = {
+  /**
+   * Branch name to fetch commits from
+   */
+  branch?: string
+  /**
+   * Maximum number of commits to return
+   */
+  limit?: number
+  workspaceId: string
+}
+
+export type WorkflowsListWorkflowCommitsResponse = Array<GitCommitInfo>
+
+export type WorkflowsListWorkflowBranchesData = {
+  /**
+   * Maximum number of branches to return
+   */
+  limit?: number
+  workspaceId: string
+}
+
+export type WorkflowsListWorkflowBranchesResponse = Array<GitBranchInfo>
+
+export type WorkflowsExportWorkspaceSyncData = {
+  requestBody: WorkspaceSyncExportRequest_Input
+  workspaceId: string
+}
+
+export type WorkflowsExportWorkspaceSyncResponse = WorkspaceSyncExportResult
+
+export type WorkflowsGetWorkspaceSyncPackageData = {
+  ref?: string | null
+  workspaceId: string
+}
+
+export type WorkflowsGetWorkspaceSyncPackageResponse = WorkspacePackageRead
+
+export type WorkflowsPreviewExportWorkspaceSyncData = {
+  requestBody: WorkspaceSyncExportPreviewRequest
+  workspaceId: string
+}
+
+export type WorkflowsPreviewExportWorkspaceSyncResponse =
+  WorkspaceSyncExportPreview
+
+export type WorkflowsPullWorkflowsData = {
+  requestBody: WorkflowSyncPullRequest
+  workspaceId: string
+}
+
+export type WorkflowsPullWorkflowsResponse = PullResult
+
+export type WorkflowsCreateSyncOperationData = {
+  requestBody: SyncOperationCreate_Input
+  workspaceId: string
+}
+
+export type WorkflowsCreateSyncOperationResponse = SyncOperationRead
+
+export type WorkflowsListSyncOperationsData = {
+  cursor?: string | null
+  limit?: number
+  workspaceId: string
+}
+
+export type WorkflowsListSyncOperationsResponse = Page_SyncOperationRead_
+
+export type WorkflowsGetSyncOperationData = {
+  operationId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetSyncOperationResponse = SyncOperationRead
+
+export type WorkflowsApplySyncOperationData = {
+  operationId: string
+  requestBody: SyncOperationCommand
+  workspaceId: string
+}
+
+export type WorkflowsApplySyncOperationResponse = SyncOperationRead
+
+export type WorkflowsRetrySyncOperationData = {
+  operationId: string
+  requestBody: SyncOperationCommand
+  workspaceId: string
+}
+
+export type WorkflowsRetrySyncOperationResponse = SyncOperationRead
+
+export type WorkflowsListSyncDiffsData = {
+  cursor?: string | null
+  operationId: string
+  workspaceId: string
+}
+
+export type WorkflowsListSyncDiffsResponse = SyncDiffPage
+
+export type WorkflowsGetSyncDiffData = {
+  index: number
+  operationId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetSyncDiffResponse = PullResourceDiff
+
+export type WorkspacesListWorkspacesResponse = Array<WorkspaceReadMinimal>
+
+export type WorkspacesCreateWorkspaceData = {
+  requestBody: WorkspaceCreate
+}
+
+export type WorkspacesCreateWorkspaceResponse = WorkspaceReadMinimal
+
+export type WorkspacesSearchWorkspacesData = {
+  name?: string | null
+}
+
+export type WorkspacesSearchWorkspacesResponse = Array<WorkspaceReadMinimal>
+
+export type WorkspacesGetWorkspaceData = {
+  workspaceId: string
+}
+
+export type WorkspacesGetWorkspaceResponse = WorkspaceRead
+
+export type WorkspacesUpdateWorkspaceData = {
+  requestBody: WorkspaceUpdate
+  workspaceId: string
+}
+
+export type WorkspacesUpdateWorkspaceResponse = WorkspaceRead
+
+export type WorkspacesDeleteWorkspaceData = {
+  workspaceId: string
+}
+
+export type WorkspacesDeleteWorkspaceResponse = void
+
+export type WorkspacesListWorkspaceMembersData = {
+  workspaceId: string
+}
+
+export type WorkspacesListWorkspaceMembersResponse = Array<WorkspaceMember>
+
+export type WorkspacesListWorkspaceMembershipsData = {
+  workspaceId: string
+}
+
+export type WorkspacesListWorkspaceMembershipsResponse =
+  Array<WorkspaceMembershipRead>
+
+export type WorkspacesCreateWorkspaceMembershipData = {
+  requestBody: WorkspaceMembershipCreate
+  workspaceId: string
+}
+
+export type WorkspacesCreateWorkspaceMembershipResponse =
+  WorkspaceMembershipRead
+
+export type WorkspacesGetWorkspaceMembershipData = {
+  userId: string
+  workspaceId: string
+}
+
+export type WorkspacesGetWorkspaceMembershipResponse = WorkspaceMembershipRead
+
+export type WorkspacesDeleteWorkspaceMembershipData = {
+  userId: string
+  workspaceId: string
+}
+
+export type WorkspacesDeleteWorkspaceMembershipResponse = void
 
 export type $OpenApiTs = {
-  "/webhooks/{workflow_id}/{secret}": {
-    post: {
-      req: PublicIncomingWebhookPostData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: PublicIncomingWebhookGetData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/webhooks/{workflow_id}/{secret}/wait": {
-    post: {
-      req: PublicIncomingWebhookWaitData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WaitResultOutput
-        /**
-         * Unwrapped workflow result exceeded inline response limits. Use `detail.download_url` to fetch the externalized result.
-         */
-        413: WaitResultUnwrapOverflowResponse
-        /**
-         * Invalid request parameters or a user-owned workflow failure.
-         */
-        422: WebhookWaitErrorResponse
-      }
-    }
-  }
-  "/webhooks/{workflow_id}/{secret}/draft": {
-    post: {
-      req: PublicIncomingWebhookDraftData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/channels/{channel_type}/{token}": {
-    post: {
-      req: PublicHandleChannelEventData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/channels/slack/oauth/callback": {
-    get: {
-      req: PublicHandleSlackOauthCallbackData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/channel-links/{token}/sign-in": {
-    post: {
-      req: AgentChannelUsersStartChannelLinkSignInData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ChannelLinkSignInRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/channel-users/me": {
-    get: {
-      req: AgentChannelUsersListMyChannelUsersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentChannelUserRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/channel-users/me/{link_id}": {
-    delete: {
-      req: AgentChannelUsersUnlinkMyChannelUserData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/channel-users": {
-    get: {
-      req: AgentChannelUsersListOrganizationChannelUsersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentChannelUserRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/channel-users/{link_id}": {
-    delete: {
-      req: AgentChannelUsersUnlinkOrganizationChannelUserData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WorkspaceReadMinimal>
-      }
-    }
-    post: {
-      req: WorkspacesCreateWorkspaceData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: WorkspaceReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/search": {
-    get: {
-      req: WorkspacesSearchWorkspacesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WorkspaceReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}": {
-    get: {
-      req: WorkspacesGetWorkspaceData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: WorkspacesUpdateWorkspaceData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: WorkspacesDeleteWorkspaceData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/members": {
-    get: {
-      req: WorkspacesListWorkspaceMembersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WorkspaceMember>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/memberships": {
-    get: {
-      req: WorkspacesListWorkspaceMembershipsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WorkspaceMembershipRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: WorkspacesCreateWorkspaceMembershipData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: WorkspaceMembershipRead
-        /**
-         * User is not a member of the organization.
-         */
-        404: unknown
-        /**
-         * User is already a member of the workspace.
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/memberships/{user_id}": {
-    get: {
-      req: WorkspacesGetWorkspaceMembershipData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceMembershipRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: WorkspacesDeleteWorkspaceMembershipData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * User remains a member through a group.
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/search/configuration": {
-    get: {
-      req: SearchGetEmbeddingConfigurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: EmbeddingConfigurationRead
-        /**
-         * Bad Request
-         */
-        400: EmbeddingErrorResponse
-        /**
-         * Conflict
-         */
-        409: EmbeddingErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * Too Many Requests
-         */
-        429: EmbeddingErrorResponse
-        /**
-         * Bad Gateway
-         */
-        502: EmbeddingErrorResponse
-        /**
-         * Gateway Timeout
-         */
-        504: EmbeddingErrorResponse
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/service-accounts": {
-    get: {
-      req: ServiceAccountsListWorkspaceServiceAccountsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_ServiceAccountRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: ServiceAccountsCreateWorkspaceServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: ServiceAccountApiKeyIssueResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/service-accounts/scopes": {
-    get: {
-      req: ServiceAccountsListWorkspaceServiceAccountScopesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ServiceAccountScopeList
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/service-accounts/{service_account_id}": {
-    get: {
-      req: ServiceAccountsGetWorkspaceServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ServiceAccountRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: ServiceAccountsUpdateWorkspaceServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ServiceAccountRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys": {
-    get: {
-      req: ServiceAccountsListWorkspaceServiceAccountApiKeysData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_ServiceAccountApiKeyRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: ServiceAccountsCreateWorkspaceServiceAccountApiKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: ServiceAccountApiKeyIssueResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/disable": {
-    post: {
-      req: ServiceAccountsDisableWorkspaceServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/enable": {
-    post: {
-      req: ServiceAccountsEnableWorkspaceServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke": {
-    post: {
-      req: ServiceAccountsRevokeWorkspaceServiceAccountApiKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/mcp-personal-access-tokens": {
-    get: {
-      req: McpPersonalAccessTokensListMcpPersonalAccessTokensData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_MCPPersonalAccessTokenRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: McpPersonalAccessTokensCreateMcpPersonalAccessTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: MCPPersonalAccessTokenIssueResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/mcp-personal-access-tokens/{token_id}/revoke": {
-    post: {
-      req: McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/mcp-access/users": {
-    get: {
-      req: McpAccessListMcpAccessUsersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_MCPAccessUserRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows": {
-    get: {
-      req: WorkflowsListWorkflowsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_WorkflowReadMinimal_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: WorkflowsCreateWorkflowData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: WorkflowReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/validate-entrypoint": {
-    post: {
-      req: WorkflowsValidateWorkflowEntrypointData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowEntrypointValidationResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}": {
-    get: {
-      req: WorkflowsGetWorkflowData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: WorkflowsUpdateWorkflowData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: WorkflowsDeleteWorkflowData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/commit": {
-    post: {
-      req: WorkflowsCommitWorkflowData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowCommitResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/export": {
-    get: {
-      req: WorkflowsExportWorkflowData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions": {
-    get: {
-      req: WorkflowsListWorkflowDefinitionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WorkflowDefinitionRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions/{version}/restore": {
-    post: {
-      req: WorkflowsRestoreWorkflowDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/definition": {
-    get: {
-      req: WorkflowsGetWorkflowDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowDefinitionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/draft": {
-    get: {
-      req: WorkflowsGetWorkflowDraftData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowDraftRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    put: {
-      req: WorkflowsReplaceWorkflowDraftData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowDraftRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook": {
-    post: {
-      req: TriggersCreateWebhookData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: WebhookRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: TriggersGetWebhookData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WebhookRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TriggersUpdateWebhookData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WebhookRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger": {
-    post: {
-      req: TriggersCreateCaseTriggerData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseTriggerRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: TriggersGetCaseTriggerData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseTriggerRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TriggersUpdateCaseTriggerData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseTriggerRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key": {
-    post: {
-      req: TriggersGenerateWebhookApiKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: WebhookApiKeyGenerateResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: TriggersDeleteWebhookApiKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key/revoke": {
-    post: {
-      req: TriggersRevokeWebhookApiKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/move": {
-    post: {
-      req: WorkflowsMoveWorkflowToFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/executions/{execution_id}": {
-    get: {
-      req: WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/graph": {
-    get: {
-      req: GraphGetGraphData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: GraphResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: GraphApplyGraphOperationsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: GraphResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/graph/auto-layout": {
-    get: {
-      req: GraphPreviewAutoLayoutData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: GraphResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions": {
-    get: {
-      req: WorkflowExecutionsListWorkflowExecutionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WorkflowExecutionReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: WorkflowExecutionsCreateWorkflowExecutionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionCreateResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/search": {
-    get: {
-      req: WorkflowExecutionsSearchWorkflowExecutionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_WorkflowRunReadMinimal_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset-points": {
-    get: {
-      req: WorkflowExecutionsListWorkflowExecutionResetPointsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WorkflowExecutionResetPointRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset": {
-    post: {
-      req: WorkflowExecutionsResetWorkflowExecutionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionResetResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun/preview": {
-    post: {
-      req: WorkflowExecutionsPreviewWorkflowExecutionRerunData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowRerunPlan
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun": {
-    post: {
-      req: WorkflowExecutionsRerunWorkflowExecutionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowRerunResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/reset/bulk": {
-    post: {
-      req: WorkflowExecutionsBulkResetWorkflowExecutionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionBulkResetResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}": {
-    get: {
-      req: WorkflowExecutionsGetWorkflowExecutionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/compact": {
-    get: {
-      req: WorkflowExecutionsGetWorkflowExecutionCompactData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/download": {
-    post: {
-      req: WorkflowExecutionsGetWorkflowExecutionObjectDownloadData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionObjectDownloadResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/preview": {
-    post: {
-      req: WorkflowExecutionsGetWorkflowExecutionObjectPreviewData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionObjectPreviewResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/collection/page": {
-    post: {
-      req: WorkflowExecutionsGetWorkflowExecutionCollectionPageData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionCollectionPageResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/draft": {
-    post: {
-      req: WorkflowExecutionsCreateDraftWorkflowExecutionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowExecutionCreateResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/cancel": {
-    post: {
-      req: WorkflowExecutionsCancelWorkflowExecutionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/terminate": {
-    post: {
-      req: WorkflowExecutionsTerminateWorkflowExecutionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
   "/workspaces/{workspace_id}/actions/batch-positions": {
     post: {
       req: ActionsBatchUpdatePositionsData
@@ -23875,3788 +22703,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/tags": {
-    get: {
-      req: WorkflowsListTagsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<TagRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: WorkflowsAddTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/tags/{tag_id}": {
-    delete: {
-      req: WorkflowsRemoveTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/{workflow_id}/publish": {
-    post: {
-      req: WorkflowsPublishWorkflowData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkflowDslPublishResult
-        /**
-         * Bad Request
-         */
-        400: WorkspaceSyncExportError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/repositories": {
-    get: {
-      req: WorkflowsListWorkflowRepositoriesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<GitHubAppRepository>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/commits": {
-    get: {
-      req: WorkflowsListWorkflowCommitsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<GitCommitInfo>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/branches": {
-    get: {
-      req: WorkflowsListWorkflowBranchesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<GitBranchInfo>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/export": {
-    post: {
-      req: WorkflowsExportWorkspaceSyncData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceSyncExportResult
-        /**
-         * Bad Request
-         */
-        400: WorkspaceSyncExportError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/package": {
-    get: {
-      req: WorkflowsGetWorkspaceSyncPackageData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspacePackageRead
-        /**
-         * Bad Request
-         */
-        400: WorkspaceSyncExportError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/export/preview": {
-    post: {
-      req: WorkflowsPreviewExportWorkspaceSyncData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceSyncExportPreview
-        /**
-         * Bad Request
-         */
-        400: WorkspaceSyncExportError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/pull": {
-    post: {
-      req: WorkflowsPullWorkflowsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: PullResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/managed-resources": {
-    get: {
-      req: ManagedResourcesListManagedResourcesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Page_ManagedResourceRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/managed-resources/detached": {
-    get: {
-      req: ManagedResourcesListDetachedCopiesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Page_DetachedCopyRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/managed-resources/detach": {
-    post: {
-      req: ManagedResourcesDetachManagedResourceData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: DetachedCopy
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/operations": {
-    post: {
-      req: WorkflowsCreateSyncOperationData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: SyncOperationRead
-        /**
-         * Bad Request
-         */
-        400: SyncOperationError
-        /**
-         * Forbidden
-         */
-        403: ScopeDeniedResponse | SyncOperationError
-        /**
-         * Not Found
-         */
-        404: SyncOperationError
-        /**
-         * Conflict
-         */
-        409: SyncOperationError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * Service Unavailable
-         */
-        503: SyncOperationError
-      }
-    }
-    get: {
-      req: WorkflowsListSyncOperationsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Page_SyncOperationRead_
-        /**
-         * Bad Request
-         */
-        400: SyncOperationError
-        /**
-         * Forbidden
-         */
-        403: ScopeDeniedResponse | SyncOperationError
-        /**
-         * Not Found
-         */
-        404: SyncOperationError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}": {
-    get: {
-      req: WorkflowsGetSyncOperationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SyncOperationRead
-        /**
-         * Forbidden
-         */
-        403: ScopeDeniedResponse | SyncOperationError
-        /**
-         * Not Found
-         */
-        404: SyncOperationError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * Service Unavailable
-         */
-        503: SyncOperationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/apply": {
-    post: {
-      req: WorkflowsApplySyncOperationData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: SyncOperationRead
-        /**
-         * Forbidden
-         */
-        403: ScopeDeniedResponse | SyncOperationError
-        /**
-         * Not Found
-         */
-        404: SyncOperationError
-        /**
-         * Conflict
-         */
-        409: SyncOperationError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * Service Unavailable
-         */
-        503: SyncOperationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/retry": {
-    post: {
-      req: WorkflowsRetrySyncOperationData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: SyncOperationRead
-        /**
-         * Forbidden
-         */
-        403: ScopeDeniedResponse | SyncOperationError
-        /**
-         * Not Found
-         */
-        404: SyncOperationError
-        /**
-         * Conflict
-         */
-        409: SyncOperationError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * Service Unavailable
-         */
-        503: SyncOperationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs": {
-    get: {
-      req: WorkflowsListSyncDiffsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SyncDiffPage
-        /**
-         * Bad Request
-         */
-        400: SyncOperationError
-        /**
-         * Forbidden
-         */
-        403: ScopeDeniedResponse | SyncOperationError
-        /**
-         * Not Found
-         */
-        404: SyncOperationError
-        /**
-         * Gone
-         */
-        410: SyncOperationError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs/{index}": {
-    get: {
-      req: WorkflowsGetSyncDiffData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: PullResourceDiff
-        /**
-         * Forbidden
-         */
-        403: ScopeDeniedResponse | SyncOperationError
-        /**
-         * Not Found
-         */
-        404: SyncOperationError
-        /**
-         * Gone
-         */
-        410: SyncOperationError
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/references": {
-    post: {
-      req: SecretsCreateSecretReferenceData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/references/{secret_id}": {
-    post: {
-      req: SecretsUpdateSecretReferenceData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/references/{secret_id}/check": {
-    post: {
-      req: SecretsCheckSecretReferenceData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SecretReferenceCheckResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/aws": {
-    post: {
-      req: SecretsCreateAwsSecretReferenceData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/aws/{secret_id}": {
-    post: {
-      req: SecretsUpdateAwsSecretReferenceData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/aws/{secret_id}/check": {
-    post: {
-      req: SecretsCheckAwsSecretReferenceData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SecretReferenceCheckResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secret-stores": {
-    get: {
-      req: SecretsListAuthorizedSecretStoresData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Page_WorkspaceSecretStoreRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/search": {
-    get: {
-      req: SecretsSearchSecretsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<SecretRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets": {
-    get: {
-      req: SecretsListSecretsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<SecretReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: SecretsCreateSecretData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SecretReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/definitions": {
-    get: {
-      req: SecretsListSecretDefinitionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<SecretDefinition>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/aws-assume-role": {
-    get: {
-      req: SecretsGetAwsAssumeRoleAccessData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AwsAssumeRoleAccessRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/{secret_name}": {
-    get: {
-      req: SecretsGetSecretByNameData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SecretRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/secrets/{secret_id}": {
-    post: {
-      req: SecretsUpdateSecretByIdData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SecretReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: SecretsDeleteSecretByIdData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/variables/search": {
-    get: {
-      req: VariablesSearchVariablesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<VariableRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/variables": {
-    get: {
-      req: VariablesListVariablesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<VariableReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: VariablesCreateVariableData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: VariableRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/variables/{variable_name}": {
-    get: {
-      req: VariablesGetVariableByNameData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: VariableRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/variables/{variable_id}": {
-    post: {
-      req: VariablesUpdateVariableByIdData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: VariableRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: VariablesDeleteVariableByIdData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tunnels": {
-    get: {
-      req: TunnelsListTunnelsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Page_TunnelRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: TunnelsCreateTunnelData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TunnelRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tunnels/availability": {
-    get: {
-      req: TunnelsGetTunnelAvailabilityData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TunnelAvailabilityRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tunnels/managed": {
-    post: {
-      req: TunnelsCreateManagedTunnelData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: ManagedTunnelCreated
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tunnels/{tunnel_id}/status": {
-    get: {
-      req: TunnelsGetTunnelStatusData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TunnelStatusRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tunnels/{tunnel_id}": {
-    get: {
-      req: TunnelsGetTunnelData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TunnelDetailRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TunnelsUpdateTunnelData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TunnelRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: TunnelsDeleteTunnelData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tunnels/{tunnel_id}/gateway-key": {
-    post: {
-      req: TunnelsIssueTunnelGatewayKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TunnelGatewayKeyRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/schedules": {
-    get: {
-      req: SchedulesListSchedulesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<ScheduleRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: SchedulesCreateScheduleData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ScheduleRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/schedules/{schedule_id}": {
-    get: {
-      req: SchedulesGetScheduleData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ScheduleRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: SchedulesUpdateScheduleData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ScheduleRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: SchedulesDeleteScheduleData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/schedules/search": {
-    get: {
-      req: SchedulesSearchSchedulesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<ScheduleRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tags": {
-    get: {
-      req: TagsListTagsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<TagRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: TagsCreateTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tags/{tag_id}": {
-    get: {
-      req: TagsGetTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TagsUpdateTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: TagsDeleteTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/users/me": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: UserRead
-        /**
-         * Missing token or inactive user.
-         */
-        401: unknown
-      }
-    }
-    patch: {
-      req: UsersUsersPatchCurrentUserData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: UserRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/users/me/login-methods": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: LoginMethodsRead
-      }
-    }
-  }
-  "/users/me/password": {
-    post: {
-      req: UsersChangeCurrentUserPasswordData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/users/search": {
-    get: {
-      req: UsersSearchUserData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: UserSearchRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: tracecat__organization__schemas__OrgRead
-      }
-    }
-    delete: {
-      req: OrganizationDeleteOrganizationData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/memberships": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<tracecat__organization__schemas__OrgRead>
-      }
-    }
-  }
-  "/organization/domains": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<tracecat__organization__schemas__OrgDomainRead>
-      }
-    }
-  }
-  "/organization/entitlements": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: EffectiveEntitlements
-      }
-    }
-  }
-  "/organization/limits": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: OrganizationLimitsRead
-      }
-    }
-  }
-  "/organization/members/me": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: OrgMemberDetail
-      }
-    }
-  }
-  "/organization/members": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<OrgMemberRead>
-      }
-    }
-  }
-  "/organization/members/{user_id}/access": {
-    get: {
-      req: OrganizationTraceOrgMemberAccessData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: MemberAccessTrace
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/members/{user_id}": {
-    delete: {
-      req: OrganizationDeleteOrgMemberData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * The member is managed by the identity provider.
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: OrganizationUpdateOrgMemberData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: OrgMemberDetail
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/members/{user_id}/email": {
-    patch: {
-      req: OrganizationChangeOrgMemberEmailData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * The email can't be used.
-         */
-        400: unknown
-        /**
-         * The member is a superuser or belongs to another organization.
-         */
-        403: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/sessions": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<SessionRead>
-      }
-    }
-  }
-  "/organization/sessions/{session_id}": {
-    delete: {
-      req: OrganizationDeleteSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/invitations": {
-    post: {
-      req: InvitationsCreateInvitationData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: InvitationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/invitations/accept": {
-    post: {
-      req: InvitationsAcceptInvitationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: string
-        }
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/invitations/pending/me": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<PendingInvitationRead>
-      }
-    }
-  }
-  "/invitations/token/{token}": {
-    get: {
-      req: InvitationsGetInvitationByTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: InvitationReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/invitations/{invitation_id}": {
-    delete: {
-      req: InvitationsRevokeInvitationData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/invitations/{invitation_id}/resend": {
-    post: {
-      req: InvitationsResendInvitationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: InvitationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/invitations/{invitation_id}/token": {
-    get: {
-      req: InvitationsGetInvitationTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: InvitationTokenRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/service-accounts": {
-    get: {
-      req: ServiceAccountsListOrganizationServiceAccountsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_ServiceAccountRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: ServiceAccountsCreateOrganizationServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: ServiceAccountApiKeyIssueResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/service-accounts/scopes": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ServiceAccountScopeList
-      }
-    }
-  }
-  "/organization/service-accounts/{service_account_id}": {
-    get: {
-      req: ServiceAccountsGetOrganizationServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ServiceAccountRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: ServiceAccountsUpdateOrganizationServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ServiceAccountRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/service-accounts/{service_account_id}/api-keys": {
-    get: {
-      req: ServiceAccountsListOrganizationServiceAccountApiKeysData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_ServiceAccountApiKeyRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: ServiceAccountsCreateOrganizationServiceAccountApiKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: ServiceAccountApiKeyIssueResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/service-accounts/{service_account_id}/disable": {
-    post: {
-      req: ServiceAccountsDisableOrganizationServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/service-accounts/{service_account_id}/enable": {
-    post: {
-      req: ServiceAccountsEnableOrganizationServiceAccountData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke": {
-    post: {
-      req: ServiceAccountsRevokeOrganizationServiceAccountApiKeyData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/models": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: ModelConfig
-        }
-      }
-    }
-  }
-  "/agent/providers": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<string>
-      }
-    }
-  }
-  "/agent/providers/status": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: boolean
-        }
-      }
-    }
-  }
-  "/agent/providers/configs": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<ProviderCredentialConfig>
-      }
-    }
-  }
-  "/agent/providers/{provider}/config": {
-    get: {
-      req: AgentGetProviderCredentialConfigData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ProviderCredentialConfig
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/credentials": {
-    post: {
-      req: AgentCreateProviderCredentialsData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: {
-          [key: string]: string
-        }
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/credentials/{provider}": {
-    put: {
-      req: AgentUpdateProviderCredentialsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: string
-        }
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentDeleteProviderCredentialsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: string
-        }
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/providers/{provider}/refresh": {
-    post: {
-      req: AgentRefreshProviderModelsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: number
-        }
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/providers/bedrock/models/{catalog_id}/subscribe": {
-    post: {
-      req: AgentSubscribeBedrockModelData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: BedrockSubscriptionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/default-model": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: string | null
-      }
-    }
-    put: {
-      req: AgentSetDefaultModelData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: DefaultModelSelection
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/agent/default-model-selection": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: DefaultModelSelection | null
-      }
-    }
-    put: {
-      req: AgentSetDefaultModelSelectionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: DefaultModelSelection
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-catalog": {
-    get: {
-      req: ListCatalogData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentCatalogListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: CreateCatalogEntryData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: AgentCatalogRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-catalog/{catalog_id}": {
-    get: {
-      req: GetCatalogEntryData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentCatalogRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: UpdateCatalogEntryData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentCatalogRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: DeleteCatalogEntryData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-models": {
-    get: {
-      req: GetWorkspaceModelsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceAgentModelListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-model-access": {
-    get: {
-      req: GetWorkspaceModelAccessData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceAgentModelAccessRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    put: {
-      req: UpdateWorkspaceModelAccessData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WorkspaceAgentModelAccessRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-model-access": {
-    post: {
-      req: EnableModelData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentModelAccessRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: ListEnabledModelsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentModelAccessListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-model-access/{access_id}": {
-    delete: {
-      req: DisableModelData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-custom-providers": {
-    post: {
-      req: CreateCustomProviderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentCustomProviderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: ListCustomProvidersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentCustomProviderListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-custom-providers/{provider_id}": {
-    get: {
-      req: GetCustomProviderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentCustomProviderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: UpdateCustomProviderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentCustomProviderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: DeleteCustomProviderData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-custom-providers/{provider_id}/refresh": {
-    post: {
-      req: RefreshCustomProviderCatalogData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/agent-custom-providers/validate": {
-    post: {
-      req: ValidateCustomProviderConnectionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: boolean
-        }
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/workspace/providers/status": {
-    get: {
-      req: AgentGetWorkspaceProvidersStatusData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: {
-          [key: string]: boolean
-        }
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channels/tokens": {
-    post: {
-      req: AgentChannelsCreateChannelTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: AgentChannelTokenRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: AgentChannelsListChannelTokensData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<AgentChannelTokenRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}": {
-    patch: {
-      req: AgentChannelsUpdateChannelTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentChannelTokenRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentChannelsDeleteChannelTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}/rotate": {
-    post: {
-      req: AgentChannelsRotateChannelTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentChannelTokenRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channels/tokens/slack/oauth/start": {
-    post: {
-      req: AgentChannelsStartSlackOauthData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SlackOAuthStartResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots": {
-    get: {
-      req: AgentChannelBotsListBotsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentChannelBotRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentChannelBotsCreateBotData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: AgentChannelBotRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}": {
-    patch: {
-      req: AgentChannelBotsUpdateBotData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentChannelBotRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/rotate": {
-    post: {
-      req: AgentChannelBotsRotateBotEndpointData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentChannelBotRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/disconnect": {
-    post: {
-      req: AgentChannelBotsDisconnectBotData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentChannelBotRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/install": {
-    post: {
-      req: AgentChannelBotsInstallBotData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ChannelBotInstallResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/platform-apps": {
-    get: {
-      req: AgentChannelBotsListPlatformAppsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<ChannelBotPlatformApp>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/platform-apps/install": {
-    post: {
-      req: AgentChannelBotsInstallPlatformBotData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ChannelBotInstallResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/app-manifest": {
-    get: {
-      req: AgentChannelBotsGetBotAppManifestData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: ChannelBotAppManifest
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/routes": {
-    get: {
-      req: AgentChannelBotsListWorkspaceRoutesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentChannelWorkspaceRoutesPage
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes": {
-    get: {
-      req: AgentChannelBotsListBotRoutesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentChannelRouteRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentChannelBotsAddBotRouteData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: AgentChannelRouteRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    put: {
-      req: AgentChannelBotsSetBotRouteData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentChannelRouteRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentChannelBotsDeleteBotRouteData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/channels": {
-    get: {
-      req: AgentChannelBotsListBotChannelsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_ChannelBotChannel_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * The bot's app lacks the scopes to list channels; reinstall it
-         */
-        424: unknown
-        /**
-         * The bot's provider cannot list its channels
-         */
-        501: unknown
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routable-channels": {
-    get: {
-      req: AgentChannelBotsListBotRoutableChannelsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_ChannelBotChannel_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * The bot's app lacks the scopes to list channels; reinstall it
-         */
-        424: unknown
-        /**
-         * The bot's provider cannot list its channels
-         */
-        501: unknown
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets": {
-    get: {
-      req: AgentPresetsListAgentPresetsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<AgentPresetReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentPresetsCreateAgentPresetData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: AgentPresetRead
-        /**
-         * Invalid agent preset configuration
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/workflow-references": {
-    get: {
-      req: AgentPresetsListAgentPresetWorkflowReferencesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentPresetWorkflowReference_
-        /**
-         * Invalid cursor
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/tool-policy": {
-    post: {
-      req: AgentPresetsPreviewToolPolicyData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetToolPolicyRead
-        /**
-         * Invalid tool policy selections
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/approver-options": {
-    get: {
-      req: AgentPresetsListAgentPresetApproverOptionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentPresetApproverRead_
-        /**
-         * Invalid cursor
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers": {
-    get: {
-      req: AgentPresetsListAgentPresetApproversData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentPresetApproverRead_
-        /**
-         * Invalid cursor
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Agent preset not found
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentPresetsAddAgentPresetApproversData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<AgentPresetApproverRead>
-        /**
-         * Approvers outside the workspace, or over the cap
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Agent preset not found
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentPresetsRemoveAgentPresetApproversData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Agent preset not found
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}": {
-    get: {
-      req: AgentPresetsGetAgentPresetData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: AgentPresetsUpdateAgentPresetData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetRead
-        /**
-         * Invalid agent preset configuration
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentPresetsDeleteAgentPresetData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Agent preset is the default agent of an installed channel app
-         */
-        400: unknown
-        /**
-         * Agent preset not found
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/by-slug/{slug}": {
-    get: {
-      req: AgentPresetsGetAgentPresetBySlugData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/channel-tools": {
-    get: {
-      req: AgentPresetsListAgentPresetChannelToolsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetChannelToolsRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions": {
-    get: {
-      req: AgentPresetsListAgentPresetVersionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentPresetVersionReadMinimal_
-        /**
-         * Invalid agent preset configuration
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}": {
-    get: {
-      req: AgentPresetsGetAgentPresetVersionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetVersionRead
-        /**
-         * Invalid agent preset configuration
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/compare": {
-    get: {
-      req: AgentPresetsCompareAgentPresetVersionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetVersionDiff
-        /**
-         * Invalid agent preset configuration
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/restore": {
-    post: {
-      req: AgentPresetsRestoreAgentPresetVersionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentPresetRead
-        /**
-         * Invalid agent preset configuration
-         */
-        400: AgentPresetValidationErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/move": {
-    post: {
-      req: AgentPresetsMoveAgentPresetToFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags": {
-    get: {
-      req: AgentPresetsListPresetTagsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentTagRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentPresetsAddPresetTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags/{tag_id}": {
-    delete: {
-      req: AgentPresetsRemovePresetTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-folders/directory": {
-    get: {
-      req: AgentFoldersGetDirectoryData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<AgentPresetDirectoryItem | AgentFolderDirectoryItem>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-folders": {
-    get: {
-      req: AgentFoldersListFoldersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentFolderRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentFoldersCreateFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: AgentFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-folders/{folder_id}": {
-    get: {
-      req: AgentFoldersGetFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: AgentFoldersUpdateFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentFoldersDeleteFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-folders/{folder_id}/move": {
-    post: {
-      req: AgentFoldersMoveFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-tags": {
-    get: {
-      req: AgentTagsListAgentTagsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_AgentTagRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentTagsCreateAgentTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: AgentTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent-tags/{tag_id}": {
-    get: {
-      req: AgentTagsGetAgentTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: AgentTagsUpdateAgentTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentTagsDeleteAgentTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills": {
-    get: {
-      req: AgentSkillsListSkillsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_SkillReadMinimal_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentSkillsCreateSkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SkillRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills:upload": {
-    post: {
-      req: AgentSkillsUploadSkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SkillRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}": {
-    get: {
-      req: AgentSkillsGetSkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentSkillsArchiveSkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/move": {
-    post: {
-      req: AgentSkillsMoveSkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft": {
-    get: {
-      req: AgentSkillsGetSkillDraftData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillDraftRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: AgentSkillsPatchSkillDraftData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillDraftRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/file": {
-    get: {
-      req: AgentSkillsGetSkillDraftFileData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillDraftFileRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/uploads": {
-    post: {
-      req: AgentSkillsCreateSkillDraftUploadData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SkillUploadSessionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/publish": {
-    post: {
-      req: AgentSkillsPublishSkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillVersionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions": {
-    get: {
-      req: AgentSkillsListSkillVersionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_SkillVersionReadMinimal_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}": {
-    get: {
-      req: AgentSkillsGetSkillVersionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillVersionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/file": {
-    get: {
-      req: AgentSkillsGetSkillVersionFileData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillDraftFileRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/restore": {
-    post: {
-      req: AgentSkillsRestoreSkillVersionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-folders/directory": {
-    get: {
-      req: SkillFoldersGetDirectoryData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<SkillDirectoryItem | SkillFolderDirectoryItem>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-folders": {
-    get: {
-      req: SkillFoldersListFoldersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_SkillFolderRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: SkillFoldersCreateFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SkillFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-folders/{folder_id}": {
-    get: {
-      req: SkillFoldersGetFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: SkillFoldersUpdateFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: SkillFoldersDeleteFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-folders/{folder_id}/move": {
-    post: {
-      req: SkillFoldersMoveFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library": {
-    get: {
-      req: SkillLibraryListLibrarySkillsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_LibrarySkillRead_
-        /**
-         * Invalid cursor
-         */
-        400: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/batch-install": {
-    post: {
-      req: SkillLibraryBatchInstallLibrarySkillsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<LibrarySkillRead>
-        /**
-         * Unknown library skill
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/batch-uninstall": {
-    post: {
-      req: SkillLibraryBatchUninstallLibrarySkillsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * A library skill is not installed
-         */
-        404: unknown
-        /**
-         * A preset head binds a selected skill
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/{slug}": {
-    get: {
-      req: SkillLibraryGetLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: LibrarySkillDetailRead
-        /**
-         * Unknown library skill
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/{slug}/install": {
-    post: {
-      req: SkillLibraryInstallLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: LibrarySkillRead
-        /**
-         * Unknown library skill
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: SkillLibraryUninstallLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Library skill is not installed
-         */
-        404: unknown
-        /**
-         * A preset head binds the skill
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-library/{slug}/fork": {
-    post: {
-      req: SkillLibraryForkLibrarySkillData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SkillRead
-        /**
-         * Forked skill is invalid
-         */
-        400: unknown
-        /**
-         * Unknown library skill
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-tags": {
-    get: {
-      req: SkillTagsListSkillTagsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_SkillTagRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: SkillTagsCreateSkillTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SkillTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/skill-tags/{tag_id}": {
-    get: {
-      req: SkillTagsGetSkillTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: SkillTagsUpdateSkillTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SkillTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: SkillTagsDeleteSkillTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags": {
-    get: {
-      req: AgentSkillsListSkillTagsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_SkillTagRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: AgentSkillsAddSkillTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags/{tag_id}": {
-    delete: {
-      req: AgentSkillsRemoveSkillTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/backends": {
-    get: {
-      req: AgentSessionsListAgentBackendsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<AgentBackendRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/current": {
-    get: {
-      req: AgentSessionsGetCurrentRetitleJobData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: RetitleJobRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/{job_id}": {
-    get: {
-      req: AgentSessionsGetRetitleJobData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: RetitleJobRead
-        /**
-         * Retitle job not found in this workspace
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * Background job service is temporarily unavailable
-         */
-        503: unknown
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs": {
-    post: {
-      req: AgentSessionsCreateRetitleJobData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: RetitleJobRead
-        /**
-         * No default model configured for this organization
-         */
-        400: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-        /**
-         * Background job service is temporarily unavailable
-         */
-        503: unknown
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions": {
-    post: {
-      req: AgentSessionsCreateSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionRead
-        /**
-         * Workspace Chat or agent backend entitlement, or parent session write access required
-         */
-        403: unknown
-        /**
-         * Parent session not found in this workspace
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: AgentSessionsListSessionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<AgentSessionRead | ChatReadMinimal>
-        /**
-         * Conflicting parent_session_id and forked_from_session_id filters
-         */
-        400: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}": {
-    get: {
-      req: AgentSessionsGetSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionReadWithMessages | ChatRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: AgentSessionsUpdateSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: AgentSessionsDeleteSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/vercel": {
-    get: {
-      req: AgentSessionsGetSessionVercelData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionReadVercel | ChatReadVercel
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/artifacts/{artifact_type}/{artifact_id}": {
-    delete: {
-      req: AgentSessionsRemoveSessionArtifactData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionArtifactsRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/messages": {
-    post: {
-      req: AgentSessionsSendMessageData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * The agent's approver policy refuses the decider
-         */
-        403: ApproverNotAllowedResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/stream": {
-    get: {
-      req: AgentSessionsStreamSessionEventsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/feed": {
-    get: {
-      req: AgentSessionsStreamSessionFeedData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/pending": {
-    get: {
-      req: AgentSessionsListPendingMessagesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionPendingRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync": {
-    get: {
-      req: AgentSessionsGetSessionChannelSyncData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionChannelSyncRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    put: {
-      req: AgentSessionsUpdateSessionChannelSyncData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionChannelSyncRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync/destinations": {
-    get: {
-      req: AgentSessionsListSessionChannelDestinationsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionChannelDestinationsRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/fork": {
-    post: {
-      req: AgentSessionsForkSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/cancel": {
-    post: {
-      req: AgentSessionsCancelSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSessionCancelResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/agent/sessions/{session_id}/control": {
-    post: {
-      req: AgentSessionsControlSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentControlReceipt
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/approvals/{session_id}": {
-    post: {
-      req: ApprovalsSubmitApprovalsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * The agent's approver policy refuses the decider
-         */
-        403: ApproverNotAllowedResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: ApprovalsDeleteApprovalData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * The agent's approver policy refuses the decider
-         */
-        403: ApproverNotAllowedResponse
         /**
          * Validation Error
          */
@@ -28700,14 +23746,58 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/inbox/items/pending-count": {
+  "/agent/models": {
     get: {
-      req: InboxGetPendingCountData
       res: {
         /**
          * Successful Response
          */
-        200: InboxPendingCount
+        200: {
+          [key: string]: ModelConfig
+        }
+      }
+    }
+  }
+  "/agent/providers": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<string>
+      }
+    }
+  }
+  "/agent/providers/status": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: {
+          [key: string]: boolean
+        }
+      }
+    }
+  }
+  "/agent/providers/configs": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<ProviderCredentialConfig>
+      }
+    }
+  }
+  "/agent/providers/{provider}/config": {
+    get: {
+      req: AgentGetProviderCredentialConfigData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ProviderCredentialConfig
         /**
          * Validation Error
          */
@@ -28715,59 +23805,16 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/inbox/items": {
-    get: {
-      req: InboxListItemsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_InboxItemRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/editor/functions": {
-    get: {
-      req: EditorListFunctionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<EditorFunctionRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/editor/actions": {
-    get: {
-      req: EditorListActionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<EditorActionRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/editor/expressions/validate": {
+  "/agent/credentials": {
     post: {
-      req: EditorValidateExpressionData
+      req: AgentCreateProviderCredentialsData
       res: {
         /**
          * Successful Response
          */
-        200: ExpressionValidationResponse
+        201: {
+          [key: string]: string
+        }
         /**
          * Validation Error
          */
@@ -28775,14 +23822,31 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/editor/field-schema": {
-    get: {
-      req: EditorFieldSchemaData
+  "/agent/credentials/{provider}": {
+    put: {
+      req: AgentUpdateProviderCredentialsData
       res: {
         /**
          * Successful Response
          */
-        200: EditorComponent
+        200: {
+          [key: string]: string
+        }
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentDeleteProviderCredentialsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: {
+          [key: string]: string
+        }
         /**
          * Validation Error
          */
@@ -28790,88 +23854,991 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/registry/repos/{repository_id}/sync": {
+  "/agent/providers/{provider}/refresh": {
     post: {
-      req: RegistryRepositoriesSyncRegistryRepositoryData
+      req: AgentRefreshProviderModelsData
       res: {
         /**
          * Successful Response
          */
-        200: tracecat__registry__repositories__schemas__RegistrySyncResponse
+        200: {
+          [key: string]: number
+        }
         /**
-         * Cannot sync repository
+         * Validation Error
          */
-        400: unknown
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/providers/bedrock/models/{catalog_id}/subscribe": {
+    post: {
+      req: AgentSubscribeBedrockModelData
+      res: {
         /**
-         * Registry repository not found
+         * Successful Response
+         */
+        200: BedrockSubscriptionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/default-model": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: string | null
+      }
+    }
+    put: {
+      req: AgentSetDefaultModelData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: DefaultModelSelection
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/default-model-selection": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: DefaultModelSelection | null
+      }
+    }
+    put: {
+      req: AgentSetDefaultModelSelectionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: DefaultModelSelection
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/workspace/providers/status": {
+    get: {
+      req: AgentGetWorkspaceProvidersStatusData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: {
+          [key: string]: boolean
+        }
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-catalog": {
+    get: {
+      req: ListCatalogData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogListResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CreateCatalogEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-catalog/{catalog_id}": {
+    get: {
+      req: GetCatalogEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: UpdateCatalogEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCatalogRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: DeleteCatalogEntryData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots": {
+    get: {
+      req: AgentChannelBotsListBotsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentChannelBotRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentChannelBotsCreateBotData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentChannelBotRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}": {
+    patch: {
+      req: AgentChannelBotsUpdateBotData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentChannelBotRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/rotate": {
+    post: {
+      req: AgentChannelBotsRotateBotEndpointData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentChannelBotRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/disconnect": {
+    post: {
+      req: AgentChannelBotsDisconnectBotData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentChannelBotRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/install": {
+    post: {
+      req: AgentChannelBotsInstallBotData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ChannelBotInstallResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/platform-apps": {
+    get: {
+      req: AgentChannelBotsListPlatformAppsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<ChannelBotPlatformApp>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/platform-apps/install": {
+    post: {
+      req: AgentChannelBotsInstallPlatformBotData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ChannelBotInstallResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/app-manifest": {
+    get: {
+      req: AgentChannelBotsGetBotAppManifestData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ChannelBotAppManifest
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/routes": {
+    get: {
+      req: AgentChannelBotsListWorkspaceRoutesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentChannelWorkspaceRoutesPage
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routes": {
+    get: {
+      req: AgentChannelBotsListBotRoutesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentChannelRouteRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentChannelBotsAddBotRouteData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentChannelRouteRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: AgentChannelBotsSetBotRouteData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentChannelRouteRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentChannelBotsDeleteBotRouteData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/channels": {
+    get: {
+      req: AgentChannelBotsListBotChannelsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_ChannelBotChannel_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * The bot's app lacks the scopes to list channels; reinstall it
+         */
+        424: unknown
+        /**
+         * The bot's provider cannot list its channels
+         */
+        501: unknown
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channel-bots/{bot_id}/routable-channels": {
+    get: {
+      req: AgentChannelBotsListBotRoutableChannelsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_ChannelBotChannel_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * The bot's app lacks the scopes to list channels; reinstall it
+         */
+        424: unknown
+        /**
+         * The bot's provider cannot list its channels
+         */
+        501: unknown
+      }
+    }
+  }
+  "/agent/channel-links/{token}/sign-in": {
+    post: {
+      req: AgentChannelUsersStartChannelLinkSignInData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ChannelLinkSignInRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/channel-users/me": {
+    get: {
+      req: AgentChannelUsersListMyChannelUsersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentChannelUserRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/channel-users/me/{link_id}": {
+    delete: {
+      req: AgentChannelUsersUnlinkMyChannelUserData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/channel-users": {
+    get: {
+      req: AgentChannelUsersListOrganizationChannelUsersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentChannelUserRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/agent/channel-users/{link_id}": {
+    delete: {
+      req: AgentChannelUsersUnlinkOrganizationChannelUserData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channels/tokens": {
+    post: {
+      req: AgentChannelsCreateChannelTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentChannelTokenRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: AgentChannelsListChannelTokensData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<AgentChannelTokenRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}": {
+    patch: {
+      req: AgentChannelsUpdateChannelTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentChannelTokenRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentChannelsDeleteChannelTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channels/tokens/{token_id}/rotate": {
+    post: {
+      req: AgentChannelsRotateChannelTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentChannelTokenRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/channels/tokens/slack/oauth/start": {
+    post: {
+      req: AgentChannelsStartSlackOauthData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SlackOAuthStartResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-custom-providers": {
+    post: {
+      req: CreateCustomProviderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCustomProviderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: ListCustomProvidersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCustomProviderListResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-custom-providers/{provider_id}": {
+    get: {
+      req: GetCustomProviderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCustomProviderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: UpdateCustomProviderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentCustomProviderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: DeleteCustomProviderData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-custom-providers/{provider_id}/refresh": {
+    post: {
+      req: RefreshCustomProviderCatalogData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-custom-providers/validate": {
+    post: {
+      req: ValidateCustomProviderConnectionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: {
+          [key: string]: boolean
+        }
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-folders/directory": {
+    get: {
+      req: AgentFoldersGetDirectoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<AgentPresetDirectoryItem | AgentFolderDirectoryItem>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-folders": {
+    get: {
+      req: AgentFoldersListFoldersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentFolderRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentFoldersCreateFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-folders/{folder_id}": {
+    get: {
+      req: AgentFoldersGetFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: AgentFoldersUpdateFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentFoldersDeleteFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-folders/{folder_id}/move": {
+    post: {
+      req: AgentFoldersMoveFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-models": {
+    get: {
+      req: GetWorkspaceModelsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceAgentModelListResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-model-access": {
+    get: {
+      req: GetWorkspaceModelAccessData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceAgentModelAccessRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: UpdateWorkspaceModelAccessData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceAgentModelAccessRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-model-access": {
+    post: {
+      req: EnableModelData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentModelAccessRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: ListEnabledModelsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentModelAccessListResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/agent-model-access/{access_id}": {
+    delete: {
+      req: DisableModelData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets": {
+    get: {
+      req: AgentPresetsListAgentPresetsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<AgentPresetReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentPresetsCreateAgentPresetData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentPresetRead
+        /**
+         * Invalid agent preset configuration
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/workflow-references": {
+    get: {
+      req: AgentPresetsListAgentPresetWorkflowReferencesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentPresetWorkflowReference_
+        /**
+         * Invalid cursor
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/tool-policy": {
+    post: {
+      req: AgentPresetsPreviewToolPolicyData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPresetToolPolicyRead
+        /**
+         * Invalid tool policy selections
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/approver-options": {
+    get: {
+      req: AgentPresetsListAgentPresetApproverOptionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentPresetApproverRead_
+        /**
+         * Invalid cursor
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/approvers": {
+    get: {
+      req: AgentPresetsListAgentPresetApproversData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentPresetApproverRead_
+        /**
+         * Invalid cursor
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Agent preset not found
          */
         404: unknown
         /**
-         * Registry sync validation error
-         */
-        422: RegistryRepositoryErrorDetail
-      }
-    }
-  }
-  "/registry/repos/{repository_id}/versions": {
-    get: {
-      req: RegistryRepositoriesListRepositoryVersionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<tracecat__registry__repositories__schemas__RegistryVersionRead>
-        /**
          * Validation Error
          */
         422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/repos": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<RegistryRepositoryReadMinimal>
       }
     }
     post: {
-      req: RegistryRepositoriesCreateRegistryRepositoryData
+      req: AgentPresetsAddAgentPresetApproversData
       res: {
         /**
          * Successful Response
          */
-        201: RegistryRepositoryRead
+        200: Array<AgentPresetApproverRead>
         /**
-         * Validation Error
+         * Approvers outside the workspace, or over the cap
          */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/repos/{repository_id}": {
-    get: {
-      req: RegistryRepositoriesGetRegistryRepositoryData
-      res: {
+        400: AgentPresetValidationErrorResponse
         /**
-         * Successful Response
+         * Agent preset not found
          */
-        200: RegistryRepositoryRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: RegistryRepositoriesUpdateRegistryRepositoryData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: RegistryRepositoryRead
+        404: unknown
         /**
          * Validation Error
          */
@@ -28879,412 +24846,48 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: RegistryRepositoriesDeleteRegistryRepositoryData
+      req: AgentPresetsRemoveAgentPresetApproversData
       res: {
         /**
          * Successful Response
          */
         204: void
         /**
+         * Agent preset not found
+         */
+        404: unknown
+        /**
          * Validation Error
          */
         422: HTTPValidationError
       }
     }
   }
-  "/registry/repos/{repository_id}/commits": {
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}": {
     get: {
-      req: RegistryRepositoriesListRepositoryCommitsData
+      req: AgentPresetsGetAgentPresetData
       res: {
         /**
          * Successful Response
          */
-        200: Array<GitCommitInfo>
+        200: AgentPresetRead
         /**
          * Validation Error
          */
         422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/repos/{repository_id}/versions/{version_id}/promote": {
-    post: {
-      req: RegistryRepositoriesPromoteRegistryVersionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: tracecat__registry__repositories__schemas__RegistryVersionPromoteResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/repos/{repository_id}/versions/{version_id}": {
-    delete: {
-      req: RegistryRepositoriesDeleteRegistryVersionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/repos/{repository_id}/versions/{version_id}/diff": {
-    get: {
-      req: RegistryRepositoriesCompareRegistryVersionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: VersionDiff
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/repos/{repository_id}/versions/{version_id}/previous": {
-    get: {
-      req: RegistryRepositoriesGetPreviousRegistryVersionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: tracecat__registry__repositories__schemas__RegistryVersionRead | null
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/actions": {
-    get: {
-      req: RegistryActionsListRegistryActionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<RegistryActionReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/registry/actions/{action_name}": {
-    get: {
-      req: RegistryActionsGetRegistryActionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: RegistryActionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/git": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: GitSettingsRead
       }
     }
     patch: {
-      req: SettingsUpdateGitSettingsData
+      req: AgentPresetsUpdateAgentPresetData
       res: {
         /**
          * Successful Response
          */
-        204: void
+        200: AgentPresetRead
         /**
-         * Validation Error
+         * Invalid agent preset configuration
          */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/saml": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SAMLSettingsRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateSamlSettingsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/app": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AppSettingsRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateAppSettingsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/branding": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: BrandingSettingsRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateBrandingSettingsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/audit": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AuditSettingsRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateAuditSettingsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/security": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SecuritySettingsRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateSecuritySettingsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/security/mfa": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: MfaPolicyRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateMfaPolicyData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: MfaPolicyRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/security/ip-allowlist/check": {
-    post: {
-      req: SettingsCheckIpAllowlistData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: IPAllowlistCheckResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/audit/test": {
-    post: {
-      req: SettingsTestAuditWebhookData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AuditWebhookTestResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/agent": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentSettingsRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateAgentSettingsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/settings/agent-otel": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: AgentOtelSettingsRead
-      }
-    }
-    patch: {
-      req: SettingsUpdateAgentOtelSettingsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/secrets": {
-    get: {
-      req: OrganizationSecretsListOrgSecretsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<SecretReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: OrganizationSecretsCreateOrgSecretData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: SecretReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/secrets/{secret_name}": {
-    get: {
-      req: OrganizationSecretsGetOrgSecretByNameData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: OrganizationSecretRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/organization/secrets/{secret_id}": {
-    post: {
-      req: OrganizationSecretsUpdateOrgSecretByIdData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: SecretReadMinimal
+        400: AgentPresetValidationErrorResponse
         /**
          * Validation Error
          */
@@ -29292,7 +24895,136 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: OrganizationSecretsDeleteOrgSecretByIdData
+      req: AgentPresetsDeleteAgentPresetData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Agent preset is the default agent of an installed channel app
+         */
+        400: unknown
+        /**
+         * Agent preset not found
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/by-slug/{slug}": {
+    get: {
+      req: AgentPresetsGetAgentPresetBySlugData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPresetRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/channel-tools": {
+    get: {
+      req: AgentPresetsListAgentPresetChannelToolsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPresetChannelToolsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions": {
+    get: {
+      req: AgentPresetsListAgentPresetVersionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentPresetVersionReadMinimal_
+        /**
+         * Invalid agent preset configuration
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}": {
+    get: {
+      req: AgentPresetsGetAgentPresetVersionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPresetVersionRead
+        /**
+         * Invalid agent preset configuration
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/compare": {
+    get: {
+      req: AgentPresetsCompareAgentPresetVersionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPresetVersionDiff
+        /**
+         * Invalid agent preset configuration
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/versions/{version_id}/restore": {
+    post: {
+      req: AgentPresetsRestoreAgentPresetVersionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentPresetRead
+        /**
+         * Invalid agent preset configuration
+         */
+        400: AgentPresetValidationErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/move": {
+    post: {
+      req: AgentPresetsMoveAgentPresetToFolderData
       res: {
         /**
          * Successful Response
@@ -29305,14 +25037,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/organization/secret-stores": {
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags": {
     get: {
-      req: OrganizationSecretStoresListSecretStoresData
+      req: AgentPresetsListPresetTagsData
       res: {
         /**
          * Successful Response
          */
-        200: Page_SecretStoreRead_
+        200: CursorPaginatedResponse_AgentTagRead_
         /**
          * Validation Error
          */
@@ -29320,27 +25052,158 @@ export type $OpenApiTs = {
       }
     }
     post: {
-      req: OrganizationSecretStoresCreateSecretStoreData
+      req: AgentPresetsAddPresetTagData
       res: {
         /**
          * Successful Response
          */
-        201: SecretStoreRead
+        201: unknown
         /**
-         * Unprocessable Entity
+         * Validation Error
          */
-        422: SecretStoreErrorResponse
+        422: HTTPValidationError
       }
     }
   }
-  "/organization/secret-stores/{store_id}": {
-    get: {
-      req: OrganizationSecretStoresGetSecretStoreData
+  "/workspaces/{workspace_id}/agent/presets/{preset_id}/tags/{tag_id}": {
+    delete: {
+      req: AgentPresetsRemovePresetTagData
       res: {
         /**
          * Successful Response
          */
-        200: SecretStoreRead
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/backends": {
+    get: {
+      req: AgentSessionsListAgentBackendsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<AgentBackendRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/current": {
+    get: {
+      req: AgentSessionsGetCurrentRetitleJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RetitleJobRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs/{job_id}": {
+    get: {
+      req: AgentSessionsGetRetitleJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RetitleJobRead
+        /**
+         * Retitle job not found in this workspace
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Background job service is temporarily unavailable
+         */
+        503: unknown
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/retitle-jobs": {
+    post: {
+      req: AgentSessionsCreateRetitleJobData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: RetitleJobRead
+        /**
+         * No default model configured for this organization
+         */
+        400: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Background job service is temporarily unavailable
+         */
+        503: unknown
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions": {
+    post: {
+      req: AgentSessionsCreateSessionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionRead
+        /**
+         * Workspace Chat or agent backend entitlement, or parent session write access required
+         */
+        403: unknown
+        /**
+         * Parent session not found in this workspace
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: AgentSessionsListSessionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<AgentSessionRead | ChatReadMinimal>
+        /**
+         * Conflicting parent_session_id and forked_from_session_id filters
+         */
+        400: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}": {
+    get: {
+      req: AgentSessionsGetSessionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionReadWithMessages | ChatRead
         /**
          * Validation Error
          */
@@ -29348,20 +25211,20 @@ export type $OpenApiTs = {
       }
     }
     patch: {
-      req: OrganizationSecretStoresUpdateSecretStoreData
+      req: AgentSessionsUpdateSessionData
       res: {
         /**
          * Successful Response
          */
-        204: void
+        200: AgentSessionRead
         /**
-         * Unprocessable Entity
+         * Validation Error
          */
-        422: SecretStoreErrorResponse
+        422: HTTPValidationError
       }
     }
     delete: {
-      req: OrganizationSecretStoresDeleteSecretStoreData
+      req: AgentSessionsDeleteSessionData
       res: {
         /**
          * Successful Response
@@ -29374,14 +25237,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/organization/secret-stores/{store_id}/authorizations": {
-    post: {
-      req: OrganizationSecretStoresAuthorizeSecretStoreWorkspaceData
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/vercel": {
+    get: {
+      req: AgentSessionsGetSessionVercelData
       res: {
         /**
          * Successful Response
          */
-        201: SecretStoreAuthorizationRead
+        200: AgentSessionReadVercel | ChatReadVercel
         /**
          * Validation Error
          */
@@ -29389,9 +25252,232 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/organization/secret-stores/{store_id}/authorizations/{workspace_id}": {
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/artifacts/{artifact_type}/{artifact_id}": {
     delete: {
-      req: OrganizationSecretStoresRevokeSecretStoreWorkspaceData
+      req: AgentSessionsRemoveSessionArtifactData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionArtifactsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/messages": {
+    post: {
+      req: AgentSessionsSendMessageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * The agent's approver policy refuses the decider
+         */
+        403: ApproverNotAllowedResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/stream": {
+    get: {
+      req: AgentSessionsStreamSessionEventsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/feed": {
+    get: {
+      req: AgentSessionsStreamSessionFeedData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/pending": {
+    get: {
+      req: AgentSessionsListPendingMessagesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionPendingRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync": {
+    get: {
+      req: AgentSessionsGetSessionChannelSyncData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionChannelSyncRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: AgentSessionsUpdateSessionChannelSyncData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionChannelSyncRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/channel-sync/destinations": {
+    get: {
+      req: AgentSessionsListSessionChannelDestinationsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionChannelDestinationsRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/fork": {
+    post: {
+      req: AgentSessionsForkSessionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/cancel": {
+    post: {
+      req: AgentSessionsCancelSessionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionCancelResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/{session_id}/control": {
+    post: {
+      req: AgentSessionsControlSessionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentControlReceipt
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills": {
+    get: {
+      req: AgentSkillsListSkillsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SkillReadMinimal_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentSkillsCreateSkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SkillRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills:upload": {
+    post: {
+      req: AgentSkillsUploadSkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SkillRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}": {
+    get: {
+      req: AgentSkillsGetSkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentSkillsArchiveSkillData
       res: {
         /**
          * Successful Response
@@ -29404,27 +25490,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/tables": {
-    get: {
-      req: TablesListTablesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<TableReadMinimal>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/move": {
     post: {
-      req: TablesCreateTableData
+      req: AgentSkillsMoveSkillData
       res: {
         /**
          * Successful Response
          */
-        201: TableRead
+        204: void
         /**
          * Validation Error
          */
@@ -29432,14 +25505,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/tables/{table_id}": {
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft": {
     get: {
-      req: TablesGetTableData
+      req: AgentSkillsGetSkillDraftData
       res: {
         /**
          * Successful Response
          */
-        200: TableRead
+        200: SkillDraftRead
         /**
          * Validation Error
          */
@@ -29447,12 +25520,216 @@ export type $OpenApiTs = {
       }
     }
     patch: {
-      req: TablesUpdateTableData
+      req: AgentSkillsPatchSkillDraftData
       res: {
         /**
          * Successful Response
          */
-        200: TableRead
+        200: SkillDraftRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/file": {
+    get: {
+      req: AgentSkillsGetSkillDraftFileData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillDraftFileRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/draft/uploads": {
+    post: {
+      req: AgentSkillsCreateSkillDraftUploadData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SkillUploadSessionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/publish": {
+    post: {
+      req: AgentSkillsPublishSkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillVersionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions": {
+    get: {
+      req: AgentSkillsListSkillVersionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SkillVersionReadMinimal_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}": {
+    get: {
+      req: AgentSkillsGetSkillVersionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillVersionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/file": {
+    get: {
+      req: AgentSkillsGetSkillVersionFileData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillDraftFileRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/versions/{version_id}/restore": {
+    post: {
+      req: AgentSkillsRestoreSkillVersionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags": {
+    get: {
+      req: AgentSkillsListSkillTagsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SkillTagRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentSkillsAddSkillTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/skills/{skill_id}/tags/{tag_id}": {
+    delete: {
+      req: AgentSkillsRemoveSkillTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-tags": {
+    get: {
+      req: AgentTagsListAgentTagsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentTagRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentTagsCreateAgentTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent-tags/{tag_id}": {
+    get: {
+      req: AgentTagsGetAgentTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: AgentTagsUpdateAgentTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentTagRead
         /**
          * Validation Error
          */
@@ -29460,7 +25737,7 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: TablesDeleteTableData
+      req: AgentTagsDeleteAgentTagData
       res: {
         /**
          * Successful Response
@@ -29473,44 +25750,18 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/tables/{table_id}/move": {
+  "/workspaces/{workspace_id}/approvals/{session_id}": {
     post: {
-      req: TablesMoveTableData
+      req: ApprovalsSubmitApprovalsData
       res: {
         /**
          * Successful Response
          */
         204: void
         /**
-         * Validation Error
+         * The agent's approver policy refuses the decider
          */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/columns": {
-    post: {
-      req: TablesCreateColumnData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TableColumnRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/columns/{column_id}": {
-    patch: {
-      req: TablesUpdateColumnData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableColumnRead
+        403: ApproverNotAllowedResponse
         /**
          * Validation Error
          */
@@ -29518,252 +25769,39 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: TablesDeleteColumnData
+      req: ApprovalsDeleteApprovalData
       res: {
         /**
          * Successful Response
          */
         204: void
         /**
+         * The agent's approver policy refuses the decider
+         */
+        403: ApproverNotAllowedResponse
+        /**
          * Validation Error
          */
         422: HTTPValidationError
       }
     }
   }
-  "/workspaces/{workspace_id}/tables/{table_id}/rows": {
-    get: {
-      req: TablesListRowsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_TableRowRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
+  "/auth/login": {
     post: {
-      req: TablesInsertRowData
+      req: AuthAuthDatabaseLoginData
       res: {
         /**
          * Successful Response
          */
-        201: TableRowRead
+        200: unknown
         /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}": {
-    get: {
-      req: TablesGetRowData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableRowRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: TablesDeleteRowData
-      res: {
-        /**
-         * Successful Response
+         * No Content
          */
         204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TablesUpdateRowData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableRowRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/rows/batch": {
-    post: {
-      req: TablesBatchInsertRowsData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TableRowInsertBatchResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-delete": {
-    post: {
-      req: TablesBatchDeleteRowsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableRowBatchDeleteResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-update": {
-    post: {
-      req: TablesBatchUpdateRowsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableRowBatchUpdateResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/import": {
-    post: {
-      req: TablesImportTableFromCsvData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TableImportResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/import": {
-    post: {
-      req: TablesImportCsvData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TableRowInsertBatchResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/search": {
-    get: {
-      req: TablesGetTableSearchData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableSearchConfiguration
-        /**
-         * Not Found
-         */
-        404: TableSearchErrorResponse
-        /**
-         * Conflict
-         */
-        409: TableSearchErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/search/selection": {
-    patch: {
-      req: TablesSelectTableSearchColumnData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableSearchConfiguration
-        /**
-         * Not Found
-         */
-        404: TableSearchErrorResponse
-        /**
-         * Conflict
-         */
-        409: TableSearchErrorResponse
-        /**
-         * Unprocessable Entity
-         */
-        422: TableSearchSelectionErrorResponse
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/search/retry": {
-    post: {
-      req: TablesRetryTableSearchData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Not Found
-         */
-        404: TableSearchErrorResponse
-        /**
-         * Conflict
-         */
-        409: TableSearchErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/tables/{table_id}/search/documents": {
-    get: {
-      req: TablesGetTableSearchProgressData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableSearchProgressPage
         /**
          * Bad Request
          */
-        400: TableSearchErrorResponse
-        /**
-         * Not Found
-         */
-        404: TableSearchErrorResponse
-        /**
-         * Conflict
-         */
-        409: TableSearchErrorResponse
+        400: ErrorModel
         /**
          * Validation Error
          */
@@ -29771,322 +25809,36 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/table-folders/directory": {
-    get: {
-      req: TableFoldersGetDirectoryData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<TableDirectoryItem | TableFolderDirectoryItem>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/table-folders": {
-    get: {
-      req: TableFoldersListFoldersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_TableFolderRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
+  "/auth/logout": {
     post: {
-      req: TableFoldersCreateFolderData
       res: {
         /**
          * Successful Response
          */
-        201: TableFolderRead
+        200: unknown
         /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/table-folders/{folder_id}": {
-    get: {
-      req: TableFoldersGetFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TableFoldersUpdateFolderData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TableFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: TableFoldersDeleteFolderData
-      res: {
-        /**
-         * Successful Response
+         * No Content
          */
         204: void
         /**
-         * Validation Error
+         * Missing token or inactive user.
          */
-        422: HTTPValidationError
+        401: unknown
       }
     }
   }
-  "/workspaces/{workspace_id}/table-folders/{folder_id}/move": {
+  "/auth/register": {
     post: {
-      req: TableFoldersMoveFolderData
+      req: AuthRegisterRegisterData
       res: {
         /**
          * Successful Response
          */
-        200: TableFolderRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms": {
-    get: {
-      req: FormsListFormsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_FormReadMinimal_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: FormsCreateFormData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: FormRead
-        /**
-         * Not Found
-         */
-        404: FormErrorResponse
-        /**
-         * Conflict
-         */
-        409: FormErrorResponse
-        /**
-         * Unprocessable Entity
-         */
-        422: FormErrorResponse
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms/{form_id}": {
-    get: {
-      req: FormsGetFormData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: FormRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: FormsUpdateFormData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: FormRead
-        /**
-         * Conflict
-         */
-        409: FormErrorResponse
-        /**
-         * Unprocessable Entity
-         */
-        422: FormErrorResponse
-      }
-    }
-    delete: {
-      req: FormsDeleteFormData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms/{form_id}/validate": {
-    post: {
-      req: FormsValidateFormData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: FormValidateResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms/{form_id}/render": {
-    get: {
-      req: FormsRenderFormData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: FormPreview
-        /**
-         * Conflict
-         */
-        409: FormErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms/{form_id}/users": {
-    get: {
-      req: FormsSearchFormUsersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_FormUserRead_
-        /**
-         * Not Found
-         */
-        404: FormErrorResponse
-        /**
-         * Conflict
-         */
-        409: FormErrorResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms/{form_id}/submissions": {
-    post: {
-      req: FormsSubmitFormData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: FormSubmissionReceipt
-        /**
-         * Conflict
-         */
-        409: FormErrorResponse
-        /**
-         * Unprocessable Entity
-         */
-        422: FormErrorResponse
-        /**
-         * Service Unavailable
-         */
-        503: FormErrorResponse
-      }
-    }
-    get: {
-      req: FormsListFormSubmissionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_FormSubmissionRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms/{form_id}/files": {
-    post: {
-      req: FormsUploadFormFileData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: FormFileRead
+        201: UserRead
         /**
          * Bad Request
          */
-        400: FormErrorResponse
-        /**
-         * Conflict
-         */
-        409: FormErrorResponse
-        /**
-         * Request Entity Too Large
-         */
-        413: FormErrorResponse
-        /**
-         * Unsupported Media Type
-         */
-        415: FormErrorResponse
-        /**
-         * Unprocessable Entity
-         */
-        422: FormErrorResponse
-        /**
-         * Service Unavailable
-         */
-        503: FormErrorResponse
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/forms/{form_id}/files/{file_id}/download": {
-    get: {
-      req: FormsDownloadFormFileData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: FormFileDownload
+        400: ErrorModel
         /**
          * Validation Error
          */
@@ -30094,14 +25846,246 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/forms/{form_id}/submissions/{submission_id}": {
-    get: {
-      req: FormsGetFormSubmissionData
+  "/auth/forgot-password": {
+    post: {
+      req: AuthResetForgotPasswordData
       res: {
         /**
          * Successful Response
          */
-        200: FormSubmissionRead
+        202: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/reset-password": {
+    post: {
+      req: AuthResetResetPasswordData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Bad Request
+         */
+        400: ErrorModel
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/request-verify-token": {
+    post: {
+      req: AuthVerifyRequestTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/verify": {
+    post: {
+      req: AuthVerifyVerifyData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UserRead
+        /**
+         * Bad Request
+         */
+        400: ErrorModel
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/oauth/authorize": {
+    get: {
+      req: AuthOauthOidcDatabaseAuthorizeData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OAuth2AuthorizeResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/oauth/callback": {
+    get: {
+      req: AuthOauthOidcDatabaseCallbackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Bad Request
+         */
+        400: ErrorModel
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/saml/login": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SAMLDatabaseLoginResponse
+      }
+    }
+  }
+  "/auth/saml/acs": {
+    post: {
+      req: AuthSsoAcsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/mfa/status": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MfaStatusRead
+      }
+    }
+  }
+  "/auth/mfa/sign-out": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+      }
+    }
+  }
+  "/auth/mfa/webauthn/register/options": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WebAuthnOptionsRead
+      }
+    }
+  }
+  "/auth/mfa/webauthn/register/verify": {
+    post: {
+      req: AuthCompleteRegistrationData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: WebAuthnRegistrationResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/mfa/webauthn/authenticate/options": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WebAuthnOptionsRead
+      }
+    }
+  }
+  "/auth/mfa/webauthn/authenticate/verify": {
+    post: {
+      req: AuthCompleteAuthenticationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MfaStatusRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/mfa/recovery-codes/verify": {
+    post: {
+      req: AuthVerifyRecoveryCodeData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MfaStatusRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/mfa/recovery-codes": {
+    post: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RecoveryCodesRead
+      }
+    }
+  }
+  "/auth/mfa/credentials": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<WebAuthnCredentialRead>
+      }
+    }
+  }
+  "/auth/mfa/credentials/{credential_id}": {
+    patch: {
+      req: AuthRenameCredentialData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WebAuthnCredentialRead
         /**
          * Validation Error
          */
@@ -30109,7 +26093,7 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: FormsDeleteFormSubmissionData
+      req: AuthDeleteCredentialData
       res: {
         /**
          * Successful Response
@@ -30122,14 +26106,44 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/event-sources": {
-    get: {
-      req: TriggersListEventSourcesData
+  "/auth/discover": {
+    post: {
+      req: AuthDiscoverAuthMethodData
       res: {
         /**
          * Successful Response
          */
-        200: CursorPaginatedResponse_EventSourceRead_
+        200: AuthDiscoverResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/auth/branding": {
+    get: {
+      req: AuthGetPublicBrandingData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: BrandingRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/cases/{case_id}/attachments": {
+    get: {
+      req: CaseAttachmentsListAttachmentsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<CaseAttachmentRead>
         /**
          * Validation Error
          */
@@ -30137,16 +26151,12 @@ export type $OpenApiTs = {
       }
     }
     post: {
-      req: TriggersCreateEventSourceData
+      req: CaseAttachmentsCreateAttachmentData
       res: {
         /**
          * Successful Response
          */
-        201: EventSourceRead
-        /**
-         * See detail.code
-         */
-        409: unknown
+        201: CaseAttachmentRead
         /**
          * Validation Error
          */
@@ -30154,123 +26164,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/event-sources/{source_id}": {
+  "/workspaces/{workspace_id}/cases/{case_id}/attachments/{attachment_id}": {
     get: {
-      req: TriggersGetEventSourceData
+      req: CaseAttachmentsDownloadAttachmentData
       res: {
         /**
          * Successful Response
          */
-        200: EventSourceRead
-        /**
-         * See detail.code
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TriggersUpdateEventSourceData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: EventSourceRead
-        /**
-         * See detail.code
-         */
-        400: unknown
-        /**
-         * See detail.code
-         */
-        404: unknown
-        /**
-         * See detail.code
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/triggers": {
-    get: {
-      req: TriggersListTriggersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TriggerListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: TriggersCreateTriggerData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TriggerRead
-        /**
-         * See detail.code
-         */
-        400: unknown
-        /**
-         * See detail.code
-         */
-        404: unknown
-        /**
-         * See detail.code
-         */
-        409: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/triggers/{trigger_id}": {
-    get: {
-      req: TriggersGetTriggerData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TriggerRead
-        /**
-         * See detail.code
-         */
-        404: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: TriggersUpdateTriggerData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TriggerRead
-        /**
-         * See detail.code
-         */
-        400: unknown
-        /**
-         * See detail.code
-         */
-        404: unknown
+        200: CaseAttachmentDownloadResponse
         /**
          * Validation Error
          */
@@ -30278,43 +26179,40 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: TriggersDeleteTriggerData
+      req: CaseAttachmentsDeleteAttachmentData
       res: {
         /**
          * Successful Response
          */
         204: void
         /**
-         * See detail.code
-         */
-        404: unknown
-        /**
          * Validation Error
          */
         422: HTTPValidationError
       }
     }
   }
-  "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings": {
+  "/workspaces/{workspace_id}/case-dropdowns": {
+    get: {
+      req: CaseDropdownsListDropdownDefinitionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<CaseDropdownDefinitionRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
     post: {
-      req: TriggersCreateTriggerBindingData
+      req: CaseDropdownsCreateDropdownDefinitionData
       res: {
         /**
          * Successful Response
          */
-        201: TriggerBindingRead
-        /**
-         * See detail.code
-         */
-        400: unknown
-        /**
-         * See detail.code
-         */
-        404: unknown
-        /**
-         * See detail.code
-         */
-        409: unknown
+        201: CaseDropdownDefinitionRead
         /**
          * Validation Error
          */
@@ -30322,22 +26220,27 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings/{binding_id}": {
-    patch: {
-      req: TriggersUpdateTriggerBindingData
+  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}": {
+    get: {
+      req: CaseDropdownsGetDropdownDefinitionData
       res: {
         /**
          * Successful Response
          */
-        200: TriggerBindingRead
+        200: CaseDropdownDefinitionRead
         /**
-         * See detail.code
+         * Validation Error
          */
-        400: unknown
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseDropdownsUpdateDropdownDefinitionData
+      res: {
         /**
-         * See detail.code
+         * Successful Response
          */
-        404: unknown
+        200: CaseDropdownDefinitionRead
         /**
          * Validation Error
          */
@@ -30345,20 +26248,27 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: TriggersDeleteTriggerBindingData
+      req: CaseDropdownsDeleteDropdownDefinitionData
       res: {
         /**
          * Successful Response
          */
         204: void
         /**
-         * See detail.code
+         * Validation Error
          */
-        400: unknown
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options": {
+    post: {
+      req: CaseDropdownsAddDropdownOptionData
+      res: {
         /**
-         * See detail.code
+         * Successful Response
          */
-        404: unknown
+        201: CaseDropdownOptionRead
         /**
          * Validation Error
          */
@@ -30366,14 +26276,27 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/triggers/runs/origin": {
-    get: {
-      req: TriggersGetTriggerRunOriginData
+  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/{option_id}": {
+    patch: {
+      req: CaseDropdownsUpdateDropdownOptionData
       res: {
         /**
          * Successful Response
          */
-        200: TriggerRunOrigin | null
+        200: CaseDropdownOptionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseDropdownsDeleteDropdownOptionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
         /**
          * Validation Error
          */
@@ -30381,14 +26304,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/triggers/{trigger_id}/runs": {
-    get: {
-      req: TriggersListTriggerRunsData
+  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/reorder": {
+    put: {
+      req: CaseDropdownsReorderDropdownOptionsData
       res: {
         /**
          * Successful Response
          */
-        200: TriggerRunsPage
+        204: void
         /**
          * Validation Error
          */
@@ -30396,14 +26319,27 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/triggers/{trigger_id}/stopped-events": {
+  "/workspaces/{workspace_id}/case-durations": {
     get: {
-      req: TriggersListTriggerStoppedEventsData
+      req: CaseDurationsListCaseDurationDefinitionsData
       res: {
         /**
          * Successful Response
          */
-        200: TriggerStoppedEventsPage
+        200: Array<CaseDurationDefinitionRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CaseDurationsCreateCaseDurationDefinitionData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseDurationDefinitionRead
         /**
          * Validation Error
          */
@@ -30411,14 +26347,40 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/intake/forms": {
+  "/workspaces/{workspace_id}/case-durations/{duration_id}": {
     get: {
-      req: FormsListIntakeFormsData
+      req: CaseDurationsGetCaseDurationDefinitionData
       res: {
         /**
          * Successful Response
          */
-        200: CursorPaginatedResponse_FormIntakeRead_
+        200: CaseDurationDefinitionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseDurationsUpdateCaseDurationDefinitionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseDurationDefinitionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseDurationsDeleteCaseDurationDefinitionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
         /**
          * Validation Error
          */
@@ -30426,14 +26388,27 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/intake/forms/{form_id}": {
+  "/workspaces/{workspace_id}/cases/{case_id}/durations": {
     get: {
-      req: FormsLocateIntakeFormData
+      req: CaseDurationsListCaseDurationsData
       res: {
         /**
          * Successful Response
          */
-        200: FormIntakeLocation
+        200: Array<CaseDurationRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CaseDurationsCreateCaseDurationData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseDurationRead
         /**
          * Validation Error
          */
@@ -30441,14 +26416,221 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/intake/submissions": {
+  "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}": {
     get: {
-      req: FormsListIntakeSubmissionsData
+      req: CaseDurationsGetCaseDurationData
       res: {
         /**
          * Successful Response
          */
-        200: CursorPaginatedResponse_FormIntakeSubmissionRead_
+        200: CaseDurationRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseDurationsUpdateCaseDurationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseDurationRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseDurationsDeleteCaseDurationData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-tags": {
+    get: {
+      req: CaseTagsListCaseTagsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<CaseTagRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CaseTagsCreateCaseTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-tags/{tag_id}": {
+    get: {
+      req: CaseTagsGetCaseTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseTagsUpdateCaseTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseTagsDeleteCaseTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-views": {
+    get: {
+      req: CaseViewsListCaseViewsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_CaseViewRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CaseViewsCreateCaseViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-views/builtins": {
+    get: {
+      req: CaseViewsListBuiltinCaseViewsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<CaseViewRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-views/{view_id}": {
+    get: {
+      req: CaseViewsGetCaseViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseViewDetail
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseViewsUpdateCaseViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseViewsDeleteCaseViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-views/{view_id}/pin": {
+    put: {
+      req: CaseViewsPinCaseViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseViewsUnpinCaseViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
         /**
          * Validation Error
          */
@@ -31084,370 +27266,6 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/case-tags": {
-    get: {
-      req: CaseTagsListCaseTagsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<CaseTagRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: CaseTagsCreateCaseTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-tags/{tag_id}": {
-    get: {
-      req: CaseTagsGetCaseTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseTagsUpdateCaseTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseTagRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseTagsDeleteCaseTagData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-views": {
-    get: {
-      req: CaseViewsListCaseViewsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_CaseViewRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: CaseViewsCreateCaseViewData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseViewRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-views/builtins": {
-    get: {
-      req: CaseViewsListBuiltinCaseViewsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<CaseViewRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-views/{view_id}": {
-    get: {
-      req: CaseViewsGetCaseViewData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseViewDetail
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseViewsUpdateCaseViewData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseViewRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseViewsDeleteCaseViewData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-views/{view_id}/pin": {
-    put: {
-      req: CaseViewsPinCaseViewData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseViewRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseViewsUnpinCaseViewData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/cases/{case_id}/attachments": {
-    get: {
-      req: CaseAttachmentsListAttachmentsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<CaseAttachmentRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: CaseAttachmentsCreateAttachmentData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseAttachmentRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/cases/{case_id}/attachments/{attachment_id}": {
-    get: {
-      req: CaseAttachmentsDownloadAttachmentData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseAttachmentDownloadResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseAttachmentsDeleteAttachmentData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-dropdowns": {
-    get: {
-      req: CaseDropdownsListDropdownDefinitionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<CaseDropdownDefinitionRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: CaseDropdownsCreateDropdownDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseDropdownDefinitionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}": {
-    get: {
-      req: CaseDropdownsGetDropdownDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDropdownDefinitionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseDropdownsUpdateDropdownDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDropdownDefinitionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseDropdownsDeleteDropdownDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options": {
-    post: {
-      req: CaseDropdownsAddDropdownOptionData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseDropdownOptionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/{option_id}": {
-    patch: {
-      req: CaseDropdownsUpdateDropdownOptionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDropdownOptionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseDropdownsDeleteDropdownOptionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-dropdowns/{definition_id}/options/reorder": {
-    put: {
-      req: CaseDropdownsReorderDropdownOptionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
   "/workspaces/{workspace_id}/cases/{case_id}/dropdowns": {
     get: {
       req: CasesListCaseDropdownValuesData
@@ -31478,27 +27296,44 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/case-durations": {
+  "/workspaces/{workspace_id}/editor/functions": {
     get: {
-      req: CaseDurationsListCaseDurationDefinitionsData
+      req: EditorListFunctionsData
       res: {
         /**
          * Successful Response
          */
-        200: Array<CaseDurationDefinitionRead>
+        200: Array<EditorFunctionRead>
         /**
          * Validation Error
          */
         422: HTTPValidationError
       }
     }
+  }
+  "/workspaces/{workspace_id}/editor/actions": {
+    get: {
+      req: EditorListActionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<EditorActionRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/editor/expressions/validate": {
     post: {
-      req: CaseDurationsCreateCaseDurationDefinitionData
+      req: EditorValidateExpressionData
       res: {
         /**
          * Successful Response
          */
-        201: CaseDurationDefinitionRead
+        200: ExpressionValidationResponse
         /**
          * Validation Error
          */
@@ -31506,40 +27341,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/case-durations/{duration_id}": {
+  "/workspaces/{workspace_id}/editor/field-schema": {
     get: {
-      req: CaseDurationsGetCaseDurationDefinitionData
+      req: EditorFieldSchemaData
       res: {
         /**
          * Successful Response
          */
-        200: CaseDurationDefinitionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseDurationsUpdateCaseDurationDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDurationDefinitionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseDurationsDeleteCaseDurationDefinitionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
+        200: EditorComponent
         /**
          * Validation Error
          */
@@ -31547,72 +27356,13 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/cases/{case_id}/durations": {
+  "/feature-flags": {
     get: {
-      req: CaseDurationsListCaseDurationsData
       res: {
         /**
          * Successful Response
          */
-        200: Array<CaseDurationRead>
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: CaseDurationsCreateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/cases/{case_id}/durations/{duration_id}": {
-    get: {
-      req: CaseDurationsGetCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    patch: {
-      req: CaseDurationsUpdateCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CaseDurationRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: CaseDurationsDeleteCaseDurationData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
+        200: FeatureFlagsRead
       }
     }
   }
@@ -31712,6 +27462,386 @@ export type $OpenApiTs = {
          * Validation Error
          */
         422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms": {
+    get: {
+      req: FormsListFormsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_FormReadMinimal_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: FormsCreateFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: FormRead
+        /**
+         * Not Found
+         */
+        404: FormErrorResponse
+        /**
+         * Conflict
+         */
+        409: FormErrorResponse
+        /**
+         * Unprocessable Entity
+         */
+        422: FormErrorResponse
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}": {
+    get: {
+      req: FormsGetFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: FormRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: FormsUpdateFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: FormRead
+        /**
+         * Conflict
+         */
+        409: FormErrorResponse
+        /**
+         * Unprocessable Entity
+         */
+        422: FormErrorResponse
+      }
+    }
+    delete: {
+      req: FormsDeleteFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}/validate": {
+    post: {
+      req: FormsValidateFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: FormValidateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}/render": {
+    get: {
+      req: FormsRenderFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: FormPreview
+        /**
+         * Conflict
+         */
+        409: FormErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}/users": {
+    get: {
+      req: FormsSearchFormUsersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_FormUserRead_
+        /**
+         * Not Found
+         */
+        404: FormErrorResponse
+        /**
+         * Conflict
+         */
+        409: FormErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}/submissions": {
+    post: {
+      req: FormsSubmitFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: FormSubmissionReceipt
+        /**
+         * Conflict
+         */
+        409: FormErrorResponse
+        /**
+         * Unprocessable Entity
+         */
+        422: FormErrorResponse
+        /**
+         * Service Unavailable
+         */
+        503: FormErrorResponse
+      }
+    }
+    get: {
+      req: FormsListFormSubmissionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_FormSubmissionRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}/files": {
+    post: {
+      req: FormsUploadFormFileData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: FormFileRead
+        /**
+         * Bad Request
+         */
+        400: FormErrorResponse
+        /**
+         * Conflict
+         */
+        409: FormErrorResponse
+        /**
+         * Request Entity Too Large
+         */
+        413: FormErrorResponse
+        /**
+         * Unsupported Media Type
+         */
+        415: FormErrorResponse
+        /**
+         * Unprocessable Entity
+         */
+        422: FormErrorResponse
+        /**
+         * Service Unavailable
+         */
+        503: FormErrorResponse
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}/files/{file_id}/download": {
+    get: {
+      req: FormsDownloadFormFileData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: FormFileDownload
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/forms/{form_id}/submissions/{submission_id}": {
+    get: {
+      req: FormsGetFormSubmissionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: FormSubmissionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: FormsDeleteFormSubmissionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/intake/forms": {
+    get: {
+      req: FormsListIntakeFormsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_FormIntakeRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/intake/forms/{form_id}": {
+    get: {
+      req: FormsLocateIntakeFormData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: FormIntakeLocation
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/intake/submissions": {
+    get: {
+      req: FormsListIntakeSubmissionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_FormIntakeSubmissionRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/graph": {
+    get: {
+      req: GraphGetGraphData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: GraphResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: GraphApplyGraphOperationsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: GraphResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/graph/auto-layout": {
+    get: {
+      req: GraphPreviewAutoLayoutData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: GraphResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/inbox/items/pending-count": {
+    get: {
+      req: InboxGetPendingCountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: InboxPendingCount
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/inbox/items": {
+    get: {
+      req: InboxListItemsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_InboxItemRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/version": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AppVersionRead
       }
     }
   }
@@ -31831,27 +27961,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/providers": {
+  "/invitations": {
     post: {
-      req: ProvidersCreateCustomProviderData
+      req: InvitationsCreateInvitationData
       res: {
         /**
          * Successful Response
          */
-        201: ProviderReadMinimal
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    get: {
-      req: ProvidersListProvidersData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<ProviderReadMinimal>
+        201: InvitationRead
         /**
          * Validation Error
          */
@@ -31859,14 +27976,131 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/providers/{provider_id}": {
-    get: {
-      req: ProvidersGetProviderData
+  "/invitations/accept": {
+    post: {
+      req: InvitationsAcceptInvitationData
       res: {
         /**
          * Successful Response
          */
-        200: ProviderRead
+        200: {
+          [key: string]: string
+        }
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/invitations/pending/me": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<PendingInvitationRead>
+      }
+    }
+  }
+  "/invitations/token/{token}": {
+    get: {
+      req: InvitationsGetInvitationByTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: InvitationReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/invitations/{invitation_id}": {
+    delete: {
+      req: InvitationsRevokeInvitationData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/invitations/{invitation_id}/resend": {
+    post: {
+      req: InvitationsResendInvitationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: InvitationRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/invitations/{invitation_id}/token": {
+    get: {
+      req: InvitationsGetInvitationTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: InvitationTokenRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/managed-resources": {
+    get: {
+      req: ManagedResourcesListManagedResourcesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_ManagedResourceRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/managed-resources/detached": {
+    get: {
+      req: ManagedResourcesListDetachedCopiesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_DetachedCopyRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/managed-resources/detach": {
+    post: {
+      req: ManagedResourcesDetachManagedResourceData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: DetachedCopy
         /**
          * Validation Error
          */
@@ -32063,29 +28297,481 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/feature-flags": {
+  "/workspaces/{workspace_id}/mcp-access/users": {
+    get: {
+      req: McpAccessListMcpAccessUsersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_MCPAccessUserRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/mcp-personal-access-tokens": {
+    get: {
+      req: McpPersonalAccessTokensListMcpPersonalAccessTokensData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_MCPPersonalAccessTokenRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: McpPersonalAccessTokensCreateMcpPersonalAccessTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: MCPPersonalAccessTokenIssueResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/mcp-personal-access-tokens/{token_id}/revoke": {
+    post: {
+      req: McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization": {
     get: {
       res: {
         /**
          * Successful Response
          */
-        200: FeatureFlagsRead
+        200: tracecat__organization__schemas__OrgRead
+      }
+    }
+    delete: {
+      req: OrganizationDeleteOrganizationData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
       }
     }
   }
-  "/organization/vcs/github/manifest": {
+  "/organization/memberships": {
     get: {
       res: {
         /**
          * Successful Response
          */
-        200: GitHubAppManifestResponse
+        200: Array<tracecat__organization__schemas__OrgRead>
       }
     }
   }
-  "/organization/vcs/github/install": {
+  "/organization/domains": {
     get: {
-      req: VcsGithubAppInstallCallbackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<tracecat__organization__schemas__OrgDomainRead>
+      }
+    }
+  }
+  "/organization/entitlements": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: EffectiveEntitlements
+      }
+    }
+  }
+  "/organization/limits": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OrganizationLimitsRead
+      }
+    }
+  }
+  "/organization/members/me": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OrgMemberDetail
+      }
+    }
+  }
+  "/organization/members": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<OrgMemberRead>
+      }
+    }
+  }
+  "/organization/members/{user_id}/access": {
+    get: {
+      req: OrganizationTraceOrgMemberAccessData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MemberAccessTrace
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/members/{user_id}": {
+    delete: {
+      req: OrganizationDeleteOrgMemberData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * The member is managed by the identity provider.
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: OrganizationUpdateOrgMemberData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OrgMemberDetail
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/members/{user_id}/email": {
+    patch: {
+      req: OrganizationChangeOrgMemberEmailData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * The email can't be used.
+         */
+        400: unknown
+        /**
+         * The member is a superuser or belongs to another organization.
+         */
+        403: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/sessions": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<SessionRead>
+      }
+    }
+  }
+  "/organization/sessions/{session_id}": {
+    delete: {
+      req: OrganizationDeleteSessionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/branding": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: BrandingRead
+      }
+    }
+  }
+  "/organization/secret-stores": {
+    get: {
+      req: OrganizationSecretStoresListSecretStoresData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_SecretStoreRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: OrganizationSecretStoresCreateSecretStoreData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SecretStoreRead
+        /**
+         * Unprocessable Entity
+         */
+        422: SecretStoreErrorResponse
+      }
+    }
+  }
+  "/organization/secret-stores/{store_id}": {
+    get: {
+      req: OrganizationSecretStoresGetSecretStoreData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SecretStoreRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: OrganizationSecretStoresUpdateSecretStoreData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Unprocessable Entity
+         */
+        422: SecretStoreErrorResponse
+      }
+    }
+    delete: {
+      req: OrganizationSecretStoresDeleteSecretStoreData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/secret-stores/{store_id}/authorizations": {
+    post: {
+      req: OrganizationSecretStoresAuthorizeSecretStoreWorkspaceData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SecretStoreAuthorizationRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/secret-stores/{store_id}/authorizations/{workspace_id}": {
+    delete: {
+      req: OrganizationSecretStoresRevokeSecretStoreWorkspaceData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/secrets": {
+    get: {
+      req: OrganizationSecretsListOrgSecretsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<SecretReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: OrganizationSecretsCreateOrgSecretData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SecretReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/secrets/{secret_name}": {
+    get: {
+      req: OrganizationSecretsGetOrgSecretByNameData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: OrganizationSecretRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/secrets/{secret_id}": {
+    post: {
+      req: OrganizationSecretsUpdateOrgSecretByIdData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SecretReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: OrganizationSecretsDeleteOrgSecretByIdData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/providers": {
+    post: {
+      req: ProvidersCreateCustomProviderData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ProviderReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: ProvidersListProvidersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<ProviderReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/providers/{provider_id}": {
+    get: {
+      req: ProvidersGetProviderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ProviderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/webhooks/{workflow_id}/{secret}": {
+    post: {
+      req: PublicIncomingWebhookPostData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: PublicIncomingWebhookGetData
       res: {
         /**
          * Successful Response
@@ -32098,16 +28784,33 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/organization/vcs/github/webhook": {
+  "/webhooks/{workflow_id}/{secret}/wait": {
     post: {
-      req: VcsGithubWebhookData
+      req: PublicIncomingWebhookWaitData
       res: {
         /**
          * Successful Response
          */
-        200: {
-          [key: string]: string
-        }
+        200: WaitResultOutput
+        /**
+         * Unwrapped workflow result exceeded inline response limits. Use `detail.download_url` to fetch the externalized result.
+         */
+        413: WaitResultUnwrapOverflowResponse
+        /**
+         * Invalid request parameters or a user-owned workflow failure.
+         */
+        422: WebhookWaitErrorResponse
+      }
+    }
+  }
+  "/webhooks/{workflow_id}/{secret}/draft": {
+    post: {
+      req: PublicIncomingWebhookDraftData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
         /**
          * Validation Error
          */
@@ -32115,150 +28818,43 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/organization/vcs/github/credentials": {
+  "/agent/channels/{channel_type}/{token}": {
     post: {
-      req: VcsSaveGithubAppCredentialsData
+      req: PublicHandleChannelEventData
       res: {
         /**
          * Successful Response
          */
-        201: GitHubAppCredentialsSaveResponse
+        200: unknown
         /**
          * Validation Error
          */
         422: HTTPValidationError
       }
     }
-    delete: {
+  }
+  "/agent/channels/slack/oauth/callback": {
+    get: {
+      req: PublicHandleSlackOauthCallbackData
       res: {
         /**
          * Successful Response
          */
-        204: void
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
       }
     }
   }
-  "/organization/vcs/github/credentials/status": {
+  "/health": {
     get: {
       res: {
         /**
          * Successful Response
          */
-        200: GitHubAppCredentialsStatus
-      }
-    }
-  }
-  "/organization/vcs/gitlab/credentials": {
-    post: {
-      req: VcsSaveGitlabTokenCredentialsData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: GitLabTokenCredentialsSaveResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-      }
-    }
-  }
-  "/organization/vcs/gitlab/credentials/status": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: GitLabTokenCredentialsStatus
-      }
-    }
-  }
-  "/organization/vcs/bitbucket/credentials": {
-    post: {
-      req: VcsSaveBitbucketTokenCredentialsData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: BitbucketTokenCredentialsSaveResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-      }
-    }
-  }
-  "/organization/vcs/bitbucket/credentials/status": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: BitbucketTokenCredentialsStatus
-      }
-    }
-  }
-  "/organization/vcs/bitbucket-data-center/credentials": {
-    post: {
-      req: VcsSaveBitbucketDataCenterTokenCredentialsData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: BitbucketDataCenterTokenCredentialsSaveResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-      }
-    }
-  }
-  "/organization/vcs/bitbucket-data-center/credentials/status": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: BitbucketDataCenterTokenCredentialsStatus
-      }
-    }
-  }
-  "/users/me/scopes": {
-    get: {
-      req: UsersGetMyScopesData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: UserScopesRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
+        200: HealthResponse
       }
     }
   }
@@ -32701,6 +29297,297 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/registry/actions": {
+    get: {
+      req: RegistryActionsListRegistryActionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<RegistryActionReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/actions/{action_name}": {
+    get: {
+      req: RegistryActionsGetRegistryActionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RegistryActionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos/{repository_id}/sync": {
+    post: {
+      req: RegistryRepositoriesSyncRegistryRepositoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: tracecat__registry__repositories__schemas__RegistrySyncResponse
+        /**
+         * Cannot sync repository
+         */
+        400: unknown
+        /**
+         * Registry repository not found
+         */
+        404: unknown
+        /**
+         * Registry sync validation error
+         */
+        422: RegistryRepositoryErrorDetail
+      }
+    }
+  }
+  "/registry/repos/{repository_id}/versions": {
+    get: {
+      req: RegistryRepositoriesListRepositoryVersionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<tracecat__registry__repositories__schemas__RegistryVersionRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<RegistryRepositoryReadMinimal>
+      }
+    }
+    post: {
+      req: RegistryRepositoriesCreateRegistryRepositoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: RegistryRepositoryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos/{repository_id}": {
+    get: {
+      req: RegistryRepositoriesGetRegistryRepositoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RegistryRepositoryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: RegistryRepositoriesUpdateRegistryRepositoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: RegistryRepositoryRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: RegistryRepositoriesDeleteRegistryRepositoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos/{repository_id}/commits": {
+    get: {
+      req: RegistryRepositoriesListRepositoryCommitsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<GitCommitInfo>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos/{repository_id}/versions/{version_id}/promote": {
+    post: {
+      req: RegistryRepositoriesPromoteRegistryVersionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: tracecat__registry__repositories__schemas__RegistryVersionPromoteResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos/{repository_id}/versions/{version_id}": {
+    delete: {
+      req: RegistryRepositoriesDeleteRegistryVersionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos/{repository_id}/versions/{version_id}/diff": {
+    get: {
+      req: RegistryRepositoriesCompareRegistryVersionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: VersionDiff
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/registry/repos/{repository_id}/versions/{version_id}/previous": {
+    get: {
+      req: RegistryRepositoriesGetPreviousRegistryVersionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: tracecat__registry__repositories__schemas__RegistryVersionRead | null
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/schedules": {
+    get: {
+      req: SchedulesListSchedulesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<ScheduleRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: SchedulesCreateScheduleData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ScheduleRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/schedules/{schedule_id}": {
+    get: {
+      req: SchedulesGetScheduleData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ScheduleRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: SchedulesUpdateScheduleData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ScheduleRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: SchedulesDeleteScheduleData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/schedules/search": {
+    get: {
+      req: SchedulesSearchSchedulesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<ScheduleRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/scim/connection": {
     get: {
       res: {
@@ -33066,6 +29953,2253 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/search/configuration": {
+    get: {
+      req: SearchGetEmbeddingConfigurationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: EmbeddingConfigurationRead
+        /**
+         * Bad Request
+         */
+        400: EmbeddingErrorResponse
+        /**
+         * Conflict
+         */
+        409: EmbeddingErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Too Many Requests
+         */
+        429: EmbeddingErrorResponse
+        /**
+         * Bad Gateway
+         */
+        502: EmbeddingErrorResponse
+        /**
+         * Gateway Timeout
+         */
+        504: EmbeddingErrorResponse
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/references": {
+    post: {
+      req: SecretsCreateSecretReferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/references/{secret_id}": {
+    post: {
+      req: SecretsUpdateSecretReferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/references/{secret_id}/check": {
+    post: {
+      req: SecretsCheckSecretReferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SecretReferenceCheckResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/aws": {
+    post: {
+      req: SecretsCreateAwsSecretReferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/aws/{secret_id}": {
+    post: {
+      req: SecretsUpdateAwsSecretReferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/aws/{secret_id}/check": {
+    post: {
+      req: SecretsCheckAwsSecretReferenceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SecretReferenceCheckResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secret-stores": {
+    get: {
+      req: SecretsListAuthorizedSecretStoresData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_WorkspaceSecretStoreRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/search": {
+    get: {
+      req: SecretsSearchSecretsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<SecretRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets": {
+    get: {
+      req: SecretsListSecretsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<SecretReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: SecretsCreateSecretData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SecretReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/definitions": {
+    get: {
+      req: SecretsListSecretDefinitionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<SecretDefinition>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/aws-assume-role": {
+    get: {
+      req: SecretsGetAwsAssumeRoleAccessData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AwsAssumeRoleAccessRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/{secret_name}": {
+    get: {
+      req: SecretsGetSecretByNameData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SecretRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/secrets/{secret_id}": {
+    post: {
+      req: SecretsUpdateSecretByIdData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SecretReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: SecretsDeleteSecretByIdData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/service-accounts": {
+    get: {
+      req: ServiceAccountsListWorkspaceServiceAccountsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_ServiceAccountRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: ServiceAccountsCreateWorkspaceServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ServiceAccountApiKeyIssueResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/service-accounts/scopes": {
+    get: {
+      req: ServiceAccountsListWorkspaceServiceAccountScopesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ServiceAccountScopeList
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/service-accounts/{service_account_id}": {
+    get: {
+      req: ServiceAccountsGetWorkspaceServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ServiceAccountRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: ServiceAccountsUpdateWorkspaceServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ServiceAccountRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys": {
+    get: {
+      req: ServiceAccountsListWorkspaceServiceAccountApiKeysData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_ServiceAccountApiKeyRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: ServiceAccountsCreateWorkspaceServiceAccountApiKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ServiceAccountApiKeyIssueResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/disable": {
+    post: {
+      req: ServiceAccountsDisableWorkspaceServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/enable": {
+    post: {
+      req: ServiceAccountsEnableWorkspaceServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke": {
+    post: {
+      req: ServiceAccountsRevokeWorkspaceServiceAccountApiKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/service-accounts": {
+    get: {
+      req: ServiceAccountsListOrganizationServiceAccountsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_ServiceAccountRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: ServiceAccountsCreateOrganizationServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ServiceAccountApiKeyIssueResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/service-accounts/scopes": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ServiceAccountScopeList
+      }
+    }
+  }
+  "/organization/service-accounts/{service_account_id}": {
+    get: {
+      req: ServiceAccountsGetOrganizationServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ServiceAccountRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: ServiceAccountsUpdateOrganizationServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ServiceAccountRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/service-accounts/{service_account_id}/api-keys": {
+    get: {
+      req: ServiceAccountsListOrganizationServiceAccountApiKeysData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_ServiceAccountApiKeyRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: ServiceAccountsCreateOrganizationServiceAccountApiKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ServiceAccountApiKeyIssueResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/service-accounts/{service_account_id}/disable": {
+    post: {
+      req: ServiceAccountsDisableOrganizationServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/service-accounts/{service_account_id}/enable": {
+    post: {
+      req: ServiceAccountsEnableOrganizationServiceAccountData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/service-accounts/{service_account_id}/api-keys/{api_key_id}/revoke": {
+    post: {
+      req: ServiceAccountsRevokeOrganizationServiceAccountApiKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/git": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: GitSettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateGitSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/saml": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SAMLSettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateSamlSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/app": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AppSettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateAppSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/branding": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: BrandingSettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateBrandingSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/audit": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AuditSettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateAuditSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/security": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SecuritySettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateSecuritySettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/security/mfa": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MfaPolicyRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateMfaPolicyData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: MfaPolicyRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/security/ip-allowlist/check": {
+    post: {
+      req: SettingsCheckIpAllowlistData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: IPAllowlistCheckResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/audit/test": {
+    post: {
+      req: SettingsTestAuditWebhookData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AuditWebhookTestResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/agent": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateAgentSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/settings/agent-otel": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentOtelSettingsRead
+      }
+    }
+    patch: {
+      req: SettingsUpdateAgentOtelSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-folders/directory": {
+    get: {
+      req: SkillFoldersGetDirectoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<SkillDirectoryItem | SkillFolderDirectoryItem>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-folders": {
+    get: {
+      req: SkillFoldersListFoldersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SkillFolderRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: SkillFoldersCreateFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SkillFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-folders/{folder_id}": {
+    get: {
+      req: SkillFoldersGetFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: SkillFoldersUpdateFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: SkillFoldersDeleteFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-folders/{folder_id}/move": {
+    post: {
+      req: SkillFoldersMoveFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-library": {
+    get: {
+      req: SkillLibraryListLibrarySkillsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_LibrarySkillRead_
+        /**
+         * Invalid cursor
+         */
+        400: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-library/batch-install": {
+    post: {
+      req: SkillLibraryBatchInstallLibrarySkillsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<LibrarySkillRead>
+        /**
+         * Unknown library skill
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-library/batch-uninstall": {
+    post: {
+      req: SkillLibraryBatchUninstallLibrarySkillsData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * A library skill is not installed
+         */
+        404: unknown
+        /**
+         * A preset head binds a selected skill
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-library/{slug}": {
+    get: {
+      req: SkillLibraryGetLibrarySkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: LibrarySkillDetailRead
+        /**
+         * Unknown library skill
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-library/{slug}/install": {
+    post: {
+      req: SkillLibraryInstallLibrarySkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: LibrarySkillRead
+        /**
+         * Unknown library skill
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: SkillLibraryUninstallLibrarySkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Library skill is not installed
+         */
+        404: unknown
+        /**
+         * A preset head binds the skill
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-library/{slug}/fork": {
+    post: {
+      req: SkillLibraryForkLibrarySkillData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SkillRead
+        /**
+         * Forked skill is invalid
+         */
+        400: unknown
+        /**
+         * Unknown library skill
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-tags": {
+    get: {
+      req: SkillTagsListSkillTagsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_SkillTagRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: SkillTagsCreateSkillTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: SkillTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/skill-tags/{tag_id}": {
+    get: {
+      req: SkillTagsGetSkillTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: SkillTagsUpdateSkillTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SkillTagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: SkillTagsDeleteSkillTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/table-folders/directory": {
+    get: {
+      req: TableFoldersGetDirectoryData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<TableDirectoryItem | TableFolderDirectoryItem>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/table-folders": {
+    get: {
+      req: TableFoldersListFoldersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_TableFolderRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: TableFoldersCreateFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TableFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/table-folders/{folder_id}": {
+    get: {
+      req: TableFoldersGetFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TableFoldersUpdateFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TableFoldersDeleteFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/table-folders/{folder_id}/move": {
+    post: {
+      req: TableFoldersMoveFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableFolderRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables": {
+    get: {
+      req: TablesListTablesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<TableReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: TablesCreateTableData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TableRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}": {
+    get: {
+      req: TablesGetTableData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TablesUpdateTableData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TablesDeleteTableData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/move": {
+    post: {
+      req: TablesMoveTableData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/columns": {
+    post: {
+      req: TablesCreateColumnData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TableColumnRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/columns/{column_id}": {
+    patch: {
+      req: TablesUpdateColumnData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableColumnRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TablesDeleteColumnData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows": {
+    get: {
+      req: TablesListRowsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_TableRowRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: TablesInsertRowData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TableRowRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/{row_id}": {
+    get: {
+      req: TablesGetRowData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TablesDeleteRowData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TablesUpdateRowData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/batch": {
+    post: {
+      req: TablesBatchInsertRowsData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TableRowInsertBatchResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-delete": {
+    post: {
+      req: TablesBatchDeleteRowsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowBatchDeleteResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/rows/batch-update": {
+    post: {
+      req: TablesBatchUpdateRowsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableRowBatchUpdateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/import": {
+    post: {
+      req: TablesImportTableFromCsvData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TableImportResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/import": {
+    post: {
+      req: TablesImportCsvData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TableRowInsertBatchResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/search": {
+    get: {
+      req: TablesGetTableSearchData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableSearchConfiguration
+        /**
+         * Not Found
+         */
+        404: TableSearchErrorResponse
+        /**
+         * Conflict
+         */
+        409: TableSearchErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/search/selection": {
+    patch: {
+      req: TablesSelectTableSearchColumnData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableSearchConfiguration
+        /**
+         * Not Found
+         */
+        404: TableSearchErrorResponse
+        /**
+         * Conflict
+         */
+        409: TableSearchErrorResponse
+        /**
+         * Unprocessable Entity
+         */
+        422: TableSearchSelectionErrorResponse
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/search/retry": {
+    post: {
+      req: TablesRetryTableSearchData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Not Found
+         */
+        404: TableSearchErrorResponse
+        /**
+         * Conflict
+         */
+        409: TableSearchErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/search/documents": {
+    get: {
+      req: TablesGetTableSearchProgressData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TableSearchProgressPage
+        /**
+         * Bad Request
+         */
+        400: TableSearchErrorResponse
+        /**
+         * Not Found
+         */
+        404: TableSearchErrorResponse
+        /**
+         * Conflict
+         */
+        409: TableSearchErrorResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tags": {
+    get: {
+      req: TagsListTagsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<TagRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: TagsCreateTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tags/{tag_id}": {
+    get: {
+      req: TagsGetTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TagsUpdateTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TagRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TagsDeleteTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook": {
+    post: {
+      req: TriggersCreateWebhookData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: WebhookRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: TriggersGetWebhookData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WebhookRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TriggersUpdateWebhookData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WebhookRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/case-trigger": {
+    post: {
+      req: TriggersCreateCaseTriggerData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseTriggerRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    get: {
+      req: TriggersGetCaseTriggerData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriggerRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TriggersUpdateCaseTriggerData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTriggerRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key": {
+    post: {
+      req: TriggersGenerateWebhookApiKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: WebhookApiKeyGenerateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TriggersDeleteWebhookApiKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/webhook/api-key/revoke": {
+    post: {
+      req: TriggersRevokeWebhookApiKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/event-sources": {
+    get: {
+      req: TriggersListEventSourcesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_EventSourceRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: TriggersCreateEventSourceData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: EventSourceRead
+        /**
+         * See detail.code
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/event-sources/{source_id}": {
+    get: {
+      req: TriggersGetEventSourceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: EventSourceRead
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TriggersUpdateEventSourceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: EventSourceRead
+        /**
+         * See detail.code
+         */
+        400: unknown
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * See detail.code
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/triggers": {
+    get: {
+      req: TriggersListTriggersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriggerListResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: TriggersCreateTriggerData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TriggerRead
+        /**
+         * See detail.code
+         */
+        400: unknown
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * See detail.code
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/triggers/{trigger_id}": {
+    get: {
+      req: TriggersGetTriggerData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriggerRead
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TriggersUpdateTriggerData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriggerRead
+        /**
+         * See detail.code
+         */
+        400: unknown
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TriggersDeleteTriggerData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings": {
+    post: {
+      req: TriggersCreateTriggerBindingData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TriggerBindingRead
+        /**
+         * See detail.code
+         */
+        400: unknown
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * See detail.code
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/triggers/{trigger_id}/bindings/{binding_id}": {
+    patch: {
+      req: TriggersUpdateTriggerBindingData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriggerBindingRead
+        /**
+         * See detail.code
+         */
+        400: unknown
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TriggersDeleteTriggerBindingData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * See detail.code
+         */
+        400: unknown
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/triggers/runs/origin": {
+    get: {
+      req: TriggersGetTriggerRunOriginData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriggerRunOrigin | null
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/triggers/{trigger_id}/runs": {
+    get: {
+      req: TriggersListTriggerRunsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriggerRunsPage
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/triggers/{trigger_id}/stopped-events": {
+    get: {
+      req: TriggersListTriggerStoppedEventsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TriggerStoppedEventsPage
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels": {
+    get: {
+      req: TunnelsListTunnelsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_TunnelRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: TunnelsCreateTunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TunnelRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/availability": {
+    get: {
+      req: TunnelsGetTunnelAvailabilityData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TunnelAvailabilityRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/managed": {
+    post: {
+      req: TunnelsCreateManagedTunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ManagedTunnelCreated
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/{tunnel_id}/status": {
+    get: {
+      req: TunnelsGetTunnelStatusData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TunnelStatusRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/{tunnel_id}": {
+    get: {
+      req: TunnelsGetTunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TunnelDetailRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: TunnelsUpdateTunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: TunnelRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TunnelsDeleteTunnelData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tunnels/{tunnel_id}/gateway-key": {
+    post: {
+      req: TunnelsIssueTunnelGatewayKeyData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: TunnelGatewayKeyRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/users/me": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UserRead
+        /**
+         * Missing token or inactive user.
+         */
+        401: unknown
+      }
+    }
+    patch: {
+      req: UsersUsersPatchCurrentUserData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UserRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/users/me/login-methods": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: LoginMethodsRead
+      }
+    }
+  }
+  "/users/me/password": {
+    post: {
+      req: UsersChangeCurrentUserPasswordData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/users/search": {
+    get: {
+      req: UsersSearchUserData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UserSearchRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/users/me/scopes": {
+    get: {
+      req: UsersGetMyScopesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: UserScopesRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/users/{id}": {
     get: {
       req: UsersUsersUserData
@@ -33147,142 +32281,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/auth/login": {
-    post: {
-      req: AuthAuthDatabaseLoginData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * No Content
-         */
-        204: void
-        /**
-         * Bad Request
-         */
-        400: ErrorModel
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/logout": {
-    post: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * No Content
-         */
-        204: void
-        /**
-         * Missing token or inactive user.
-         */
-        401: unknown
-      }
-    }
-  }
-  "/auth/register": {
-    post: {
-      req: AuthRegisterRegisterData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: UserRead
-        /**
-         * Bad Request
-         */
-        400: ErrorModel
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/forgot-password": {
-    post: {
-      req: AuthResetForgotPasswordData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/reset-password": {
-    post: {
-      req: AuthResetResetPasswordData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
-        /**
-         * Bad Request
-         */
-        400: ErrorModel
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/request-verify-token": {
-    post: {
-      req: AuthVerifyRequestTokenData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/verify": {
-    post: {
-      req: AuthVerifyVerifyData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: UserRead
-        /**
-         * Bad Request
-         */
-        400: ErrorModel
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/oauth/authorize": {
+  "/workspaces/{workspace_id}/variables/search": {
     get: {
-      req: AuthOauthOidcDatabaseAuthorizeData
+      req: VariablesSearchVariablesData
       res: {
         /**
          * Successful Response
          */
-        200: OAuth2AuthorizeResponse
+        200: Array<VariableRead>
         /**
          * Validation Error
          */
@@ -33290,18 +32296,27 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/auth/oauth/callback": {
+  "/workspaces/{workspace_id}/variables": {
     get: {
-      req: AuthOauthOidcDatabaseCallbackData
+      req: VariablesListVariablesData
       res: {
         /**
          * Successful Response
          */
-        200: unknown
+        200: Array<VariableReadMinimal>
         /**
-         * Bad Request
+         * Validation Error
          */
-        400: ErrorModel
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: VariablesCreateVariableData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: VariableRead
         /**
          * Validation Error
          */
@@ -33309,24 +32324,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/auth/saml/login": {
+  "/workspaces/{workspace_id}/variables/{variable_name}": {
     get: {
+      req: VariablesGetVariableByNameData
       res: {
         /**
          * Successful Response
          */
-        200: SAMLDatabaseLoginResponse
-      }
-    }
-  }
-  "/auth/saml/acs": {
-    post: {
-      req: AuthSsoAcsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: unknown
+        200: VariableRead
         /**
          * Validation Error
          */
@@ -33334,119 +32339,14 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/auth/mfa/status": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: MfaStatusRead
-      }
-    }
-  }
-  "/auth/mfa/sign-out": {
+  "/workspaces/{workspace_id}/variables/{variable_id}": {
     post: {
+      req: VariablesUpdateVariableByIdData
       res: {
         /**
          * Successful Response
          */
-        204: void
-      }
-    }
-  }
-  "/auth/mfa/webauthn/register/options": {
-    post: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WebAuthnOptionsRead
-      }
-    }
-  }
-  "/auth/mfa/webauthn/register/verify": {
-    post: {
-      req: AuthCompleteRegistrationData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: WebAuthnRegistrationResult
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/mfa/webauthn/authenticate/options": {
-    post: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WebAuthnOptionsRead
-      }
-    }
-  }
-  "/auth/mfa/webauthn/authenticate/verify": {
-    post: {
-      req: AuthCompleteAuthenticationData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: MfaStatusRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/mfa/recovery-codes/verify": {
-    post: {
-      req: AuthVerifyRecoveryCodeData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: MfaStatusRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/auth/mfa/recovery-codes": {
-    post: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: RecoveryCodesRead
-      }
-    }
-  }
-  "/auth/mfa/credentials": {
-    get: {
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Array<WebAuthnCredentialRead>
-      }
-    }
-  }
-  "/auth/mfa/credentials/{credential_id}": {
-    patch: {
-      req: AuthRenameCredentialData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WebAuthnCredentialRead
+        200: VariableRead
         /**
          * Validation Error
          */
@@ -33454,7 +32354,7 @@ export type $OpenApiTs = {
       }
     }
     delete: {
-      req: AuthDeleteCredentialData
+      req: VariablesDeleteVariableByIdData
       res: {
         /**
          * Successful Response
@@ -33467,14 +32367,41 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/auth/discover": {
+  "/organization/vcs/github/manifest": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: GitHubAppManifestResponse
+      }
+    }
+  }
+  "/organization/vcs/github/install": {
+    get: {
+      req: VcsGithubAppInstallCallbackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/organization/vcs/github/webhook": {
     post: {
-      req: AuthDiscoverAuthMethodData
+      req: VcsGithubWebhookData
       res: {
         /**
          * Successful Response
          */
-        200: AuthDiscoverResponse
+        200: {
+          [key: string]: string
+        }
         /**
          * Validation Error
          */
@@ -33482,14 +32409,146 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/auth/branding": {
-    get: {
-      req: AuthGetPublicBrandingData
+  "/organization/vcs/github/credentials": {
+    post: {
+      req: VcsSaveGithubAppCredentialsData
       res: {
         /**
          * Successful Response
          */
-        200: BrandingRead
+        201: GitHubAppCredentialsSaveResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+      }
+    }
+  }
+  "/organization/vcs/github/credentials/status": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: GitHubAppCredentialsStatus
+      }
+    }
+  }
+  "/organization/vcs/gitlab/credentials": {
+    post: {
+      req: VcsSaveGitlabTokenCredentialsData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: GitLabTokenCredentialsSaveResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+      }
+    }
+  }
+  "/organization/vcs/gitlab/credentials/status": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: GitLabTokenCredentialsStatus
+      }
+    }
+  }
+  "/organization/vcs/bitbucket/credentials": {
+    post: {
+      req: VcsSaveBitbucketTokenCredentialsData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: BitbucketTokenCredentialsSaveResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+      }
+    }
+  }
+  "/organization/vcs/bitbucket/credentials/status": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: BitbucketTokenCredentialsStatus
+      }
+    }
+  }
+  "/organization/vcs/bitbucket-data-center/credentials": {
+    post: {
+      req: VcsSaveBitbucketDataCenterTokenCredentialsData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: BitbucketDataCenterTokenCredentialsSaveResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+      }
+    }
+  }
+  "/organization/vcs/bitbucket-data-center/credentials/status": {
+    get: {
+      res: {
+        /**
+         * Successful Response
+         */
+        200: BitbucketDataCenterTokenCredentialsStatus
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/executions/{execution_id}": {
+    get: {
+      req: WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionRead
         /**
          * Validation Error
          */
@@ -33497,33 +32556,991 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/organization/branding": {
+  "/workspaces/{workspace_id}/workflow-executions": {
     get: {
+      req: WorkflowExecutionsListWorkflowExecutionsData
       res: {
         /**
          * Successful Response
          */
-        200: BrandingRead
+        200: Array<WorkflowExecutionReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: WorkflowExecutionsCreateWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
       }
     }
   }
-  "/health": {
+  "/workspaces/{workspace_id}/workflow-executions/search": {
     get: {
+      req: WorkflowExecutionsSearchWorkflowExecutionsData
       res: {
         /**
          * Successful Response
          */
-        200: HealthResponse
+        200: CursorPaginatedResponse_WorkflowRunReadMinimal_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
       }
     }
   }
-  "/version": {
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset-points": {
+    get: {
+      req: WorkflowExecutionsListWorkflowExecutionResetPointsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<WorkflowExecutionResetPointRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/reset": {
+    post: {
+      req: WorkflowExecutionsResetWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionResetResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun/preview": {
+    post: {
+      req: WorkflowExecutionsPreviewWorkflowExecutionRerunData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRerunPlan
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/rerun": {
+    post: {
+      req: WorkflowExecutionsRerunWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRerunResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/reset/bulk": {
+    post: {
+      req: WorkflowExecutionsBulkResetWorkflowExecutionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionBulkResetResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}": {
+    get: {
+      req: WorkflowExecutionsGetWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/compact": {
+    get: {
+      req: WorkflowExecutionsGetWorkflowExecutionCompactData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/download": {
+    post: {
+      req: WorkflowExecutionsGetWorkflowExecutionObjectDownloadData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionObjectDownloadResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/preview": {
+    post: {
+      req: WorkflowExecutionsGetWorkflowExecutionObjectPreviewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionObjectPreviewResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/objects/collection/page": {
+    post: {
+      req: WorkflowExecutionsGetWorkflowExecutionCollectionPageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionCollectionPageResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/draft": {
+    post: {
+      req: WorkflowExecutionsCreateDraftWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/cancel": {
+    post: {
+      req: WorkflowExecutionsCancelWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/terminate": {
+    post: {
+      req: WorkflowExecutionsTerminateWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows": {
+    get: {
+      req: WorkflowsListWorkflowsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_WorkflowReadMinimal_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: WorkflowsCreateWorkflowData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: WorkflowReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/validate-entrypoint": {
+    post: {
+      req: WorkflowsValidateWorkflowEntrypointData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowEntrypointValidationResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}": {
+    get: {
+      req: WorkflowsGetWorkflowData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: WorkflowsUpdateWorkflowData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: WorkflowsDeleteWorkflowData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/commit": {
+    post: {
+      req: WorkflowsCommitWorkflowData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowCommitResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/export": {
+    get: {
+      req: WorkflowsExportWorkflowData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions": {
+    get: {
+      req: WorkflowsListWorkflowDefinitionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<WorkflowDefinitionRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/definitions/{version}/restore": {
+    post: {
+      req: WorkflowsRestoreWorkflowDefinitionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/definition": {
+    get: {
+      req: WorkflowsGetWorkflowDefinitionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowDefinitionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/draft": {
+    get: {
+      req: WorkflowsGetWorkflowDraftData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowDraftRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    put: {
+      req: WorkflowsReplaceWorkflowDraftData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowDraftRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/move": {
+    post: {
+      req: WorkflowsMoveWorkflowToFolderData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/tags": {
+    get: {
+      req: WorkflowsListTagsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<TagRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: WorkflowsAddTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/tags/{tag_id}": {
+    delete: {
+      req: WorkflowsRemoveTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/publish": {
+    post: {
+      req: WorkflowsPublishWorkflowData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowDslPublishResult
+        /**
+         * Bad Request
+         */
+        400: WorkspaceSyncExportError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/repositories": {
+    get: {
+      req: WorkflowsListWorkflowRepositoriesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<GitHubAppRepository>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/commits": {
+    get: {
+      req: WorkflowsListWorkflowCommitsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<GitCommitInfo>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/branches": {
+    get: {
+      req: WorkflowsListWorkflowBranchesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<GitBranchInfo>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/export": {
+    post: {
+      req: WorkflowsExportWorkspaceSyncData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceSyncExportResult
+        /**
+         * Bad Request
+         */
+        400: WorkspaceSyncExportError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/package": {
+    get: {
+      req: WorkflowsGetWorkspaceSyncPackageData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspacePackageRead
+        /**
+         * Bad Request
+         */
+        400: WorkspaceSyncExportError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/export/preview": {
+    post: {
+      req: WorkflowsPreviewExportWorkspaceSyncData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceSyncExportPreview
+        /**
+         * Bad Request
+         */
+        400: WorkspaceSyncExportError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/pull": {
+    post: {
+      req: WorkflowsPullWorkflowsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: PullResult
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/operations": {
+    post: {
+      req: WorkflowsCreateSyncOperationData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: SyncOperationRead
+        /**
+         * Bad Request
+         */
+        400: SyncOperationError
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | SyncOperationError
+        /**
+         * Not Found
+         */
+        404: SyncOperationError
+        /**
+         * Conflict
+         */
+        409: SyncOperationError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: SyncOperationError
+      }
+    }
+    get: {
+      req: WorkflowsListSyncOperationsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_SyncOperationRead_
+        /**
+         * Bad Request
+         */
+        400: SyncOperationError
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | SyncOperationError
+        /**
+         * Not Found
+         */
+        404: SyncOperationError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}": {
+    get: {
+      req: WorkflowsGetSyncOperationData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SyncOperationRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | SyncOperationError
+        /**
+         * Not Found
+         */
+        404: SyncOperationError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: SyncOperationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/apply": {
+    post: {
+      req: WorkflowsApplySyncOperationData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: SyncOperationRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | SyncOperationError
+        /**
+         * Not Found
+         */
+        404: SyncOperationError
+        /**
+         * Conflict
+         */
+        409: SyncOperationError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: SyncOperationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/retry": {
+    post: {
+      req: WorkflowsRetrySyncOperationData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: SyncOperationRead
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | SyncOperationError
+        /**
+         * Not Found
+         */
+        404: SyncOperationError
+        /**
+         * Conflict
+         */
+        409: SyncOperationError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+        /**
+         * Service Unavailable
+         */
+        503: SyncOperationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs": {
+    get: {
+      req: WorkflowsListSyncDiffsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: SyncDiffPage
+        /**
+         * Bad Request
+         */
+        400: SyncOperationError
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | SyncOperationError
+        /**
+         * Not Found
+         */
+        404: SyncOperationError
+        /**
+         * Gone
+         */
+        410: SyncOperationError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/sync/operations/{operation_id}/diffs/{index}": {
+    get: {
+      req: WorkflowsGetSyncDiffData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: PullResourceDiff
+        /**
+         * Forbidden
+         */
+        403: ScopeDeniedResponse | SyncOperationError
+        /**
+         * Not Found
+         */
+        404: SyncOperationError
+        /**
+         * Gone
+         */
+        410: SyncOperationError
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces": {
     get: {
       res: {
         /**
          * Successful Response
          */
-        200: AppVersionRead
+        200: Array<WorkspaceReadMinimal>
+      }
+    }
+    post: {
+      req: WorkspacesCreateWorkspaceData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: WorkspaceReadMinimal
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/search": {
+    get: {
+      req: WorkspacesSearchWorkspacesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<WorkspaceReadMinimal>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}": {
+    get: {
+      req: WorkspacesGetWorkspaceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: WorkspacesUpdateWorkspaceData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: WorkspacesDeleteWorkspaceData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/members": {
+    get: {
+      req: WorkspacesListWorkspaceMembersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<WorkspaceMember>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/memberships": {
+    get: {
+      req: WorkspacesListWorkspaceMembershipsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<WorkspaceMembershipRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: WorkspacesCreateWorkspaceMembershipData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: WorkspaceMembershipRead
+        /**
+         * User is not a member of the organization.
+         */
+        404: unknown
+        /**
+         * User is already a member of the workspace.
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/memberships/{user_id}": {
+    get: {
+      req: WorkspacesGetWorkspaceMembershipData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkspaceMembershipRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: WorkspacesDeleteWorkspaceMembershipData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * User remains a member through a group.
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
       }
     }
   }
