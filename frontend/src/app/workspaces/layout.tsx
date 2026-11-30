@@ -140,7 +140,9 @@ export default function WorkspaceLayout({
     if (!signedOut) {
       return
     }
-    const returnUrl = encodeURIComponent(window.location.pathname)
+    const returnUrl = encodeURIComponent(
+      `${window.location.pathname}${window.location.search}`
+    )
     router.replace(`/sign-in?returnUrl=${returnUrl}`)
   }, [router, signedOut])
 

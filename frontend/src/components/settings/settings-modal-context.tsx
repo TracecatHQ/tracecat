@@ -117,13 +117,18 @@ export function useSettingsDeepLink(signedIn: boolean) {
     if (!isSettingsSection(section)) return
     url.searchParams.delete("settings")
     pending.current = { section, params: new URLSearchParams(url.searchParams) }
-    window.history.replaceState(window.history.state, "", url.toString())
   }, [])
 
   useEffect(() => {
     if (!signedIn || !pending.current) return
     const { section, params } = pending.current
     pending.current = null
+    // Strip only once signed in, so a sign-in redirect's return URL keeps it.
+    const url = new URL(window.location.href)
+    if (url.searchParams.has("settings")) {
+      url.searchParams.delete("settings")
+      window.history.replaceState(window.history.state, "", url.toString())
+    }
     openAt(section, params)
   }, [signedIn, openAt])
 }

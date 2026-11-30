@@ -181,9 +181,12 @@ test("a Settings deep link waits until signed in", async () => {
   const { rerender } = renderDeepLink(false)
   expect(screen.getByText("Settings closed")).toBeInTheDocument()
   expect(toast).not.toHaveBeenCalled()
+  // Kept for the sign-in redirect's return URL.
+  expect(window.location.search).toBe("?settings=linked-accounts&result=linked")
 
   rerender(deepLinkTree(true))
   expect(await screen.findByText("No linked accounts.")).toBeInTheDocument()
   expect(toast).toHaveBeenCalledTimes(1)
   expect(toast).toHaveBeenCalledWith({ title: "Slack account linked" })
+  expect(window.location.search).toBe("")
 })
