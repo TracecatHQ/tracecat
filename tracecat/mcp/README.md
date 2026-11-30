@@ -153,11 +153,15 @@ stored config whole. Submissions are not exposed over MCP.
 The event source tools need the `object_triggers` entitlement. The trigger
 tools are open to every plan; reading, creating or changing a trigger needs its
 kind's entitlement (`object_triggers` for `object_storage`, `case_addons` for
-`case_trigger`, none for `schedule` and `webhook`), and `list_triggers` leaves out the kinds the plan
+`case_trigger`, `table_triggers` for `table`, none for `schedule` and `webhook`), and `list_triggers` leaves out the kinds the plan
 lacks and counts them in `locked` (kind, entitlement, count). A `schedule` trigger also needs `schedule:read` to be read or listed,
 a `webhook` trigger needs `workflow:read` (its `url` holds the webhook secret, as
 in `get_webhook`), and a `case_trigger` trigger needs `workflow:read` too (as in
-`get_case_trigger`). Forms are not triggers and `list_triggers` does not list
+`get_case_trigger`). A `table` trigger needs `table:read`; it fires once per
+inserted or updated row of its table that matches its `filter` (the table
+query filter language over column names). Its table is fixed after create, and
+`filter_error` is set when a column the filter uses was deleted or no longer
+fits, in which case it matches no rows. Forms are not triggers and `list_triggers` does not list
 them; `list_forms` does. `list_triggers` also filters by `status` and by
 `search` (part of the name, any case), sorts by `order_by` (`created_at`,
 the default, newest first; `name`, any case; `kind`; `status`) in direction
@@ -168,12 +172,14 @@ ignoring every filter.
 Scopes: list and get tools need `trigger:read`; `create_event_source` and
 `create_trigger` need `trigger:create`; the update tools and
 `create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
-`workflow:execute` or `agent:execute` for that target: creating a binding,
+`workflow:execute` or `agent:execute` for that target (and `table:read` for a
+`table` trigger's binding, since each row reaches the target): creating a binding,
 turning a binding, trigger or source online, changing an agent binding's
 instruction, or changing what an online trigger or source matches. Switching
 things off and renaming need only `trigger:update`, except for kinds written
 through their own resource (`schedule`, `webhook`, `case_trigger`), which also
-need that resource's update scope. `endpoint_url` is null
+need that resource's update scope, and `table` triggers, which need
+`table:read` for any change. `endpoint_url` is null
 for callers without `trigger:update`.
 An `aws_sns` source config may carry `bucket` (a bucket name or ARN, stored as
 the name): the source then refuses events for any other bucket. Leave it out of

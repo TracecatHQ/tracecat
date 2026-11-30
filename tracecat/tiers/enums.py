@@ -24,6 +24,7 @@ class Entitlement(StrEnum):
     AGENT_CHANNELS_PREVIEW = "agent_channels_preview"
     OBJECT_TRIGGERS = "object_triggers"
     TRIGGER_TARGETS = "trigger_targets"
+    TABLE_TRIGGERS = "table_triggers"
     CUSTOM_BRANDING = "custom_branding"
 
 

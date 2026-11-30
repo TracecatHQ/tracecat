@@ -17,7 +17,10 @@ import {
   ScheduleTriggerDetails,
 } from "@/components/triggers/schedule/schedule-trigger-details"
 import { ScheduleTriggerForm } from "@/components/triggers/schedule/schedule-trigger-form"
-import type { TriggerKindDefinition } from "@/components/triggers/trigger-kind-types"
+import type {
+  ShownTriggerKind,
+  TriggerKindDefinition,
+} from "@/components/triggers/trigger-kind-types"
 import {
   describeWebhook,
   WebhookTriggerDetails,
@@ -29,7 +32,7 @@ import { WebhookTriggerForm } from "@/components/triggers/webhook/webhook-trigge
  * one entry here plus its form and details components; the list, the create
  * dialog and the detail page read nothing else.
  */
-export const TRIGGER_KINDS: Record<TriggerKind, TriggerKindDefinition> = {
+export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
   schedule: {
     kind: "schedule",
     label: "Schedule",
@@ -146,15 +149,22 @@ export const TRIGGER_KINDS: Record<TriggerKind, TriggerKindDefinition> = {
 export const TRIGGER_KIND_LIST: TriggerKindDefinition[] =
   Object.values(TRIGGER_KINDS)
 
+/** Whether the Triggers tab can show this kind (see `ShownTriggerKind`). */
+export function isShownTriggerKind(
+  kind: TriggerKind | string
+): kind is ShownTriggerKind {
+  // Own keys only: an unknown kind like "toString" must not hit the prototype.
+  return Object.prototype.hasOwnProperty.call(TRIGGER_KINDS, kind)
+}
+
 /**
  * The definition for a trigger's kind, or `undefined` for a kind this build
- * does not know (a newer API).
+ * does not show (a newer API, or a kind without a form yet).
  */
 export function getTriggerKind(
   trigger: Pick<TriggerRead, "kind">
 ): TriggerKindDefinition | undefined {
-  // Own keys only: an unknown kind like "toString" must not hit the prototype.
-  if (!Object.prototype.hasOwnProperty.call(TRIGGER_KINDS, trigger.kind)) {
+  if (!isShownTriggerKind(trigger.kind)) {
     return undefined
   }
   return TRIGGER_KINDS[trigger.kind]

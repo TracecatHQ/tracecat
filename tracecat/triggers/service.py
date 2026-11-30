@@ -17,6 +17,12 @@ A ``case_trigger`` trigger is a workflow's case trigger: its settings are the
 ``case_trigger`` row, which ``CaseTriggersService`` writes with the trigger
 row and binding. Its binding is fixed the same way, and the kind needs the
 ``case_addons`` plan feature.
+
+A ``table`` trigger fires for inserted or updated rows of one table that
+match its filter. Its settings are the ``table_trigger`` row, written here
+with the trigger row; the filter is stored with columns named by ID
+(``tracecat.triggers.table_filter``). The kind needs the ``table_triggers``
+plan feature and ``table:read``.
 """
 
 from __future__ import annotations
@@ -43,6 +49,8 @@ from tracecat.db.models import (
     EventSource,
     ObjectStorageTrigger,
     Schedule,
+    Table,
+    TableTrigger,
     Trigger,
     TriggerBinding,
     Webhook,
@@ -64,6 +72,7 @@ from tracecat.triggers.enums import (
     BindingChange,
     EventSourceKind,
     SubscriptionStatus,
+    TableTriggerOperation,
     TriggerErrorCode,
     TriggerKind,
     TriggerStatus,
@@ -84,6 +93,8 @@ from tracecat.triggers.schemas import (
     ObjectStorageTriggerConfigRead,
     ScheduleTriggerConfig,
     ScheduleTriggerConfigRead,
+    TableTriggerConfig,
+    TableTriggerConfigRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
@@ -100,6 +111,7 @@ from tracecat.triggers.schemas import (
     WebhookTriggerConfigRead,
     WorkflowBindingTarget,
 )
+from tracecat.triggers.table_filter import read_filter, store_filter
 from tracecat.triggers.types import (
     ENTITLEMENT_BY_TRIGGER_KIND,
     EXECUTE_SCOPE_BY_TARGET,
@@ -163,6 +175,8 @@ _READ_SCOPE_BY_KIND: dict[TriggerKind, str] = {
     TriggerKind.SCHEDULE: "schedule:read",
     TriggerKind.WEBHOOK: "workflow:read",
     TriggerKind.CASE_TRIGGER: "workflow:read",
+    # The settings name the table, its columns and the values it filters on.
+    TriggerKind.TABLE: "table:read",
 }
 
 
@@ -922,12 +936,67 @@ class TriggersService(BaseWorkspaceService):
                         index_elements=[ObjectStorageTrigger.trigger_id], set_=values
                     )
                 )
+            case TableTriggerConfig():
+                await self._write_table_config(trigger, config)
             case ScheduleTriggerConfig():
                 raise TypeError("The schedule service writes schedule settings")
             case WebhookTriggerConfig():
                 raise TypeError("The webhook service writes webhook settings")
             case CaseEventTriggerConfig():
                 raise TypeError("The case trigger service writes case triggers")
+
+    async def _write_table_config(
+        self, trigger: Trigger, config: TableTriggerConfig
+    ) -> None:
+        """Insert or replace a ``table`` trigger's settings.
+
+        The filter is checked against the table's columns and stored with
+        columns named by ID. The table cannot change after create: events
+        already queued for the old table would reach the new one's targets.
+
+        Raises:
+            TriggerError: ``not_found`` if the table is not in the workspace,
+                ``invalid`` if the table changes or the filter does not fit it.
+        """
+        current_table_id = await self.session.scalar(
+            select(TableTrigger.table_id).where(
+                TableTrigger.workspace_id == self.workspace_id,
+                TableTrigger.trigger_id == trigger.id,
+            )
+        )
+        if current_table_id is not None and current_table_id != config.table_id:
+            raise TriggerError(
+                TriggerErrorCode.INVALID,
+                "A table trigger's table cannot change. Create a trigger on the"
+                " other table instead.",
+            )
+        table = await self.session.scalar(
+            select(Table).where(
+                Table.workspace_id == self.workspace_id, Table.id == config.table_id
+            )
+        )
+        if table is None:
+            raise _not_found("Table")
+        try:
+            stored_filter = (
+                store_filter(config.filter, table.columns)
+                if config.filter is not None
+                else None
+            )
+        except TracecatValidationError as e:
+            raise TriggerError(TriggerErrorCode.INVALID, str(e)) from e
+        values = {
+            "table_id": table.id,
+            "operations": [operation.value for operation in config.operations],
+            "filter": stored_filter,
+        }
+        await self.session.execute(
+            insert(TableTrigger)
+            .values(trigger_id=trigger.id, workspace_id=trigger.workspace_id, **values)
+            .on_conflict_do_update(
+                index_elements=[TableTrigger.trigger_id], set_=values
+            )
+        )
 
     async def _read_configs(
         self, triggers: Sequence[Trigger]
@@ -1000,6 +1069,27 @@ class TriggersService(BaseWorkspaceService):
                             configs[case_trigger.trigger_id] = _case_trigger_config(
                                 case_trigger
                             )
+                case TriggerKind.TABLE:
+                    # The table's columns load with it (one more query).
+                    # Settings are written with a Core upsert, so objects
+                    # already in the session are refreshed, not reused.
+                    rows = await self.session.execute(
+                        select(TableTrigger, Table)
+                        .join(
+                            Table,
+                            (Table.id == TableTrigger.table_id)
+                            & (Table.workspace_id == TableTrigger.workspace_id),
+                        )
+                        .where(
+                            TableTrigger.workspace_id == self.workspace_id,
+                            TableTrigger.trigger_id.in_(trigger_ids),
+                        )
+                        .execution_options(populate_existing=True)
+                    )
+                    for table_trigger, table in rows.tuples():
+                        configs[table_trigger.trigger_id] = _table_trigger_config(
+                            table_trigger, table
+                        )
         return configs
 
     # ----- Bindings -----
@@ -1012,7 +1102,9 @@ class TriggersService(BaseWorkspaceService):
 
         Raises:
             EntitlementRequired: If the plan lacks the trigger kind's feature.
-            ScopeDeniedError: If the caller may not run the target.
+            ScopeDeniedError: If the caller may not run the target, or may
+                not read what the trigger's events carry (its kind's read
+                scope, such as ``table:read``).
             TriggerError: ``not_found`` if the trigger or target is not in the
                 workspace, ``conflict`` if the trigger already has that target,
                 ``invalid`` for a ``schedule``, ``webhook`` or ``case_trigger``
@@ -1022,6 +1114,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         trigger = await self._get_trigger_row(trigger_id)
         await self._check_bindings_editable(trigger)
+        _check_can_receive(self.role, TriggerKind(trigger.kind))
         binding = TriggerBinding(
             workspace_id=self.workspace_id,
             trigger_id=trigger.id,
@@ -1066,8 +1159,8 @@ class TriggersService(BaseWorkspaceService):
         """Take a binding online or offline, or change an agent's instruction.
 
         Taking a binding offline needs only ``trigger:update``. Turning it on
-        or changing what the agent is told needs the right to run the target,
-        as creating it does.
+        or changing what the agent is told needs the right to run the target
+        and to read the trigger's events, as creating it does.
 
         Raises:
             ScopeDeniedError: If the update needs the right to run the target
@@ -1086,6 +1179,7 @@ class TriggersService(BaseWorkspaceService):
         )
         if makes_live:
             _check_can_run(self.role, TriggerTargetType(binding.target_type))
+            _check_can_receive(self.role, TriggerKind(trigger.kind))
         if params.status is not None:
             binding.status = params.status.value
         if params.instruction is not None:
@@ -1180,7 +1274,8 @@ class TriggersService(BaseWorkspaceService):
     async def _targets_changed(self, trigger: Trigger, change: TargetsChange) -> None:
         """Check and apply a change to a trigger's targets, before it commits.
 
-        An object storage trigger starts any targets, so nothing is checked.
+        An object storage or table trigger starts any targets, so nothing is
+        checked.
         A schedule, webhook or case trigger belongs to one workflow (its own
         workflow, ``_own_workflow_id``) and always starts it:
 
@@ -1196,7 +1291,7 @@ class TriggersService(BaseWorkspaceService):
             TriggerError: ``invalid`` for a change to the own workflow's binding.
             EntitlementRequired: Without ``trigger_targets``.
         """
-        if change.kind == TriggerKind.OBJECT_STORAGE:
+        if change.kind in (TriggerKind.OBJECT_STORAGE, TriggerKind.TABLE):
             return
         # Subscripted, so a kind added without an entry fails closed.
         entitlement = TARGETS_ENTITLEMENT_BY_TRIGGER_KIND[change.kind]
@@ -1583,6 +1678,25 @@ def _case_trigger_config(case_trigger: CaseTrigger) -> CaseEventTriggerConfigRea
     )
 
 
+def _table_trigger_config(
+    table_trigger: TableTrigger, table: Table
+) -> TableTriggerConfigRead:
+    """The trigger view of a ``table_trigger`` row, with current column names."""
+    read = (
+        read_filter(table_trigger.filter, table.columns)
+        if table_trigger.filter is not None
+        else None
+    )
+    return TableTriggerConfigRead(
+        kind=TriggerKind.TABLE,
+        table_id=table.id,
+        table_name=table.name,
+        operations=[TableTriggerOperation(each) for each in table_trigger.operations],
+        filter=read.filter if read is not None else None,
+        filter_error=read.error if read is not None else None,
+    )
+
+
 def _makes_live(
     current: str, requested: TriggerStatus | None, *, changed: bool
 ) -> bool:
@@ -1596,6 +1710,15 @@ def _check_can_run(role: Role, target_type: TriggerTargetType) -> None:
     """Binding a target means every matching event runs it, so a caller who
     makes a binding live needs the right to run its target."""
     check_scopes(role, EXECUTE_SCOPE_BY_TARGET[target_type])
+
+
+def _check_can_receive(role: Role, kind: TriggerKind) -> None:
+    """A live binding hands every event to its target, where the caller can
+    read it, so it needs the scope that reads the kind's events and settings
+    (``_READ_SCOPE_BY_KIND``): ``table:read`` for the rows a ``table``
+    trigger delivers."""
+    if (scope := _READ_SCOPE_BY_KIND.get(kind)) is not None:
+        check_scopes(role, scope)
 
 
 def _trigger_ordering(

@@ -27,6 +27,7 @@ _FALSE_BY_DEFAULT = {
     "agent_channels_preview": False,
     "object_triggers": False,
     "trigger_targets": False,
+    "table_triggers": False,
     "custom_branding": False,
 }
 

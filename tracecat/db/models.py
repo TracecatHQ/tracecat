@@ -2383,6 +2383,51 @@ class ObjectStorageTrigger(Base):
     )
 
 
+class TableTrigger(Base):
+    """Settings of a ``table`` trigger: which table, which changes, which rows.
+
+    One row per trigger of that kind, deleted with it. Deleting the table
+    deletes this row, and a database trigger then deletes the ``trigger``
+    row, so no trigger is left without settings. ``filter`` names user
+    columns by their ID, not their name: a renamed column stays matched, and
+    a dropped one never matches a column created later under its name.
+    """
+
+    __tablename__ = "table_trigger"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        # A table trigger never names another workspace's table.
+        ForeignKeyConstraint(
+            ["table_id", "workspace_id"],
+            ["tables.id", "tables.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("cardinality(operations) > 0", name="operations"),
+        Index("ix_table_trigger_table_id", "table_id"),
+    )
+
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    table_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    operations: Mapped[list[str]] = mapped_column(
+        ARRAY(String(16)),
+        nullable=False,
+        doc="The row changes it fires on: insert, update or both",
+    )
+    filter: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="A filter tree over the row (tracecat.query.filters), with user"
+        " columns named by ID. Null matches every row.",
+    )
+
+
 class TriggerBinding(WorkspaceModel):
     """Links a trigger to one target: a workflow or an agent preset.
 
@@ -2450,10 +2495,12 @@ class EventOutbox(Base):
     filter ``next_attempt_at <= now()`` skips such rows by itself.
 
     An event arrives either through a source (``source_id``; object storage)
-    or for one trigger (``trigger_id``; reserved for webhooks, which have no
-    source). A check requires exactly one of the two. Duplicates from a
-    source are caught per source by ``(source_id, occurrence_key)``. ``kind``
-    is the trigger kind the event is for.
+    or for one trigger (``trigger_id``; webhooks and table triggers, which
+    have no source). A check requires exactly one of the two. A table row
+    change that matches several triggers is one row per matched trigger.
+    Duplicates from a source are caught per source by
+    ``(source_id, occurrence_key)``. ``kind`` is the trigger kind the event
+    is for.
     """
 
     __tablename__ = "event_outbox"
@@ -3069,6 +3116,9 @@ class Table(WorkspaceModel):
     __tablename__ = "tables"
     __table_args__ = (
         UniqueConstraint("workspace_id", "name"),
+        # Target of the composite key that keeps table triggers in the
+        # table's workspace.
+        UniqueConstraint("id", "workspace_id"),
         Index("ix_tables_workspace_folder", "workspace_id", "folder_id"),
     )
 

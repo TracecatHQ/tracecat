@@ -75,6 +75,7 @@ def resolve_oss_default_entitlements(
     Object storage triggers are gated by ``object_triggers``, off on both paths.
     Triggers that start targets other than their own workflow are gated by
     ``trigger_targets``, off on both paths.
+    Table triggers are gated by ``table_triggers``, off on both paths.
     Custom branding is gated by ``custom_branding``, off on both paths.
 
     Multi-workspace is disabled on both paths. Existing workspaces remain
@@ -101,6 +102,7 @@ def resolve_oss_default_entitlements(
             agent_channels_preview=False,
             object_triggers=False,
             trigger_targets=False,
+            table_triggers=False,
             custom_branding=False,
         )
 
@@ -147,6 +149,7 @@ def resolve_oss_default_entitlements(
         agent_channels_preview=False,
         object_triggers=False,
         trigger_targets=False,
+        table_triggers=False,
         custom_branding=False,
     )
 

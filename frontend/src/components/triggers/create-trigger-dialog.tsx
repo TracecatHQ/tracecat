@@ -3,9 +3,12 @@
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useRef, useState } from "react"
-import type { TriggerKind, TriggerRead } from "@/client"
+import type { TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import type { TriggerConfig } from "@/components/triggers/trigger-kind-types"
+import type {
+  ShownTriggerKind,
+  TriggerConfig,
+} from "@/components/triggers/trigger-kind-types"
 import {
   getTriggerKind,
   TRIGGER_KIND_LIST,
@@ -83,7 +86,7 @@ export function CreateTriggerDialog({
   const { createTrigger } = useTriggerMutations(workspaceId)
   const kindAccess = useTriggerKindAccess()
   const hasScopes = useHasScopes()
-  const [kind, setKind] = useState<TriggerKind | null>(null)
+  const [kind, setKind] = useState<ShownTriggerKind | null>(null)
   const [name, setName] = useState("")
   const [submitting, setSubmitting] = useState(false)
   // State lags a fast double submit by a render; the ref doesn't.

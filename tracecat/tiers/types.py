@@ -140,6 +140,14 @@ class EntitlementsDict(TypedDict, total=False):
             " targets other than its own workflow, and exist without one",
         ),
     ]
+    table_triggers: Annotated[
+        bool,
+        Field(
+            title="Table triggers",
+            description="Whether inserted and updated table rows may start"
+            " workflows and agents",
+        ),
+    ]
     custom_branding: Annotated[
         bool,
         Field(

@@ -6352,6 +6352,10 @@ export type EffectiveEntitlements = {
    */
   trigger_targets?: boolean
   /**
+   * Whether inserted and updated table rows may start workflows and agents
+   */
+  table_triggers?: boolean
+  /**
    * Whether the organization may set its own logo, primary colors, and sign-in page terms notice
    */
   custom_branding?: boolean
@@ -6448,6 +6452,7 @@ export type Entitlement =
   | "agent_channels_preview"
   | "object_triggers"
   | "trigger_targets"
+  | "table_triggers"
   | "custom_branding"
 
 /**
@@ -6528,6 +6533,10 @@ export type EntitlementsDict = {
    * Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one
    */
   trigger_targets?: boolean
+  /**
+   * Whether inserted and updated table rows may start workflows and agents
+   */
+  table_triggers?: boolean
   /**
    * Whether the organization may set its own logo, primary colors, and sign-in page terms notice
    */
@@ -13642,6 +13651,57 @@ export type TableSearchSelectionErrorResponse = {
 }
 
 /**
+ * Fire once for each inserted or updated row of a table that matches.
+ *
+ * Needs the ``table_triggers`` plan feature, and ``table:read``. The table
+ * is fixed after create.
+ */
+export type TableTriggerConfig = {
+  kind: "table"
+  /**
+   * The table whose rows fire it
+   */
+  table_id: string
+  /**
+   * The row changes it fires on: `insert`, `update` or both
+   */
+  operations: Array<TableTriggerOperation>
+  /**
+   * Only rows matching this filter fire, checked against the row as written. Uses the filter language of table queries, over the table's column names and `created_at` or `updated_at`. Null matches every row.
+   */
+  filter?: Filter_Input | null
+}
+
+export type TableTriggerConfigRead = {
+  kind: "table"
+  /**
+   * The table whose rows fire it
+   */
+  table_id: string
+  /**
+   * The row changes it fires on: `insert`, `update` or both
+   */
+  operations: Array<TableTriggerOperation>
+  /**
+   * Only rows matching this filter fire, checked against the row as written. Uses the filter language of table queries, over the table's column names and `created_at` or `updated_at`. Null matches every row.
+   */
+  filter?: Filter_Output | null
+  /**
+   * The table's name
+   */
+  table_name: string
+  /**
+   * Set when the filter no longer fits the table, for example after a column it uses was deleted. The trigger then matches no rows until its filter is replaced. A deleted column shows as its ID.
+   */
+  filter_error?: string | null
+}
+
+/**
+ * A row change a ``table`` trigger fires on.
+ */
+export type TableTriggerOperation = "insert" | "update"
+
+/**
  * Update model for a table.
  */
 export type TableUpdate = {
@@ -14245,6 +14305,7 @@ export type TriggerCreate = {
     | ScheduleTriggerConfig
     | WebhookTriggerConfig
     | CaseEventTriggerConfig
+    | TableTriggerConfig
   /**
    * Offline when omitted, except for a webhook or a case trigger: it already exists and keeps its current status unless this is given.
    */
@@ -14259,6 +14320,7 @@ export type TriggerKind =
   | "schedule"
   | "webhook"
   | "case_trigger"
+  | "table"
 
 /**
  * How many triggers of one kind the workspace has that a list can show.
@@ -14310,6 +14372,7 @@ export type TriggerRead = {
     | ScheduleTriggerConfigRead
     | WebhookTriggerConfigRead
     | CaseEventTriggerConfigRead
+    | TableTriggerConfigRead
   bindings: Array<TriggerBindingRead>
   created_at: string
   updated_at: string
@@ -14463,6 +14526,7 @@ export type TriggerType =
   | "case"
   | "form"
   | "object_storage"
+  | "table"
 
 export type TriggerUpdate = {
   name?: string | null
@@ -14474,6 +14538,7 @@ export type TriggerUpdate = {
     | ScheduleTriggerConfig
     | WebhookTriggerConfig
     | CaseEventTriggerConfig
+    | TableTriggerConfig
     | null
   status?: TriggerStatus | null
 }

@@ -38,6 +38,7 @@ ENTITLEMENT_BY_TRIGGER_KIND: dict[TriggerKind, Entitlement | None] = {
     TriggerKind.SCHEDULE: None,
     TriggerKind.WEBHOOK: None,
     TriggerKind.CASE_TRIGGER: Entitlement.CASE_ADDONS,
+    TriggerKind.TABLE: Entitlement.TABLE_TRIGGERS,
 }
 
 # The kinds whose trigger belongs to one workflow (its own workflow) and

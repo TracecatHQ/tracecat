@@ -169,6 +169,12 @@ class EffectiveEntitlements(Schema):
         description="Whether a schedule, webhook or case trigger may start"
         " targets other than its own workflow, and exist without one",
     )
+    table_triggers: bool = Field(
+        default=False,
+        title="Table triggers",
+        description="Whether inserted and updated table rows may start"
+        " workflows and agents",
+    )
     custom_branding: bool = Field(
         default=False,
         title="Custom branding",

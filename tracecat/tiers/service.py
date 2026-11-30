@@ -208,6 +208,7 @@ class TierService(BaseService):
             agent_channels_preview=resolve_entitlement("agent_channels_preview"),
             object_triggers=resolve_entitlement("object_triggers"),
             trigger_targets=resolve_entitlement("trigger_targets"),
+            table_triggers=resolve_entitlement("table_triggers"),
             custom_branding=resolve_entitlement("custom_branding"),
         )
 

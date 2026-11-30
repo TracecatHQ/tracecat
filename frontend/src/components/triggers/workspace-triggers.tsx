@@ -17,7 +17,6 @@ import type {
   FormReadMinimal,
   LockedTriggerCount,
   TriggerBindingRead,
-  TriggerKind,
   TriggerKindCount,
   TriggerRead,
   TriggerStatus,
@@ -35,8 +34,10 @@ import {
   useFormTriggers,
 } from "@/components/triggers/form-trigger-rows"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
+import type { ShownTriggerKind } from "@/components/triggers/trigger-kind-types"
 import {
   getTriggerKind,
+  isShownTriggerKind,
   TRIGGER_KINDS,
 } from "@/components/triggers/trigger-kinds"
 import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
@@ -68,7 +69,7 @@ const SEARCH_DEBOUNCE_MS = 300
 const TRIGGER_SEARCH_MAX_LENGTH = 255
 
 /** A kind tab: a trigger kind, or forms, which come from the Forms list. */
-type KindTab = TriggerKind | "form"
+type KindTab = ShownTriggerKind | "form"
 type ListTab = KindTab | "all"
 
 /** Tabs in display order; a kind shows only when the workspace has one. */
@@ -694,7 +695,7 @@ function LockedTriggersNote({ locked }: { locked: LockedTriggerCount[] }) {
     return null
   }
   const parts = locked.map(({ kind, count }) => {
-    const label = Object.prototype.hasOwnProperty.call(TRIGGER_KINDS, kind)
+    const label = isShownTriggerKind(kind)
       ? TRIGGER_KINDS[kind].label.toLowerCase()
       : kind
     return `${count} ${label} ${count === 1 ? "trigger" : "triggers"}`
