@@ -59,13 +59,6 @@ class EntitlementsDict(TypedDict, total=False):
             description="Whether multiple workspaces per organization are enabled",
         ),
     ]
-    watchtower: Annotated[
-        bool,
-        Field(
-            description="Whether Watchtower agent monitoring is enabled"
-            " (agent sessions, tool-call telemetry, and controls)"
-        ),
-    ]
     external_secret_stores: Annotated[
         bool,
         Field(

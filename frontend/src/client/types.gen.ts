@@ -5557,6 +5557,30 @@ export type CursorPaginatedResponse_LibrarySkillRead_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_MCPAccessUserRead_ = {
+  items: Array<MCPAccessUserRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 export type CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
   items: Array<MCPPersonalAccessTokenRead>
   /**
@@ -6268,10 +6292,6 @@ export type EffectiveEntitlements = {
    */
   multi_workspace?: boolean
   /**
-   * Whether Watchtower agent monitoring is enabled (agent sessions, tool-call telemetry, and controls)
-   */
-  watchtower?: boolean
-  /**
    * Whether workspace secrets may reference external secret stores such as AWS Secrets Manager
    */
   external_secret_stores?: boolean
@@ -6394,7 +6414,6 @@ export type Entitlement =
   | "service_accounts"
   | "workspace_chat"
   | "multi_workspace"
-  | "watchtower"
   | "external_secret_stores"
   | "agent_channels"
   | "semantic_search"
@@ -6444,10 +6463,6 @@ export type EntitlementsDict = {
    * Whether multiple workspaces per organization are enabled
    */
   multi_workspace?: boolean
-  /**
-   * Whether Watchtower agent monitoring is enabled (agent sessions, tool-call telemetry, and controls)
-   */
-  watchtower?: boolean
   /**
    * Whether workspace secrets may reference external secret stores such as AWS Secrets Manager
    */
@@ -8349,6 +8364,21 @@ export type LoginMethodsRead = {
   password: boolean
 }
 
+export type MCPAccessStatus = "active" | "inactive"
+
+/**
+ * MCP credentials and connections for one user.
+ */
+export type MCPAccessUserRead = {
+  user_id: string
+  email: string
+  is_active: boolean
+  last_connected_at?: string | null
+  tokens?: Array<MCPPersonalAccessTokenRead>
+  oauth_clients?: Array<MCPOAuthClientRead>
+  connections?: Array<MCPClientConnectionRead>
+}
+
 /**
  * Authentication type for MCP integrations.
  */
@@ -8378,6 +8408,21 @@ export type MCPCatalogConnectResponse = {
 }
 
 export type status4 = "configured" | "connected" | "oauth_redirect"
+
+/**
+ * One user, MCP client and IP address combination.
+ */
+export type MCPClientConnectionRead = {
+  id: string
+  credential_type: MCPCredentialType
+  credential_id: string
+  credential_name?: string | null
+  client_name?: string | null
+  client_version?: string | null
+  ip_address?: string | null
+  first_seen_at: string
+  last_seen_at: string
+}
 
 /**
  * Typed configure-dialog field declared by a catalog spec.
@@ -8435,6 +8480,8 @@ export type MCPConnectionSpec =
   | MCPHTTPNoneConnectionSpec
   | MCPStdioCustomConnectionSpec
   | MCPStdioNoneConnectionSpec
+
+export type MCPCredentialType = "mcp_token" | "oauth_client"
 
 /**
  * HTTP MCP server using user-provided headers or API keys.
@@ -8686,6 +8733,17 @@ export type MCPIntegrationUpdate = {
    * Timeout in seconds
    */
   timeout?: number | null
+}
+
+/**
+ * An OAuth client a user connected to the MCP server with.
+ */
+export type MCPOAuthClientRead = {
+  client_id: string
+  client_name?: string | null
+  first_seen_at: string
+  last_seen_at: string
+  is_active: boolean
 }
 
 /**
@@ -14893,149 +14951,6 @@ export type WaitResultUnwrapOverflowResponse = {
 
 export type WaitStrategy = "wait" | "detach"
 
-/**
- * Paginated response for Watchtower agents.
- */
-export type WatchtowerAgentListResponse = {
-  items: Array<WatchtowerAgentRead>
-  next_cursor?: string | null
-  has_more?: boolean
-}
-
-/**
- * Watchtower agent row for monitor list views.
- */
-export type WatchtowerAgentRead = {
-  id: string
-  organization_id: string
-  fingerprint_hash: string
-  agent_type: WatchtowerAgentType
-  agent_source: string
-  agent_icon_key: string | null
-  raw_user_agent: string | null
-  raw_client_info: {
-    [key: string]: unknown
-  } | null
-  auth_client_id: string | null
-  last_user_id: string | null
-  last_user_email: string | null
-  last_user_name: string | null
-  first_seen_at: string
-  last_seen_at: string
-  blocked_at: string | null
-  blocked_reason: string | null
-  status: WatchtowerAgentStatus
-  active_session_count?: number
-  inactive_session_count?: number
-}
-
-/**
- * Paginated response for Watchtower sessions.
- */
-export type WatchtowerAgentSessionListResponse = {
-  items: Array<WatchtowerAgentSessionRead>
-  next_cursor?: string | null
-  has_more?: boolean
-}
-
-/**
- * Watchtower agent session row for monitor list views.
- */
-export type WatchtowerAgentSessionRead = {
-  id: string
-  organization_id: string
-  agent_id: string | null
-  session_state: string
-  auth_transaction_id: string | null
-  auth_client_id: string | null
-  oauth_callback_seen_at: string | null
-  agent_session_id: string | null
-  initialize_seen_at: string | null
-  user_id: string | null
-  user_email: string | null
-  user_name: string | null
-  workspace_id: string | null
-  first_seen_at: string
-  last_seen_at: string
-  revoked_at: string | null
-  revoked_reason: string | null
-  status: WatchtowerAgentSessionStatus
-}
-
-/**
- * Derived status for Watchtower agent sessions in monitor APIs.
- */
-export type WatchtowerAgentSessionStatus = "active" | "idle" | "revoked"
-
-/**
- * Derived status for Watchtower agents in monitor APIs.
- */
-export type WatchtowerAgentStatus = "active" | "idle" | "blocked"
-
-/**
- * Paginated response for Watchtower tool calls.
- */
-export type WatchtowerAgentToolCallListResponse = {
-  items: Array<WatchtowerAgentToolCallRead>
-  next_cursor?: string | null
-  has_more?: boolean
-}
-
-/**
- * Watchtower tool-call event row.
- */
-export type WatchtowerAgentToolCallRead = {
-  id: string
-  organization_id: string
-  agent_id: string
-  agent_session_id: string
-  workspace_id: string | null
-  tool_name: string
-  call_status: WatchtowerToolCallStatus
-  latency_ms: number | null
-  args_redacted: {
-    [key: string]: unknown
-  }
-  error_redacted: string | null
-  called_at: string
-}
-
-/**
- * Normalized local-agent classifications stored by Watchtower.
- */
-export type WatchtowerAgentType =
-  | "claude_code"
-  | "codex"
-  | "cursor"
-  | "windsurf"
-  | "opencode"
-  | "openclaw"
-  | "unknown"
-
-/**
- * Request payload for disabling an agent.
- */
-export type WatchtowerDisableAgentRequest = {
-  reason?: string | null
-}
-
-/**
- * Request payload for session revocation.
- */
-export type WatchtowerRevokeAgentSessionRequest = {
-  reason?: string | null
-}
-
-/**
- * Tool call result status for Watchtower monitor APIs.
- */
-export type WatchtowerToolCallStatus =
-  | "success"
-  | "error"
-  | "timeout"
-  | "rejected"
-  | "blocked"
-
 export type WebAuthnAuthenticationVerify = {
   /**
    * PublicKeyCredential.toJSON() output from navigator.credentials.get().
@@ -17075,6 +16990,18 @@ export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenData = {
 }
 
 export type McpPersonalAccessTokensRevokeMcpPersonalAccessTokenResponse = void
+
+export type McpAccessListMcpAccessUsersData = {
+  credentialType?: MCPCredentialType | null
+  cursor?: string | null
+  limit?: number
+  reverse?: boolean
+  status?: MCPAccessStatus | null
+  workspaceId: string
+}
+
+export type McpAccessListMcpAccessUsersResponse =
+  CursorPaginatedResponse_MCPAccessUserRead_
 
 export type WorkflowsListWorkflowsData = {
   cursor?: string | null
@@ -19394,56 +19321,6 @@ export type ApprovalsDeleteApprovalData = {
 }
 
 export type ApprovalsDeleteApprovalResponse = void
-
-export type WatchtowerListWatchtowerAgentsData = {
-  agentType?: WatchtowerAgentType | null
-  cursor?: string | null
-  limit?: number
-  status?: WatchtowerAgentStatus | null
-}
-
-export type WatchtowerListWatchtowerAgentsResponse = WatchtowerAgentListResponse
-
-export type WatchtowerListWatchtowerAgentSessionsData = {
-  agentId: string
-  cursor?: string | null
-  limit?: number
-  state?: string | null
-  workspaceId?: string | null
-}
-
-export type WatchtowerListWatchtowerAgentSessionsResponse =
-  WatchtowerAgentSessionListResponse
-
-export type WatchtowerListWatchtowerSessionToolCallsData = {
-  cursor?: string | null
-  limit?: number
-  sessionId: string
-  status?: WatchtowerToolCallStatus | null
-}
-
-export type WatchtowerListWatchtowerSessionToolCallsResponse =
-  WatchtowerAgentToolCallListResponse
-
-export type WatchtowerRevokeWatchtowerSessionData = {
-  requestBody: WatchtowerRevokeAgentSessionRequest
-  sessionId: string
-}
-
-export type WatchtowerRevokeWatchtowerSessionResponse = void
-
-export type WatchtowerDisableWatchtowerAgentData = {
-  agentId: string
-  requestBody: WatchtowerDisableAgentRequest
-}
-
-export type WatchtowerDisableWatchtowerAgentResponse = void
-
-export type WatchtowerEnableWatchtowerAgentData = {
-  agentId: string
-}
-
-export type WatchtowerEnableWatchtowerAgentResponse = void
 
 export type AdminGetSourceResponse = ManagedSourceSettingRead
 
@@ -23092,6 +22969,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/mcp-access/users": {
+    get: {
+      req: McpAccessListMcpAccessUsersData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_MCPAccessUserRead_
         /**
          * Validation Error
          */
@@ -27535,96 +27427,6 @@ export type $OpenApiTs = {
          * The agent's approver policy refuses the decider
          */
         403: ApproverNotAllowedResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/watchtower/monitor/agents": {
-    get: {
-      req: WatchtowerListWatchtowerAgentsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WatchtowerAgentListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/watchtower/monitor/agents/{agent_id}/sessions": {
-    get: {
-      req: WatchtowerListWatchtowerAgentSessionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WatchtowerAgentSessionListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/watchtower/monitor/sessions/{session_id}/tool-calls": {
-    get: {
-      req: WatchtowerListWatchtowerSessionToolCallsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: WatchtowerAgentToolCallListResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/watchtower/monitor/sessions/{session_id}/revoke": {
-    post: {
-      req: WatchtowerRevokeWatchtowerSessionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/watchtower/monitor/agents/{agent_id}/disable": {
-    post: {
-      req: WatchtowerDisableWatchtowerAgentData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/watchtower/monitor/agents/{agent_id}/enable": {
-    post: {
-      req: WatchtowerEnableWatchtowerAgentData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
         /**
          * Validation Error
          */

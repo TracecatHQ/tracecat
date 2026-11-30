@@ -52,9 +52,6 @@ from tracecat.db.models import (
     ServiceAccountApiKey,
     User,
     UserRoleAssignment,
-    WatchtowerAgent,
-    WatchtowerAgentSession,
-    WatchtowerAgentToolCall,
     Workspace,
 )
 from tracecat.db.models import (
@@ -998,30 +995,7 @@ class TestOrganizationServiceDeleteOrganization:
             encrypted_metadata=b"{}",
             expires_at=datetime.now(UTC) + timedelta(days=1),
         )
-        agent = WatchtowerAgent(
-            organization_id=org1.id,
-            fingerprint_hash=uuid.uuid4().hex + uuid.uuid4().hex,
-            agent_type="test",
-            agent_source="test",
-        )
-        session.add_all([refresh_token, agent])
-        await session.flush()
-        agent_session = WatchtowerAgentSession(
-            organization_id=org1.id,
-            agent_id=agent.id,
-            session_state="connected",
-        )
-        session.add(agent_session)
-        await session.flush()
-        tool_call = WatchtowerAgentToolCall(
-            organization_id=org1.id,
-            agent_id=agent.id,
-            agent_session_id=agent_session.id,
-            tool_name="test_tool",
-            call_status="success",
-            args_redacted={},
-        )
-        session.add(tool_call)
+        session.add(refresh_token)
         await session.commit()
 
         role = Role(
@@ -1044,14 +1018,6 @@ class TestOrganizationServiceDeleteOrganization:
             await session.scalar(
                 select(MCPRefreshToken).where(
                     MCPRefreshToken.organization_id == org1.id
-                )
-            )
-            is None
-        )
-        assert (
-            await session.scalar(
-                select(WatchtowerAgent).where(
-                    WatchtowerAgent.organization_id == org1.id
                 )
             )
             is None

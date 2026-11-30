@@ -15,6 +15,9 @@ import { getCurrentUser, User } from "@/lib/auth"
 import { useQuery, useQueryClient } from "@/lib/query"
 import { getMfaStatus, isMfaPending } from "@/lib/webauthn"
 
+/** Root query key of `useWorkspaceMcpAccess`, cleared when the account changes. */
+export const MCP_ACCESS_QUERY_KEY = ["workspace-mcp-access"] as const
+
 /* ── AUTH ACTIONS HOOK ─────────────────────────────────────────────────── */
 
 export function useAuthActions() {
@@ -24,6 +27,7 @@ export function useAuthActions() {
   const login = useCallback(
     async (data: AuthAuthDatabaseLoginData) => {
       const loginResponse = await authAuthDatabaseLogin(data)
+      queryClient.removeQueries({ queryKey: MCP_ACCESS_QUERY_KEY })
       await queryClient.invalidateQueries({
         queryKey: ["auth"],
       })
@@ -41,6 +45,9 @@ export function useAuthActions() {
   const logout = useCallback(
     async (redirectUrl?: string) => {
       const logoutResponse = await authAuthDatabaseLogout()
+      // MCP access lists other users' tokens and IPs for admins; never let
+      // the next account in this browser read it from cache.
+      queryClient.removeQueries({ queryKey: MCP_ACCESS_QUERY_KEY })
       Cookies.remove("tracecat:active-org-id")
       // Clear the legacy literal name as well as js-cookie's encoded name.
       document.cookie =

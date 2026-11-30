@@ -911,6 +911,10 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("agent_custom_provider", "api_key_header"),  # a header name
     ("agent_custom_provider", "last_refreshed_at"),
     ("agent_session_command", "payload_hash"),
+    # Identifies which MCP token or OAuth client connected; never the secret.
+    ("mcp_client_connection", "credential_id"),
+    ("mcp_client_connection", "credential_name"),
+    ("mcp_client_connection", "credential_type"),
     ("mcp_personal_access_token", "hashed"),  # hash of a random key
     ("mcp_refresh_token", "token_hash"),  # hash of a random token
     ("oauth_integration", "use_workspace_credentials"),
@@ -928,7 +932,6 @@ SAFE_CREDENTIAL_NAMED_COLUMNS = {
     ("search_embedding_config", "credential_environment"),
     ("search_embedding_config", "input_token_limit"),
     ("service_account_api_key", "hashed"),
-    ("watchtower_agent", "fingerprint_hash"),
     ("webauthn_credential", "credential_id"),
     ("webhook_api_key", "hashed"),
 }

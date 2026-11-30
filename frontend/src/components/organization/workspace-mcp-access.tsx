@@ -2,18 +2,27 @@
 
 import { format, formatDistanceToNow } from "date-fns"
 import {
+  ChevronRightIcon,
+  CircleXIcon,
+  GlobeIcon,
   KeyRoundIcon,
+  PlugIcon,
   SearchIcon,
   TerminalIcon,
-  Trash2Icon,
+  UserIcon,
 } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type {
+  MCPAccessStatus,
+  MCPAccessUserRead,
+  MCPClientConnectionRead,
+  MCPCredentialType,
   MCPPersonalAccessTokenCreate,
   MCPPersonalAccessTokenIssueResponse,
   MCPPersonalAccessTokenRead,
 } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyButton } from "@/components/copy-button"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { AlertNotification } from "@/components/notifications"
@@ -54,23 +63,39 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { toast } from "@/components/ui/use-toast"
-import { useWorkspaceMcpPersonalAccessTokens } from "@/hooks/use-mcp-personal-access-tokens"
+import { useAuth } from "@/hooks/use-auth"
+import { useWorkspaceMcpAccess } from "@/hooks/use-mcp-access"
 import { getApiErrorDetail } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type ExpirationPreset = "never" | "7d" | "30d" | "90d" | "custom"
 type TokenStatus = "active" | "expired" | "revoked"
-type TokenStatusFilter = "all" | TokenStatus
+type AccessStatusFilter = "all" | MCPAccessStatus
+type CredentialFilter = "all" | MCPCredentialType
 
 const CREATE_MCP_TOKEN_PARAM = "createMcpToken"
+const DEFAULT_STATUS_FILTER: AccessStatusFilter = "active"
 
-const STATUS_FILTERS: { value: TokenStatusFilter; label: string }[] = [
-  { value: "all", label: "All" },
+const STATUS_FILTERS: { value: AccessStatusFilter; label: string }[] = [
   { value: "active", label: "Active" },
-  { value: "expired", label: "Expired" },
-  { value: "revoked", label: "Revoked" },
+  { value: "inactive", label: "Inactive" },
+  { value: "all", label: "All" },
+]
+
+const CREDENTIAL_FILTERS: { value: CredentialFilter; label: string }[] = [
+  { value: "all", label: "All auth" },
+  { value: "mcp_token", label: "API tokens" },
+  { value: "oauth_client", label: "OAuth" },
 ]
 
 const EXPIRATION_PRESETS: { value: ExpirationPreset; label: string }[] = [
@@ -133,7 +158,7 @@ function getTokenStatus(token: MCPPersonalAccessTokenRead): TokenStatus {
   return "active"
 }
 
-function getStatusConfig(status: TokenStatus): {
+function getStatusConfig(status: TokenStatus | "inactive"): {
   label: string
   dotClassName: string
   textClassName: string
@@ -151,6 +176,12 @@ function getStatusConfig(status: TokenStatus): {
         dotClassName: "bg-muted-foreground",
         textClassName: "text-muted-foreground",
       }
+    case "inactive":
+      return {
+        label: "Inactive",
+        dotClassName: "bg-muted-foreground",
+        textClassName: "text-muted-foreground",
+      }
     case "revoked":
       return {
         label: "Revoked",
@@ -160,17 +191,19 @@ function getStatusConfig(status: TokenStatus): {
   }
 }
 
-function tokenMatchesSearch(
-  token: MCPPersonalAccessTokenRead,
-  query: string
-): boolean {
+function userMatchesSearch(user: MCPAccessUserRead, query: string): boolean {
   const normalizedQuery = query.trim().toLowerCase()
   if (!normalizedQuery) {
     return true
   }
-  return [token.name, token.preview, token.key_id]
-    .filter(Boolean)
-    .some((value) => value.toLowerCase().includes(normalizedQuery))
+  const values: (string | null | undefined)[] = [user.email]
+  for (const token of user.tokens ?? []) {
+    values.push(token.name, token.preview, token.key_id)
+  }
+  for (const connection of user.connections ?? []) {
+    values.push(connection.client_name, connection.ip_address)
+  }
+  return values.some((value) => value?.toLowerCase().includes(normalizedQuery))
 }
 
 function CreateTokenDialog({
@@ -348,8 +381,7 @@ function IssuedTokenDialog({
   )
 }
 
-function TokenStatusBadge({ token }: { token: MCPPersonalAccessTokenRead }) {
-  const status = getTokenStatus(token)
+function StatusBadge({ status }: { status: TokenStatus | "inactive" }) {
   const config = getStatusConfig(status)
 
   return (
@@ -368,106 +400,286 @@ function TokenStatusBadge({ token }: { token: MCPPersonalAccessTokenRead }) {
   )
 }
 
-function TokenRow({
-  token,
-  canManage,
+function CountBadge({
+  label,
+  count,
+  children,
+}: {
+  label: string
+  count: number
+  children: React.ReactNode
+}) {
+  return (
+    <Badge
+      variant="secondary"
+      title={`${count} ${label}`}
+      className="h-5 shrink-0 gap-1 px-1.5 py-0 text-[10px] font-normal"
+    >
+      {children}
+      {count.toString()}
+    </Badge>
+  )
+}
+
+function FilterChip({
+  label,
+  selected,
+  onClick,
+}: {
+  label: string
+  selected: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={cn(
+        "flex h-6 items-center rounded-md border border-input bg-transparent px-2 text-xs font-medium transition-colors",
+        "hover:bg-muted/50",
+        selected
+          ? "border-primary/50 bg-primary/5 text-foreground"
+          : "text-muted-foreground hover:text-foreground"
+      )}
+    >
+      {label}
+    </button>
+  )
+}
+
+function Timestamp({ value }: { value?: string | null }) {
+  return (
+    <span title={formatFullTimestamp(value)}>
+      {formatRelativeTimestamp(value)}
+    </span>
+  )
+}
+
+function DetailSection({
+  icon,
+  title,
+  emptyMessage,
+  isEmpty,
+  children,
+}: {
+  icon: React.ReactNode
+  title: string
+  emptyMessage: string
+  isEmpty: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="inline-flex items-center gap-2 text-sm font-medium">
+        {icon}
+        <span>{title}</span>
+      </div>
+      {isEmpty ? (
+        <p className="text-xs text-muted-foreground">{emptyMessage}</p>
+      ) : (
+        children
+      )}
+    </section>
+  )
+}
+
+/** Label for how a connection authenticated: OAuth or the API token's name. */
+function getAuthLabel(
+  connection: MCPClientConnectionRead,
+  tokens: MCPPersonalAccessTokenRead[]
+): string {
+  if (connection.credential_type === "oauth_client") {
+    return "OAuth"
+  }
+  const token = tokens.find((item) => item.key_id === connection.credential_id)
+  return token?.name ?? connection.credential_id
+}
+
+function UserDetailPanel({
+  user,
+  canRevoke,
   onRevoke,
 }: {
-  token: MCPPersonalAccessTokenRead
-  canManage: boolean
+  user: MCPAccessUserRead
+  canRevoke: boolean
   onRevoke: (token: MCPPersonalAccessTokenRead) => void
 }) {
-  const status = getTokenStatus(token)
+  const tokens = user.tokens ?? []
+  const connections = user.connections ?? []
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 px-4 py-3">
-      <div className="flex min-w-0 gap-3">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-muted/30">
-          <KeyRoundIcon className="size-4 text-muted-foreground" />
-        </div>
-        <div className="min-w-0 space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="truncate text-sm font-medium">{token.name}</div>
-            <TokenStatusBadge token={token} />
-          </div>
-          <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
-            <span>
-              Preview{" "}
-              <code className="font-mono text-foreground/80">
-                {token.preview}
-              </code>
-            </span>
-            <span title={formatFullTimestamp(token.created_at)}>
-              Created {formatRelativeTimestamp(token.created_at)}
-            </span>
-            <span title={formatFullTimestamp(token.expires_at)}>
-              Expires {formatRelativeTimestamp(token.expires_at)}
-            </span>
-            <span title={formatFullTimestamp(token.last_used_at)}>
-              Last used {formatRelativeTimestamp(token.last_used_at)}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="flex items-start">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={!canManage || status === "revoked"}
-          onClick={() => onRevoke(token)}
-          className="gap-2 text-muted-foreground hover:text-destructive"
+    <div className="border-t bg-background px-4 py-4">
+      <div className="flex flex-col gap-6">
+        <DetailSection
+          icon={<PlugIcon className="size-3.5 text-muted-foreground" />}
+          title="Connections"
+          emptyMessage="No MCP client connections match the current filters."
+          isEmpty={connections.length === 0}
         >
-          <Trash2Icon className="size-3.5" />
-          Revoke
-        </Button>
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="text-xs">MCP client</TableHead>
+                <TableHead className="text-xs">IP address</TableHead>
+                <TableHead className="text-xs">Auth</TableHead>
+                <TableHead className="text-xs">First connected</TableHead>
+                <TableHead className="text-xs">Last connected</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {connections.map((connection) => (
+                <TableRow key={connection.id} className="hover:bg-transparent">
+                  <TableCell className="text-xs font-medium">
+                    {connection.client_name ?? "Unknown client"}
+                    {connection.client_version ? (
+                      <span className="ml-1.5 font-normal text-muted-foreground">
+                        {connection.client_version}
+                      </span>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">
+                    {connection.ip_address ?? "Unknown"}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      {connection.credential_type === "mcp_token" ? (
+                        <KeyRoundIcon className="size-3 shrink-0" />
+                      ) : (
+                        <GlobeIcon className="size-3 shrink-0" />
+                      )}
+                      {getAuthLabel(connection, tokens)}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    <Timestamp value={connection.first_seen_at} />
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    <Timestamp value={connection.last_seen_at} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </DetailSection>
+
+        <DetailSection
+          icon={<KeyRoundIcon className="size-3.5 text-muted-foreground" />}
+          title="MCP API tokens"
+          emptyMessage="No MCP API tokens match the current filters."
+          isEmpty={tokens.length === 0}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="text-xs">Name</TableHead>
+                <TableHead className="text-xs">Status</TableHead>
+                <TableHead className="text-xs">Token</TableHead>
+                <TableHead className="text-xs">Created</TableHead>
+                <TableHead className="text-xs">Expires</TableHead>
+                <TableHead className="text-xs">Last used</TableHead>
+                <TableHead className="h-8 w-[40px]" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {tokens.map((token) => {
+                const status = getTokenStatus(token)
+                return (
+                  <TableRow key={token.id} className="hover:bg-transparent">
+                    <TableCell className="text-xs font-medium">
+                      {token.name}
+                    </TableCell>
+                    <TableCell>
+                      <StatusBadge status={status} />
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      {token.preview}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      <Timestamp value={token.created_at} />
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      <Timestamp value={token.expires_at} />
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      <Timestamp value={token.last_used_at} />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7"
+                        aria-label={`Revoke ${token.name}`}
+                        title="Revoke MCP token"
+                        disabled={!canRevoke || status === "revoked"}
+                        onClick={() => onRevoke(token)}
+                      >
+                        <CircleXIcon className="size-3.5 text-destructive" />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </DetailSection>
       </div>
     </div>
   )
 }
 
 /**
- * Workspace MCP token management screen.
+ * Workspace MCP access screen: one accordion per user with their MCP API
+ * tokens and the MCP clients and IP addresses that connected by OAuth or token.
  */
 export function WorkspaceMcpAccess() {
   const workspaceId = useWorkspaceId()
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
+  const { user: currentUser } = useAuth()
+  const canManageAllUsers = useScopeCheck("workspace:update") === true
   const [createOpen, setCreateOpen] = useState(false)
   const [issuedCredential, setIssuedCredential] =
     useState<MCPPersonalAccessTokenIssueResponse | null>(null)
-  const [revokeTarget, setRevokeTarget] =
-    useState<MCPPersonalAccessTokenRead | null>(null)
+  const [revokeTarget, setRevokeTarget] = useState<{
+    token: MCPPersonalAccessTokenRead
+    email: string
+  } | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [statusFilter, setStatusFilter] = useState<TokenStatusFilter>("all")
+  const [statusFilter, setStatusFilter] = useState<AccessStatusFilter>(
+    DEFAULT_STATUS_FILTER
+  )
+  const [credentialFilter, setCredentialFilter] =
+    useState<CredentialFilter>("all")
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null)
 
   const {
-    tokens,
-    nextCursor,
+    users,
     isLoading,
     error,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
     createToken,
     createPending,
     revokeToken,
     revokePending,
-  } = useWorkspaceMcpPersonalAccessTokens(workspaceId)
+  } = useWorkspaceMcpAccess(workspaceId, {
+    status: statusFilter === "all" ? undefined : statusFilter,
+    credentialType: credentialFilter === "all" ? undefined : credentialFilter,
+  })
 
-  const filteredTokens = useMemo(
-    () =>
-      tokens.filter((token) => {
-        const status = getTokenStatus(token)
-        return (
-          (statusFilter === "all" || status === statusFilter) &&
-          tokenMatchesSearch(token, searchQuery)
-        )
-      }),
-    [searchQuery, statusFilter, tokens]
+  const filteredUsers = useMemo(
+    () => users.filter((user) => userMatchesSearch(user, searchQuery)),
+    [searchQuery, users]
   )
 
   const hasActiveFilters =
-    searchQuery.trim().length > 0 || statusFilter !== "all"
+    searchQuery.trim().length > 0 ||
+    statusFilter !== DEFAULT_STATUS_FILTER ||
+    credentialFilter !== "all"
 
   const handleCreateSignalConsumed = useCallback(() => {
     if (!pathname || !searchParams?.get(CREATE_MCP_TOKEN_PARAM)) {
@@ -510,10 +722,10 @@ export function WorkspaceMcpAccess() {
       return
     }
     try {
-      await revokeToken(revokeTarget.id)
+      await revokeToken(revokeTarget.token.id)
       toast({
         title: "MCP token revoked",
-        description: `${revokeTarget.name} can no longer authenticate.`,
+        description: `${revokeTarget.token.name} can no longer authenticate.`,
       })
       setRevokeTarget(null)
     } catch (revokeError) {
@@ -525,11 +737,166 @@ export function WorkspaceMcpAccess() {
     }
   }
 
+  // Search only covers loaded pages, so keep this reachable with no matches.
+  const loadMore = hasNextPage ? (
+    <div className="px-4 py-3">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={isFetchingNextPage}
+        onClick={() => void fetchNextPage()}
+      >
+        {isFetchingNextPage ? "Loading..." : "Load more"}
+      </Button>
+    </div>
+  ) : null
+
+  function renderBody() {
+    if (isLoading) {
+      return (
+        <div className="px-4 py-3 text-sm text-muted-foreground">
+          Loading MCP access...
+        </div>
+      )
+    }
+    if (users.length === 0 && !hasActiveFilters) {
+      return (
+        <Empty className="h-full rounded-none border-0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <TerminalIcon />
+            </EmptyMedia>
+            <EmptyTitle>No active MCP access</EmptyTitle>
+            <EmptyDescription>
+              Users appear here after they create an MCP token or connect an MCP
+              client with OAuth.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )
+    }
+    if (filteredUsers.length === 0) {
+      return (
+        <div className="flex h-full flex-col">
+          <Empty className="flex-1 rounded-none border-0">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <SearchIcon />
+              </EmptyMedia>
+              <EmptyTitle>No matching MCP access</EmptyTitle>
+              <EmptyDescription>
+                Adjust the search query or filters to find a user.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+          {loadMore}
+        </div>
+      )
+    }
+    return (
+      <div className="divide-y divide-border/50">
+        {filteredUsers.map((user) => {
+          const isExpanded = expandedUserId === user.user_id
+          const isOwnAccess = currentUser?.id === user.user_id
+          function toggle() {
+            setExpandedUserId(isExpanded ? null : user.user_id)
+          }
+
+          return (
+            <div key={user.user_id}>
+              <div
+                className={cn(
+                  "flex cursor-pointer items-center gap-3 px-3 py-2 text-left transition-colors",
+                  "hover:bg-muted/50",
+                  isExpanded && "bg-muted/30"
+                )}
+                role="button"
+                tabIndex={0}
+                onClick={toggle}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault()
+                    toggle()
+                  }
+                }}
+                aria-expanded={isExpanded}
+              >
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center">
+                  <ChevronRightIcon
+                    className={cn(
+                      "size-4 text-muted-foreground transition-transform duration-200",
+                      isExpanded && "rotate-90"
+                    )}
+                  />
+                </div>
+
+                <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <UserIcon className="size-4 shrink-0 text-muted-foreground" />
+                    <span
+                      className="min-w-0 truncate text-xs font-medium"
+                      title={user.email}
+                    >
+                      {user.email}
+                    </span>
+                  </div>
+
+                  <div className="w-[90px] shrink-0">
+                    <StatusBadge
+                      status={user.is_active ? "active" : "inactive"}
+                    />
+                  </div>
+
+                  <div className="flex w-[150px] shrink-0 items-center gap-2">
+                    <CountBadge
+                      label="MCP API tokens"
+                      count={user.tokens?.length ?? 0}
+                    >
+                      <KeyRoundIcon className="size-3 shrink-0 text-muted-foreground" />
+                    </CountBadge>
+                    <CountBadge
+                      label="connections"
+                      count={user.connections?.length ?? 0}
+                    >
+                      <PlugIcon className="size-3 shrink-0 text-muted-foreground" />
+                    </CountBadge>
+                  </div>
+
+                  <span
+                    className="w-[200px] shrink-0 truncate text-xs text-muted-foreground"
+                    title={formatFullTimestamp(user.last_connected_at)}
+                  >
+                    {user.last_connected_at
+                      ? `Last connected ${formatRelativeTimestamp(user.last_connected_at)}`
+                      : "Never connected"}
+                  </span>
+                </div>
+              </div>
+
+              {isExpanded ? (
+                <UserDetailPanel
+                  user={user}
+                  canRevoke={isOwnAccess || canManageAllUsers}
+                  onRevoke={(token) =>
+                    setRevokeTarget({ token, email: user.email })
+                  }
+                />
+              ) : null}
+            </div>
+          )
+        })}
+
+        {loadMore}
+      </div>
+    )
+  }
+
   if (error) {
     return (
       <AlertNotification
         level="error"
-        message={`Error loading MCP tokens: ${error.message}`}
+        message={`Error loading MCP access: ${error.message}`}
       />
     )
   }
@@ -539,34 +906,38 @@ export function WorkspaceMcpAccess() {
       <div className="shrink-0">
         <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
           <ListHeaderSearch
-            placeholder="Search MCP tokens..."
+            placeholder="Search users, MCP clients, IP addresses..."
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
           />
 
           <div className="ml-auto flex items-center gap-3">
             <span className="text-xs text-muted-foreground">
-              {filteredTokens.length} tokens
+              {filteredUsers.length}{" "}
+              {filteredUsers.length === 1 ? "user" : "users"}
             </span>
           </div>
         </header>
 
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
           {STATUS_FILTERS.map((filterOption) => (
-            <button
+            <FilterChip
               key={filterOption.value}
-              type="button"
+              label={filterOption.label}
+              selected={statusFilter === filterOption.value}
               onClick={() => setStatusFilter(filterOption.value)}
-              className={cn(
-                "flex h-6 items-center rounded-md border border-input bg-transparent px-2 text-xs font-medium transition-colors",
-                "hover:bg-muted/50",
-                statusFilter === filterOption.value
-                  ? "border-primary/50 bg-primary/5 text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {filterOption.label}
-            </button>
+            />
+          ))}
+
+          <div className="mx-1 h-4 w-px bg-border" />
+
+          {CREDENTIAL_FILTERS.map((filterOption) => (
+            <FilterChip
+              key={filterOption.value}
+              label={filterOption.label}
+              selected={credentialFilter === filterOption.value}
+              onClick={() => setCredentialFilter(filterOption.value)}
+            />
           ))}
 
           {hasActiveFilters ? (
@@ -574,7 +945,8 @@ export function WorkspaceMcpAccess() {
               type="button"
               onClick={() => {
                 setSearchQuery("")
-                setStatusFilter("all")
+                setStatusFilter(DEFAULT_STATUS_FILTER)
+                setCredentialFilter("all")
               }}
               className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
@@ -584,55 +956,7 @@ export function WorkspaceMcpAccess() {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        {isLoading ? (
-          <div className="px-4 py-3 text-sm text-muted-foreground">
-            Loading MCP tokens...
-          </div>
-        ) : tokens.length === 0 ? (
-          <Empty className="h-full rounded-none border-0">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <TerminalIcon />
-              </EmptyMedia>
-              <EmptyTitle>No MCP tokens</EmptyTitle>
-              <EmptyDescription>
-                Create a workspace-scoped token for MCP clients that cannot use
-                OIDC.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : filteredTokens.length === 0 ? (
-          <Empty className="h-full rounded-none border-0">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <SearchIcon />
-              </EmptyMedia>
-              <EmptyTitle>No matching MCP tokens</EmptyTitle>
-              <EmptyDescription>
-                Adjust the search query or filters to find a token.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <div className="divide-y divide-border/50">
-            {filteredTokens.map((token) => (
-              <TokenRow
-                key={token.id}
-                token={token}
-                canManage
-                onRevoke={setRevokeTarget}
-              />
-            ))}
-          </div>
-        )}
-
-        {nextCursor ? (
-          <p className="px-4 py-3 text-xs text-muted-foreground">
-            Only the first page of MCP tokens is shown in this view.
-          </p>
-        ) : null}
-      </div>
+      <div className="min-h-0 flex-1 overflow-auto">{renderBody()}</div>
 
       <CreateTokenDialog
         open={createOpen}
@@ -652,8 +976,10 @@ export function WorkspaceMcpAccess() {
           <AlertDialogHeader>
             <AlertDialogTitle>Revoke MCP token?</AlertDialogTitle>
             <AlertDialogDescription>
-              This immediately prevents {revokeTarget?.name ?? "this token"}{" "}
-              from authenticating to the MCP server.
+              This immediately prevents{" "}
+              {revokeTarget?.token.name ?? "this token"}, owned by{" "}
+              {revokeTarget?.email ?? "this user"}, from authenticating to the
+              MCP server.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

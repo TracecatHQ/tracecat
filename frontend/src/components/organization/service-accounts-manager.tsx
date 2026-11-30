@@ -75,7 +75,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
-import { getDisplayName } from "@/lib/auth"
 import type { TracecatApiError } from "@/lib/errors"
 import { useQuery } from "@/lib/query"
 import {
@@ -203,19 +202,24 @@ const SERVICE_ACCOUNT_STATUS_FILTERS: Array<{
   value: ServiceAccountStatusFilter
   label: string
 }> = [
-  { value: "all", label: "All" },
   { value: "active", label: "Active" },
   { value: "disabled", label: "Disabled" },
   { value: "no-active-key", label: "No active key" },
+  { value: "all", label: "All" },
 ]
 
+const DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER: ServiceAccountStatusFilter =
+  "active"
+
 const SERVICE_ACCOUNT_NAME_COLUMN_CLASS =
-  "min-w-0 w-[280px] shrink-0 truncate text-xs font-medium"
+  "min-w-0 w-[220px] shrink-0 truncate text-xs font-medium"
 const SERVICE_ACCOUNT_STATUS_COLUMN_CLASS = "w-[120px] shrink-0"
 const SERVICE_ACCOUNT_DESCRIPTION_COLUMN_CLASS =
   "min-w-0 flex-1 truncate text-xs text-muted-foreground"
 const SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS =
-  "w-[180px] shrink-0 truncate text-xs text-muted-foreground"
+  "w-[260px] shrink-0 truncate text-left text-xs text-muted-foreground"
+const SERVICE_ACCOUNT_SUMMARY_COLUMN_CLASS =
+  "flex w-[130px] shrink-0 items-center gap-2"
 const INLINE_NAME_HIGHLIGHT_CLASS =
   "mx-1 inline-flex rounded bg-secondary px-1.5 py-0.5 align-middle font-mono text-xs font-normal text-foreground"
 
@@ -238,7 +242,7 @@ function getUserDisplayName(
   userId: string | null | undefined
 ): string | null {
   if (user) {
-    return getDisplayName(user)
+    return user.email
   }
   if (!userId) {
     return null
@@ -641,8 +645,9 @@ export function ServiceAccountsManager({
   const [issuedCredential, setIssuedCredential] =
     useState<ServiceAccountApiKeyIssueResponse | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [statusFilter, setStatusFilter] =
-    useState<ServiceAccountStatusFilter>("all")
+  const [statusFilter, setStatusFilter] = useState<ServiceAccountStatusFilter>(
+    DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER
+  )
   const [expandedServiceAccountId, setExpandedServiceAccountId] = useState<
     string | null
   >(null)
@@ -708,7 +713,8 @@ export function ServiceAccountsManager({
   )
 
   const hasActiveFilters =
-    searchQuery.trim().length > 0 || statusFilter !== "all"
+    searchQuery.trim().length > 0 ||
+    statusFilter !== DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER
 
   const openCreateDialog = () => {
     setEditingServiceAccount(null)
@@ -943,7 +949,7 @@ export function ServiceAccountsManager({
               type="button"
               onClick={() => {
                 setSearchQuery("")
-                setStatusFilter("all")
+                setStatusFilter(DEFAULT_SERVICE_ACCOUNT_STATUS_FILTER)
               }}
               className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
@@ -1060,11 +1066,14 @@ export function ServiceAccountsManager({
                         {serviceAccount.description ?? ""}
                       </span>
 
-                      <span className={SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS}>
+                      <span
+                        className={SERVICE_ACCOUNT_CREATOR_COLUMN_CLASS}
+                        title={ownerLabel ?? undefined}
+                      >
                         {ownerLabel ? `Created by ${ownerLabel}` : ""}
                       </span>
 
-                      <div className="flex min-w-0 items-center gap-2">
+                      <div className={SERVICE_ACCOUNT_SUMMARY_COLUMN_CLASS}>
                         <Badge
                           variant="secondary"
                           className="h-5 shrink-0 gap-1 px-1.5 py-0 text-[10px] font-normal"

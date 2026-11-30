@@ -706,6 +706,8 @@ import type {
   ManagedResourcesListDetachedCopiesResponse,
   ManagedResourcesListManagedResourcesData,
   ManagedResourcesListManagedResourcesResponse,
+  McpAccessListMcpAccessUsersData,
+  McpAccessListMcpAccessUsersResponse,
   McpIntegrationsConnectMcpIntegrationData,
   McpIntegrationsConnectMcpIntegrationResponse,
   McpIntegrationsConnectPlatformMcpCatalogData,
@@ -1273,18 +1275,6 @@ import type {
   VcsSaveGithubAppCredentialsResponse,
   VcsSaveGitlabTokenCredentialsData,
   VcsSaveGitlabTokenCredentialsResponse,
-  WatchtowerDisableWatchtowerAgentData,
-  WatchtowerDisableWatchtowerAgentResponse,
-  WatchtowerEnableWatchtowerAgentData,
-  WatchtowerEnableWatchtowerAgentResponse,
-  WatchtowerListWatchtowerAgentSessionsData,
-  WatchtowerListWatchtowerAgentSessionsResponse,
-  WatchtowerListWatchtowerAgentsData,
-  WatchtowerListWatchtowerAgentsResponse,
-  WatchtowerListWatchtowerSessionToolCallsData,
-  WatchtowerListWatchtowerSessionToolCallsResponse,
-  WatchtowerRevokeWatchtowerSessionData,
-  WatchtowerRevokeWatchtowerSessionResponse,
   WorkflowExecutionsBulkResetWorkflowExecutionsData,
   WorkflowExecutionsBulkResetWorkflowExecutionsResponse,
   WorkflowExecutionsCancelWorkflowExecutionData,
@@ -2358,6 +2348,43 @@ export const mcpPersonalAccessTokensRevokeMcpPersonalAccessToken = (
     path: {
       token_id: data.tokenId,
       workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Mcp Access Users
+ * List users with MCP credentials and their client connections.
+ *
+ * Callers without `workspace:update` only see their own entry.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @param data.status
+ * @param data.credentialType
+ * @returns CursorPaginatedResponse_MCPAccessUserRead_ Successful Response
+ * @throws ApiError
+ */
+export const mcpAccessListMcpAccessUsers = (
+  data: McpAccessListMcpAccessUsersData
+): CancelablePromise<McpAccessListMcpAccessUsersResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/mcp-access/users",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+      status: data.status,
+      credential_type: data.credentialType,
     },
     errors: {
       422: "Validation Error",
@@ -10148,168 +10175,6 @@ export const approvalsDeleteApproval = (
     },
     errors: {
       403: "The agent's approver policy refuses the decider",
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Watchtower Agents
- * @param data The data for the request.
- * @param data.limit
- * @param data.cursor
- * @param data.agentType
- * @param data.status
- * @returns WatchtowerAgentListResponse Successful Response
- * @throws ApiError
- */
-export const watchtowerListWatchtowerAgents = (
-  data: WatchtowerListWatchtowerAgentsData = {}
-): CancelablePromise<WatchtowerListWatchtowerAgentsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/watchtower/monitor/agents",
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      agent_type: data.agentType,
-      status: data.status,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Watchtower Agent Sessions
- * @param data The data for the request.
- * @param data.agentId
- * @param data.limit
- * @param data.cursor
- * @param data.workspaceId
- * @param data.state
- * @returns WatchtowerAgentSessionListResponse Successful Response
- * @throws ApiError
- */
-export const watchtowerListWatchtowerAgentSessions = (
-  data: WatchtowerListWatchtowerAgentSessionsData
-): CancelablePromise<WatchtowerListWatchtowerAgentSessionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/watchtower/monitor/agents/{agent_id}/sessions",
-    path: {
-      agent_id: data.agentId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      workspace_id: data.workspaceId,
-      state: data.state,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Watchtower Session Tool Calls
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.limit
- * @param data.cursor
- * @param data.status
- * @returns WatchtowerAgentToolCallListResponse Successful Response
- * @throws ApiError
- */
-export const watchtowerListWatchtowerSessionToolCalls = (
-  data: WatchtowerListWatchtowerSessionToolCallsData
-): CancelablePromise<WatchtowerListWatchtowerSessionToolCallsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/watchtower/monitor/sessions/{session_id}/tool-calls",
-    path: {
-      session_id: data.sessionId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      status: data.status,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Revoke Watchtower Session
- * @param data The data for the request.
- * @param data.sessionId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const watchtowerRevokeWatchtowerSession = (
-  data: WatchtowerRevokeWatchtowerSessionData
-): CancelablePromise<WatchtowerRevokeWatchtowerSessionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/watchtower/monitor/sessions/{session_id}/revoke",
-    path: {
-      session_id: data.sessionId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Disable Watchtower Agent
- * @param data The data for the request.
- * @param data.agentId
- * @param data.requestBody
- * @returns void Successful Response
- * @throws ApiError
- */
-export const watchtowerDisableWatchtowerAgent = (
-  data: WatchtowerDisableWatchtowerAgentData
-): CancelablePromise<WatchtowerDisableWatchtowerAgentResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/watchtower/monitor/agents/{agent_id}/disable",
-    path: {
-      agent_id: data.agentId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Enable Watchtower Agent
- * @param data The data for the request.
- * @param data.agentId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const watchtowerEnableWatchtowerAgent = (
-  data: WatchtowerEnableWatchtowerAgentData
-): CancelablePromise<WatchtowerEnableWatchtowerAgentResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/watchtower/monitor/agents/{agent_id}/enable",
-    path: {
-      agent_id: data.agentId,
-    },
-    errors: {
       422: "Validation Error",
     },
   })

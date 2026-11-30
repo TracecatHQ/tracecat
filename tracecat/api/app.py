@@ -41,7 +41,6 @@ from tracecat_ee.tunnels.gateways import (
 )
 from tracecat_ee.tunnels.router import gateway_router as tunnel_gateway_router
 from tracecat_ee.tunnels.router import router as tunnels_router
-from tracecat_ee.watchtower.router import router as watchtower_router
 
 from tracecat import __version__ as APP_VERSION
 from tracecat import config
@@ -208,6 +207,7 @@ from tracecat.managed_resources.guard import (
     ManagedResourceLockedError,
 )
 from tracecat.managed_resources.router import router as managed_resources_router
+from tracecat.mcp.access.router import router as mcp_access_router
 from tracecat.mcp.oidc import router as mcp_oidc_router
 from tracecat.mcp.personal_access_tokens.router import (
     router as mcp_personal_access_tokens_router,
@@ -842,6 +842,7 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(embedding_configuration_router)
     app.include_router(workspace_service_accounts_router)
     app.include_router(mcp_personal_access_tokens_router)
+    app.include_router(mcp_access_router)
     _include_workspace_scoped_router(app, workflow_management_router)
     _include_workspace_scoped_router(app, workflow_executions_workflow_router)
     _include_workspace_scoped_router(app, workflow_graph_router)
@@ -882,7 +883,6 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, skill_tags_router)
     _include_workspace_scoped_router(app, agent_session_router)
     _include_workspace_scoped_router(app, approvals_router)
-    app.include_router(watchtower_router)
     app.include_router(admin_router)
     app.include_router(admin_agent_router, prefix="/admin")
     app.include_router(admin_build_router, prefix="/admin")
