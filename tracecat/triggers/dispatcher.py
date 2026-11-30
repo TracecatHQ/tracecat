@@ -26,14 +26,15 @@ with workflow.unsafe.imports_passed_through():
         read_backlog,
         record_backlog,
     )
+    from tracecat.triggers.dispatch_types import Backlog
 
 TRIGGER_EVENT_DISPATCHER_ID = "trigger-event-dispatcher"
 _POLL_INTERVAL_SECONDS = 1.0
 _IDLE_RETURN_SECONDS = 300.0
 _STOPPED_COUNT_INTERVAL_SECONDS = 60.0
 # When this worker last counted stopped rows. Kept across activity calls: the
-# workflow calls the wait activity before every dispatch activity, so a
-# per-call timer would count on every one while rows keep arriving.
+# wait and the dispatch activity both sample, and a per-call timer would count
+# on every call while rows keep arriving.
 _stopped_counted_at: float | None = None
 _RECONCILE_TIMEOUT_SECONDS = 30
 _RETRY_DELAY_SECONDS = 30
@@ -53,6 +54,22 @@ _ACTIVITY_RETRY_POLICY = RetryPolicy(
 )
 
 
+async def _sample_backlog() -> Backlog:
+    """Read and record the alert inputs; stopped rows at most once a minute."""
+    global _stopped_counted_at
+    now = time.monotonic()
+    count_stopped = (
+        _stopped_counted_at is None
+        or now - _stopped_counted_at >= _STOPPED_COUNT_INTERVAL_SECONDS
+    )
+    async with get_async_session_bypass_rls_context_manager() as session:
+        backlog = await read_backlog(session, count_stopped=count_stopped)
+    if count_stopped:
+        _stopped_counted_at = now
+    record_backlog(backlog)
+    return backlog
+
+
 @activity.defn
 async def wait_for_trigger_events() -> bool:
     """Return True as soon as a row is ready, or False after 5 idle minutes.
@@ -60,19 +77,9 @@ async def wait_for_trigger_events() -> bool:
     Each poll also records the oldest ready row's wait, and once a minute the
     stopped rows, so the alert inputs stay current while the outbox is idle.
     """
-    global _stopped_counted_at
     deadline = time.monotonic() + _IDLE_RETURN_SECONDS
     while True:
-        now = time.monotonic()
-        count_stopped = (
-            _stopped_counted_at is None
-            or now - _stopped_counted_at >= _STOPPED_COUNT_INTERVAL_SECONDS
-        )
-        async with get_async_session_bypass_rls_context_manager() as session:
-            backlog = await read_backlog(session, count_stopped=count_stopped)
-        if count_stopped:
-            _stopped_counted_at = now
-        record_backlog(backlog)
+        backlog = await _sample_backlog()
         if backlog.has_ready_rows:
             return True
         if time.monotonic() >= deadline:
@@ -99,8 +106,14 @@ async def dispatch_trigger_events() -> int:
     """
     deadline = time.monotonic() + _DISPATCH_BUDGET_SECONDS
     claimed = 0
+    sampled_at = time.monotonic()
     while True:
         activity.heartbeat()
+        # Keep the alert inputs current while a backlog drains, at the idle
+        # poll's rate.
+        if time.monotonic() - sampled_at >= _POLL_INTERVAL_SECONDS:
+            sampled_at = time.monotonic()
+            await _sample_backlog()
         # A new dispatcher per batch, so each batch reads entitlements afresh.
         dispatcher = TriggerOutboxDispatcher(heartbeat=activity.heartbeat)
         result = await dispatcher.dispatch_batch()

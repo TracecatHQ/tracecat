@@ -978,6 +978,36 @@ async def test_one_activity_dispatches_batches_until_no_row_is_ready(
     assert len(heartbeats) == len(batches) + 250
 
 
+async def test_the_alert_inputs_stay_current_while_a_backlog_drains(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The oldest ready row's wait is recorded between batches, not only when idle."""
+    monkeypatch.setattr(dispatcher_module, "_POLL_INTERVAL_SECONDS", 0.0)
+    recorded: list[Backlog] = []
+    monkeypatch.setattr(dispatcher_module, "record_backlog", recorded.append)
+
+    @contextlib.asynccontextmanager
+    async def _session() -> AsyncIterator[AsyncSession]:
+        yield outbox
+
+    monkeypatch.setattr(
+        dispatcher_module, "get_async_session_bypass_rls_context_manager", _session
+    )
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    for i in range(250):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 250
+
+    # One sample before each of the four picks: three batches, then none ready.
+    assert [b.has_ready_rows for b in recorded] == [True, True, True, False]
+
+
 async def test_the_activity_returns_after_its_time_budget(
     outbox: AsyncSession,
     svc_workspace: Workspace,
