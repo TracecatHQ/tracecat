@@ -7133,7 +7133,8 @@ async def list_triggers(
     for each matching event. Kind `object_storage` fires once per object
     created in its source whose key starts with `config.key_prefix`. Kind
     `schedule` is a workflow schedule (the same one a workflow's `schedules`
-    holds): it runs its one bound workflow on `config.cron` or `config.every`.
+    holds): it runs its own workflow on `config.cron` or `config.every`, and,
+    with the `trigger_targets` plan feature, its other online bindings too.
     Kind `webhook` is a workflow's webhook (the one `get_webhook` shows),
     listed once it has been turned on: it runs its one bound workflow for each
     request to `config.url`. Kind `case_trigger` is a workflow's case trigger
@@ -7239,11 +7240,13 @@ async def list_trigger_runs(
     Covers runs started since the `TracecatTriggerId` link shipped, by object
     storage triggers and by webhooks and case triggers listed in the Triggers
     tab. A schedule trigger lists every run its schedule started, older ones
-    included, found by Temporal's built-in `TemporalScheduledById`. Needs
+    included, found by Temporal's built-in `TemporalScheduledById`, plus the
+    runs of its other targets (linked by `TracecatTriggerId`). Needs
     `trigger:read` and the trigger kind's read scope (`schedule:read` for
     schedules, `workflow:read` for webhooks and case triggers); workflow runs
     also need `workflow:read` and agent runs `agent:read`; with only one, only
-    that kind is listed. Schedules start workflow runs only.
+    that kind is listed. A schedule needs `workflow:read`; its agent runs
+    (from agent targets) are listed too with `agent:read`.
 
     Args:
         workspace_id: The workspace ID.
@@ -7374,8 +7377,8 @@ async def create_trigger(
     schedule, bound to that workflow; the workflow must have been saved. It
     needs `schedule:create`, `schedule:read` and `workflow:execute`. A
     schedule always starts its workflow. With the `trigger_targets` plan
-    feature, `create_trigger_binding` adds other workflows and agents, each
-    started once per fire; without it, it refuses one.
+    feature, `create_trigger_binding` adds other workflows and agents; each
+    online one starts once per fire. Without it, it refuses one.
 
     For `{"kind": "webhook", "workflow_id": ...}` (plus optional `methods`,
     `allowlisted_cidrs` and `include_headers`), this makes the workflow's

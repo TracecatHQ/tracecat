@@ -58,7 +58,7 @@ from tracecat.triggers.schemas import (
     WorkflowBindingTarget,
 )
 from tracecat.triggers.service import TriggersService
-from tracecat.triggers.start import trigger_exec_id
+from tracecat.triggers.start import trigger_exec_id, trigger_run_uuid
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.schedules import bridge, starter
 from tracecat.workflow.schedules.schemas import (
@@ -403,6 +403,40 @@ async def test_a_target_added_right_after_create_waits_for_the_schedule(
     assert len(await _binding_rows(session, setup.trigger_id)) == 2
 
 
+async def test_a_failed_commit_switches_the_action_back(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    triggers: TriggersService,
+    plan: _Plan,
+    temporal: _Temporal,
+    switch_backs: list[uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The switch to the starter happens before the commit; a rollback undoes it."""
+    setup = await _schedule_trigger(session, triggers, svc_workspace)
+    real_commit = session.commit
+
+    async def _fail_once() -> None:
+        monkeypatch.setattr(session, "commit", real_commit)
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(session, "commit", _fail_once)
+    with pytest.raises(RuntimeError, match="went away"):
+        await triggers.create_binding(setup.trigger_id, _bind_workflow(setup.other))
+
+    assert temporal.to_starter == [setup.schedule_id]
+    # The switch back re-reads the bindings under the lock: only the own
+    # workflow is left, so the action goes back to it.
+    assert switch_backs == [setup.trigger_id]
+    assert await _binding_rows(session, setup.trigger_id) == [
+        ("workflow", setup.own, None, "online")
+    ]
+
+    # A committed change leaves the starter in place.
+    await triggers.create_binding(setup.trigger_id, _bind_workflow(setup.other))
+    assert switch_backs == [setup.trigger_id]
+
+
 async def test_the_own_workflow_cannot_be_removed_from_the_targets(
     session: AsyncSession,
     svc_workspace: Workspace,
@@ -661,6 +695,10 @@ async def test_a_git_sync_keeps_an_unchanged_schedule_with_targets(
 class _Starts:
     workflows: list[dict[str, Any]] = field(default_factory=list)
     agents: list[dict[str, Any]] = field(default_factory=list)
+    runs: set[str] = field(default_factory=set)
+    """Workflow run IDs Temporal holds; a start with a held ID is rejected."""
+    turns: set[tuple[uuid.UUID, str]] = field(default_factory=set)
+    """Agent turns by (session ID, request ID); a repeat returns the first."""
     fail_binding: uuid.UUID | None = None
     entitled: bool = True
 
@@ -682,12 +720,20 @@ def starts(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> _Starts:
         target: WorkflowTarget = kwargs["target"]
         if target.binding_id == recorded.fail_binding:
             raise RuntimeError("Temporal is unavailable")
-        seen = {w["wf_exec_id"] for w in recorded.workflows}
         recorded.workflows.append(kwargs | {"role": executions.role})
-        return "already_started" if kwargs["wf_exec_id"] in seen else "started"
+        # Temporal's REJECT_DUPLICATE: a held run ID starts nothing.
+        if kwargs["wf_exec_id"] in recorded.runs:
+            return "already_started"
+        recorded.runs.add(kwargs["wf_exec_id"])
+        return "started"
 
     async def _start_agent(_: Any, **kwargs: Any) -> str:
         recorded.agents.append(kwargs)
+        # The session and request IDs a real start derives; a repeat of the
+        # same pair returns the first turn instead of starting another.
+        target: AgentTarget = kwargs["target"]
+        key = kwargs["occurrence_key"]
+        recorded.turns.add((trigger_run_uuid(target.binding_id, key), key))
         return "started"
 
     @contextlib.asynccontextmanager
@@ -867,17 +913,23 @@ async def test_a_retried_fire_starts_nothing_twice(
 
     with pytest.raises(RuntimeError, match="failed to start"):
         await starter.start_schedule_targets(fired.input)
-    first = [w["wf_exec_id"] for w in starts.workflows]
-    assert len(first) == 1
-    assert len(starts.agents) == 1
+    assert len(starts.runs) == 1
+    assert len(starts.turns) == 1
 
     starts.fail_binding = None
     await starter.start_schedule_targets(fired.input)
-    second = [w["wf_exec_id"] for w in starts.workflows[1:]]
-    assert first[0] in second
-    assert len(set(second)) == 2
-    # The agent turn's session and request IDs are fixed the same way.
-    assert {a["occurrence_key"] for a in starts.agents} == {"2026-12-01T09:00:00+00:00"}
+
+    # Each workflow target ran once: the retry's start of the one that had
+    # started was rejected as a duplicate.
+    key = "2026-12-01T09:00:00+00:00"
+    assert starts.runs == {
+        trigger_exec_id(fired.setup.own_binding, key, fired.setup.own),
+        trigger_exec_id(fired.other_binding, key, fired.setup.other),
+    }
+    assert len(starts.workflows) == 3
+    # The agent was asked twice with the same session and request IDs: one turn.
+    assert len(starts.agents) == 2
+    assert starts.turns == {(trigger_run_uuid(fired.agent_binding, key), key)}
 
 
 async def test_without_the_feature_a_fire_starts_its_own_workflow_only(

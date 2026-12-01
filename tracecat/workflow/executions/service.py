@@ -2192,6 +2192,8 @@ class WorkflowExecutionsService:
             kwargs.setdefault(
                 "task_timeout", datetime.timedelta(seconds=float(task_timeout))
             )
+        if execution_timeout is not None and execution_timeout < datetime.timedelta(0):
+            raise ValueError("An execution timeout can't be negative")
         if execution_timeout is None:
             execution_timeout = await self._resolve_execution_timeout(
                 seconds=dsl.config.timeout

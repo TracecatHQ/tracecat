@@ -60,7 +60,10 @@ from tracecat.workflow.executions.enums import (
     WorkflowExecutionStatusLiteral,
 )
 from tracecat.workflow.executions.schemas import WorkflowExecutionRelationFilter
-from tracecat.workflow.executions.service import WorkflowExecutionsService
+from tracecat.workflow.executions.service import (
+    WorkflowExecutionsPage,
+    WorkflowExecutionsService,
+)
 from tracecat.workflow.executions.trigger_link import trigger_id_registered
 
 DSL_WORKFLOW_TYPE = "DSLWorkflow"
@@ -162,15 +165,26 @@ class TriggerRunsService(BaseWorkspaceService):
                 # found too. Runs the starter workflow started carry the
                 # trigger's ID instead, once the namespace has it.
                 linked = await trigger_id_registered(await get_temporal_client())
-                page = await executions.list_executions_paginated(
-                    pagination=params,
-                    scheduled_by=query_filter.scheduled_by,
-                    trigger_id=trigger.id if linked else None,
-                    workflow_types=workflow_types,
-                    workflow_id=workflow_id,
-                    statuses=statuses,
-                    relation=WorkflowExecutionRelationFilter.ROOT,
-                )
+
+                async def _schedule_page(*, linked: bool) -> WorkflowExecutionsPage:
+                    return await executions.list_executions_paginated(
+                        pagination=params,
+                        scheduled_by=query_filter.scheduled_by,
+                        trigger_id=trigger.id if linked else None,
+                        workflow_types=workflow_types,
+                        workflow_id=workflow_id,
+                        statuses=statuses,
+                        relation=WorkflowExecutionRelationFilter.ROOT,
+                    )
+
+                try:
+                    page = await _schedule_page(linked=linked)
+                except ValueError:
+                    # A cursor is tied to its query. One issued before the
+                    # namespace had TracecatTriggerId continues in that mode.
+                    if params.cursor is None or not linked:
+                        raise
+                    page = await _schedule_page(linked=False)
             else:
                 page = await executions.list_executions_paginated(
                     pagination=params,

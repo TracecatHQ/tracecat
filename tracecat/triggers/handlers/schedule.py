@@ -7,8 +7,9 @@ import uuid
 from collections.abc import Callable, Coroutine, Sequence
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
@@ -57,6 +58,9 @@ _SCHEDULE_TARGET_FIXED = (
     " another workflow."
 )
 
+
+_ROLLBACK_SWITCHES: set[asyncio.Task[None]] = set()
+"""Switch-backs scheduled by a rollback, held so they finish."""
 
 # A Temporal schedule not found yet is waited for this long in all, about 2 s,
 # while the trigger config lock is held.
@@ -265,6 +269,39 @@ async def sync_schedule_action(ctx: HandlerContext, trigger: Trigger) -> None:
             "The schedule couldn't be switched to start several targets."
             " Nothing was changed; try again.",
         ) from e
+    _switch_back_on_rollback(ctx.session, ctx.workspace_id, trigger.id)
+
+
+def _switch_back_on_rollback(
+    session: AsyncSession, workspace_id: uuid.UUID, trigger_id: uuid.UUID
+) -> None:
+    """If this transaction rolls back, put the schedule's action back in step.
+
+    The action was switched to the starter before the commit. If the commit
+    then fails, the targets the switch was for were never saved, so the
+    switch back runs: it reads the bindings again under the config lock and
+    switches only if the schedule's own workflow is its only target. Fires
+    once, for whichever of commit or rollback ends the transaction first.
+    """
+    loop = asyncio.get_running_loop()
+    done = False
+
+    def _on_commit(_: Session) -> None:
+        nonlocal done
+        done = True
+
+    def _on_rollback(_: Session, previous_transaction: SessionTransaction) -> None:
+        nonlocal done
+        # Only the outermost transaction: a savepoint rollback keeps the rest.
+        if done or previous_transaction.parent is not None:
+            return
+        done = True
+        task = loop.create_task(_switch_back_after_commit(workspace_id, trigger_id)())
+        _ROLLBACK_SWITCHES.add(task)
+        task.add_done_callback(_ROLLBACK_SWITCHES.discard)
+
+    event.listen(session.sync_session, "after_commit", _on_commit, once=True)
+    event.listen(session.sync_session, "after_soft_rollback", _on_rollback)
 
 
 async def _switch_to_starter(schedule_id: uuid.UUID) -> None:

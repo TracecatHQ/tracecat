@@ -367,6 +367,7 @@ async def _start_workflow(
     own = target.workflow_id == fire.own_workflow_id
     # Zero means no timeout, as on the schedule's own action: a zero
     # timedelta skips the workflow's own setting and sets none.
+    # A negative one is refused when starting (a permanent start error).
     own_timeout = timedelta(seconds=fire.timeout or 0)
     return await start_workflow_target(
         fire.own_executions if own else fire.executions,

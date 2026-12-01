@@ -18,6 +18,7 @@ import contextlib
 import uuid
 from collections.abc import AsyncGenerator, Iterator
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -84,10 +85,17 @@ def agent_starts() -> list[dict[str, Any]]:
 
 
 @pytest.fixture
+def closed() -> SimpleNamespace:
+    """Whether the starter's session is closed (set by ``wired``)."""
+    return SimpleNamespace(active=False)
+
+
+@pytest.fixture
 def wired(
     env: WorkflowEnvironment,
     session: AsyncSession,
     agent_starts: list[dict[str, Any]],
+    closed: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[Client]:
     """Point the bridge, the starts and the runs list at ``env``.
@@ -99,7 +107,25 @@ def wired(
 
     @contextlib.asynccontextmanager
     async def _session() -> AsyncGenerator[AsyncSession]:
-        yield session
+        # The activity reads everything, closes its session, then starts the
+        # targets. Any database use after that fails the test.
+        closed.active = False
+        try:
+            yield session
+        finally:
+            closed.active = True
+
+    def _guard(name: str) -> None:
+        real = getattr(session, name)
+
+        async def _checked(*args: Any, **kwargs: Any) -> Any:
+            assert not closed.active, f"session.{name} used after it was closed"
+            return await real(*args, **kwargs)
+
+        monkeypatch.setattr(session, name, _checked)
+
+    for name in ("execute", "scalar", "scalars", "flush", "commit", "get"):
+        _guard(name)
 
     async def _agent(_: Any, **kwargs: Any) -> str:
         agent_starts.append(kwargs)
@@ -323,6 +349,7 @@ async def test_a_fire_on_the_starter_starts_each_target_once(
     svc_workspace: Workspace,
     wired: Client,
     agent_starts: list[dict[str, Any]],
+    closed: SimpleNamespace,
 ) -> None:
     trigger_id, schedule_id, own = await _schedule(session, svc_role, svc_workspace)
     other = await _workflow(session, svc_workspace.id, "Report")
@@ -400,6 +427,8 @@ async def test_a_fire_on_the_starter_starts_each_target_once(
         assert attrs[TemporalSearchAttr.TRIGGER_ID.value] == str(trigger_id)
         assert attrs[TemporalSearchAttr.TRIGGER_TYPE.value] == "scheduled"
 
+    # The fire's target starts used no database session after its reads.
+    closed.active = False
     # The runs list reads both attributes: these runs carry the trigger ID.
     page = await TriggerRunsService(session, svc_role).list_runs(
         trigger_id, CursorPaginationParams(limit=10)

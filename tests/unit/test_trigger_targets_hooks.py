@@ -10,8 +10,9 @@ and a hook that raises refuses the change.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -206,14 +207,20 @@ def _bind(workflow_id: uuid.UUID) -> TriggerBindingCreate:
 _KINDS = pytest.mark.parametrize("kind", list(_HOOK_BY_KIND))
 
 
-def _refused_without_trigger_targets(kind: TriggerKind) -> Any:
+@contextlib.contextmanager
+def _refused_without_trigger_targets(kind: TriggerKind) -> Iterator[None]:
     """How a kind refuses a live target change without ``trigger_targets``.
 
-    A schedule keeps the refusal it gave before it could start other targets.
+    A schedule keeps the refusal it gave before it could start other targets;
+    other kinds name the missing plan feature.
     """
     if kind is TriggerKind.SCHEDULE:
-        return pytest.raises(TriggerError, match="runs its schedule's workflow only")
-    return pytest.raises(EntitlementRequired)
+        with pytest.raises(TriggerError, match="runs its schedule's workflow only"):
+            yield
+        return
+    with pytest.raises(EntitlementRequired) as e:
+        yield
+    assert e.value.entitlement == Entitlement.TRIGGER_TARGETS.value
 
 
 @_KINDS
