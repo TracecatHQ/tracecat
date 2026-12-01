@@ -238,7 +238,9 @@ async def test_admission_without_a_waiter_leaves_the_queue_alone(
     )
     await store.release(org_id, ACTIONS, "held", units=1)
 
-    await store.try_acquire(org_id, ACTIONS, "plain", units=1, limit=1, ttl_seconds=30)
+    assert await store.try_acquire(
+        org_id, ACTIONS, "plain", units=1, limit=1, ttl_seconds=30
+    ) == Admitted(in_use=1, limit=1)
 
     assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [waiter.member()]
 

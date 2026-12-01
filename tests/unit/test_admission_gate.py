@@ -704,13 +704,18 @@ async def test_pool_exhausted_after_a_lost_reply_still_releases() -> None:
         side_effect=[TimeoutError("reply lost"), RedisConnectionError("full")]
     )
     store.pool_exhausted = MagicMock(return_value=True)
+    # A responsive loop makes the timeout an outage, so the gate retries.
+    lag_sampler = MagicMock()
+    lag_sampler.max_lag_seconds = MagicMock(return_value=0.0)
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
         patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        patch.object(gate, "loop_lag", new=lag_sampler),
         pytest.raises(NotAdmittedError) as exc_info,
     ):
         await _admit(units=2)
     assert exc_info.value.reason is NotAdmittedReason.EXECUTOR_OVERLOADED
+    assert store.try_acquire.await_count == 2
     store.release.assert_awaited_once_with(ORG_ID, ACTIONS, "run:1:1", units=2)
 
 
