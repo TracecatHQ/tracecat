@@ -7294,8 +7294,9 @@ async def list_trigger_stopped_events(
 ) -> MCPPaginatedResponse[TriggerStoppedEventRead]:
     """List events a trigger matched that stopped retrying, newest first.
 
-    An `object_storage` trigger's event is retried with backoff when a target
-    fails to start, and stops after 8 attempts. Other kinds list none. The
+    An `object_storage` trigger's event, or a request to a `webhook` trigger
+    with wait mode off, is retried with backoff when a target fails to
+    start, and stops after 8 attempts. Other kinds list none. The
     event itself is not returned. An event is shared by every trigger on the
     same source whose key prefix matches it, so an error can name another
     such trigger's targets. Needs `trigger:read`, `workflow:read` and
@@ -7383,13 +7384,17 @@ async def create_trigger(
     online one starts once per fire. Without it, it refuses one.
 
     For `{"kind": "webhook", "workflow_id": ...}` (plus optional `methods`,
-    `allowlisted_cidrs` and `include_headers`), this makes the workflow's
-    existing webhook a trigger, bound to that workflow. Settings you leave
-    out keep the webhook's saved values, and so does its status unless you
-    pass `status`. The webhook URL does not change. It needs
+    `allowlisted_cidrs`, `include_headers` and `awaitable`), this makes the
+    workflow's existing webhook a trigger, bound to that workflow. Settings
+    you leave out keep the webhook's saved values, and so does its status
+    unless you pass `status`. The webhook URL does not change. It needs
     `workflow:update` and `workflow:execute`, and fails if the webhook already
-    is a trigger. Its target is fixed too. Manage its API key with the
-    workflow's webhook.
+    is a trigger. `awaitable` is wait mode, on by default: the webhook starts
+    its own workflow only and its `/wait` and `/draft` URLs work. With it off
+    (needs the `trigger_targets` plan feature; a managed workflow's webhook
+    keeps it on), each request starts every
+    online target, and `/wait` and `/draft` answer 409; add targets with
+    `create_trigger_binding`. Manage its API key with the workflow's webhook.
 
     For `{"kind": "case_trigger", "workflow_id": ...}` (plus optional
     `event_types` and `tag_filters`), this makes the workflow's existing case
@@ -7460,8 +7465,12 @@ async def update_trigger(
     `workflow_id` must stay the same. A `webhook` trigger's name, config and
     status are written through its webhook (as `update_webhook` does), so
     any change needs `workflow:update` on top of `trigger:update`; a config
-    sets the methods, allowlisted_cidrs and include_headers it names (the
-    rest keep their values), and its `workflow_id` must stay the same. A
+    sets the methods, allowlisted_cidrs, include_headers and awaitable it
+    names (the rest keep their values), and its `workflow_id` must stay the
+    same. Turning `awaitable` (wait mode) off needs the `trigger_targets` plan
+    feature and is refused for a managed workflow's webhook; turning it back
+    on needs the webhook's own workflow to be its only target, so remove the
+    others first. A
     `case_trigger` trigger is written through its case trigger (as
     `update_case_trigger` does) the same way, with `event_types` and
     `tag_filters`; any change needs `workflow:update` on top of
@@ -7509,17 +7518,20 @@ async def create_trigger_binding(
     `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a
     new session of the preset's current version with the instruction; the
     event is added to the first message as data. Needs `agent:execute`.
-    A trigger can be bound to the same target only once. A `webhook`
-    trigger's one target is its own workflow; it takes no other. A
-    `schedule` trigger always starts its own workflow, and with the
-    `trigger_targets` plan feature also every other online target, once per
-    fire (an agent gets the scheduled time and the schedule's inputs as
-    data); without the feature it takes no other target. A `case_trigger`
-    trigger takes other targets with the `trigger_targets` plan feature, and
-    each case event starts every online one once; its own workflow's binding
-    cannot be changed or removed. Its binding also needs `case:read`, since
-    each case event reaches the target. A `table` trigger's binding also
-    needs `table:read`, since each row reaches the target.
+    A trigger can be bound to the same target only once. A `schedule`
+    trigger always starts its own workflow, and with the `trigger_targets`
+    plan feature also every other online target, once per fire (an agent
+    gets the scheduled time and the schedule's inputs as data); without the
+    feature it takes no other target. A `webhook` trigger always keeps its
+    own workflow; other targets need the `trigger_targets` plan feature and
+    wait mode off (`awaitable` false, set with `update_trigger`). A webhook
+    target gets the request as today's webhook run does; an agent gets the
+    request body only, as data. A `case_trigger` trigger takes other targets
+    with the `trigger_targets` plan feature, and each case event starts every
+    online one once; its own workflow's binding cannot be changed or removed.
+    Its binding also needs `case:read`, since each case event reaches the
+    target. A `table` trigger's binding also needs `table:read`, since each
+    row reaches the target.
 
     Args:
         workspace_id: The workspace ID.
@@ -7554,10 +7566,9 @@ async def update_trigger_binding(
     online or changing its instruction needs `workflow:execute` or
     `agent:execute` for its target, as creating it does, and `table:read` for
     a `table` trigger, and `case:read` for a `case_trigger` trigger. The
-    target cannot change; add a new binding for another target. A `webhook`
-    trigger's binding, and a `schedule` or `case_trigger` trigger's own
-    workflow binding, cannot change: take the trigger offline instead. A
-    `schedule` or `case_trigger` trigger's other bindings need the
+    target cannot change; add a new binding for another target. A `schedule`,
+    `webhook` or `case_trigger` trigger's own workflow binding cannot change:
+    take the trigger offline instead. Their other bindings need the
     `trigger_targets` plan feature to go online or get a new instruction;
     taking one offline does not.
 

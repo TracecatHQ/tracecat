@@ -556,7 +556,7 @@ class TriggerOutboxDispatcher:
             wf_exec_id=trigger_exec_id(
                 target.binding_id, row.occurrence_key, target.workflow_id
             ),
-            payload=row.payload,
+            payload=handler.workflow_payload(row.payload, published),
             trigger_type=handler.trigger_type,
             trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
         )
@@ -580,7 +580,9 @@ class TriggerOutboxDispatcher:
         if handler.agent_event_notice is None:
             raise ValueError(f"Trigger kind {row.kind} has no agent event notice")
         message = build_agent_message(
-            target.instruction, row.payload, handler.agent_event_notice
+            target.instruction,
+            handler.agent_event(row.payload),
+            handler.agent_event_notice,
         )
         # The instruction is the workspace's own text; it still must not pass
         # for a channel message's envelope.

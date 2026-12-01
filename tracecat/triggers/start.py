@@ -39,6 +39,7 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.db.models import AgentPreset, AgentSession, Workflow, WorkflowDefinition
 from tracecat.dsl.common import DSLInput
+from tracecat.dsl.schemas import TriggerInputs
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
@@ -220,7 +221,7 @@ async def start_workflow_target(
     target: WorkflowTarget,
     published: PublishedWorkflow,
     wf_exec_id: WorkflowExecutionID,
-    payload: dict[str, Any] | None,
+    payload: TriggerInputs | None,
     trigger_type: TriggerType,
     trigger_chain: Sequence[uuid.UUID] = (),
     time_anchor: datetime | None = None,

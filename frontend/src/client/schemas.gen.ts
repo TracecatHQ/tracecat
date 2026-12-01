@@ -49270,6 +49270,13 @@ export const $WebhookRead = {
       title: "Include Headers",
       default: false,
     },
+    awaitable: {
+      type: "boolean",
+      title: "Awaitable",
+      description:
+        "Wait mode. Off: the webhook starts every target of its trigger, and /wait and /draft answer 409.",
+      default: true,
+    },
     workflow_id: {
       type: "string",
       title: "Workflow Id",
@@ -49445,6 +49452,13 @@ export const $WebhookTriggerConfig = {
         "Pass request headers and metadata to the workflow, not only the body",
       default: false,
     },
+    awaitable: {
+      type: "boolean",
+      title: "Awaitable",
+      description:
+        "Wait mode. On: the webhook starts its own workflow only, and its /wait and /draft URLs work. Off: it starts every online target, and /wait and /draft answer 409. Turning it off needs the trigger_targets plan feature; turning it on needs the webhook's own workflow to be its only target.",
+      default: true,
+    },
   },
   type: "object",
   required: ["kind", "workflow_id"],
@@ -49497,6 +49511,12 @@ export const $WebhookTriggerConfigRead = {
       type: "boolean",
       title: "Include Headers",
     },
+    awaitable: {
+      type: "boolean",
+      title: "Awaitable",
+      description:
+        "Wait mode: on, the webhook starts its own workflow only and /wait works; off, it starts every online target",
+    },
     url: {
       type: "string",
       title: "Url",
@@ -49522,6 +49542,7 @@ export const $WebhookTriggerConfigRead = {
     "methods",
     "allowlisted_cidrs",
     "include_headers",
+    "awaitable",
     "url",
     "api_key",
   ],
