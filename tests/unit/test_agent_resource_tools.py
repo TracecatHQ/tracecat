@@ -34,11 +34,13 @@ from tracecat.agent.resources.tools import (
     ResourceToolBuild,
     build_resource_tools,
     list_resource_tools,
+    resolve_resource_tool_call,
     resource_tool_call_args,
 )
 from tracecat.agent.resources.types import (
     ResourceBinding,
     ResourceOperation,
+    ResourceToolCall,
     ResourceToolGrant,
     merge_resource_bindings,
 )
@@ -372,6 +374,38 @@ async def test_model_args_never_override_pinned_values(
             workspace_id=svc_workspace.id,
         )
     assert exc.value.code == code
+
+
+@pytest.mark.anyio
+async def test_resolve_resource_tool_call_pins_the_granted_table(
+    tables: TablesService, svc_workspace: Workspace, svc_role: Role
+) -> None:
+    table = await _alerts(tables)
+    build = await build_resource_tools(
+        [_table_binding(table, ResourceAccess.READ)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
+    )
+    name = _names(build)["search_rows"]
+    assert svc_role.organization_id is not None
+    claims = MCPTokenClaims(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_role.organization_id,
+        session_id=uuid.uuid4(),
+        allowed_actions=[],
+        resource_grants=build.grants,
+    )
+
+    call = await resolve_resource_tool_call(name, {"search_term": "x"}, claims)
+
+    assert call == ResourceToolCall(
+        action="core.table.search_rows",
+        args=await resource_tool_call_args(
+            build.grants[name], {"search_term": "x"}, workspace_id=svc_workspace.id
+        ),
+    )
+    assert call.args["table"] == "alerts"
+    assert call.args["search_term"] == "x"
 
 
 @pytest.mark.anyio

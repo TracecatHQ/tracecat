@@ -39,11 +39,6 @@ if TYPE_CHECKING:
 TOOL_DESCRIPTION_MAX_CHARS = 500
 
 
-def safe_error_type(exc: BaseException) -> str:
-    """Return only the exception class name for log-safe reporting."""
-    return type(exc).__name__
-
-
 def sanitize_tool_description(description: str) -> str:
     """Collapse whitespace and cap length before prompt interpolation.
 

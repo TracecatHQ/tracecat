@@ -2,7 +2,7 @@ import asyncio
 import uuid
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import jwt
 import pytest
@@ -16,7 +16,7 @@ from temporalio.exceptions import CancelledError as TemporalCancelledError
 
 from tracecat.agent.backends.default import DefaultBackend
 from tracecat.agent.common.types import MCPHttpServerConfig, MCPToolDefinition
-from tracecat.agent.mcp import authorized_action, trusted_server
+from tracecat.agent.mcp import trusted_server
 from tracecat.agent.mcp.metadata import PROXY_TOOL_CALL_ID_KEY, PROXY_TOOL_METADATA_KEY
 from tracecat.agent.mcp.stdio_probe_types import StdioMCPProbeResult
 from tracecat.agent.mcp.stdio_runner import StdioMCPServer
@@ -223,7 +223,7 @@ async def test_execute_action_tool_forwards_tool_call_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute_action = AsyncMock(return_value={"ok": True})
-    monkeypatch.setattr(authorized_action, "execute_action", execute_action)
+    monkeypatch.setattr(trusted_server, "execute_action", execute_action)
 
     class _AsyncContext:
         async def __aenter__(self):
@@ -233,10 +233,7 @@ async def test_execute_action_tool_forwards_tool_call_id(
             return None
 
         async def resolve_lock_with_bindings(self, actions):
-            return RegistryLock(
-                origins={"tracecat_registry": "v1"},
-                actions=dict.fromkeys(actions, "tracecat_registry"),
-            )
+            return {"actions": actions}
 
     monkeypatch.setattr(
         trusted_server.RegistryLockService,
@@ -265,7 +262,7 @@ async def test_execute_action_tool_uses_registry_lock_from_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute_action = AsyncMock(return_value={"ok": True})
-    monkeypatch.setattr(authorized_action, "execute_action", execute_action)
+    monkeypatch.setattr(trusted_server, "execute_action", execute_action)
     monkeypatch.setattr(
         trusted_server.RegistryLockService,
         "with_session",
@@ -295,7 +292,7 @@ async def test_execute_action_tool_translates_remote_cancellation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        authorized_action,
+        trusted_server,
         "execute_action",
         AsyncMock(side_effect=TemporalCancelledError("tool cancelled")),
     )
@@ -317,7 +314,7 @@ async def test_execute_action_tool_error_does_not_chain_the_original(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        authorized_action,
+        trusted_server,
         "execute_action",
         AsyncMock(side_effect=RuntimeError("secret detail")),
     )
@@ -341,7 +338,7 @@ async def test_execute_action_tool_surfaces_builtin_registry_sync_pending(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        authorized_action,
+        trusted_server,
         "execute_action",
         AsyncMock(return_value={"ok": True}),
     )
@@ -1508,7 +1505,7 @@ async def test_token_scoped_mcp_lists_but_refuses_deferred_action(
         "fetch_tool_definitions_for_lock",
         fake_fetch_tool_definitions_for_lock,
     )
-    monkeypatch.setattr(authorized_action, "execute_action", execute_action)
+    monkeypatch.setattr(trusted_server, "execute_action", execute_action)
     monkeypatch.setattr(
         trusted_server,
         "get_http_headers",
@@ -1621,7 +1618,7 @@ async def test_token_scoped_mcp_refuses_deferred_action_in_another_spelling(
         "fetch_tool_definitions_for_lock",
         fake_fetch_tool_definitions_for_lock,
     )
-    monkeypatch.setattr(authorized_action, "execute_action", execute_action)
+    monkeypatch.setattr(trusted_server, "execute_action", execute_action)
     monkeypatch.setattr(
         trusted_server,
         "get_http_headers",
@@ -2018,20 +2015,20 @@ def _resource_claims(**kwargs: Any) -> MCPTokenClaims:
 async def test_resource_tool_runs_grant_action_with_pinned_args(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[tuple[str, dict[str, Any], str | None]] = []
+    calls: list[tuple[str, dict[str, Any], str | None, str | None]] = []
 
     async def fake_call_args(grant, args, *, workspace_id):
         assert PROXY_TOOL_METADATA_KEY not in args
         return {**args, "table": "alerts"}
 
     async def fake_execute(
-        action, args, claims, lock, *, tool_call_id=None, tunnel=None
+        action, args, claims, lock, tool_call_id=None, *, granted_by=None
     ):
-        calls.append((action, args, tool_call_id))
+        calls.append((action, args, tool_call_id, granted_by))
         return {"items": []}
 
     monkeypatch.setattr(resource_tools, "resource_tool_call_args", fake_call_args)
-    monkeypatch.setattr(authorized_action, "execute_action", fake_execute)
+    monkeypatch.setattr(trusted_server, "execute_action", fake_execute)
 
     result = await trusted_server.call_token_scoped_tool(
         "resource__table__alerts__search_rows",
@@ -2044,7 +2041,12 @@ async def test_resource_tool_runs_grant_action_with_pinned_args(
 
     assert result == '{"items": []}'
     assert calls == [
-        ("core.table.search_rows", {"search_term": "x", "table": "alerts"}, "call-1")
+        (
+            "core.table.search_rows",
+            {"search_term": "x", "table": "alerts"},
+            "call-1",
+            _RESOURCE_TOOL,
+        )
     ]
 
 
@@ -2061,7 +2063,7 @@ async def test_resource_tool_without_grant_is_not_authorized(
     monkeypatch: pytest.MonkeyPatch, tool_name: str
 ) -> None:
     execute = AsyncMock()
-    monkeypatch.setattr(authorized_action, "execute_action", execute)
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
 
     with pytest.raises(ToolError, match="not authorized"):
         await trusted_server.call_token_scoped_tool(tool_name, {}, _resource_claims())
@@ -2080,7 +2082,7 @@ async def test_resource_tool_rejects_call_time_errors(
 
     execute = AsyncMock()
     monkeypatch.setattr(resource_tools, "resource_tool_call_args", reject)
-    monkeypatch.setattr(authorized_action, "execute_action", execute)
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
 
     with pytest.raises(ToolError, match="fixed by this tool"):
         await trusted_server.call_token_scoped_tool(
@@ -2092,11 +2094,37 @@ async def test_resource_tool_rejects_call_time_errors(
 
 
 @pytest.mark.anyio
+async def test_resource_tool_without_registry_lock_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_call_args(grant, args, *, workspace_id):
+        return {**args, "table": "alerts"}
+
+    execute = AsyncMock()
+    resolve_lock = Mock()
+    monkeypatch.setattr(resource_tools, "resource_tool_call_args", fake_call_args)
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
+    monkeypatch.setattr(
+        trusted_server.RegistryLockService, "with_session", resolve_lock
+    )
+    claims = _resource_claims().model_copy(update={"registry_lock": None})
+
+    with pytest.raises(
+        ToolError, match=f"'{_RESOURCE_TOOL}' not bound in registry lock"
+    ):
+        await trusted_server.call_token_scoped_tool(
+            "resource__table__alerts__search_rows", {}, claims
+        )
+    execute.assert_not_awaited()
+    resolve_lock.assert_not_called()
+
+
+@pytest.mark.anyio
 async def test_deferred_resource_tool_requires_approval(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute = AsyncMock()
-    monkeypatch.setattr(authorized_action, "execute_action", execute)
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
 
     with pytest.raises(ToolError, match="requires approval"):
         await trusted_server.call_token_scoped_tool(
@@ -2112,7 +2140,7 @@ async def test_resource_grant_never_authorizes_generic_action(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute = AsyncMock()
-    monkeypatch.setattr(authorized_action, "execute_action", execute)
+    monkeypatch.setattr(trusted_server, "execute_action", execute)
 
     with pytest.raises(ToolError, match="'core.table.search_rows' not authorized"):
         await trusted_server.call_token_scoped_tool(

@@ -32,6 +32,7 @@ from mcp.types import CallToolRequest, CallToolResult, ServerResult, TextContent
 from pydantic import Field
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
+from temporalio.exceptions import is_cancelled_exception
 
 from tracecat.agent.backends.base import AgentBackend
 from tracecat.agent.backends.registry import find_agent_backend
@@ -41,9 +42,10 @@ from tracecat.agent.common.types import (
     is_http_mcp_server,
     is_stdio_mcp_server,
 )
-from tracecat.agent.mcp.authorized_action import (
-    await_with_action_tool_errors,
-    run_authorized_action,
+from tracecat.agent.mcp.executor import (
+    ActionExecutionError,
+    ActionNotAllowedError,
+    execute_action,
 )
 from tracecat.agent.mcp.internal_tools import (
     INTERNAL_TOOL_HANDLERS,
@@ -73,11 +75,13 @@ from tracecat.agent.mcp.utils import (
     flatten_mcp_content_blocks,
     mcp_tool_name_to_action_name,
     normalize_mcp_tool_name,
-    safe_error_type,
     strip_tracecat_registry_server_prefix,
 )
 from tracecat.agent.preset.service import AgentPresetService
-from tracecat.agent.resources.tools import execute_resource_tool, list_resource_tools
+from tracecat.agent.resources.tools import (
+    list_resource_tools,
+    resolve_resource_tool_call,
+)
 from tracecat.agent.tokens import MCPTokenClaims, UserMCPServerClaim, verify_mcp_token
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -85,6 +89,9 @@ from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import AgentSession
 from tracecat.exceptions import (
+    BuiltinRegistryHasNoSelectionError,
+    EntitlementRequired,
+    ExecutionError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
@@ -97,7 +104,6 @@ from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
 from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
-from tracecat.registry.lock.types import RegistryLock
 
 _TOKEN_TOOL_CACHE_MAX_SIZE = 256
 _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 45.0
@@ -245,6 +251,11 @@ def _set_role_context(claims: MCPTokenClaims) -> Role:
     return role
 
 
+def _safe_error_type(exc: Exception) -> str:
+    """Return only the exception class name for log-safe reporting."""
+    return type(exc).__name__
+
+
 def _safe_user_mcp_error_summary(exc: Exception) -> str:
     """Summarize user MCP discovery errors without secret-bearing details."""
     if isinstance(exc.__cause__, MCPSecretResolutionError):
@@ -347,7 +358,7 @@ def _claims_from_token(token: str) -> MCPTokenClaims:
     try:
         return verify_mcp_token(token)
     except ValueError as e:
-        logger.warning("MCP token verification failed", error_type=safe_error_type(e))
+        logger.warning("MCP token verification failed", error_type=_safe_error_type(e))
         raise ToolError("Authentication failed") from None
 
 
@@ -872,27 +883,78 @@ async def _execute_registry_action(
         raise ToolError(f"Tool '{normalized_action_name}' not authorized")
 
     _set_role_context(claims)
-    if (registry_lock := claims.registry_lock) is None:
-        # Signed tokens cannot be mutated after issue. Tokens minted before
-        # this claim existed get a one-action lock as a rollout fallback.
-        registry_lock = await await_with_action_tool_errors(
-            _resolve_one_action_lock(normalized_action_name),
-            normalized_action_name,
-            claims,
-        )
-    return await run_authorized_action(
-        normalized_action_name,
-        args,
-        claims,
-        registry_lock,
-        tool_call_id=tool_call_id,
-        tunnel=claims.tool_tunnels.get(normalized_action_name),
+    return await _run_registry_action(
+        normalized_action_name, args, claims, tool_call_id=tool_call_id
     )
 
 
-async def _resolve_one_action_lock(action_name: str) -> RegistryLock:
-    async with RegistryLockService.with_session() as lock_service:
-        return await lock_service.resolve_lock_with_bindings({action_name})
+async def _run_registry_action(
+    action_name: str,
+    args: dict[str, Any],
+    claims: MCPTokenClaims,
+    *,
+    tool_call_id: str | None,
+    granted_by: str | None = None,
+) -> str:
+    """Run a registry action under the token's lock and return JSON text."""
+    tool_name = granted_by or action_name
+    try:
+        registry_lock = claims.registry_lock
+        if registry_lock is None:
+            if granted_by is not None:
+                # Grants are minted with a lock; a token without one is malformed.
+                raise ToolError(f"Tool '{granted_by}' not bound in registry lock")
+            # Signed tokens cannot be mutated after issue. Tokens minted before
+            # this claim existed get a one-action lock as a rollout fallback.
+            async with RegistryLockService.with_session() as lock_service:
+                registry_lock = await lock_service.resolve_lock_with_bindings(
+                    {action_name}
+                )
+        elif action_name not in registry_lock.actions:
+            # New tokens carry the compile-time scope lock. If that lock does
+            # not bind the requested action, fail closed instead of re-resolving.
+            raise ToolError(f"Tool '{tool_name}' not bound in registry lock")
+
+        result = await execute_action(
+            action_name,
+            args,
+            claims,
+            registry_lock,
+            tool_call_id=tool_call_id,
+            granted_by=granted_by,
+        )
+        return json.dumps(result, default=str)
+    except (ActionExecutionError, ActionNotAllowedError) as e:
+        raise ToolError(str(e)) from e
+    except ExecutionError as e:
+        error_msg = e.info.message if e.info else str(e)
+        logger.warning(
+            "Action execution error",
+            action_name=action_name,
+            workspace_id=str(claims.workspace_id),
+            error_type=e.info.type if e.info else "unknown",
+            error=error_msg,
+        )
+        raise ToolError(error_msg) from e
+    except EntitlementRequired as e:
+        raise ToolError(str(e)) from e
+    except BuiltinRegistryHasNoSelectionError as e:
+        raise ToolError(str(e)) from e
+    except ToolError:
+        raise
+    except Exception as e:
+        if is_cancelled_exception(e):
+            # FastMCP treats ordinary exceptions as tool failures. Preserve a
+            # remote Temporal cancellation as request cancellation instead.
+            raise asyncio.CancelledError() from e
+        logger.error(
+            "Action execution failed",
+            action_name=action_name,
+            workspace_id=str(claims.workspace_id),
+            error_type=_safe_error_type(e),
+        )
+    # Raised after the handler so the original is not kept as __context__.
+    raise ToolError("Action execution failed")
 
 
 async def _execute_user_mcp(
@@ -957,7 +1019,7 @@ async def _execute_user_mcp(
             server_name=server_name,
             tool_name=tool_name,
             workspace_id=str(claims.workspace_id),
-            error_type=safe_error_type(e),
+            error_type=_safe_error_type(e),
         )
         raise ToolError(
             f"User MCP tool '{tool_name}' on server '{server_name}' failed"
@@ -996,7 +1058,7 @@ async def _execute_internal(
             "Internal tool execution error",
             tool_name=tool_name,
             workspace_id=str(claims.workspace_id),
-            error_type=safe_error_type(e),
+            error_type=_safe_error_type(e),
         )
         raise ToolError(str(e)) from e
 
@@ -1005,7 +1067,7 @@ async def _execute_internal(
             "Internal tool execution failed",
             tool_name=tool_name,
             workspace_id=str(claims.workspace_id),
-            error_type=safe_error_type(e),
+            error_type=_safe_error_type(e),
         )
         raise ToolError("Internal tool execution failed") from None
 
@@ -1035,8 +1097,15 @@ async def call_token_scoped_tool(
 
     tool_call_id = extract_proxy_tool_call_id(forwarded_args)
     if namespace == ReservedToolNamespace.RESOURCE:
-        return await execute_resource_tool(
-            action_name, forwarded_args, claims, tool_call_id=tool_call_id
+        # Loading the resource reads workspace rows, so the role must be set first.
+        _set_role_context(claims)
+        call = await resolve_resource_tool_call(action_name, forwarded_args, claims)
+        return await _run_registry_action(
+            call.action,
+            call.args,
+            claims,
+            tool_call_id=tool_call_id,
+            granted_by=action_name,
         )
     return await _execute_registry_action(
         action_name,

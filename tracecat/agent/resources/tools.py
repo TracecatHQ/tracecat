@@ -1,4 +1,4 @@
-"""Build, describe and run the tools generated for bound resources."""
+"""Build, describe and resolve the tools generated for bound resources."""
 
 from __future__ import annotations
 
@@ -12,8 +12,6 @@ from fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
 from tracecat.agent.common.types import MCPToolDefinition
-from tracecat.agent.mcp.authorized_action import run_authorized_action
-from tracecat.agent.mcp.executor import build_role_from_claims
 from tracecat.agent.mcp.utils import (
     action_name_to_mcp_tool_name,
     sanitize_tool_description,
@@ -27,10 +25,13 @@ from tracecat.agent.resources.kinds import (
     load_resources,
 )
 from tracecat.agent.resources.names import resource_tool_names
-from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
+from tracecat.agent.resources.types import (
+    ResourceBinding,
+    ResourceToolCall,
+    ResourceToolGrant,
+)
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.authz.controls import has_scope
-from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.identifiers import WorkspaceID
 from tracecat.logger import logger
@@ -206,14 +207,25 @@ async def resource_tool_call_args(
     }
 
 
-async def execute_resource_tool(
-    tool_name: str,
-    args: dict[str, Any],
-    claims: MCPTokenClaims,
-    *,
-    tool_call_id: str | None = None,
-) -> str:
-    """Run one granted resource tool on its pinned resource and return JSON."""
+async def resolve_resource_tool_call(
+    tool_name: str, args: dict[str, Any], claims: MCPTokenClaims
+) -> ResourceToolCall:
+    """Resolve a granted resource tool call to its action and pinned arguments.
+
+    The caller sets the role context and runs the action.
+
+    Args:
+        tool_name: Resource tool name the model called.
+        args: Model arguments.
+        claims: The calling token's claims.
+
+    Returns:
+        The registry action and its arguments, pinned to the granted resource.
+
+    Raises:
+        ToolError: If the tool needs approval, is not granted, or its
+            arguments are rejected.
+    """
     if tool_name in claims.deferred_actions:
         raise ToolError(f"Tool '{tool_name}' requires approval")
     # The signed grant is the only authority; the name is just its key.
@@ -224,8 +236,6 @@ async def execute_resource_tool(
             workspace_id=str(claims.workspace_id),
         )
         raise ToolError(f"Tool '{tool_name}' not authorized")
-    # Loading the resource reads workspace rows, so the role must be set first.
-    ctx_role.set(build_role_from_claims(claims))
     try:
         action = granted_operation(grant).action
         action_args = await resource_tool_call_args(
@@ -239,16 +249,4 @@ async def execute_resource_tool(
             code=e.code,
         )
         raise ToolError(str(e)) from None
-    if claims.registry_lock is None:
-        # Grants are minted with a lock; a token without one is malformed.
-        raise ToolError(f"Tool '{tool_name}' not bound in registry lock")
-    return await run_authorized_action(
-        action,
-        action_args,
-        claims,
-        claims.registry_lock,
-        tool_name=tool_name,
-        tool_call_id=tool_call_id,
-        # Resource tools run internal core actions, never customer tunnels.
-        tunnel=None,
-    )
+    return ResourceToolCall(action=action, args=action_args)

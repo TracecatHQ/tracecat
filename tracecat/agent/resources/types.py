@@ -90,3 +90,11 @@ class SkillReference:
 
     key: str
     access: ResourceAccess
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceToolCall:
+    """A resource tool call resolved to its registry action and pinned args."""
+
+    action: str
+    args: dict[str, Any]
