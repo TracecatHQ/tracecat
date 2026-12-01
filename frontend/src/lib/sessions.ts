@@ -110,8 +110,23 @@ export function resolveSessionDateFilter(filter: CaseDateFilterValue): {
   }
   return {
     after: filter.value.from?.toISOString() ?? null,
-    before: filter.value.to ? toEndOfDay(filter.value.to).toISOString() : null,
+    before: filter.value.to
+      ? toUpperBound(filter.value.to).toISOString()
+      : null,
   }
+}
+
+/**
+ * Upper bound for a range end. The date picker yields local midnight, which
+ * means the whole day; an end with a time of day is kept exact.
+ */
+function toUpperBound(date: Date): Date {
+  const isMidnight =
+    date.getHours() === 0 &&
+    date.getMinutes() === 0 &&
+    date.getSeconds() === 0 &&
+    date.getMilliseconds() === 0
+  return isMidnight ? toEndOfDay(date) : date
 }
 
 /** Optional columns of the sessions list. The title always shows. */
@@ -138,10 +153,10 @@ export function dateFilterToView(
   if (filter.type === "preset") {
     return filter.value ? { preset: filter.value } : null
   }
-  if (!filter.value.from) return null
+  if (!filter.value.from && !filter.value.to) return null
   return {
-    start: filter.value.from.toISOString(),
-    end: filter.value.to ? toEndOfDay(filter.value.to).toISOString() : null,
+    start: filter.value.from?.toISOString() ?? null,
+    end: filter.value.to ? toUpperBound(filter.value.to).toISOString() : null,
   }
 }
 
@@ -155,11 +170,11 @@ export function viewToDateFilter(
       value: filter.preset as "1d" | "3d" | "1w" | "1m",
     }
   }
-  if (filter?.start) {
+  if (filter?.start || filter?.end) {
     return {
       type: "range",
       value: {
-        from: new Date(filter.start),
+        from: filter.start ? new Date(filter.start) : undefined,
         to: filter.end ? new Date(filter.end) : undefined,
       },
     }

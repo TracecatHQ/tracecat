@@ -1150,8 +1150,16 @@ function WorkflowRunsList({
   const [resetTargetExecutionIds, setResetTargetExecutionIds] = useState<
     string[]
   >([])
-  const startRange = normalizeTimeFilterForQuery(startTimeFilter)
-  const closeRange = normalizeTimeFilterForQuery(closeTimeFilter)
+  // Relative windows resolve against now: pin them per selection, or the
+  // query changes on every render and pagination resets.
+  const startRange = useMemo(
+    () => normalizeTimeFilterForQuery(startTimeFilter),
+    [startTimeFilter]
+  )
+  const closeRange = useMemo(
+    () => normalizeTimeFilterForQuery(closeTimeFilter),
+    [closeTimeFilter]
+  )
 
   const {
     runs,
@@ -1171,7 +1179,7 @@ function WorkflowRunsList({
       status: statusFilter,
       statusMode,
       trigger: triggerFilter,
-      userId: userFilter[0] ?? undefined,
+      userId: userFilter[0] === "me" ? "current" : (userFilter[0] ?? undefined),
       startTimeFrom: startRange.from,
       startTimeTo: startRange.to,
       closeTimeFrom: closeRange.from,
