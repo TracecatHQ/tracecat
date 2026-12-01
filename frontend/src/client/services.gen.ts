@@ -10950,7 +10950,7 @@ export const graphPreviewAutoLayout = (
 
 /**
  * Get App Version
- * Platform version, for signed-in users only.
+ * Platform version and build details, for signed-in users and API keys.
  * @returns AppVersionRead Successful Response
  * @throws ApiError
  */

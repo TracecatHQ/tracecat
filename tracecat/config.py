@@ -1823,6 +1823,9 @@ TRACECAT__ALLOWED_ATTACHMENT_MIME_TYPES = {
 """The allowed MIME types for case attachment files."""
 
 # === Build metadata === #
+TRACECAT__BUILD_VERSION = os.environ.get("TRACECAT__BUILD_VERSION") or None
+"""Tracecat release tag or build version stamped at image build time."""
+
 TRACECAT__BUILD_COMMIT = os.environ.get("TRACECAT__BUILD_COMMIT") or None
 """Tracecat source commit the image was built from, set as an image build arg."""
 

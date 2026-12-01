@@ -2008,8 +2008,13 @@ export type AppSettingsUpdate = {
   app_unsafe_disable_secret_error_withholding_workspace_ids?: Array<string>
 }
 
+/**
+ * Version and build metadata of the running Tracecat deployment.
+ */
 export type AppVersionRead = {
   version: string
+  commit?: string | null
+  built_at?: string | null
 }
 
 /**

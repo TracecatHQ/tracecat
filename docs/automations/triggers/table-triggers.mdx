@@ -4,13 +4,11 @@ description: "Start Tracecat workflows and agents when rows are inserted into or
 icon: "lock"
 ---
 
-{/* Draft: .mintignore excludes *.draft.mdx, so this page is not published. Rename it to table-triggers.mdx and add it to docs.json with the change that makes table writes fire triggers. */}
-
 <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise Edition</Badge>
 
 ## Overview
 
-A table trigger starts its workflows and agents for each row inserted into or updated in one [table](/automations/tables). Each target receives the row as written. Your organization needs the table triggers feature; without it, the Triggers tab does not offer the kind.
+A table trigger starts its workflows and agents for each row inserted into or updated in one [table](/automations/tables). Each target receives an event with the operation (`insert` or `update`), the row as written, and the row's previous values on updates. Your organization needs the table triggers feature; without it, the Triggers tab does not offer the kind.
 
 ## Create a table trigger
 
@@ -70,6 +68,88 @@ Rows written by a workflow or an agent fire table triggers like any other write.
 - A chain holds at most 10 triggers.
 
 The limits cap the length of a chain, not the number of runs. A run that writes 10 matching rows starts 10 runs of the next trigger's targets. Use conditions to keep a workflow from firing on the rows it writes itself.
+
+## Event payload
+
+Each event has three fields:
+
+| Field | Value |
+| -- | -- |
+| `operation` | `"insert"` or `"update"`. An upsert reports the operation it performed. |
+| `row` | The row as written, with `id`, `created_at`, `updated_at`, and every user column. |
+| `previous` | The row before the write on an update (same columns and formatting as `row`), or `null` on an insert. Also `null` on an update when two upserts create the same key at the same moment: the second one updates a row it never read. |
+
+In a workflow, read fields from `TRIGGER`: `${{ TRIGGER.operation }}`, `${{ TRIGGER.row.status }}`, and `${{ TRIGGER.previous.status }}`. A field of a `null` `previous` reads as `None`: `==` and `!=` work with it, but `<` and `>` fail the run, and `&&` does not stop that because it evaluates both sides. Check `previous` before you compare it, so a step runs only when a value really changed:
+
+```yaml
+run_if: ${{ TRIGGER.previous != None && TRIGGER.previous.status != TRIGGER.row.status }}
+```
+
+An agent target receives the same JSON object inside its trigger event block. Table values come from whoever writes to the table; treat both `row` and `previous` as untrusted data. Overwriting a value sends the old value to every matching trigger's targets in `previous`, so a value you clear from the table stays in those runs.
+
+### Insert
+
+```json
+{
+  "operation": "insert",
+  "row": {
+    "id": "5f2c8b10-4c9a-4e2f-9a1b-3c4d5e6f7a8b",
+    "created_at": "2026-12-01T12:00:00+00:00",
+    "updated_at": "2026-12-01T12:00:00+00:00",
+    "severity": "high",
+    "status": "open"
+  },
+  "previous": null
+}
+```
+
+### Update
+
+```json
+{
+  "operation": "update",
+  "row": {
+    "id": "5f2c8b10-4c9a-4e2f-9a1b-3c4d5e6f7a8b",
+    "created_at": "2026-12-01T12:00:00+00:00",
+    "updated_at": "2026-12-01T12:05:00+00:00",
+    "severity": "high",
+    "status": "closed"
+  },
+  "previous": {
+    "id": "5f2c8b10-4c9a-4e2f-9a1b-3c4d5e6f7a8b",
+    "created_at": "2026-12-01T12:00:00+00:00",
+    "updated_at": "2026-12-01T12:00:00+00:00",
+    "severity": "high",
+    "status": "open"
+  }
+}
+```
+
+### Upsert
+
+An upsert sets `operation` to `"insert"` with `previous: null` when it creates a new row, and to `"update"` with the pre-write row in `previous` when it updates an existing row on its unique key:
+
+```json
+{
+  "operation": "update",
+  "row": {
+    "id": "5f2c8b10-4c9a-4e2f-9a1b-3c4d5e6f7a8b",
+    "created_at": "2026-12-01T12:00:00+00:00",
+    "updated_at": "2026-12-01T12:10:00+00:00",
+    "key": "alert-42",
+    "severity": "critical",
+    "status": "open"
+  },
+  "previous": {
+    "id": "5f2c8b10-4c9a-4e2f-9a1b-3c4d5e6f7a8b",
+    "created_at": "2026-12-01T12:00:00+00:00",
+    "updated_at": "2026-12-01T12:00:00+00:00",
+    "key": "alert-42",
+    "severity": "high",
+    "status": "open"
+  }
+}
+```
 
 ## Related pages
 

@@ -47,7 +47,6 @@ from tracecat_ee.tunnels.router import gateway_router as tunnel_gateway_router
 from tracecat_ee.tunnels.router import router as tunnels_router
 from tracecat_ee.workflow_run_views.router import router as workflow_run_views_router
 
-from tracecat import __version__ as APP_VERSION
 from tracecat import config
 from tracecat.admin.agent.router import router as admin_agent_router
 from tracecat.admin.build_info.router import router as admin_build_router
@@ -119,12 +118,12 @@ from tracecat.api.extensions import (
 )
 from tracecat.api.lifespan import LifespanTaskSupervisor
 from tracecat.auth.credentials import (
-    AuthenticatedUserOnly,
     authenticated_user_only,
     require_superuser,
     require_superuser_step_up,
 )
 from tracecat.auth.dependencies import (
+    UserOrServiceAccountRole,
     require_any_auth_type_enabled,
     require_workspace_id_path,
 )
@@ -151,6 +150,7 @@ from tracecat.authz.rbac.router import user_scopes_router
 from tracecat.authz.seeding import seed_all_system_data
 from tracecat.branding.router import public_router as public_branding_router
 from tracecat.branding.router import router as branding_router
+from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.cases.attachments.router import router as case_attachments_router
 from tracecat.cases.dropdowns.router import definitions_router as case_dropdowns_router
 from tracecat.cases.dropdowns.router import values_router as case_dropdown_values_router
@@ -778,14 +778,10 @@ async def info(session: AsyncDBSessionBypass) -> AppInfo:
     )
 
 
-class AppVersionRead(BaseModel):
-    version: str
-
-
-async def get_app_version(role: AuthenticatedUserOnly) -> AppVersionRead:
-    """Platform version, for signed-in users only."""
+async def get_app_version(role: UserOrServiceAccountRole) -> AppVersionRead:
+    """Platform version and build details, for signed-in users and API keys."""
     del role
-    return AppVersionRead(version=APP_VERSION)
+    return get_app_version_info()
 
 
 async def check_health() -> HealthResponse:

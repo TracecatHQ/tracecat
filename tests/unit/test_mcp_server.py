@@ -36,6 +36,8 @@ from tracecat_ee.cases.views.service import CaseViewPermissionError
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 import tracecat.mcp.auth as mcp_auth
+from tracecat import __version__ as APP_VERSION
+from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -12383,3 +12385,56 @@ async def test_workflow_run_view_tools_report_missing_entitlement(
 
     with pytest.raises(ToolError, match="custom views entitlement"):
         await _tool(mcp_server.list_workflow_run_views)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_returns_build_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    resolve_role = AsyncMock(return_value=MagicMock())
+    monkeypatch.setattr(mcp_server, "resolve_role_for_request", resolve_role)
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__BUILD_VERSION", "1.2.3+20261201171319.6c5c6a0"
+    )
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_COMMIT", "6c5c6a0")
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_TIME", "2026-12-01T12:34:56Z")
+
+    payload = _payload(await _tool(mcp_server.get_platform_version)(workspace_id))
+
+    assert payload == {
+        "version": "1.2.3+20261201171319.6c5c6a0",
+        "commit": "6c5c6a0",
+        "built_at": "2026-12-01T12:34:56Z",
+    }
+    resolve_role.assert_awaited_once_with(workspace_id)
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_falls_back_to_package_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mcp_server, "resolve_role_for_request", AsyncMock(return_value=MagicMock())
+    )
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_VERSION", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_COMMIT", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_TIME", None)
+
+    payload = _payload(await _tool(mcp_server.get_platform_version)(uuid.uuid4()))
+
+    assert payload == {"version": APP_VERSION, "commit": None, "built_at": None}
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_requires_workspace_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        "resolve_role_for_request",
+        AsyncMock(side_effect=ValueError("Workspace access denied")),
+    )
+
+    with pytest.raises(ToolError, match="Workspace access denied"):
+        await _tool(mcp_server.get_platform_version)(uuid.uuid4())

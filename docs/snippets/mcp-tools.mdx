@@ -6,6 +6,12 @@
   Returns paginated workspace summaries including workspace id/name and the owning org_id/org_slug. Multi-org users may receive workspaces from more than one organization in a single response.
 </ResponseField>
 
+<ResponseField name="get_platform_version" type="tool">
+  Read the running Tracecat platform version and build details.
+
+  Read-only. Returns the same JSON as `GET /version`: `version` (the release tag or build-stamped version, falling back to the package version), `commit` (Git SHA, or null when unavailable) and `built_at` (ISO 8601 UTC build time, or null when unavailable). Needs access to the workspace and no extra scope.
+</ResponseField>
+
 <ResponseField name="get_concurrency_limits" type="tool">
   Read the organization's concurrency limits and observed usage.
 
@@ -308,7 +314,7 @@
 
   For `{"kind": "case_trigger", "workflow_id": ...}` (plus optional `event_types` and `tag_filters`), this makes the workflow's existing case trigger a trigger, bound to that workflow, the same way: settings you leave out keep their saved values, and its status stays unless you pass `status`. Online needs at least one event type and a published workflow. Tag filters must name existing case tags. It needs `workflow:update`, `workflow:execute` and the `case_addons` plan feature, and fails if the case trigger already is a trigger or the workflow is managed. The workflow stays one of its targets; with the `trigger_targets` plan feature, `create_trigger_binding` adds others. Leave out `workflow_id` to create a case trigger with no workflow of its own, which starts only the targets you bind to it; that needs `workflow:read`, `case_addons` and `trigger_targets`.
 
-  For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"], "filter": ...}`, each inserted or updated row of the table that matches `filter` starts every bound target once, with the row as written as its input. `filter` uses the filter language of table queries over the table's column names (and `created_at`, `updated_at`), for example `{"and": [{"field": "severity", "op": "eq", "value": "high"}]}`; omit it to match every row. The filter is checked against the table's columns; a column it uses keeps working when renamed, and a deleted one makes the trigger match nothing until the filter is replaced. It needs `table:read` and the `table_triggers` plan feature. Add targets with `create_trigger_binding`.
+  For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"], "filter": ...}`, each inserted or updated row of the table that matches `filter` starts every bound target once, with `{"operation": "insert" | "update", "row": {...}, "previous": {...} | null}` as its input (`previous` holds the pre-write row on updates, and `null` on inserts and on an upsert that updates a row another write inserted at the same moment; an upsert reports the operation it performed). `filter` uses the filter language of table queries over the table's column names (and `created_at`, `updated_at`), for example `{"and": [{"field": "severity", "op": "eq", "value": "high"}]}`; omit it to match every row. The filter is checked against the table's columns; a column it uses keeps working when renamed, and a deleted one makes the trigger match nothing until the filter is replaced. It needs `table:read` and the `table_triggers` plan feature. Add targets with `create_trigger_binding`.
 </ResponseField>
 
 <ResponseField name="update_trigger" type="tool">

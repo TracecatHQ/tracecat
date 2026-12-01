@@ -100,6 +100,15 @@ Each list replaces the workspace allowlist for case attachments, and an empty
 list restores the system defaults. Call it with no lists to read the current
 and effective values. Writes need the `workspace:update` scope.
 
+## Platform tools
+
+- `get_platform_version(workspace_id)`
+
+Read-only. Returns the running Tracecat deployment's `version`, `commit`, and
+`built_at` (the same payload as `GET /version`). Needs access to the given
+workspace, checked the same way as the other workspace tools, and no extra
+scope.
+
 ## Organization limit tools
 
 - `get_concurrency_limits(org_id=None)`
@@ -159,7 +168,10 @@ a `webhook` trigger needs `workflow:read` (its `url` holds the webhook secret, a
 in `get_webhook`), and a `case_trigger` trigger needs `workflow:read` too (as in
 `get_case_trigger`). A `table` trigger needs `table:read`; it fires once per
 inserted or updated row of its table that matches its `filter` (the table
-query filter language over column names). Its table is fixed after create, and
+query filter language over column names), delivering `{"operation": "insert" | "update", "row": {...}, "previous": {...} | null}`
+to each target. `previous` is the pre-write row on updates, and `null` on
+inserts and on an upsert that updates a row another write inserted at the same
+moment. Its table is fixed after create, and
 `filter_error` is set when a column the filter uses was deleted or no longer
 fits, in which case it matches no rows. Forms are not triggers and `list_triggers` does not list
 them; `list_forms` does. `list_triggers` also filters by `status` and by

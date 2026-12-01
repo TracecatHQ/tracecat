@@ -141,6 +141,7 @@ from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
+from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -4160,6 +4161,23 @@ async def list_workspaces(
 
 
 @mcp.tool()
+async def get_platform_version(workspace_id: uuid.UUID) -> AppVersionRead:
+    """Read the running Tracecat platform version and build details.
+
+    Read-only. Returns the same JSON as `GET /version`: `version` (the release
+    tag or build-stamped version, falling back to the package version),
+    `commit` (Git SHA, or null when unavailable) and `built_at` (ISO 8601 UTC
+    build time, or null when unavailable). Needs access to the workspace and no
+    extra scope.
+
+    Args:
+        workspace_id: Any workspace the caller can access (see list_workspaces).
+    """
+    await _resolve_workspace_role(workspace_id)
+    return get_app_version_info()
+
+
+@mcp.tool()
 async def get_concurrency_limits(
     org_id: uuid.UUID | None = None,
 ) -> OrganizationLimitsRead:
@@ -7445,9 +7463,13 @@ async def create_trigger(
 
     For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"],
     "filter": ...}`, each inserted or updated row of the table that matches
-    `filter` starts every bound target once, with the row as written as its
-    input. `filter` uses the filter language of table queries over the table's
-    column names (and `created_at`, `updated_at`), for example
+    `filter` starts every bound target once, with `{"operation": "insert" |
+    "update", "row": {...}, "previous": {...} | null}` as its input (`previous`
+    holds the pre-write row on updates, and `null` on inserts and on an upsert
+    that updates a row another write inserted at the same moment; an upsert
+    reports the operation it performed). `filter` uses the filter language of table
+    queries over the table's column names (and `created_at`, `updated_at`), for
+    example
     `{"and": [{"field": "severity", "op": "eq", "value": "high"}]}`; omit it to
     match every row. The filter is checked against the table's columns; a
     column it uses keeps working when renamed, and a deleted one makes the

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import tracecat.admin.build_info.router as build_router_module
 from tracecat import __version__ as APP_VERSION
+from tracecat import config as tracecat_config
 from tracecat.auth.credentials import require_superuser
 from tracecat.auth.types import PlatformRole
 from tracecat.auth.users import current_active_user
@@ -57,11 +58,10 @@ def test_build_info_reports_baked_in_metadata(
     monkeypatch.setattr(
         build_router_module, "has_installed_agent_backend", lambda: True
     )
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_VERSION", "1.2.3-alpha.1")
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_COMMIT", "0123456789abcdef")
     monkeypatch.setattr(
-        build_router_module.config, "TRACECAT__BUILD_COMMIT", "0123456789abcdef"
-    )
-    monkeypatch.setattr(
-        build_router_module.config,
+        tracecat_config,
         "TRACECAT__BUILD_TIME",
         "2026-11-03T12:34:56.000Z",
     )
@@ -70,7 +70,7 @@ def test_build_info_reports_baked_in_metadata(
 
     assert response.status_code == status.HTTP_200_OK
     assert response.json() == {
-        "version": APP_VERSION,
+        "version": "1.2.3-alpha.1",
         "edition": "ee",
         "commit": "0123456789abcdef",
         "built_at": "2026-11-03T12:34:56Z",
@@ -78,21 +78,23 @@ def test_build_info_reports_baked_in_metadata(
 
 
 @pytest.mark.parametrize(
-    ("commit", "built_at"),
-    [(None, None), ("not-a-sha", "not-a-timestamp")],
+    ("version", "commit", "built_at"),
+    [(None, None, None), ("bad version", "not-a-sha", "not-a-timestamp")],
 )
 def test_build_info_without_usable_build_args(
     superuser_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
+    version: str | None,
     commit: str | None,
     built_at: str | None,
 ) -> None:
-    """Missing or malformed build args report OSS with unknown commit and time."""
+    """Missing or malformed build args fall back to package version and unknown commit/time."""
     monkeypatch.setattr(
         build_router_module, "has_installed_agent_backend", lambda: False
     )
-    monkeypatch.setattr(build_router_module.config, "TRACECAT__BUILD_COMMIT", commit)
-    monkeypatch.setattr(build_router_module.config, "TRACECAT__BUILD_TIME", built_at)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_VERSION", version)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_COMMIT", commit)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_TIME", built_at)
 
     response = superuser_client.get(PATH)
 

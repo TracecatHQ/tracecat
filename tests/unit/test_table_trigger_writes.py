@@ -7,6 +7,8 @@ back from ``event_outbox``.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
 import uuid
 from collections.abc import Iterator, Sequence
@@ -16,14 +18,17 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import create_engine, event, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from tests.database import TEST_DB_CONFIG
 from tracecat import config
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import ORG_ADMIN_SCOPES
 from tracecat.contexts import ctx_trigger_chain
 from tracecat.db.models import (
     EventOutbox,
+    Organization,
     Table,
     TableTrigger,
     Trigger,
@@ -43,7 +48,7 @@ from tracecat.tables.schemas import (
     TableCreate,
     TableRowInsert,
 )
-from tracecat.tables.service import TablesService
+from tracecat.tables.service import BaseTablesService, TablesService
 from tracecat.tables.triggers import load_table_for_write, queue_trigger_events
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
@@ -245,9 +250,10 @@ async def test_a_table_without_triggers_queues_nothing_and_checks_nothing(
 
     assert await _queued(session) == []
     assert entitlement_checks.calls == []
-    # No outbox write, no row lock and no chain lookup on the table itself.
+    # No outbox write, no row lock, no envelope CTE and no chain lookup.
     assert not [s for s in statements if "event_outbox" in s or "agent_session" in s]
     assert not [s for s in statements if "FOR UPDATE" in s and table.name in s]
+    assert not [s for s in statements if "__tc_written" in s or "__tc_old_rows" in s]
 
 
 @pytest.mark.parametrize(
@@ -292,12 +298,16 @@ async def test_an_insert_queues_one_event_when_the_filter_matches(
     (event_row,) = queued
     assert event_row.trigger_id == trigger_id
     assert event_row.chain == []
+    assert set(event_row.payload) == {"operation", "row", "previous"}
+    assert event_row.payload["operation"] == "insert"
+    assert event_row.payload["previous"] is None
     # The row as written, as the API returned it.
-    assert event_row.payload["id"] == str(row["id"])
-    assert event_row.payload["key"] == "a"
-    assert event_row.payload["severity"] == "high"
-    assert event_row.payload["score"] == 7
-    assert set(event_row.payload) == {
+    written = event_row.payload["row"]
+    assert written["id"] == str(row["id"])
+    assert written["key"] == "a"
+    assert written["severity"] == "high"
+    assert written["score"] == 7
+    assert set(written) == {
         "id",
         "created_at",
         "updated_at",
@@ -410,7 +420,13 @@ async def test_an_update_that_changes_nothing_fires_nothing(
     updated = await tables.update_row(table, row["id"], {"score": 2})
     (queued,) = await _queued(session)
     assert queued.trigger_id == trigger_id
-    assert queued.payload["score"] == 2
+    assert queued.payload["operation"] == "update"
+    assert queued.payload["row"]["score"] == 2
+    assert queued.payload["row"]["severity"] == "high"
+    assert queued.payload["previous"]["score"] == 1
+    assert queued.payload["previous"]["severity"] == "high"
+    assert queued.payload["previous"]["key"] == "a"
+    assert set(queued.payload["previous"]) == set(queued.payload["row"])
     assert updated["score"] == 2
 
 
@@ -426,8 +442,74 @@ async def test_an_update_is_matched_on_the_new_row(
 
     await tables.update_row(table, row["id"], {"score": 2})
     assert await _queued(session) == []
+
+    # Moving a row into the filter fires with the pre-write values in previous.
     await tables.update_row(table, row["id"], {"severity": "high"})
-    assert len(await _queued(session)) == 1
+    (entered,) = await _queued(session)
+    assert entered.payload["operation"] == "update"
+    assert entered.payload["row"]["severity"] == "high"
+    assert entered.payload["row"]["score"] == 2
+    assert entered.payload["previous"]["severity"] == "low"
+    assert entered.payload["previous"]["score"] == 2
+    await _clear(session)
+
+    # Moving a row out of the filter fires nothing.
+    await tables.update_row(table, row["id"], {"severity": "low"})
+    assert await _queued(session) == []
+
+
+async def test_previous_matches_insert_row_formatting_across_column_types(
+    tables: TablesService,
+    triggers: TriggersService,
+    session: AsyncSession,
+    workflow: Workflow,
+) -> None:
+    typed = await tables.create_table(
+        TableCreate(
+            name=f"typed_{uuid.uuid4().hex[:6]}",
+            columns=[
+                TableColumnCreate(name="label", type=SqlType.TEXT),
+                TableColumnCreate(name="count", type=SqlType.INTEGER),
+                TableColumnCreate(name="amount", type=SqlType.NUMERIC),
+                TableColumnCreate(name="active", type=SqlType.BOOLEAN),
+                TableColumnCreate(name="day", type=SqlType.DATE),
+                TableColumnCreate(name="seen_at", type=SqlType.TIMESTAMPTZ),
+                TableColumnCreate(
+                    name="status", type=SqlType.SELECT, options=["open", "closed"]
+                ),
+                TableColumnCreate(
+                    name="tags", type=SqlType.MULTI_SELECT, options=["a", "b"]
+                ),
+                TableColumnCreate(name="meta", type=SqlType.JSONB),
+            ],
+        )
+    )
+    await _trigger(triggers, typed, workflow)
+
+    row = await _insert(
+        tables,
+        typed,
+        label="one",
+        count=42,
+        amount="12.50",
+        active=True,
+        day="2026-12-01",
+        seen_at="2026-12-01T12:00:00Z",
+        status="open",
+        tags=["a"],
+        meta={"nested": [1, True, None]},
+    )
+    (insert_event,) = await _queued(session)
+    assert insert_event.payload["operation"] == "insert"
+    assert insert_event.payload["previous"] is None
+    await _clear(session)
+
+    await tables.update_row(typed, row["id"], {"status": "closed"})
+    (update_event,) = await _queued(session)
+    assert update_event.payload["operation"] == "update"
+    assert update_event.payload["previous"] == insert_event.payload["row"]
+    assert update_event.payload["row"]["status"] == "closed"
+    assert update_event.payload["row"]["meta"] == {"nested": [1, True, None]}
 
 
 async def test_an_update_of_a_missing_row_still_raises(
@@ -457,7 +539,13 @@ async def test_a_batch_update_fires_for_changed_rows_only(
     )
 
     assert count == 2
-    assert [q.payload["key"] for q in await _queued(session)] == ["b"]
+    (queued,) = await _queued(session)
+    assert queued.payload["operation"] == "update"
+    assert queued.payload["row"]["key"] == "b"
+    assert queued.payload["row"]["score"] == 5
+    assert queued.payload["previous"]["key"] == "b"
+    assert queued.payload["previous"]["score"] == 1
+    assert queued.payload["previous"]["severity"] == "high"
 
 
 # Upserts and batches
@@ -477,16 +565,27 @@ async def test_an_upsert_counts_as_the_insert_or_update_it_was(
         return await tables.insert_row(table, TableRowInsert(data=data, upsert=True))
 
     await upsert(key="a", severity="low")
-    assert [q.trigger_id for q in await _queued(session)] == [on_insert]
+    (inserted_event,) = await _queued(session)
+    assert inserted_event.trigger_id == on_insert
+    assert inserted_event.payload["operation"] == "insert"
+    assert inserted_event.payload["row"]["severity"] == "low"
+    assert inserted_event.payload["previous"] is None
     await _clear(session)
 
-    await upsert(key="a", severity="low")
+    unchanged = await upsert(key="a", severity="low")
     assert await _queued(session) == []
 
     row = await upsert(key="a", severity="high")
     (queued,) = await _queued(session)
     assert queued.trigger_id == on_update
-    assert queued.payload["severity"] == "high"
+    assert queued.payload["operation"] == "update"
+    assert queued.payload["row"]["severity"] == "high"
+    assert queued.payload["previous"]["severity"] == "low"
+    assert queued.payload["previous"]["key"] == "a"
+    assert (
+        queued.payload["previous"]["updated_at"] == unchanged["updated_at"].isoformat()
+    )
+    assert set(queued.payload["previous"]) == set(inserted_event.payload["row"])
     assert row["severity"] == "high"
 
 
@@ -512,7 +611,11 @@ async def test_a_batch_insert_of_mixed_rows_queues_the_matching_ones(
 
     assert count == 4
     queued = await _queued(session)
-    assert sorted(q.payload["key"] for q in queued) == ["a", "c"]
+    assert sorted(q.payload["row"]["key"] for q in queued) == ["a", "c"]
+    assert all(
+        q.payload["operation"] == "insert" and q.payload["previous"] is None
+        for q in queued
+    )
     assert {q.trigger_id for q in queued} == {trigger_id}
     assert len({q.occurrence_key for q in queued}) == 2
 
@@ -545,8 +648,16 @@ async def test_a_batch_upsert_fires_per_row_as_insert_or_changed_update(
     )
 
     assert count == 3
-    fired = sorted((q.payload["key"], q.trigger_id) for q in await _queued(session))
-    assert fired == sorted([("changed", on_update), ("new", on_insert)])
+    by_key = {q.payload["row"]["key"]: q for q in await _queued(session)}
+    assert set(by_key) == {"changed", "new"}
+    assert by_key["changed"].trigger_id == on_update
+    assert by_key["changed"].payload["operation"] == "update"
+    assert by_key["changed"].payload["row"]["score"] == 2
+    assert by_key["changed"].payload["previous"]["score"] == 1
+    assert by_key["changed"].payload["previous"]["severity"] == "low"
+    assert by_key["new"].trigger_id == on_insert
+    assert by_key["new"].payload["operation"] == "insert"
+    assert by_key["new"].payload["previous"] is None
 
 
 # Chains
@@ -679,7 +790,7 @@ async def test_a_renamed_column_stays_matched(
     await _insert(tables, table, key="a", level="high")
     await _insert(tables, table, key="b", level="low")
 
-    assert [q.payload["key"] for q in await _queued(session)] == ["a"]
+    assert [q.payload["row"]["key"] for q in await _queued(session)] == ["a"]
 
 
 async def test_columns_named_like_the_statement_s_own_names_keep_the_full_row(
@@ -694,22 +805,51 @@ async def test_columns_named_like_the_statement_s_own_names_keep_the_full_row(
             columns=[
                 TableColumnCreate(name="written", type=SqlType.TEXT),
                 TableColumnCreate(name="old_rows", type=SqlType.TEXT),
+                TableColumnCreate(name="operation", type=SqlType.TEXT),
+                TableColumnCreate(name="row", type=SqlType.TEXT),
+                TableColumnCreate(name="previous", type=SqlType.TEXT),
                 TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
             ],
         )
     )
     await _trigger(triggers, table, workflow)
 
-    await _insert(tables, table, key="a", written="example")
+    await _insert(
+        tables,
+        table,
+        key="a",
+        written="example",
+        operation="op-1",
+        row="row-1",
+        previous="prev-1",
+    )
     await _insert(tables, table, key="b")
     await tables.insert_row(
-        table, TableRowInsert(data={"key": "a", "written": "changed"}, upsert=True)
+        table,
+        TableRowInsert(
+            data={
+                "key": "a",
+                "written": "changed",
+                "operation": "op-2",
+                "row": "row-2",
+                "previous": "prev-2",
+            },
+            upsert=True,
+        ),
     )
 
     payloads = [q.payload for q in await _queued(session)]
-    assert [p["key"] for p in payloads] == ["a", "b", "a"]
-    assert [p["written"] for p in payloads] == ["example", None, "changed"]
-    assert all("__tc_inserted" not in p for p in payloads)
+    assert [p["operation"] for p in payloads] == ["insert", "insert", "update"]
+    assert [p["row"]["key"] for p in payloads] == ["a", "b", "a"]
+    assert [p["row"]["written"] for p in payloads] == ["example", None, "changed"]
+    assert payloads[0]["previous"] is None
+    assert payloads[1]["previous"] is None
+    assert payloads[2]["previous"]["written"] == "example"
+    assert payloads[2]["previous"]["operation"] == "op-1"
+    assert payloads[2]["previous"]["row"] == "row-1"
+    assert payloads[2]["previous"]["previous"] == "prev-1"
+    assert all("__tc_inserted" not in p["row"] for p in payloads)
+    assert "__tc_inserted" not in payloads[2]["previous"]
 
 
 async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
@@ -723,7 +863,7 @@ async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
     """Two upserts of a new key at once: the second updates a row it never saw.
 
     It is an update (by ``xmax``), and with no old values to compare it fires
-    as changed, even with identical values: an extra event, never a missed one.
+    as changed with ``previous`` null: an extra event, never a missed one.
     """
     await _insert(tables, table, key="a", severity="low")
     on_insert = await _trigger(triggers, table, workflow, None, [INSERT])
@@ -745,8 +885,13 @@ async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
     )
 
     # The update is seen as one, and with no old row to compare, as changed.
-    assert [q.trigger_id for q in await _queued(session)] == [on_update, on_update]
-    assert on_insert not in {q.trigger_id for q in await _queued(session)}
+    queued = await _queued(session)
+    assert [q.trigger_id for q in queued] == [on_update, on_update]
+    assert all(
+        q.payload["operation"] == "update" and q.payload["previous"] is None
+        for q in queued
+    )
+    assert on_insert not in {q.trigger_id for q in queued}
 
 
 async def test_a_trigger_deleted_after_the_table_read_queues_nothing(
@@ -885,7 +1030,12 @@ async def test_writes_queue_events_with_row_level_security_on(
 
     queued = await _queued(session)
     assert [q.trigger_id for q in queued] == [trigger_id, trigger_id]
-    assert [q.payload["score"] for q in queued] == [None, 3]
+    assert [q.payload["operation"] for q in queued] == ["insert", "update"]
+    assert [q.payload["row"]["score"] for q in queued] == [None, 3]
+    assert queued[0].payload["previous"] is None
+    assert queued[1].payload["previous"]["score"] is None
+    assert queued[1].payload["previous"]["severity"] == "high"
+    assert queued[1].payload["previous"] == queued[0].payload["row"]
     assert (
         await session.scalar(
             select(sa.func.count())
@@ -897,3 +1047,157 @@ async def test_writes_queue_events_with_row_level_security_on(
         )
         == 0
     )
+
+
+async def test_previous_equals_pre_write_row_under_concurrent_updates() -> None:
+    """Two sessions updating the same row serialize on ``FOR UPDATE``.
+
+    The second session takes its snapshot after acquiring the lock, so its
+    ``previous`` holds the first session's committed row, not the stale row
+    from before the lock wait.
+    """
+    engine = create_async_engine(
+        TEST_DB_CONFIG.test_url,
+        isolation_level="READ COMMITTED",
+        poolclass=NullPool,
+    )
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    org_id: uuid.UUID | None = None
+    live_table: Table | None = None
+    live_role: Role | None = None
+    trigger_id: uuid.UUID | None = None
+    try:
+        async with maker() as setup:
+            await setup.execute(text("SET LOCAL lock_timeout = '10s'"))
+            slug = f"conc-org-{uuid.uuid4().hex[:6]}"
+            org = Organization(name=slug, slug=slug)
+            setup.add(org)
+            await setup.flush()
+            org_id = org.id
+            ws = Workspace(name="conc-ws", organization_id=org.id)
+            setup.add(ws)
+            await setup.flush()
+            live_workflow = Workflow(
+                workspace_id=ws.id, title="Concurrent", description=""
+            )
+            setup.add(live_workflow)
+            await setup.commit()
+
+            live_role = Role(
+                type="user",
+                workspace_id=ws.id,
+                organization_id=org.id,
+                user_id=uuid.uuid4(),
+                service_id="tracecat-api",
+                scopes=ORG_ADMIN_SCOPES,
+            )
+            live_tables = TablesService(session=setup, role=live_role)
+            live_table = await live_tables.create_table(
+                TableCreate(
+                    name=f"conc_{uuid.uuid4().hex[:6]}",
+                    columns=[
+                        TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
+                        TableColumnCreate(name="severity", type=SqlType.TEXT),
+                        TableColumnCreate(name="score", type=SqlType.INTEGER),
+                    ],
+                )
+            )
+            live_triggers = TriggersService(setup, live_role)
+            trigger_id = await _trigger(
+                live_triggers, live_table, live_workflow, None, [UPDATE]
+            )
+            row = await _insert(
+                live_tables, live_table, key="a", severity="high", score=1
+            )
+            await setup.execute(
+                sa.delete(EventOutbox).where(EventOutbox.trigger_id == trigger_id)
+            )
+            await setup.commit()
+
+        async with maker() as s1, maker() as s2, maker() as observer:
+            await s1.execute(text("SET LOCAL lock_timeout = '10s'"))
+            await s2.execute(text("SET LOCAL lock_timeout = '10s'"))
+            # Stay in s2's transaction so pg_backend_pid() stays on the same connection.
+            s2_pid = await s2.scalar(text("SELECT pg_backend_pid()"))
+
+            # Session 1 locks and updates score 1 -> 2 without committing yet.
+            svc1 = BaseTablesService(session=s1, role=live_role)
+            await svc1.update_row(live_table, row["id"], {"score": 2})
+
+            # Session 2 tries to update score -> 3 and blocks on lock_rows.
+            svc2 = TablesService(session=s2, role=live_role)
+            second = asyncio.create_task(
+                svc2.update_row(live_table, row["id"], {"score": 3})
+            )
+            try:
+                # Wait until session 2 is blocked on a lock in Postgres.
+                waiting: str | None = None
+                for _ in range(100):
+                    waiting = await observer.scalar(
+                        text(
+                            "SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"
+                        ),
+                        {"pid": s2_pid},
+                    )
+                    if waiting == "Lock":
+                        break
+                    await asyncio.sleep(0.02)
+                assert waiting == "Lock"
+                assert not second.done()
+
+                # Session 1 commits; session 2 unblocks and sees score=2 as previous.
+                await s1.commit()
+                await second
+            finally:
+                if not second.done():
+                    await s1.rollback()
+                    second.cancel()
+                    with contextlib.suppress(BaseException):
+                        await second
+
+        async with maker() as verify:
+            rows = (
+                (
+                    await verify.execute(
+                        select(EventOutbox.payload)
+                        .where(EventOutbox.trigger_id == trigger_id)
+                        .order_by(EventOutbox.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert len(rows) == 2
+        first_payload, second_payload = rows
+        assert first_payload["operation"] == "update"
+        assert first_payload["previous"]["score"] == 1
+        assert first_payload["row"]["score"] == 2
+        assert second_payload["operation"] == "update"
+        assert second_payload["previous"] == first_payload["row"]
+        assert second_payload["row"]["score"] == 3
+    finally:
+        async with maker() as cleanup:
+            await cleanup.execute(text("SET LOCAL lock_timeout = '10s'"))
+            if trigger_id is not None:
+                await cleanup.execute(
+                    sa.delete(EventOutbox).where(EventOutbox.trigger_id == trigger_id)
+                )
+            if live_table is not None and live_role is not None:
+                await TablesService(session=cleanup, role=live_role).delete_table(
+                    live_table
+                )
+            if live_role is not None:
+                await cleanup.execute(
+                    sa.delete(Workflow).where(
+                        Workflow.workspace_id == live_role.workspace_id
+                    )
+                )
+                await cleanup.execute(
+                    sa.delete(Workspace).where(Workspace.id == live_role.workspace_id)
+                )
+            if org_id is not None:
+                await cleanup.execute(
+                    sa.delete(Organization).where(Organization.id == org_id)
+                )
+            await cleanup.commit()
+        await engine.dispose()
