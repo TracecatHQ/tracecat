@@ -311,8 +311,8 @@ Notes:
 Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
 
 - `list_response_actions(workspace_id, search=None, kind=None, sort_by="name", descending=False, limit=20, cursor=None)`
-- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None)` adds a workflow or a registry action (UDF or template); `args` are default arguments for an action
-- `update_response_action(workspace_id, response_action_id, args=None)` replaces an action's default arguments
+- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None)` adds a workflow or a registry action (UDF or template); `args` are default arguments for an action; `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon
+- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None)` replaces an action's default arguments or sets a workflow's custom icon; pass an empty string to remove the icon or color
 - `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
 
 There is no tool to remove a response action; use the Response actions page.

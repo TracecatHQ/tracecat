@@ -21,7 +21,7 @@ import {
 } from "@/components/cases/case-task-status"
 import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
 import { WorkflowExecutionStatusIcon } from "@/components/executions/nav"
-import { getIcon } from "@/components/icons"
+import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -225,15 +225,16 @@ function ResponseActionSection({
   return (
     <DetailCard title="Response action" count={1}>
       <div className="flex items-center gap-3 px-3 py-2.5">
-        {isWorkflow ? (
-          <span className="flex size-6 shrink-0 items-center justify-center rounded border">
-            <Workflow className="size-3.5 text-muted-foreground" />
-          </span>
-        ) : (
-          getIcon(responseAction.action_name ?? "", {
-            className: "size-6 shrink-0 rounded border",
-          })
-        )}
+        <ResponseActionIcon
+          responseAction={responseAction}
+          className="size-6 rounded border"
+          iconClassName="size-3.5"
+          fallback={
+            <span className="flex size-6 shrink-0 items-center justify-center rounded border">
+              <Workflow className="size-3.5 text-muted-foreground" />
+            </span>
+          }
+        />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-xs font-medium">
             {responseAction.title}

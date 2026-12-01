@@ -35467,6 +35467,34 @@ export const $ResponseActionCreate = {
       description:
         "Default arguments for an action. Values may be expressions over `TRIGGER`, the inputs the task or comment runs it with.",
     },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
   },
   type: "object",
   title: "ResponseActionCreate",
@@ -35594,6 +35622,31 @@ export const $ResponseActionRead = {
       ],
       title: "Args",
     },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
     task_count: {
       type: "integer",
       title: "Task Count",
@@ -35668,9 +35721,38 @@ export const $ResponseActionUpdate = {
       ],
       title: "Args",
     },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
   },
   type: "object",
   title: "ResponseActionUpdate",
+  description: "Fields left out of the request keep their current value.",
 } as const
 
 export const $ResultMessage = {

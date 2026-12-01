@@ -4223,6 +4223,14 @@ class ResponseAction(WorkspaceModel):
         nullable=True,
         doc="Registry title of an action when it was added, for search and sort.",
     )
+    icon: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Custom icon of a workflow: `lucide:<name>` or `logo:<icon key>`.",
+    )
+    icon_color: Mapped[str | None] = mapped_column(
+        String(7), nullable=True, doc="Hex color of a lucide custom icon."
+    )
     args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,

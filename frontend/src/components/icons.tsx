@@ -3376,3 +3376,10 @@ export function SnowflakeIcon({ className, ...rest }: IconProps) {
     </svg>
   )
 }
+
+/** Icon keys of the integration logos, such as `tools.slack`, sorted by name. */
+export function getLogoIconKeys(): string[] {
+  return Object.keys(UDFIcons)
+    .filter((key) => key.startsWith("tools.") && key.split(".").length === 2)
+    .sort()
+}

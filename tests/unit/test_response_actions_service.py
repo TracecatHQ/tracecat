@@ -23,7 +23,10 @@ from tracecat.response_actions.enums import (
     ResponseActionKind,
     ResponseActionSortBy,
 )
-from tracecat.response_actions.schemas import ResponseActionCreate
+from tracecat.response_actions.schemas import (
+    ResponseActionCreate,
+    ResponseActionUpdate,
+)
 from tracecat.response_actions.service import ResponseActionsService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
@@ -232,9 +235,63 @@ async def test_args_cannot_be_set_on_workflow_response_action(
     )
 
     with pytest.raises(TracecatValidationError):
-        await service.update_response_action_args(response_action.id, {"a": 1})
+        await service.update_response_action(
+            response_action.id, ResponseActionUpdate(args={"a": 1})
+        )
     with pytest.raises(TracecatValidationError, match="not published"):
         await service.build_run_target(response_action)
+
+
+async def test_workflow_custom_icon_is_saved_and_color_follows_lucide(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Workflow")
+    response_action = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            icon="lucide:shield-check",
+            icon_color="#ef4444",
+        )
+    )
+    read = (await service.to_read([response_action]))[0]
+    assert (read.icon, read.icon_color) == ("lucide:shield-check", "#ef4444")
+
+    # Leaving a field out keeps it.
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(icon_color="#22c55e")
+    )
+    assert (updated.icon, updated.icon_color) == ("lucide:shield-check", "#22c55e")
+
+    # A logo has no color, so the saved one is dropped.
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(icon="logo:tools.slack")
+    )
+    assert (updated.icon, updated.icon_color) == ("logo:tools.slack", None)
+    with pytest.raises(TracecatValidationError):
+        await service.update_response_action(
+            response_action.id, ResponseActionUpdate(icon_color="#22c55e")
+        )
+
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(icon=None)
+    )
+    assert (updated.icon, updated.icon_color) == (None, None)
+
+
+async def test_custom_icon_is_rejected_for_registry_actions(
+    service: ResponseActionsService,
+) -> None:
+    with pytest.raises(ValueError):
+        ResponseActionCreate(action_name=ACTION_NAME, icon="lucide:zap")
+    with pytest.raises(ValueError):
+        ResponseActionCreate(action_name=ACTION_NAME, icon="shield")
+    response_action = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    with pytest.raises(TracecatValidationError):
+        await service.update_response_action(
+            response_action.id, ResponseActionUpdate(icon="lucide:zap")
+        )
 
 
 async def test_actions_search_and_sort_by_their_displayed_title(

@@ -5238,8 +5238,8 @@ async def test_response_action_tools_call_service(monkeypatch):
             calls["create"] = params
             return SimpleNamespace(id=response_action_id)
 
-        async def update_response_action_args(self, parsed_id, args):
-            calls["update"] = (parsed_id, args)
+        async def update_response_action(self, parsed_id, params):
+            calls["update"] = (parsed_id, params)
             return SimpleNamespace(id=response_action_id)
 
         async def to_read(self, response_actions):
@@ -5275,7 +5275,28 @@ async def test_response_action_tools_call_service(monkeypatch):
     await _tool(mcp_server.update_response_action)(
         workspace_id=workspace_id, response_action_id=str(response_action_id), args=None
     )
-    assert calls["update"] == (response_action_id, None)
+    updated_id, update = calls["update"]
+    assert updated_id == response_action_id
+    assert update.model_fields_set == {"args"}
+    assert update.args is None
+
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        icon="lucide:shield-check",
+        icon_color="",
+    )
+    _, update = calls["update"]
+    assert update.icon == "lucide:shield-check"
+    assert "icon_color" in update.model_fields_set
+    assert update.icon_color is None
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id=str(response_action_id),
+            icon="not-an-icon",
+        )
 
     with pytest.raises(ToolError):
         await _tool(mcp_server.create_response_action)(workspace_id=workspace_id)

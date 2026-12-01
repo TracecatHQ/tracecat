@@ -28,7 +28,12 @@ from tracecat.response_actions.enums import (
     ResponseActionKind,
     ResponseActionSortBy,
 )
-from tracecat.response_actions.schemas import ResponseActionCreate, ResponseActionRead
+from tracecat.response_actions.schemas import (
+    LUCIDE_ICON_PREFIX,
+    ResponseActionCreate,
+    ResponseActionRead,
+    ResponseActionUpdate,
+)
 from tracecat.response_actions.types import ResponseActionRunTarget
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
@@ -129,6 +134,8 @@ class ResponseActionsService(BaseWorkspaceService):
                 "id": response_action.id,
                 "kind": ResponseActionKind(response_action.kind),
                 "args": response_action.args,
+                "icon": response_action.icon,
+                "icon_color": response_action.icon_color,
                 "task_count": counts.get(response_action.id, 0),
                 "created_at": response_action.created_at,
                 "updated_at": response_action.updated_at,
@@ -225,6 +232,8 @@ class ResponseActionsService(BaseWorkspaceService):
             values |= {
                 "kind": ResponseActionKind.WORKFLOW.value,
                 "workflow_id": workflow_id,
+                "icon": params.icon,
+                "icon_color": params.icon_color,
             }
         else:
             assert params.action_name is not None
@@ -253,13 +262,32 @@ class ResponseActionsService(BaseWorkspaceService):
         return await self.get_response_action(created_id)
 
     @require_scope("workflow:update")
-    async def update_response_action_args(
-        self, response_action_id: uuid.UUID, args: dict[str, Any] | None
+    async def update_response_action(
+        self, response_action_id: uuid.UUID, params: ResponseActionUpdate
     ) -> ResponseAction:
+        """Update the fields set on ``params``; the others keep their value.
+
+        ``args`` apply to registry actions, the custom icon to workflows. A
+        color is kept only with a lucide icon.
+        """
         response_action = await self.get_response_action(response_action_id)
-        if response_action.kind != ResponseActionKind.ACTION.value:
-            raise TracecatValidationError("args apply to actions only")
-        response_action.args = args
+        is_action = response_action.kind == ResponseActionKind.ACTION.value
+        fields = params.model_fields_set
+        if "args" in fields:
+            if not is_action and params.args is not None:
+                raise TracecatValidationError("args apply to actions only")
+            if is_action:
+                response_action.args = params.args
+        if "icon" in fields:
+            if is_action and params.icon is not None:
+                raise TracecatValidationError("A custom icon applies to workflows only")
+            response_action.icon = params.icon
+        if "icon_color" in fields:
+            response_action.icon_color = params.icon_color
+        if not (response_action.icon or "").startswith(LUCIDE_ICON_PREFIX):
+            if "icon_color" in fields and params.icon_color is not None:
+                raise TracecatValidationError("icon_color applies to lucide icons only")
+            response_action.icon_color = None
         await self.session.commit()
         await self.session.refresh(response_action)
         return response_action

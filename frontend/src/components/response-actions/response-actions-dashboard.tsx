@@ -22,7 +22,6 @@ import {
   CatalogHeader,
   type CatalogHeaderSelectFilter,
 } from "@/components/catalog/catalog-header"
-import { getIcon } from "@/components/icons"
 import {
   type ListSortFieldOption,
   ListSortSelect,
@@ -30,6 +29,8 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
+import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
 import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { RowTimestamps } from "@/components/timestamps"
@@ -98,6 +99,9 @@ export function ResponseActionsDashboard() {
     direction: "asc",
   })
   const [pendingDelete, setPendingDelete] = useState<ResponseActionRead | null>(
+    null
+  )
+  const [editingIcon, setEditingIcon] = useState<ResponseActionRead | null>(
     null
   )
   const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
@@ -214,6 +218,7 @@ export function ResponseActionsDashboard() {
                 canManage={canManage}
                 onDelete={setPendingDelete}
                 onEditInputs={setEditingInputs}
+                onEditIcon={setEditingIcon}
               />
             ))}
             {hasNextPage ? (
@@ -233,6 +238,13 @@ export function ResponseActionsDashboard() {
         )}
       </div>
 
+      {editingIcon ? (
+        <ResponseActionIconDialog
+          key={editingIcon.id}
+          responseAction={editingIcon}
+          onClose={() => setEditingIcon(null)}
+        />
+      ) : null}
       {editingInputs ? (
         <ResponseActionInputsDialog
           key={editingInputs.id}
@@ -282,12 +294,14 @@ function ResponseActionRow({
   canManage,
   onDelete,
   onEditInputs,
+  onEditIcon,
 }: {
   responseAction: ResponseActionRead
   workspaceId: string
   canManage: boolean
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
+  onEditIcon: (responseAction: ResponseActionRead) => void
 }) {
   const isWorkflow = responseAction.kind === "workflow"
   const subtitle = isWorkflow
@@ -303,15 +317,16 @@ function ResponseActionRow({
       className="w-full flex-nowrap rounded-none border-0 border-b border-border/50 px-3 py-1.5 text-left transition-colors hover:bg-muted/50"
     >
       <ItemMedia className="translate-y-0 self-center">
-        {isWorkflow ? (
-          <span className="flex size-6 items-center justify-center rounded border">
-            <WorkflowIcon className="size-3.5 text-muted-foreground" />
-          </span>
-        ) : (
-          getIcon(responseAction.action_name ?? "", {
-            className: "size-6 rounded border",
-          })
-        )}
+        <ResponseActionIcon
+          responseAction={responseAction}
+          className="size-6 rounded border"
+          iconClassName="size-3.5"
+          fallback={
+            <span className="flex size-6 items-center justify-center rounded border">
+              <WorkflowIcon className="size-3.5 text-muted-foreground" />
+            </span>
+          }
+        />
       </ItemMedia>
       <ItemContent className="min-w-0 gap-0">
         <ItemTitle className="flex w-full min-w-0 items-center gap-2 text-xs">
@@ -363,6 +378,11 @@ function ResponseActionRow({
                 >
                   Open workflow
                 </Link>
+              </DropdownMenuItem>
+            ) : null}
+            {canManage && isWorkflow ? (
+              <DropdownMenuItem onSelect={() => onEditIcon(responseAction)}>
+                Edit icon
               </DropdownMenuItem>
             ) : null}
             {canManage && !isWorkflow ? (

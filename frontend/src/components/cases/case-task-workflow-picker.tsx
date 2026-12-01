@@ -7,7 +7,7 @@ import {
   useState,
 } from "react"
 import type { ResponseActionRead } from "@/client"
-import { getIcon } from "@/components/icons"
+import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import {
   Command,
   CommandEmpty,
@@ -81,13 +81,13 @@ export function CaseTaskWorkflowCommand({
         selected={value === item.id}
         onSelect={() => onSelect(item.id)}
         icon={
-          item.kind === "workflow" ? (
-            <Workflow className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            getIcon(item.action_name ?? "", {
-              className: "size-4 shrink-0 rounded-sm",
-            })
-          )
+          <ResponseActionIcon
+            responseAction={item}
+            className="size-4 rounded-sm"
+            fallback={
+              <Workflow className="size-3.5 shrink-0 text-muted-foreground" />
+            }
+          />
         }
         label={item.title}
         alias={hint}

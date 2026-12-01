@@ -13616,7 +13616,7 @@ export const responseActionsCreateResponseAction = (
 
 /**
  * Update Response Action
- * Set the default arguments of a response action that runs a registry action.
+ * Update an action's default arguments or a workflow's custom icon.
  * @param data The data for the request.
  * @param data.responseActionId
  * @param data.workspaceId

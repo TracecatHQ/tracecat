@@ -2,14 +2,35 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from tracecat.core.schemas import Schema
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
 from tracecat.response_actions.enums import ResponseActionKind
+
+ResponseActionIcon = Annotated[
+    str,
+    StringConstraints(
+        max_length=255, pattern=r"^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$"
+    ),
+]
+"""`lucide:<icon name>`, or `logo:<icon key>` such as `logo:tools.slack`."""
+
+ResponseActionIconColor = Annotated[
+    str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")
+]
+
+_ICON_DESCRIPTION = (
+    "Custom icon for a workflow: `lucide:<icon name>` (for example "
+    "`lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`)."
+)
+_ICON_COLOR_DESCRIPTION = "Hex color such as `#ef4444`. Applies to `lucide:` icons."
+
+
+LUCIDE_ICON_PREFIX = "lucide:"
 
 
 class ResponseActionRead(Schema):
@@ -35,6 +56,8 @@ class ResponseActionRead(Schema):
         description="False when the action is no longer in the registry.",
     )
     args: dict[str, Any] | None = None
+    icon: str | None = Field(default=None, description=_ICON_DESCRIPTION)
+    icon_color: str | None = Field(default=None, description=_ICON_COLOR_DESCRIPTION)
     task_count: int = Field(default=0, description="Case tasks that use it.")
     created_at: datetime
     updated_at: datetime
@@ -64,6 +87,10 @@ class ResponseActionCreate(Schema):
             "`TRIGGER`, the inputs the task or comment runs it with."
         ),
     )
+    icon: ResponseActionIcon | None = Field(default=None, description=_ICON_DESCRIPTION)
+    icon_color: ResponseActionIconColor | None = Field(
+        default=None, description=_ICON_COLOR_DESCRIPTION
+    )
 
     @model_validator(mode="after")
     def exactly_one_target(self) -> Self:
@@ -71,11 +98,23 @@ class ResponseActionCreate(Schema):
             raise ValueError("Provide exactly one of workflow_id or action_name")
         if self.args is not None and self.action_name is None:
             raise ValueError("args apply to actions only")
+        if self.icon is not None and self.workflow_id is None:
+            raise ValueError("A custom icon applies to workflows only")
+        if self.icon_color is not None and not (self.icon or "").startswith(
+            LUCIDE_ICON_PREFIX
+        ):
+            raise ValueError("icon_color applies to lucide icons only")
         return self
 
 
 class ResponseActionUpdate(Schema):
+    """Fields left out of the request keep their current value."""
+
     args: dict[str, Any] | None = Field(default=None)
+    icon: ResponseActionIcon | None = Field(default=None, description=_ICON_DESCRIPTION)
+    icon_color: ResponseActionIconColor | None = Field(
+        default=None, description=_ICON_COLOR_DESCRIPTION
+    )
 
 
 class ResponseActionRunCreate(Schema):

@@ -11033,6 +11033,14 @@ export type ResponseActionCreate = {
   args?: {
     [key: string]: unknown
   } | null
+  /**
+   * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
 }
 
 /**
@@ -11068,6 +11076,14 @@ export type ResponseActionRead = {
     [key: string]: unknown
   } | null
   /**
+   * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
+  /**
    * Case tasks that use it.
    */
   task_count?: number
@@ -11085,10 +11101,21 @@ export type ResponseActionRunCreate = {
 
 export type ResponseActionSortBy = "name" | "created_at" | "updated_at"
 
+/**
+ * Fields left out of the request keep their current value.
+ */
 export type ResponseActionUpdate = {
   args?: {
     [key: string]: unknown
   } | null
+  /**
+   * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
 }
 
 export type ResultMessage = {

@@ -95,11 +95,11 @@ async def update_response_action(
     response_action_id: uuid.UUID,
     params: ResponseActionUpdate,
 ) -> ResponseActionRead:
-    """Set the default arguments of a response action that runs a registry action."""
+    """Update an action's default arguments or a workflow's custom icon."""
     service = ResponseActionsService(session, role=role)
     try:
-        response_action = await service.update_response_action_args(
-            response_action_id, params.args
+        response_action = await service.update_response_action(
+            response_action_id, params
         )
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e

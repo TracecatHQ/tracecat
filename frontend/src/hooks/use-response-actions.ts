@@ -137,6 +137,19 @@ export function useResponseActionMutations(workspaceId: string) {
       }),
     onSuccess: invalidate,
   })
+  const updateResponseActionIcon = useMutation<
+    ResponseActionRead,
+    ApiError,
+    { responseActionId: string; icon: string | null; iconColor: string | null }
+  >({
+    mutationFn: async ({ responseActionId, icon, iconColor }) =>
+      await responseActionsUpdateResponseAction({
+        workspaceId,
+        responseActionId,
+        requestBody: { icon, icon_color: iconColor },
+      }),
+    onSuccess: invalidate,
+  })
   const deleteResponseAction = useMutation<void, ApiError, string>({
     mutationFn: async (responseActionId) =>
       await responseActionsDeleteResponseAction({
@@ -148,6 +161,7 @@ export function useResponseActionMutations(workspaceId: string) {
   return {
     createResponseAction,
     updateResponseActionArgs,
+    updateResponseActionIcon,
     deleteResponseAction,
   }
 }

@@ -307,7 +307,11 @@ from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
 from tracecat.response_actions.enums import ResponseActionKind, ResponseActionSortBy
-from tracecat.response_actions.schemas import ResponseActionCreate, ResponseActionRead
+from tracecat.response_actions.schemas import (
+    ResponseActionCreate,
+    ResponseActionRead,
+    ResponseActionUpdate,
+)
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.secrets.service import SecretsService, secret_key_names
@@ -9324,6 +9328,8 @@ async def create_response_action(
     workflow_id: MCPWorkflowUUID | None = None,
     action_name: str | None = None,
     args: dict[str, Any] | None = None,
+    icon: str | None = None,
+    icon_color: str | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -9337,6 +9343,10 @@ async def create_response_action(
             ``tools.slack.post_message``. UDFs and templates both work.
         args: Optional default arguments for an action. Values may use
             ``${{ TRIGGER.<field> }}`` to read the inputs given at run time.
+        icon: Optional custom icon for a workflow: ``lucide:<icon name>`` such
+            as ``lucide:shield-check``, or ``logo:<icon key>`` such as
+            ``logo:tools.slack``. Actions always use their registry icon.
+        icon_color: Optional hex color such as ``#ef4444`` for a ``lucide:`` icon.
 
     Returns JSON with the created response action.
     """
@@ -9347,6 +9357,8 @@ async def create_response_action(
             workflow_id=WorkflowUUID.new(workflow_id) if workflow_id else None,
             action_name=action_name,
             args=args,
+            icon=icon,
+            icon_color=icon_color,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -9370,13 +9382,21 @@ async def update_response_action(
     workspace_id: uuid.UUID,
     response_action_id: uuid.UUID,
     args: dict[str, Any] | None = None,
+    icon: str | None = None,
+    icon_color: str | None = None,
 ) -> ResponseActionRead:
-    """Replace the default arguments of a response action that runs a registry action.
+    """Update a response action's default arguments or custom icon.
 
     Args:
         workspace_id: The workspace ID.
         response_action_id: Response action ID from ``list_response_actions``.
-        args: New default arguments. Omit to clear them.
+        args: New default arguments for a registry action. Omit to clear them.
+            Ignored for workflows.
+        icon: Custom icon for a workflow: ``lucide:<icon name>`` or
+            ``logo:<icon key>``. Pass an empty string to remove it. Omit to
+            keep the current icon.
+        icon_color: Hex color such as ``#ef4444`` for a ``lucide:`` icon. Pass
+            an empty string to remove it. Omit to keep the current color.
 
     Returns JSON with the updated response action.
     """
@@ -9385,8 +9405,13 @@ async def update_response_action(
         response_action_id = _coerce_uuid_arg(response_action_id, "response_action_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
-            response_action = await svc.update_response_action_args(
-                response_action_id, args
+            update: dict[str, Any] = {"args": args}
+            if icon is not None:
+                update["icon"] = icon or None
+            if icon_color is not None:
+                update["icon_color"] = icon_color or None
+            response_action = await svc.update_response_action(
+                response_action_id, ResponseActionUpdate(**update)
             )
             return (await svc.to_read([response_action]))[0]
     except ToolError:

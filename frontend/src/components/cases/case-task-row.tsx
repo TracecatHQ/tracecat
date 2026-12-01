@@ -6,7 +6,6 @@ import {
   CircleUserRound,
   PanelLeft,
   Pencil,
-  Play,
   SignalHigh,
   Trash2,
   User,
@@ -50,6 +49,7 @@ import {
 } from "@/components/cases/case-task-status"
 import { CaseTaskWorkflowCommand } from "@/components/cases/case-task-workflow-picker"
 import { WorkflowTriggerDialog } from "@/components/cases/workflow-trigger-dialog"
+import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -423,7 +423,10 @@ function CaseTaskReadRow({
                           "max-w-48 text-muted-foreground hover:text-foreground"
                         )}
                       >
-                        <Play className="size-3.5 shrink-0" />
+                        <ResponseActionIcon
+                          responseAction={resolvedResponseAction}
+                          className="size-4 rounded-sm"
+                        />
                         <span className="truncate">
                           {resolvedResponseAction.title}
                         </span>
