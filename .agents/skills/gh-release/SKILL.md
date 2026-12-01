@@ -300,3 +300,9 @@ and manifest verification. Never delete the alpha-line or train branch,
 force-push, amend existing release commits, or deploy as part of this skill.
 If signing or a publication step fails, stop and report the concrete state
 before attempting further external mutations.
+
+For a new highest stable release (`LATEST_FLAG=--latest`), `docs.tracecat.com`
+and `git clone` still serve `main`. Open a follow-up PR against `main` using
+`just update-version --docs-only <tag>` to sync the docs, READMEs, issue
+template, and Fargate default `tracecat_image_tag` without bumping `main`'s
+`__version__`.
