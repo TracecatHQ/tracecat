@@ -102,10 +102,18 @@ export function CaseTasksPanel({
   }
 
   // Alphabetical by title. Sorted here on a copy, so the shared query cache
-  // keeps its server order for the switcher's ring and hover card.
+  // keeps its server order for the switcher's ring and hover card. Each task
+  // carries its resolved task action ID, so an edit saves the link the row
+  // shows instead of a stale one.
   const sortedTasks = useMemo(
-    () => sortCaseTasksByTitle(caseTasks ?? []),
-    [caseTasks]
+    () =>
+      sortCaseTasksByTitle(caseTasks ?? []).map((task) => {
+        const resolvedId = resolveTaskAction(task)?.id ?? null
+        return resolvedId === (task.task_action_id ?? null)
+          ? task
+          : { ...task, task_action_id: resolvedId }
+      }),
+    [caseTasks, taskActionById, taskActionByWorkflowId]
   )
 
   function handleDeleteTask(task: CaseTaskRead) {

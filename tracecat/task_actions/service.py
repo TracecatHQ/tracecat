@@ -257,7 +257,15 @@ class TaskActionsService(BaseWorkspaceService):
                 select(CaseTask.id)
                 .where(
                     CaseTask.workspace_id == self.workspace_id,
-                    CaseTask.task_action_id == task_action.id,
+                    # A task written by an app version from before task
+                    # actions links its workflow through workflow_id only
+                    sa.or_(
+                        CaseTask.task_action_id == task_action.id,
+                        sa.and_(
+                            sa.literal(task_action.workflow_id is not None),
+                            CaseTask.workflow_id == task_action.workflow_id,
+                        ),
+                    ),
                 )
                 .limit(20)
             )
