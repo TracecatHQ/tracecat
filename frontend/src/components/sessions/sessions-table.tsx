@@ -321,7 +321,7 @@ function SourceCell({ session }: { session: SessionListItem }) {
   const trigger = session.trigger
   if (trigger) {
     const TriggerIcon = getTriggerKindIcon(trigger.kind)
-    if (trigger.name) {
+    if (trigger.id && trigger.name) {
       return (
         <TooltipProvider>
           <Tooltip>
@@ -363,7 +363,7 @@ function SourceCell({ session }: { session: SessionListItem }) {
               Trigger
             </Badge>
           </TooltipTrigger>
-          <TooltipContent>Started by a deleted trigger</TooltipContent>
+          <TooltipContent>Started by a trigger</TooltipContent>
         </Tooltip>
       </TooltipProvider>
     )

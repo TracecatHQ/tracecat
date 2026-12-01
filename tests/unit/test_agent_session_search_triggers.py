@@ -265,7 +265,7 @@ async def test_list_items_deleted_trigger_returns_unnamed_summary(
     by_id = {item.id: item for item in page.items}
 
     assert by_id[deleted_session.id].trigger == TriggerSummary(
-        id=deleted_trigger_id, name=None, kind=None
+        id=None, name=None, kind=None
     )
 
 
@@ -366,8 +366,12 @@ async def test_list_items_respects_trigger_kind_read_scope_and_entitlement(
     page = await AgentSessionSearchService(session, role).list_items(limit=20)
     by_id = {item.id: item for item in page.items}
 
-    assert by_id[schedule_session.id].trigger is None
-    assert by_id[table_session.id].trigger is None
+    assert by_id[schedule_session.id].trigger == TriggerSummary(
+        id=None, name=None, kind=None
+    )
+    assert by_id[table_session.id].trigger == TriggerSummary(
+        id=None, name=None, kind=None
+    )
     assert by_id[webhook_session.id].trigger == TriggerSummary(
         id=webhook.id, name="alert-intake", kind=TriggerKind.WEBHOOK
     )
@@ -465,7 +469,7 @@ async def test_list_items_other_workspace_trigger_never_leaks_name(
     by_id = {item.id: item for item in page.items}
 
     assert by_id[local_session.id].trigger == TriggerSummary(
-        id=foreign_trigger.id, name=None, kind=None
+        id=None, name=None, kind=None
     )
 
 

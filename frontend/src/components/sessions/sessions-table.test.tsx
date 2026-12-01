@@ -238,14 +238,14 @@ describe("SessionsTable source", () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
-  it("renders a deleted trigger as an unlinked Trigger badge", () => {
+  it("renders a deleted or unreadable trigger as an unlinked Trigger badge", () => {
     mockPreview = false
     renderRows([
       {
         ...sessionItem("deleted-trigger", null),
         entity_type: "agent_preset",
         trigger: {
-          id: "00000000-0000-4000-8000-000000000088",
+          id: null,
           name: null,
           kind: null,
         },

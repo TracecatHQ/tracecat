@@ -1733,7 +1733,7 @@ export type AgentSessionSearchItem = {
    */
   workflow?: WorkflowSummary | null
   /**
-   * Trigger that started the session, if any and readable by the caller; name and kind are None if the trigger was deleted
+   * Trigger that started the agent_preset session when the caller has trigger:read; id, name, and kind are set only when the caller can read that trigger in this workspace and are None otherwise
    */
   trigger?: TriggerSummary | null
   /**
@@ -14807,19 +14807,23 @@ export type TriggerStoppedEventsPage = {
 }
 
 /**
- * Summary of the trigger that started a session.
+ * Summary of the trigger that started an ``agent_preset`` session.
+ *
+ * ``id``, ``name``, and ``kind`` are populated only when the trigger exists
+ * in the caller's workspace and the caller can read it; otherwise all three
+ * are ``None``.
  */
 export type TriggerSummary = {
   /**
-   * Trigger ID
+   * Trigger ID, or None if the trigger cannot be read in this workspace
    */
-  id: string
+  id?: string | null
   /**
-   * Trigger name, or None if the trigger was deleted
+   * Trigger name, or None if the trigger cannot be read in this workspace
    */
   name?: string | null
   /**
-   * Trigger kind, or None if the trigger was deleted
+   * Trigger kind, or None if the trigger cannot be read in this workspace
    */
   kind?: TriggerKind | null
 }

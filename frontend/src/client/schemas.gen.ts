@@ -6291,7 +6291,7 @@ export const $AgentSessionSearchItem = {
         },
       ],
       description:
-        "Trigger that started the session, if any and readable by the caller; name and kind are None if the trigger was deleted",
+        "Trigger that started the agent_preset session when the caller has trigger:read; id, name, and kind are set only when the caller can read that trigger in this workspace and are None otherwise",
     },
     created_by: {
       anyOf: [
@@ -47722,10 +47722,18 @@ export const $TriggerStoppedEventsPage = {
 export const $TriggerSummary = {
   properties: {
     id: {
-      type: "string",
-      format: "uuid",
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Id",
-      description: "Trigger ID",
+      description:
+        "Trigger ID, or None if the trigger cannot be read in this workspace",
     },
     name: {
       anyOf: [
@@ -47737,7 +47745,8 @@ export const $TriggerSummary = {
         },
       ],
       title: "Name",
-      description: "Trigger name, or None if the trigger was deleted",
+      description:
+        "Trigger name, or None if the trigger cannot be read in this workspace",
     },
     kind: {
       anyOf: [
@@ -47748,13 +47757,17 @@ export const $TriggerSummary = {
           type: "null",
         },
       ],
-      description: "Trigger kind, or None if the trigger was deleted",
+      description:
+        "Trigger kind, or None if the trigger cannot be read in this workspace",
     },
   },
   type: "object",
-  required: ["id"],
   title: "TriggerSummary",
-  description: "Summary of the trigger that started a session.",
+  description: `Summary of the trigger that started an \`\`agent_preset\`\` session.
+
+\`\`id\`\`, \`\`name\`\`, and \`\`kind\`\` are populated only when the trigger exists
+in the caller's workspace and the caller can read it; otherwise all three
+are \`\`None\`\`.`,
 } as const
 
 export const $TriggerTargetType = {

@@ -948,10 +948,12 @@ class AgentSessionSearchService(BaseCursorPaginator):
     ) -> dict[uuid.UUID, TriggerSummary]:
         """The trigger that started each trigger-started preset session.
 
-        Batched into one query for the page. Requires ``trigger:read`` and each
-        trigger kind's read scope and entitlement, matching the Triggers tab.
-        Deleted triggers return an unnamed ``TriggerSummary`` (``name`` and
-        ``kind`` are ``None``); triggers the caller cannot read are omitted.
+        Batched into one query for the page. Requires ``trigger:read`` (without
+        it, returns empty so callers get ``None``). For triggers that exist in
+        this workspace and pass their kind's read scope and entitlement, returns
+        ``id``, ``name``, and ``kind``; otherwise (deleted, not in this
+        workspace, or unreadable kind) returns an empty ``TriggerSummary()``
+        with ``id``, ``name``, and ``kind`` all ``None``.
         """
         scopes = self.role.scopes or frozenset()
         if not has_scope(scopes, "trigger:read"):
@@ -1020,12 +1022,14 @@ class AgentSessionSearchService(BaseCursorPaginator):
         for session_id, trigger_id in trigger_id_by_session.items():
             row = found.get(trigger_id)
             if row is None:
-                # Trigger was deleted after starting this session.
-                summaries[session_id] = TriggerSummary(id=trigger_id)
+                # Trigger was deleted or is outside this workspace: never expose its ID.
+                summaries[session_id] = TriggerSummary()
                 continue
             name, raw_kind = row
             kind = readable_kinds.get(raw_kind)
             if kind is None:
+                # Trigger kind is unreadable by this caller: never expose its ID or name.
+                summaries[session_id] = TriggerSummary()
                 continue
             summaries[session_id] = TriggerSummary(id=trigger_id, name=name, kind=kind)
         return summaries

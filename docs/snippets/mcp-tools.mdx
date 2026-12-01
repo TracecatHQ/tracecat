@@ -400,7 +400,7 @@
 <ResponseField name="search_agent_sessions" type="tool">
   Search the agent sessions shown on the Sessions page.
 
-  Each returned item includes ``status_group`` and, for trigger-started sessions when the caller has ``trigger:read``, ``trigger`` (``id``, ``name``, and ``kind``). Live triggers also require their kind's read scope and entitlement (omitted as null otherwise); deleted triggers return ``id`` with null ``name`` and ``kind``.
+  Each returned item includes ``status_group`` and, for trigger-started ``agent_preset`` sessions when the caller has ``trigger:read``, ``trigger`` (``id``, ``name``, and ``kind`` are set only when the caller can read the trigger in this workspace, and are null otherwise).
 </ResponseField>
 
 <ResponseField name="list_agent_session_views" type="tool">
