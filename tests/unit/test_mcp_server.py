@@ -5544,17 +5544,21 @@ async def test_mcp_rate_limit_throttles_each_principal_on_its_own(
     }
 
 
-def test_mcp_server_installs_the_rate_limiter(
+def test_mcp_server_runs_the_rate_limiter_before_tracecat_middleware(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Undo the autouse ``no_mcp_rate_limit`` filter to see the real pipeline.
     monkeypatch.undo()
-    limiters = [
+    tracecat_middleware = [
         mw
         for mw in mcp_server.mcp.middleware
-        if isinstance(mw, MCPRateLimitingMiddleware)
+        if type(mw).__module__.startswith("tracecat.")
     ]
-    assert len(limiters) == 1
+    assert isinstance(tracecat_middleware[0], MCPRateLimitingMiddleware)
+    assert (
+        sum(isinstance(mw, MCPRateLimitingMiddleware) for mw in tracecat_middleware)
+        == 1
+    )
 
 
 # ---------------------------------------------------------------------------
