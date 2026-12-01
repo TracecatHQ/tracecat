@@ -376,7 +376,9 @@ def _start_registry_tool_call(
 _DEFAULT_DENIAL_REASON = "Tool denied by user"
 
 
-def _is_outside_tool_policy(tool_name: str, build_result: BuildToolDefsResult) -> bool:
+def _is_registry_action_outside_tool_policy(
+    tool_name: str, build_result: BuildToolDefsResult
+) -> bool:
     """Whether an approved registry call names an action the agent was not given.
 
     The executor checks only the lock, which also pins template steps and
@@ -2206,7 +2208,9 @@ class DurableAgentWorkflow:
                     remote_mcp_tool_name = internal_tool_name
             if (
                 remote_mcp_tool_name is None
-                and _is_outside_tool_policy(tool_call.tool_name, mcp_build_result)
+                and _is_registry_action_outside_tool_policy(
+                    tool_call.tool_name, mcp_build_result
+                )
                 and workflow.patched(
                     DurableAgentWorkflowPatch.DENY_APPROVED_ACTIONS_OUTSIDE_POLICY
                 )
