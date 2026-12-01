@@ -131,6 +131,24 @@ async def list_resource_tools(claims: MCPTokenClaims) -> list[MCPToolDefinition]
     ]
 
 
+_TEMPLATE_OPENER = "${{"
+
+
+def _has_template_opener(value: Any) -> bool:
+    match value:
+        case str():
+            return _TEMPLATE_OPENER in value
+        case Mapping():
+            return any(
+                _has_template_opener(k) or _has_template_opener(v)
+                for k, v in value.items()
+            )
+        case list():
+            return any(_has_template_opener(item) for item in value)
+        case _:
+            return False
+
+
 async def resource_tool_call_args(
     grant: ResourceToolGrant,
     args: Mapping[str, Any],
@@ -141,7 +159,8 @@ async def resource_tool_call_args(
 
     Raises:
         ResourceToolError: If the operation is unknown, the model supplies the
-            pinned argument or unknown arguments, or the resource is gone.
+            pinned argument, unknown arguments or a template expression, or
+            the resource is gone.
     """
     operation = granted_operation(grant)
     spec = RESOURCE_KINDS[grant.kind]
@@ -163,9 +182,16 @@ async def resource_tool_call_args(
         raise ResourceToolError(
             f"Invalid arguments: {e}", code=ResourceToolErrorCode.INVALID_ARGUMENTS
         ) from None
+    model_args = validated.model_dump(mode="json")
+    if _has_template_opener(model_args):
+        # The executor evaluates action args, so a template could read secrets.
+        raise ResourceToolError(
+            f"Arguments cannot contain '{_TEMPLATE_OPENER}' expressions",
+            code=ResourceToolErrorCode.TEMPLATE_EXPRESSION,
+        )
     # Keep nulls: actions treat them as unset, and lookups can match null.
     return {
-        **validated.model_dump(mode="json"),
+        **model_args,
         **operation.fixed_args,
         spec.pinned_arg: resource.pinned_value,
     }

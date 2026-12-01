@@ -393,6 +393,8 @@ def test_mcp_token_round_trips_resource_grants(monkeypatch) -> None:
     ("allowed_actions", "resource_grants"),
     [
         (["resource.table.alerts.search_rows"], {}),
+        (["resource__table.alerts_1a2b3c4d__search_rows"], {}),
+        (["mcp__tracecat-registry__resource__table__alerts__search_rows"], {}),
         ([], {"core.table.search_rows": _resource_grant()}),
         ([], {"resource__table__alerts__search_rows": _resource_grant()}),
     ],

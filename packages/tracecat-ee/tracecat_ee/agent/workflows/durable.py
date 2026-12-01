@@ -376,6 +376,35 @@ def _start_registry_tool_call(
 _DEFAULT_DENIAL_REASON = "Tool denied by user"
 
 
+def _is_pinned_but_unlisted(
+    tool_name: str, registry_lock: RegistryLock, build_result: BuildToolDefsResult
+) -> bool:
+    """Whether an approved registry call would run an action the agent lacks.
+
+    The lock also pins resource grants' actions, and the executor checks only
+    the lock; names outside it fail there.
+    """
+    action_name = normalize_mcp_tool_name(tool_name)
+    return (
+        action_name in registry_lock.actions
+        and action_name not in build_result.allowed_actions()
+    )
+
+
+def _unlisted_tool_result(tool_call: ApprovedToolCall) -> PendingToolResult:
+    """Refuse an approved call to a tool this agent was never given."""
+    return PendingToolResult(
+        tool_call_id=tool_call.tool_call_id,
+        tool_name=tool_call.tool_name,
+        tool_input=tool_call.args,
+        raw_result=(
+            f"Tool '{tool_call.tool_name}' is not available to this agent. "
+            "It was not executed."
+        ),
+        is_error=True,
+    )
+
+
 def _denied_tool_result_text(denied_tool: DeniedToolCall) -> str:
     """Build the tool_result text the model sees for a user-denied tool call."""
     reason = denied_tool.reason.strip()
@@ -2181,6 +2210,17 @@ class DurableAgentWorkflow:
                     DurableAgentWorkflowPatch.APPROVED_INTERNAL_TOOLS_VIA_MCP
                 ):
                     remote_mcp_tool_name = internal_tool_name
+            if (
+                remote_mcp_tool_name is None
+                and _is_pinned_but_unlisted(
+                    tool_call.tool_name, registry_lock, mcp_build_result
+                )
+                and workflow.patched(
+                    DurableAgentWorkflowPatch.DENY_UNLISTED_APPROVED_ACTIONS
+                )
+            ):
+                pending_results.append(_unlisted_tool_result(tool_call))
+                continue
             try:
                 if remote_mcp_tool_name is not None:
                     # Approved tools run sequentially and can each consume the

@@ -27,6 +27,7 @@ from tracecat import config
 from tracecat.agent.mcp.utils import (
     ReservedToolNamespace,
     canonical_mcp_tool_name,
+    canonical_reserved_tool_namespace,
     reserved_tool_namespace,
 )
 from tracecat.agent.resources.types import ResourceToolGrant
@@ -227,7 +228,7 @@ def mint_mcp_token(
         raise ValueError("An MCP tool cannot be both allowed and deferred")
     # Resource tools are authorized only by their grant, never as actions.
     resource = ReservedToolNamespace.RESOURCE
-    if any(reserved_tool_namespace(name) == resource for name in executable):
+    if any(canonical_reserved_tool_namespace(n) == resource for n in executable):
         raise ValueError("Resource tools cannot be allowed actions")
     if any(
         reserved_tool_namespace(name) != resource

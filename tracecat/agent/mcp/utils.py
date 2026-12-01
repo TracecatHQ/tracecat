@@ -267,6 +267,19 @@ def canonical_mcp_tool_name(tool_name: str) -> str:
     return normalize_mcp_tool_name(mcp_tool_name_to_action_name(routed))
 
 
+def canonical_reserved_tool_namespace(tool_name: str) -> ReservedToolNamespace | None:
+    """Reserved namespace of a tool name in any spelling the server accepts.
+
+    Example: resource__table.x__insert_row -> RESOURCE
+    """
+    try:
+        canonical = canonical_mcp_tool_name(tool_name)
+    except ValueError:
+        # Only dotted user MCP names fail, and ``mcp`` is never reserved.
+        return None
+    return reserved_tool_namespace(canonical)
+
+
 def _is_user_mcp_name(parts: list[str]) -> bool:
     return (
         len(parts) == 3

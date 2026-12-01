@@ -33,6 +33,8 @@ from tracecat.agent.preset.activities import (
     ResolveAgentConfigActivityInput,
     ResolveAgentPresetConfigActivityInput,
 )
+from tracecat.agent.resources.enums import ResourceKind
+from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.schemas import AgentOutput, RunAgentArgs
 from tracecat.agent.session.activities import FinalizeTurnInput, FinalizeTurnResult
 from tracecat.agent.session.types import AgentSessionEntity
@@ -1032,6 +1034,100 @@ async def test_sequential_approved_remote_tools_receive_fresh_mcp_tokens() -> No
     assert [
         call.kwargs["mcp_auth_token"] for call in start_remote_mock.call_args_list
     ] == ["fresh-token-1", "fresh-token-2"]
+
+
+@pytest.mark.anyio
+async def test_approved_registry_calls_outside_allowed_actions_are_refused() -> None:
+    """Resource grants pin core.table.* in the lock, never as plain actions."""
+    role = _user_role()
+    workflow_instance = DurableAgentWorkflow(_build_workflow_args(role))
+    workflow_instance._initialize_run()
+    resource_tool = "resource.table.alerts_1a2b3c4d.insert_row"
+    build_result = BuildToolDefsResult(
+        tool_definitions={
+            name: MCPToolDefinition(
+                name=name, description="d", parameters_json_schema={}
+            )
+            for name in (resource_tool, "core.http_request")
+        },
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "v"},
+            actions={
+                "core.http_request": "tracecat_registry",
+                "core.table.insert_row": "tracecat_registry",
+            },
+        ),
+        resource_grants={
+            resource_tool: ResourceToolGrant(
+                kind=ResourceKind.TABLE,
+                resource_id=uuid.uuid4(),
+                operation="insert_row",
+            )
+        },
+    )
+    approved_tools = [
+        ApprovedToolCall(
+            tool_call_id="smuggled",
+            tool_name="mcp__tracecat-registry__core__table__insert_row",
+            args={"table": "other", "row_data": {}},
+        ),
+        ApprovedToolCall(
+            tool_call_id="listed",
+            tool_name="mcp__tracecat-registry__core__http_request",
+            args={"url": "https://example.com"},
+        ),
+        ApprovedToolCall(
+            tool_call_id="resource",
+            tool_name="mcp__tracecat-registry__resource__table__alerts_1a2b3c4d__insert_row",
+            args={"row_data": {}},
+        ),
+    ]
+    admission = AsyncMock(return_value=None)
+    reconcile = AsyncMock(return_value=SimpleNamespace(results=[]))
+
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 7, 14, tzinfo=UTC),
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable._start_remote_mcp_tool_call"
+        ) as start_remote_mock,
+        patch.object(
+            workflow_instance,
+            "_race_tool_activity_against_cancel",
+            AsyncMock(return_value='{"ok": true}'),
+        ),
+        patch.object(workflow_instance, "_mint_scope_mcp_token", return_value="t"),
+        patch.object(workflow_instance._tool_admission, "execute", admission),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity", reconcile
+        ),
+    ):
+        await workflow_instance._execute_and_reconcile_approved_tools(
+            approved_tools=approved_tools,
+            denied_tools=[],
+            registry_lock=build_result.registry_lock,
+            mcp_build_result=build_result,
+            internal_tool_context=None,
+            token_ttl_seconds=365,
+            active_stream_id=None,
+        )
+
+    [dispatched] = admission.call_args_list
+    assert dispatched.args[0].keywords["tool_call"].tool_call_id == "listed"
+    [remote] = start_remote_mock.call_args_list
+    assert remote.kwargs["remote_tool_name"] == (
+        "resource__table__alerts_1a2b3c4d__insert_row"
+    )
+    pending = {r.tool_call_id: r for r in reconcile.call_args.args[1].pending_results}
+    assert pending["smuggled"].is_error is True
+    assert "not available" in pending["smuggled"].raw_result
+    assert not pending["listed"].is_error
+    assert not pending["resource"].is_error
 
 
 def test_build_approved_tool_run_input_is_deterministic() -> None:

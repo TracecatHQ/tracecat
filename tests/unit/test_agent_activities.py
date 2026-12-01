@@ -641,19 +641,23 @@ class TestBuildToolDefinitionsActivity:
         assert app_error.message == "Agent requests 101 tools; the limit is 100"
 
     @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "name",
+        ["resource.table.search_rows", "resource__table.x_1a2b3c4d__insert_row"],
+    )
     async def test_rejects_registry_action_in_resource_namespace(
         self,
         monkeypatch: pytest.MonkeyPatch,
+        name: str,
     ) -> None:
         async def mock_build_agent_tools(**_kwargs: Any) -> BuildToolsResult:
-            name = "resource.table.search_rows"
             tool = await create_tool_from_registry(name, _indexed_action(name))
             return BuildToolsResult(tools=[tool], collected_secrets=set())
 
         _patch_registry(monkeypatch, build_tools=mock_build_agent_tools)
         args = BuildToolDefsArgs(
             role=Role(type="service", service_id="tracecat-api"),
-            tool_filters=ToolFilters(actions=["resource.table.search_rows"]),
+            tool_filters=ToolFilters(actions=[name]),
         )
 
         with pytest.raises(ApplicationError) as exc_info:
@@ -664,7 +668,7 @@ class TestBuildToolDefinitionsActivity:
         assert classification.owner is RuntimeErrorOwner.USER
         assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
         assert exc_info.value.non_retryable is True
-        assert "resource.table.search_rows" in exc_info.value.message
+        assert name in exc_info.value.message
 
     @pytest.mark.anyio
     async def test_maps_builtin_sync_pending_to_application_error(

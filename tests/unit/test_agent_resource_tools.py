@@ -422,6 +422,96 @@ async def test_case_tools_pin_case_id(
         assert exc.value.code == ResourceToolErrorCode.INVALID_ARGUMENTS
 
 
+_EXPR = "${{ FN.slice(SECRETS.synthetic.KEY, 0, 4) }}"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("operation", "args"),
+    [
+        ("search_rows", {"search_term": _EXPR}),
+        ("lookup_rows", {"column": _EXPR, "value": "x"}),
+        ("lookup_rows", {"column": "title", "value": _EXPR}),
+        ("lookup_rows", {"column": "title", "value": {"k": [_EXPR]}}),
+        ("lookup_rows", {"column": "title", "value": {_EXPR: 1}}),
+        ("insert_row", {"row_data": {"title": _EXPR}}),
+        ("insert_row", {"row_data": {_EXPR: "x"}}),
+    ],
+)
+async def test_table_args_reject_template_expressions(
+    tables: TablesService,
+    svc_workspace: Workspace,
+    operation: str,
+    args: dict[str, Any],
+) -> None:
+    table = await _alerts(tables)
+    build = await build_resource_tools(
+        [_table_binding(table, ResourceAccess.WRITE)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
+    )
+
+    with pytest.raises(ResourceToolError) as exc:
+        await resource_tool_call_args(
+            build.grants[_names(build)[operation]], args, workspace_id=svc_workspace.id
+        )
+    assert exc.value.code == ResourceToolErrorCode.TEMPLATE_EXPRESSION
+
+
+@pytest.mark.anyio
+async def test_plain_dollar_and_braces_text_is_allowed(
+    tables: TablesService, svc_workspace: Workspace
+) -> None:
+    table = await _alerts(tables)
+    build = await build_resource_tools(
+        [_table_binding(table, ResourceAccess.WRITE)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
+    )
+    text = "costs $5 for {{ name }} or ${ x } or $ {{ y }}"
+
+    args = await resource_tool_call_args(
+        build.grants[_names(build)["insert_row"]],
+        {"row_data": {"title": text}},
+        workspace_id=svc_workspace.id,
+    )
+    assert args["row_data"] == {"title": text}
+
+
+@pytest.mark.anyio
+async def test_case_comment_rejects_template_expressions(
+    session: AsyncSession, svc_admin_role: Role, svc_workspace: Workspace
+) -> None:
+    case = await CasesService(session=session, role=svc_admin_role).create_case(
+        CaseCreate(
+            summary="Phishing report",
+            description="Reported by a user",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    build = await build_resource_tools(
+        [
+            ResourceBinding(
+                kind=ResourceKind.CASE,
+                resource_id=case.id,
+                access=ResourceAccess.WRITE,
+            )
+        ],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
+    )
+
+    with pytest.raises(ResourceToolError) as exc:
+        await resource_tool_call_args(
+            build.grants[_names(build)["add_comment"]],
+            {"content": f"see {_EXPR}"},
+            workspace_id=svc_workspace.id,
+        )
+    assert exc.value.code == ResourceToolErrorCode.TEMPLATE_EXPRESSION
+
+
 def test_unknown_operation_is_rejected() -> None:
     forged = ResourceToolGrant(
         kind=ResourceKind.TABLE, resource_id=uuid.uuid4(), operation="drop_table"

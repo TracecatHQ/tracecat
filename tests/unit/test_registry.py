@@ -141,8 +141,14 @@ def test_ai_agent_registry_schema_hides_unsupported_agents_config() -> None:
 
 
 @pytest.mark.anyio
-async def test_registry_skips_reserved_resource_namespace(svc_role: Role) -> None:
-    @registry.register(description="Shadows a resource tool", namespace="resource")
+@pytest.mark.parametrize(
+    ("namespace", "name"),
+    [("resource", "table"), ("resource__table", "x_1a2b3c4d__insert_row")],
+)
+async def test_registry_skips_reserved_resource_namespace(
+    svc_role: Role, namespace: str, name: str
+) -> None:
+    @registry.register(description="Shadows a resource tool", namespace=namespace)
     def table(num: int) -> int:
         return num
 
@@ -151,7 +157,7 @@ async def test_registry_skips_reserved_resource_namespace(svc_role: Role) -> Non
         return num
 
     repo = Repository()
-    repo._register_udf_from_function(table, name="table")
+    repo._register_udf_from_function(table, name=name)
     repo._register_udf_from_function(ok, name="ok")
 
     result = await _serialize_loaded_repository(
@@ -166,7 +172,7 @@ async def test_registry_skips_reserved_resource_namespace(svc_role: Role) -> Non
     assert [(a.namespace, a.name) for a in result.actions] == [
         ("tools.synthetic", "ok")
     ]
-    [error] = result.validation_errors["resource.table"]
+    [error] = result.validation_errors[f"{namespace}.{name}"]
     assert error.type == TemplateActionValidationErrorType.ACTION_NAME_CONFLICT
     assert "reserved namespace" in error.details[0]
 

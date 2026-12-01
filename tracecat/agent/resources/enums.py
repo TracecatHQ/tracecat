@@ -25,3 +25,4 @@ class ResourceToolErrorCode(StrEnum):
     UNSUPPORTED_COLUMN_TYPE = "unsupported_column_type"
     PINNED_ARGUMENT = "pinned_argument"
     INVALID_ARGUMENTS = "invalid_arguments"
+    TEMPLATE_EXPRESSION = "template_expression"

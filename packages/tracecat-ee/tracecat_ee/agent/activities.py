@@ -50,6 +50,7 @@ from tracecat.agent.mcp.utils import (
     MCP_TOOL_NAME_RE,
     REGISTRY_MCP_SERVER_NAME,
     ReservedToolNamespace,
+    canonical_reserved_tool_namespace,
     normalize_mcp_tool_name,
     reserved_tool_namespace,
 )
@@ -532,7 +533,8 @@ class AgentActivities:
             if reserved := frozenset(
                 tool.name
                 for tool in result.tools
-                if reserved_tool_namespace(tool.name) is ReservedToolNamespace.RESOURCE
+                if canonical_reserved_tool_namespace(tool.name)
+                is ReservedToolNamespace.RESOURCE
             ):
                 raise AgentToolResolutionError(failed_custom_actions=reserved)
         except ValueError as e:
