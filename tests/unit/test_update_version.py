@@ -210,7 +210,7 @@ def test_only_tracecat_version_fields_change(checkout: Path) -> None:
 
 
 def test_docs_only_preserves_python_package_versions(checkout: Path) -> None:
-    """`--docs-only` syncs docs, READMEs, issue template, and Terraform without touching __version__."""
+    """`--docs-only` syncs docs, READMEs, and Terraform without touching __version__ or .github/."""
     seed_versions(checkout, "1.0.0", "1.0.0")
     files = {
         ".github/ISSUE_TEMPLATE/bug_report.md": "- Tracecat version (e.g. `1.0.0`)\n",
@@ -235,7 +235,7 @@ def test_docs_only_preserves_python_package_versions(checkout: Path) -> None:
         )
     assert (
         checkout / ".github/ISSUE_TEMPLATE/bug_report.md"
-    ).read_text() == "- Tracecat version (e.g. `1.5.2`)\n"
+    ).read_text() == "- Tracecat version (e.g. `1.0.0`)\n"
     assert (
         checkout / "deployments/fargate/variables.tf"
     ).read_text() == 'variable "tracecat_image_tag" {\n  default = "1.5.2"\n}\n'
@@ -245,6 +245,23 @@ def test_docs_only_preserves_python_package_versions(checkout: Path) -> None:
     assert (
         checkout / "docs/self-hosting/aws-fargate.mdx"
     ).read_text() == "export TF_VAR_tracecat_image_tag=1.5.2\n"
+
+
+@pytest.mark.parametrize("args", [[], ["--minor"], ["--patch"]])
+def test_docs_only_requires_explicit_version(checkout: Path, args: list[str]) -> None:
+    """`--docs-only` refuses to guess or increment from main's __version__."""
+    seed_versions(checkout, "1.0.0", "1.0.0")
+    doc = checkout / "docs/self-hosting/aws-fargate.mdx"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("export TF_VAR_tracecat_image_tag=1.5.2\n")
+    subprocess.run(
+        ["git", "add", "--", str(doc.relative_to(checkout))], cwd=checkout, check=True
+    )
+
+    result = update(checkout, "--docs-only", *args)
+
+    assert result.returncode != 0
+    assert doc.read_text() == "export TF_VAR_tracecat_image_tag=1.5.2\n"
 
 
 @pytest.mark.parametrize(

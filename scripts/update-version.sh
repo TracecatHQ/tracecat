@@ -4,7 +4,7 @@
 usage() {
     echo "Usage: $0 [options] [new_version]"
     echo "Options:"
-    echo "  --docs-only  # Update docs, READMEs, issue template, and Terraform defaults only (skip Python packages)"
+    echo "  --docs-only  # Update docs, READMEs, and Terraform defaults only (requires explicit version; skips Python packages and .github/)"
     echo "  --major      # Increment major version (1.2.3 -> 2.0.0)"
     echo "  --minor      # Increment minor version (1.2.3 -> 1.3.0)"
     echo "  --beta       # Create or increment beta tag (1.2.3 -> 1.2.3-beta.0, 1.2.3-beta.0 -> 1.2.3-beta.1)"
@@ -108,7 +108,24 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if [ "$#" -eq 0 ]; then
+if [ "$DOCS_ONLY" = true ]; then
+    if [ "$#" -ne 1 ]; then
+        echo "Error: --docs-only requires an explicit release version (e.g. $0 --docs-only 1.5.2)"
+        exit 1
+    fi
+    case $1 in
+        --major|--minor|--beta|--rc|--release)
+            echo "Error: --docs-only requires an explicit release version, not $1"
+            exit 1
+            ;;
+        --help|-h)
+            usage
+            ;;
+        *)
+            NEW_VERSION=$1
+            ;;
+    esac
+elif [ "$#" -eq 0 ]; then
     # Auto-increment: if prerelease, increment prerelease number; otherwise increment patch
     if [[ $CURRENT_VERSION =~ ^(.+-alpha\.[0-9]+\.)([0-9]+)$ ]]; then
         NEW_VERSION="${BASH_REMATCH[1]}$((BASH_REMATCH[2] + 1))"
@@ -210,8 +227,8 @@ append_unique_file() {
 if [ "$DOCS_ONLY" = false ]; then
     append_unique_file "$INIT_FILE"
     append_unique_file "$REGISTRY_INIT_FILE"
+    append_unique_file "$BUG_REPORT_FILE"
 fi
-append_unique_file "$BUG_REPORT_FILE"
 
 # Add Terraform files declaring the Tracecat image tag variable, plus tracked
 # docs, READMEs, and tfvars files containing Tracecat-specific version contexts.
@@ -327,7 +344,7 @@ update_doc_version_file() {
 
 # Main execution
 if [ "$DOCS_ONLY" = true ]; then
-    echo "Updating docs, README, issue template, and Terraform default versions to $NEW_VERSION"
+    echo "Updating docs, README, and Terraform default versions to $NEW_VERSION"
 else
     echo "Updating release tag from $CURRENT_VERSION to $NEW_VERSION"
     echo "Updating Python package version from $CURRENT_PYTHON_VERSION to $NEW_PYTHON_VERSION"

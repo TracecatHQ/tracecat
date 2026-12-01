@@ -303,6 +303,6 @@ before attempting further external mutations.
 
 For a new highest stable release (`LATEST_FLAG=--latest`), `docs.tracecat.com`
 and `git clone` still serve `main`. Open a follow-up PR against `main` using
-`just update-version --docs-only <tag>` to sync the docs, READMEs, issue
-template, and Fargate default `tracecat_image_tag` without bumping `main`'s
-`__version__`.
+`just update-version --docs-only <tag>` to sync the docs, READMEs, and Fargate
+default `tracecat_image_tag` without touching `main`'s `__version__` or
+`.github/` files.
