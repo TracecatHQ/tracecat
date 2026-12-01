@@ -125,6 +125,14 @@ class WebhookRead(Schema):
             return False
         return v
 
+    @field_validator("awaitable", mode="before")
+    @classmethod
+    def _coerce_none_to_true(cls, v: Any) -> Any:
+        """ORM attribute may be NULL before flush; the column defaults to on."""
+        if v is None:
+            return True
+        return v
+
 
 class WebhookCreate(BaseModel):
     status: WebhookStatus = "offline"
