@@ -77,6 +77,20 @@ describe("filtersToViewQuery", () => {
       "other",
     ])
   })
+
+  it("stores a tag exclusion as a filter tree", () => {
+    const query = filtersToViewQuery({
+      ...DEFAULT_CASES_FILTERS,
+      tagFilter: ["noisy-alert"],
+      tagMode: "exclude",
+      createdAfter: { type: "preset", value: null },
+    })
+
+    expect(query.tags).toBeUndefined()
+    expect(query.filters).toEqual({
+      not: { field: "tags", op: "in", value: ["noisy-alert"] },
+    })
+  })
 })
 
 describe("viewToFilters", () => {
@@ -90,6 +104,39 @@ describe("viewToFilters", () => {
     expect(sortToView(filters)).toEqual(sortToView(PHISHING_FILTERS))
     expect(extraQuery).toEqual({})
     expect(extraLabels).toEqual([])
+  })
+
+  it("loads a saved tag exclusion back into the tag filter", () => {
+    const excluding: UseCasesFilters = {
+      ...PHISHING_FILTERS,
+      tagFilter: ["noisy-alert", "low-confidence"],
+      tagMode: "exclude",
+    }
+    const query = filtersToViewQuery(excluding)
+
+    const { filters, extraQuery, extraLabels } = viewToFilters(
+      makeView({ query })
+    )
+
+    expect(filters.tagFilter).toEqual(["noisy-alert", "low-confidence"])
+    expect(filters.tagMode).toBe("exclude")
+    expect(viewQueriesEqual(filtersToViewQuery(filters), query)).toBe(true)
+    expect(extraQuery).toEqual({})
+    expect(extraLabels).toEqual([])
+  })
+
+  it("keeps a tag exclusion read-only when the view also includes tags", () => {
+    const exclusion = {
+      not: { field: "tags", op: "in" as const, value: ["noisy-alert"] },
+    }
+
+    const { filters, extraQuery } = viewToFilters(
+      makeView({ query: { tags: ["phishing"], filters: exclusion } })
+    )
+
+    expect(filters.tagFilter).toEqual(["phishing"])
+    expect(filters.tagMode).toBe("include")
+    expect(extraQuery).toEqual({ filters: exclusion })
   })
 
   it("loads the Assigned to me view with sub-cases and no date filter", () => {
@@ -311,6 +358,17 @@ describe("mergeViewQuery search and hierarchy groups", () => {
 
 describe("mergeViewQuery", () => {
   const custom = { created_within: { amount: 14, unit: "day" as const } }
+
+  it("applies a view's filter tree and the filter bar's tag exclusion", () => {
+    const viewTree = { field: "priority", op: "eq" as const, value: "high" }
+    const barTree = {
+      not: { field: "tags", op: "in" as const, value: ["noisy-alert"] },
+    }
+
+    expect(
+      mergeViewQuery({ filters: viewTree }, { filters: barTree }).filters
+    ).toEqual({ and: [viewTree, barTree] })
+  })
 
   it("keeps a view's custom window when the filter bar sets no date", () => {
     expect(mergeViewQuery(custom, { tags: ["phishing"] })).toEqual({

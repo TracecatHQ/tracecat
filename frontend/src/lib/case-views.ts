@@ -5,6 +5,8 @@ import type {
   CaseViewDetail,
   CaseViewEmptyRules,
   CaseViewSort,
+  Filter_Input,
+  Filter_Output,
   RelativeTimeWindow,
 } from "@/client"
 import {
@@ -101,11 +103,40 @@ function dateFilterToQuery(filter: CaseDateFilterValue): {
   }
 }
 
+/** The filter tree for "Tags is none of": cases with none of these tags. */
+function tagExclusionFilter(tags: string[]): Filter_Input {
+  return { not: { field: "tags", op: "in", value: tags } }
+}
+
+/**
+ * The tags a filter tree excludes, or null when the tree is anything other
+ * than the one {@link tagExclusionFilter} builds.
+ */
+function excludedTagsFromFilter(
+  filter: Filter_Output | null | undefined
+): string[] | null {
+  if (!filter || !("not" in filter)) return null
+  const condition = filter.not
+  if (
+    !("field" in condition) ||
+    condition.field !== "tags" ||
+    condition.op !== "in" ||
+    !Array.isArray(condition.value)
+  ) {
+    return null
+  }
+  const tags = condition.value.filter(
+    (value): value is string => typeof value === "string"
+  )
+  return tags.length > 0 && tags.length === condition.value.length ? tags : null
+}
+
 /**
  * Turn the filter bar's state into the query a saved view stores.
  *
- * Exclusions become the list of values to include, so the stored query has
- * one shape however the user picked it.
+ * Status, priority, and severity exclusions become the list of values to
+ * include, so the stored query has one shape however the user picked it.
+ * Tag exclusions become a filter tree, since tags have no fixed list.
  */
 export function filtersToViewQuery(filters: UseCasesFilters): CaseViewQuery {
   const query: CaseViewQuery = {}
@@ -133,13 +164,17 @@ export function filtersToViewQuery(filters: UseCasesFilters): CaseViewQuery {
   if (status.values) query.status = status.values
   if (priority.values) query.priority = priority.values
   if (severity.values) query.severity = severity.values
-  // The filter bar only offers "include" for these; an old stored "exclude"
-  // selection is ignored, as the search request always did.
+  // The filter bar only offers "include" for assignees and dropdowns; an old
+  // stored "exclude" selection is ignored, as the search request always did.
   if (filters.assigneeFilter.length > 0 && filters.assigneeMode === "include") {
     query.assignee_id = filters.assigneeFilter
   }
-  if (filters.tagFilter.length > 0 && filters.tagMode === "include") {
-    query.tags = filters.tagFilter
+  if (filters.tagFilter.length > 0) {
+    if (filters.tagMode === "exclude") {
+      query.filters = tagExclusionFilter(filters.tagFilter)
+    } else {
+      query.tags = filters.tagFilter
+    }
   }
   const dropdown = Object.entries(filters.dropdownFilters).flatMap(
     ([ref, state]) =>
@@ -268,10 +303,17 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
   // The server has already removed deleted tags and options from the query
   // it returns for a single view, and lists rules left empty.
   const query: CaseCriteria_Output = view.query
+  // A tag exclusion saved from the filter bar loads back into the tag chip.
+  // With included tags too, the bar has no room for it, so it stays read-only.
+  const excludedTags =
+    hasValue(query.tags) || view.empty_rules.tags
+      ? null
+      : excludedTagsFromFilter(query.filters)
   const extraQuery: Record<string, unknown> = {}
   const extraLabels: string[] = []
   for (const [field, value] of Object.entries(query)) {
     if (!hasValue(value)) continue
+    if (field === "filters" && excludedTags) continue
     if (!FILTER_BAR_FIELDS.has(field as keyof CaseCriteria_Output)) {
       extraQuery[field] = value
       extraLabels.push(extraLabel(field, query))
@@ -348,7 +390,8 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
     priorityFilter: query.priority ?? [],
     severityFilter: query.severity ?? [],
     assigneeFilter: query.assignee_id ?? [],
-    tagFilter: query.tags ?? [],
+    tagFilter: excludedTags ?? query.tags ?? [],
+    tagMode: excludedTags ? "exclude" : "include",
     dropdownFilters,
     createdAfter,
     updatedAfter,
@@ -382,6 +425,10 @@ export function mergeViewQuery(
   barQuery: CaseViewQuery
 ): CaseViewQuery {
   const merged: CaseViewQuery = { ...extraQuery, ...barQuery }
+  // A view's own filter tree and the filter bar's tag exclusion both apply.
+  if (extraQuery.filters && barQuery.filters) {
+    merged.filters = { and: [extraQuery.filters, barQuery.filters] }
+  }
   const groups: (keyof CaseViewQuery)[][] = [
     ["created_within", "start_time", "end_time"],
     ["updated_within", "updated_after", "updated_before"],
