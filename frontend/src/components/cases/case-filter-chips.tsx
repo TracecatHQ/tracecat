@@ -70,6 +70,9 @@ export function getDateFilterLabel(filter: CaseDateFilterValue): string | null {
     }
     return format(filter.value.from, "MMM d")
   }
+  if (filter.value.to) {
+    return `Before ${format(filter.value.to, "MMM d")}`
+  }
   return null
 }
 
@@ -78,7 +81,7 @@ export function isDateFilterActive(filter: CaseDateFilterValue): boolean {
   if (filter.type === "preset") {
     return filter.value !== null
   }
-  return filter.value.from !== undefined
+  return filter.value.from !== undefined || filter.value.to !== undefined
 }
 
 /** One property the add-filter menu offers. */
