@@ -43,6 +43,7 @@ from tracecat.db.models import (
     Workflow,
 )
 from tracecat.dsl.client import get_temporal_client
+from tracecat.identifiers.workflow import exec_id_to_parts
 from tracecat.logger import logger
 from tracecat.pagination import BaseCursorPaginator, CursorPaginatedResponse
 
@@ -974,6 +975,20 @@ class AgentSessionSearchService(BaseCursorPaginator):
 
         # Fetch workflow metadata for sessions with entity_id
         workflow_ids = {s.entity_id for s in sessions if s.entity_id}
+        # A channel thread a workflow started is owned by the channel, so its
+        # workflow is only named by the run recorded on the session.
+        source_workflow_ids: dict[uuid.UUID, uuid.UUID] = {}
+        for s in sessions:
+            if (
+                s.entity_type == AgentSessionEntity.EXTERNAL_CHANNEL
+                and s.source_wf_exec_id
+            ):
+                try:
+                    wf_id, _ = exec_id_to_parts(s.source_wf_exec_id)
+                except ValueError:
+                    continue
+                source_workflow_ids[s.id] = wf_id
+        workflow_ids.update(source_workflow_ids.values())
         workflows_by_id: dict[uuid.UUID, Workflow] = {}
         run_statuses = await self._resolve_live_statuses(sessions)
         cancelled_session_ids = await self._fetch_cancelled_session_ids(
@@ -1071,7 +1086,18 @@ class AgentSessionSearchService(BaseCursorPaginator):
             workflow_summary: WorkflowSummary | None = None
             title = session.title or "Agent session"
 
-            if session.entity_id and session.entity_id in workflows_by_id:
+            source_workflow_id = source_workflow_ids.get(session.id)
+            source_workflow = (
+                workflows_by_id.get(source_workflow_id) if source_workflow_id else None
+            )
+            if source_workflow is not None:
+                workflow_summary = WorkflowSummary(
+                    id=source_workflow.id,
+                    title=source_workflow.title or "Untitled workflow",
+                    alias=source_workflow.alias,
+                    wf_exec_id=session.source_wf_exec_id,
+                )
+            elif session.entity_id and session.entity_id in workflows_by_id:
                 workflow = workflows_by_id[session.entity_id]
                 workflow_summary = WorkflowSummary(
                     id=workflow.id,

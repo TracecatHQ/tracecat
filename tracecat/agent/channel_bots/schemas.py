@@ -366,3 +366,7 @@ class SessionChannelThread(BaseModel):
     provider_bot_user_id: str | None = Field(
         default=None, description="The bot's own provider user ID, as mentions name it"
     )
+    thread_url: str | None = Field(
+        default=None,
+        description="Link that opens the thread in the provider, when one can be built",
+    )

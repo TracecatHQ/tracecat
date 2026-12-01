@@ -95,6 +95,10 @@ function getSessionToolIcons(
 }
 
 function getSessionTitle(session: SessionListItem): string {
+  // A channel thread a workflow started keeps its own title.
+  if (session.entity_type !== "workflow") {
+    return session.title
+  }
   return (
     session.parent_workflow?.alias ||
     session.parent_workflow?.title ||

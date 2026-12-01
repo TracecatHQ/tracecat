@@ -12599,6 +12599,10 @@ export type SessionChannelThread = {
    * The bot's own provider user ID, as mentions name it
    */
   provider_bot_user_id?: string | null
+  /**
+   * Link that opens the thread in the provider, when one can be built
+   */
+  thread_url?: string | null
 }
 
 export type SessionMfaState =

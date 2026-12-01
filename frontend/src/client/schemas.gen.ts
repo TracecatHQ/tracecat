@@ -40608,6 +40608,19 @@ export const $SessionChannelThread = {
       title: "Provider Bot User Id",
       description: "The bot's own provider user ID, as mentions name it",
     },
+    thread_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Thread Url",
+      description:
+        "Link that opens the thread in the provider, when one can be built",
+    },
   },
   type: "object",
   required: ["bot_id", "provider", "provider_channel_id"],

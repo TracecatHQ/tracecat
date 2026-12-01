@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -571,8 +572,23 @@ async def test_a_linked_session_names_its_thread_channel(
         provider=ChannelBotProvider.SLACK,
         provider_channel_id="C1",
         provider_bot_user_id="UBOT",
+        thread_url="https://app.slack.com/client/T1/C1/thread/C1-1.2",
     )
     admin.thread_channel_id.assert_called_once_with(ChannelBotProvider.SLACK, THREAD)
+
+
+@pytest.mark.parametrize(
+    "thread_id",
+    [
+        pytest.param({"channel_id": "C1", "thread_ts": "1.2"}, id="no-team"),
+        pytest.param({"team_id": "T1", "channel_id": "C1"}, id="no-thread"),
+        pytest.param(
+            {"team_id": 1, "channel_id": "C1", "thread_ts": "1.2"}, id="typed"
+        ),
+    ],
+)
+def test_a_thread_missing_an_id_has_no_link(thread_id: dict[str, JsonValue]) -> None:
+    assert channel_threads._slack_thread_url(thread_id) is None
 
 
 # Who may toggle: whoever may talk to the agent.

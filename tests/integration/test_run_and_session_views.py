@@ -41,6 +41,7 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.pagination import PageParams
 from tracecat.service import BaseOrgService
 from tracecat.tiers.enums import Entitlement
@@ -455,3 +456,42 @@ async def test_session_search_names_the_workflow_run_that_started_it(
     summaries = [item.workflow for item in page.items if item.workflow is not None]
     assert {summary.alias for summary in summaries} == {"triage"}
     assert {summary.wf_exec_id for summary in summaries} == {wf_exec_id, None}
+
+
+async def test_session_search_names_the_workflow_run_behind_a_channel_thread(
+    session: AsyncSession, actors: Actors
+) -> None:
+    workspace_id = actors.owner.workspace_id
+    assert workspace_id is not None
+    workflow = Workflow(
+        workspace_id=workspace_id, title="Alert triage", description="", alias="triage"
+    )
+    session.add(workflow)
+    await session.flush()
+    wf_exec_id = generate_exec_id(WorkflowUUID.new(workflow.id))
+    for title, source in (("Workflow thread", wf_exec_id), ("Slack thread", None)):
+        session.add(
+            AgentSession(
+                workspace_id=workspace_id,
+                title=title,
+                entity_type=AgentSessionEntity.EXTERNAL_CHANNEL.value,
+                entity_id=uuid.uuid4(),
+                harness_type=HarnessType.CLAUDE_CODE.value,
+                source_wf_exec_id=source,
+            )
+        )
+    await session.flush()
+
+    page = await AgentSessionSearchService(session, actors.owner).list_items(
+        entity_type=AgentSessionEntity.EXTERNAL_CHANNEL
+    )
+
+    items = {item.title: item for item in page.items}
+    started = items["Workflow thread"].workflow
+    assert started is not None
+    assert (started.id, started.alias, started.wf_exec_id) == (
+        workflow.id,
+        "triage",
+        wf_exec_id,
+    )
+    assert items["Slack thread"].workflow is None

@@ -122,6 +122,19 @@ describe("SessionsTable thread channel", () => {
     })
   })
 
+  it("links the channel badge to its Slack thread", async () => {
+    const threadUrl = "https://app.slack.com/client/T1/C1/thread/C1-1.2"
+    renderRows([
+      sessionItem("linked", { ...thread("C1"), thread_url: threadUrl }),
+      sessionItem("plain", thread("C2")),
+    ])
+
+    const link = await screen.findByRole("link", { name: /#alerts/ })
+    expect(link).toHaveAttribute("href", threadUrl)
+    expect(link).toHaveAttribute("target", "_blank")
+    expect(screen.getByText("incidents").closest("a")).toBeNull()
+  })
+
   it("shows nothing for a channel the bot's first page does not name", async () => {
     renderRows([
       sessionItem("known", thread("C1")),
@@ -197,6 +210,29 @@ describe("SessionsTable workflow", () => {
       },
     ])
 
+    expect(screen.getByRole("link", { name: "triage" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-test/workflows/wf_short/executions/exec_9"
+    )
+  })
+
+  it("links a channel thread to its run and keeps the thread's title", () => {
+    mockPreview = false
+    renderRows([
+      {
+        ...sessionItem("thread", null),
+        title: "Phishing thread",
+        entity_type: "external_channel",
+        parent_workflow: {
+          id: "00000000-0000-4000-8000-000000000001",
+          title: "Triage alert",
+          alias: "triage",
+          wf_exec_id: "wf_short/exec_9",
+        },
+      },
+    ])
+
+    expect(screen.getByText("Phishing thread")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "triage" })).toHaveAttribute(
       "href",
       "/workspaces/workspace-test/workflows/wf_short/executions/exec_9"

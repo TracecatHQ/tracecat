@@ -164,6 +164,10 @@ export function getSourceType(entityType: string): SourceType {
 }
 
 function getDisplayName(session: SessionListItem): string {
+  // A channel thread a workflow started keeps its own title.
+  if (session.entity_type !== "workflow") {
+    return session.title
+  }
   return (
     session.parent_workflow?.alias ||
     session.parent_workflow?.title ||
@@ -224,11 +228,29 @@ function ThreadChannelBadge({
   const channel = useChannelThreadChannel(workspaceId, channelThread)
   if (channelThread.provider !== "slack" || !channel) return null
   // Capped at half the title cell so the title keeps room at the grid's min width.
+  if (!channelThread.thread_url) {
+    return (
+      <SlackChannelBadge
+        channel={channel}
+        className="max-w-[min(160px,50%)] shrink-0"
+      />
+    )
+  }
   return (
-    <SlackChannelBadge
-      channel={channel}
-      className="max-w-[min(160px,50%)] shrink-0"
-    />
+    <a
+      href={channelThread.thread_url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Open thread in Slack"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      className="flex min-w-0 max-w-[min(160px,50%)] shrink-0 rounded-md"
+    >
+      <SlackChannelBadge
+        channel={channel}
+        className="max-w-full hover:bg-muted-foreground/20"
+      />
+    </a>
   )
 }
 
@@ -291,7 +313,7 @@ function getWorkflowHref(
 function WorkflowCell({ session }: { session: SessionListItem }) {
   const workspaceId = useWorkspaceId()
   const workflow = session.parent_workflow
-  if (session.entity_type !== "workflow" || !workflow) {
+  if (!workflow) {
     return <span className="text-xs text-muted-foreground">—</span>
   }
   const label = workflow.alias || workflow.title

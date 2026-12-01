@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from urllib.parse import quote
 
+from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +21,27 @@ from tracecat.authz.controls import has_scope
 from tracecat.db.models import AgentChannelBot, AgentSession, AgentSessionThread
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
+
+
+def _slack_thread_url(provider_thread_id: dict[str, JsonValue]) -> str | None:
+    """The Slack web client link to a thread, from the IDs its link stores."""
+    team_id = provider_thread_id.get("team_id")
+    channel_id = provider_thread_id.get("channel_id")
+    thread_ts = provider_thread_id.get("thread_ts")
+    if not (
+        isinstance(team_id, str)
+        and isinstance(channel_id, str)
+        and isinstance(thread_ts, str)
+        and team_id
+        and channel_id
+        and thread_ts
+    ):
+        return None
+    return (
+        f"https://app.slack.com/client/{quote(team_id, safe='')}/"
+        f"{quote(channel_id, safe='')}/thread/"
+        f"{quote(channel_id, safe='')}-{quote(thread_ts, safe='.')}"
+    )
 
 
 async def channel_threads_by_session(
@@ -76,5 +99,10 @@ async def channel_threads(
                 provider=provider,
                 provider_channel_id=channel_id,
                 provider_bot_user_id=bot_user,
+                thread_url=(
+                    _slack_thread_url(thread_id)
+                    if provider is ChannelBotProvider.SLACK
+                    else None
+                ),
             )
     return threads
