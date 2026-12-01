@@ -981,7 +981,7 @@ function PullDiagnostics({
               diagnostic.message,
               index,
             ].join(":")}
-            className="flex min-h-11 items-center gap-2.5 border-b px-5 py-2 text-sm"
+            className="flex min-h-9 items-center gap-2.5 border-b px-5 py-1.5 text-xs"
           >
             <AlertTriangleIcon className="size-3.5 shrink-0 text-amber-600" />
             <span className="flex w-56 shrink-0 flex-col">
@@ -990,14 +990,17 @@ function PullDiagnostics({
               </span>
               {diagnostic.workflow_title && diagnostic.workflow_path ? (
                 <span
-                  className="truncate text-xs text-muted-foreground"
+                  className="truncate text-[11px] text-muted-foreground"
                   title={diagnostic.workflow_path}
                 >
                   {diagnostic.workflow_path}
                 </span>
               ) : null}
             </span>
-            <span className="min-w-0 flex-1 text-muted-foreground">
+            <span
+              className="line-clamp-2 min-w-0 flex-1 text-muted-foreground"
+              title={diagnostic.message}
+            >
               {diagnostic.message}
             </span>
             <Badge
