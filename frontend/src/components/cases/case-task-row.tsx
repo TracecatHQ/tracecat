@@ -425,7 +425,8 @@ function CaseTaskReadRow({
                       >
                         <ResponseActionIcon
                           responseAction={resolvedResponseAction}
-                          className="size-4 rounded-sm"
+                          className="size-4 rounded-sm p-px"
+                          iconClassName="size-3.5"
                         />
                         <span className="truncate">
                           {resolvedResponseAction.title}

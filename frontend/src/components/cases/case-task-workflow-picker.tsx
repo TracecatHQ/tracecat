@@ -83,7 +83,8 @@ export function CaseTaskWorkflowCommand({
         icon={
           <ResponseActionIcon
             responseAction={item}
-            className="size-4 rounded-sm"
+            className="size-4 rounded-sm p-px"
+            iconClassName="size-3.5"
             fallback={
               <Workflow className="size-3.5 shrink-0 text-muted-foreground" />
             }

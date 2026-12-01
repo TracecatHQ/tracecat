@@ -171,7 +171,7 @@ export function ResponseActionIconDialog({
               </TabsList>
               <TabsContent value="lucide" className="mt-0">
                 <div className="flex items-end gap-3">
-                  <div className="space-y-1.5">
+                  <div className="flex flex-col gap-1.5">
                     <Label className="text-xs">Icon</Label>
                     <IconPicker
                       value={icon?.kind === "lucide" ? icon.name : ""}
@@ -180,7 +180,7 @@ export function ResponseActionIconDialog({
                       }
                     />
                   </div>
-                  <div className="flex-1 space-y-1.5">
+                  <div className="flex flex-1 flex-col gap-1.5">
                     <Label
                       htmlFor="response-action-icon-color"
                       className="text-xs"
@@ -250,7 +250,7 @@ export function ResponseActionIconDialog({
                           )}
                         >
                           {getIcon(key, {
-                            className: "size-5 rounded-sm",
+                            className: "size-5 rounded-sm p-px",
                             inline: true,
                           })}
                         </button>
