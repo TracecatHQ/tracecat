@@ -1,1 +1,1 @@
-"""Case trigger stream publisher and consumer."""
+"""Case triggers delivered through the Postgres outbox."""

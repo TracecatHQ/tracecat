@@ -1708,46 +1708,6 @@ Each row in flight holds up to two database connections on the background
 worker, so the dispatcher uses at most twice this many.
 """
 
-TRACECAT__CASE_TRIGGERS_STREAM_KEY = os.environ.get(
-    "TRACECAT__CASE_TRIGGERS_STREAM_KEY", "case-events"
-)
-"""Redis stream key for case events."""
-
-TRACECAT__CASE_TRIGGERS_GROUP = os.environ.get(
-    "TRACECAT__CASE_TRIGGERS_GROUP", "case-triggers"
-)
-"""Redis consumer group for case trigger processing."""
-
-TRACECAT__CASE_TRIGGERS_BLOCK_MS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_BLOCK_MS") or 2000
-)
-"""XREADGROUP block timeout in milliseconds."""
-
-TRACECAT__CASE_TRIGGERS_BATCH = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_BATCH") or 100
-)
-"""Maximum number of events to read per batch."""
-
-TRACECAT__CASE_TRIGGERS_CLAIM_IDLE_MS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_CLAIM_IDLE_MS") or 300000
-)
-"""Idle time before claiming pending messages (milliseconds)."""
-
-TRACECAT__CASE_TRIGGERS_MAXLEN = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_MAXLEN") or 30000
-)
-"""Approximate max length for the case events stream."""
-
-TRACECAT__CASE_TRIGGERS_DEDUP_TTL_SECONDS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_DEDUP_TTL_SECONDS") or 21600
-)
-"""TTL for case trigger dedup keys in seconds."""
-
-TRACECAT__CASE_TRIGGERS_LOCK_TTL_SECONDS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_LOCK_TTL_SECONDS") or 300
-)
-"""TTL for case trigger lock keys in seconds."""
-
 TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE = max(
     1, int(os.environ.get("TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE") or 6000)
 )

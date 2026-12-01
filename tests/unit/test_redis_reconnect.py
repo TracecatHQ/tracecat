@@ -5,9 +5,9 @@ open client connection once. These tests reproduce that against the local
 Redis with ``CLIENT KILL`` and check each kind of Redis user keeps working
 (idle connections are replaced transparently; a command in flight fails and
 is retried only where the caller already retries):
-pooled commands, blocking stream reads, the case-trigger and case-duration
-consumers, the factory clients used by MCP, and IAM-mode pools (token login
-and Entra re-AUTH) on top of the same factory.
+pooled commands, blocking stream reads, the case-duration consumer, the
+factory clients used by MCP, and IAM-mode pools (token login and Entra
+re-AUTH) on top of the same factory.
 """
 
 from __future__ import annotations
@@ -30,9 +30,7 @@ from redis.asyncio.connection import Connection
 from redis.auth.token import SimpleToken
 from redis.exceptions import ConnectionError as RedisConnectionError
 
-from tracecat import config
 from tracecat.cases.durations.consumer import CaseDurationSyncConsumer
-from tracecat.cases.triggers.consumer import CaseTriggerConsumer
 from tracecat.redis import auth
 from tracecat.redis import client as redis_client_module
 from tracecat.redis.auth import (
@@ -198,75 +196,6 @@ async def test_blocking_stream_read_recovers_after_connection_is_killed(
 
     result = await asyncio.wait_for(read, timeout=5)
     assert result == [["events", [(message_id, {"n": "1"})]]]
-
-
-@pytest.mark.anyio
-async def test_case_trigger_consumer_recovers_after_connections_are_killed(
-    redis_client: RedisClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(config, "TRACECAT__CASE_TRIGGERS_ENABLED", True)
-    stop = asyncio.Event()
-    consumer = CaseTriggerConsumer(redis_client, stop_event=stop)
-    consumer.block_ms = 500
-    handled: asyncio.Queue[str] = asyncio.Queue()
-
-    async def handle(message_id: str, fields: dict[str, str]) -> None:
-        del fields
-        await handled.put(message_id)
-        await redis_client.xack(consumer.stream_key, consumer.group, [message_id])
-
-    monkeypatch.setattr(consumer, "_handle_message", handle)
-    task = asyncio.create_task(consumer.run())
-    try:
-        await wait_for(blocked_in("xreadgroup"))
-        with _admin() as admin:
-            first = admin.xadd(consumer.stream_key, {"event_id": "1"})
-        assert await asyncio.wait_for(handled.get(), timeout=5) == first
-
-        await wait_for(blocked_in("xreadgroup"))
-        assert kill_connections() >= 1
-
-        with _admin() as admin:
-            second = admin.xadd(consumer.stream_key, {"event_id": "2"})
-        assert await asyncio.wait_for(handled.get(), timeout=5) == second
-        assert not task.done()
-    finally:
-        stop.set()
-        await asyncio.wait_for(task, timeout=5)
-
-
-@pytest.mark.anyio
-async def test_case_trigger_consumer_survives_a_redis_outage(
-    redis_client: RedisClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Errors that outlast the client's retries back off instead of exiting."""
-    monkeypatch.setattr(config, "TRACECAT__CASE_TRIGGERS_ENABLED", True)
-    monkeypatch.setattr(
-        "tracecat.cases.triggers.consumer.REDIS_RETRY_BACKOFF_BASE_SECONDS", 0.01
-    )
-    stop = asyncio.Event()
-    consumer = CaseTriggerConsumer(redis_client, stop_event=stop)
-    calls = 0
-
-    async def flaky_read(**kwargs: object) -> list[object]:
-        nonlocal calls
-        del kwargs
-        calls += 1
-        if calls <= 2:
-            raise RedisConnectionError("Connection refused")
-        stop.set()
-        return []
-
-    captured: list[BaseException] = []
-    monkeypatch.setattr(
-        "tracecat.cases.triggers.consumer.capture_api_background_task_failure",
-        lambda error, *, task_name: captured.append(error),
-    )
-    monkeypatch.setattr(redis_client, "xreadgroup", flaky_read)
-    await asyncio.wait_for(consumer.run(), timeout=5)
-    assert calls == 3
-    # One report per failure streak, not one per retry.
-    assert len(captured) == 1
 
 
 @pytest.mark.anyio

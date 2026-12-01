@@ -158,7 +158,6 @@ from tracecat.cases.tag_definitions.router import (
     router as case_tag_definitions_router,
 )
 from tracecat.cases.tags.router import router as case_tags_router
-from tracecat.cases.triggers.consumer import start_case_trigger_consumer
 from tracecat.cases.versions.router import router as case_versions_router
 from tracecat.contexts import ctx_role
 from tracecat.db.dependencies import AsyncDBSessionBypass
@@ -348,12 +347,6 @@ async def lifespan(app: FastAPI):
         name="platform_catalog_load",
         kind="finite",
     )
-
-    if config.TRACECAT__CASE_TRIGGERS_ENABLED:
-        supervisor.spawn_stoppable(
-            start_case_trigger_consumer,
-            name="case_trigger_consumer",
-        )
 
     supervisor.spawn_stoppable(
         start_case_duration_sync_consumer,

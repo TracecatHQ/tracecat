@@ -169,8 +169,8 @@ async def _get_service_role(
         service_id="tracecat-case-duration-sync",
         scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-case-duration-sync"],
     )
-    # CaseTriggerConsumer also caches positive workspace roles. Bound this cache
-    # so a deleted workspace is rechecked rather than retained for process life.
+    # Bound this cache so a deleted workspace is rechecked rather than retained
+    # for process life.
     _workspace_role_cache[workspace_id] = (
         now + _WORKSPACE_ROLE_CACHE_TTL_SECONDS,
         role,
