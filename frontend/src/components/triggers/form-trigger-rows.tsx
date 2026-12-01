@@ -1,11 +1,16 @@
 "use client"
 
-import { ClipboardListIcon, WorkflowIcon } from "lucide-react"
+import { ClipboardListIcon, LockKeyholeIcon, WorkflowIcon } from "lucide-react"
 import Link from "next/link"
-import { useMemo } from "react"
+import { useId, useMemo, useState } from "react"
 import type { FormReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useForms } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
@@ -13,6 +18,10 @@ import { cn } from "@/lib/utils"
 
 const NO_FORMS: FormReadMinimal[] = []
 const PLAN_UNKNOWN = new Error("Couldn't check the plan")
+/** The event each open Radix tooltip closes on, from @radix-ui/react-tooltip. */
+const RADIX_TOOLTIP_OPEN = "tooltip.open"
+const READ_ONLY_NOTE =
+  "Managed on the Forms page. An online form starts its workflow on each submission."
 
 /**
  * The workspace's forms, for the Triggers tab. Forms are not triggers: they
@@ -68,7 +77,8 @@ export function FormsLockedNote({ locked }: { locked: boolean }) {
 
 /**
  * Read-only rows for forms, in the trigger list's columns. Each links to the
- * form's page, where it is edited and switched on or off.
+ * form's page, where it is edited and switched on or off, and carries a lock
+ * whose tooltip says so.
  */
 export function FormTriggerRows({
   workspaceId,
@@ -82,21 +92,24 @@ export function FormTriggerRows({
   /** Off on the Form tab, where the source column takes its width. */
   kindColumn?: boolean
 }) {
+  // One copy of the note describes every row, so screen readers don't hear
+  // it in each row's name.
+  const noteId = useId()
   if (forms.length === 0 && !error) {
     return null
   }
   return (
     <>
-      <div className="px-4 py-2 text-xs text-muted-foreground">
-        An online form starts its workflow on each submission. Forms are managed
-        on the Forms page.
-      </div>
+      <p id={noteId} hidden>
+        {READ_ONLY_NOTE}
+      </p>
       {forms.map((form) => (
         <FormTriggerRow
           key={form.id}
           workspaceId={workspaceId}
           form={form}
           kindColumn={kindColumn}
+          noteId={noteId}
         />
       ))}
       {error ? (
@@ -112,18 +125,54 @@ function FormTriggerRow({
   workspaceId,
   form,
   kindColumn,
+  noteId,
 }: {
   workspaceId: string
   form: FormReadMinimal
   kindColumn: boolean
+  /** The id of the hidden note that describes the row. */
+  noteId: string
 }) {
+  // A focusable lock would nest a control in the link, so the tooltip also
+  // opens while the row itself has keyboard focus.
+  const [noteOpen, setNoteOpen] = useState(false)
+  function openOnFocus() {
+    // Radix closes other open tooltips on this event, but sends it only when
+    // a tooltip opens itself, not when its `open` prop changes.
+    document.dispatchEvent(new CustomEvent(RADIX_TOOLTIP_OPEN))
+    setNoteOpen(true)
+  }
   return (
     <Link
       href={`/workspaces/${workspaceId}/forms/${form.id}`}
       className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
+      aria-describedby={noteId}
+      onFocus={openOnFocus}
+      onBlur={() => setNoteOpen(false)}
     >
       <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="w-[220px] shrink-0 truncate">{form.title}</span>
+      <span className="flex w-[220px] shrink-0 items-center gap-1">
+        <span className="truncate">{form.title}</span>
+        <Tooltip open={noteOpen} onOpenChange={setNoteOpen}>
+          <TooltipTrigger asChild>
+            <span
+              role="img"
+              aria-label="Read-only"
+              className="inline-flex shrink-0 text-muted-foreground"
+            >
+              <LockKeyholeIcon className="size-3" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            className="max-w-xs"
+            // The note is portaled out of the link, but React still bubbles
+            // its clicks to it.
+            onClick={(event) => event.stopPropagation()}
+          >
+            {READ_ONLY_NOTE}
+          </TooltipContent>
+        </Tooltip>
+      </span>
       {kindColumn ? (
         <span className="w-[120px] shrink-0 truncate text-muted-foreground">
           Form
