@@ -1,11 +1,16 @@
 "use client"
 
-import { ClipboardListIcon, WorkflowIcon } from "lucide-react"
+import { ClipboardListIcon, LockKeyholeIcon, WorkflowIcon } from "lucide-react"
 import Link from "next/link"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import type { FormReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useForms } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
@@ -13,6 +18,8 @@ import { cn } from "@/lib/utils"
 
 const NO_FORMS: FormReadMinimal[] = []
 const PLAN_UNKNOWN = new Error("Couldn't check the plan")
+const READ_ONLY_NOTE =
+  "Managed on the Forms page. An online form starts its workflow on each submission."
 
 /**
  * The workspace's forms, for the Triggers tab. Forms are not triggers: they
@@ -68,7 +75,8 @@ export function FormsLockedNote({ locked }: { locked: boolean }) {
 
 /**
  * Read-only rows for forms, in the trigger list's columns. Each links to the
- * form's page, where it is edited and switched on or off.
+ * form's page, where it is edited and switched on or off, and carries a lock
+ * whose tooltip says so.
  */
 export function FormTriggerRows({
   workspaceId,
@@ -87,10 +95,6 @@ export function FormTriggerRows({
   }
   return (
     <>
-      <div className="px-4 py-2 text-xs text-muted-foreground">
-        An online form starts its workflow on each submission. Forms are managed
-        on the Forms page.
-      </div>
       {forms.map((form) => (
         <FormTriggerRow
           key={form.id}
@@ -117,13 +121,32 @@ function FormTriggerRow({
   form: FormReadMinimal
   kindColumn: boolean
 }) {
+  // A focusable lock would nest a control in the link, so the tooltip also
+  // opens while the row itself has keyboard focus.
+  const [noteOpen, setNoteOpen] = useState(false)
   return (
     <Link
       href={`/workspaces/${workspaceId}/forms/${form.id}`}
       className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
+      onFocus={() => setNoteOpen(true)}
+      onBlur={() => setNoteOpen(false)}
     >
       <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />
-      <span className="w-[220px] shrink-0 truncate">{form.title}</span>
+      <span className="flex w-[220px] shrink-0 items-center gap-1">
+        <span className="truncate">{form.title}</span>
+        <Tooltip open={noteOpen} onOpenChange={setNoteOpen}>
+          <TooltipTrigger asChild>
+            <span
+              role="img"
+              aria-label={`Read-only. ${READ_ONLY_NOTE}`}
+              className="inline-flex shrink-0 text-muted-foreground"
+            >
+              <LockKeyholeIcon className="size-3" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-xs">{READ_ONLY_NOTE}</TooltipContent>
+        </Tooltip>
+      </span>
       {kindColumn ? (
         <span className="w-[120px] shrink-0 truncate text-muted-foreground">
           Form

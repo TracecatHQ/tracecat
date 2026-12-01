@@ -310,6 +310,34 @@ describe("Forms in the Triggers tab", () => {
     expect(within(row).queryByRole("switch")).not.toBeInTheDocument()
   })
 
+  it("marks each form row read-only with a lock, not a banner", async () => {
+    const user = userEvent.setup()
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    expect(
+      within(row).getByRole("img", {
+        name: /^Read-only\. Managed on the Forms page/,
+      })
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Forms are managed on the Forms page/)).toBeNull()
+    expect(screen.queryByRole("tooltip")).toBeNull()
+
+    // Keyboard focus on the row shows the note, with no extra tab stop.
+    while (document.activeElement !== row) {
+      await user.tab()
+    }
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Managed on the Forms page. An online form starts its workflow on each submission."
+    )
+    await user.tab()
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+  })
+
   it("lists forms when the workspace has no triggers", async () => {
     jest
       .mocked(triggersListTriggers)
