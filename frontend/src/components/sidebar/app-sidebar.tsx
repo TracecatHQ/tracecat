@@ -416,7 +416,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         visible: canViewActions === true,
       },
       {
-        title: "Response actions",
+        title: "Response",
         url: `${basePath}/response-actions`,
         icon: ListChecksIcon,
         isActive: pathname?.startsWith(`${basePath}/response-actions`),
