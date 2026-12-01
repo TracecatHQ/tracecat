@@ -52,6 +52,15 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
+from tracecat.agent.session.search_schemas import (
+    AgentSessionSearchItem,
+    TriggerSummary,
+)
+from tracecat.agent.session.types import (
+    AgentSessionItemStatus,
+    AgentSessionItemType,
+    AgentSessionStatusGroup,
+)
 from tracecat.agent.session.view_schemas import (
     AgentSessionViewQuery,
     AgentSessionViewRead,
@@ -12215,6 +12224,62 @@ async def test_search_agent_sessions_forwards_filters(
     assert kwargs["search"] == "triage"
     assert kwargs["order_by"] == "updated_at"
     assert kwargs["case_id"] is None
+
+
+@pytest.mark.anyio
+async def test_search_agent_sessions_returns_trigger_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    session_id = uuid.uuid4()
+    trigger_id = uuid.uuid4()
+    item = AgentSessionSearchItem(
+        id=session_id,
+        type=AgentSessionItemType.AGENT_RUN,
+        title="Triage alert 4412",
+        preview="Execution completed",
+        status=AgentSessionItemStatus.COMPLETED,
+        status_group=AgentSessionStatusGroup.COMPLETED,
+        unread=False,
+        created_at=now,
+        updated_at=now,
+        trigger=TriggerSummary(
+            id=trigger_id,
+            name="hourly-triage",
+            kind=mcp_server.TriggerKind.SCHEDULE,
+        ),
+        source_id=session_id,
+        source_type="agent_session",
+    )
+    page = CursorPaginatedResponse(
+        items=[item], next_cursor=None, prev_cursor=None, has_more=False
+    )
+    list_items = AsyncMock(return_value=page)
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentSessionSearchService",
+        SimpleNamespace(),
+        frozenset({"agent:read", "trigger:read", "schedule:read"}),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentSessionSearchService",
+        lambda session, role: SimpleNamespace(list_items=list_items),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(SimpleNamespace()),
+    )
+
+    result = await _tool(mcp_server.search_agent_sessions)(workspace_id=workspace_id)
+
+    assert len(result.items) == 1
+    assert result.items[0].trigger == TriggerSummary(
+        id=trigger_id,
+        name="hourly-triage",
+        kind=mcp_server.TriggerKind.SCHEDULE,
+    )
 
 
 @pytest.mark.anyio

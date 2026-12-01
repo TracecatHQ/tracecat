@@ -399,6 +399,8 @@
 
 <ResponseField name="search_agent_sessions" type="tool">
   Search the agent sessions shown on the Sessions page.
+
+  Each returned item includes ``status_group`` and, when started by a trigger the caller can read, ``trigger`` (``id``, ``name``, and ``kind``; ``name`` and ``kind`` are null if the trigger was deleted).
 </ResponseField>
 
 <ResponseField name="list_agent_session_views" type="tool">

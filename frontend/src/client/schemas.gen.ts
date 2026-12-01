@@ -6281,6 +6281,18 @@ export const $AgentSessionSearchItem = {
       ],
       description: "Associated workflow",
     },
+    trigger: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerSummary",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Trigger that started the session, if any and readable by the caller; name and kind are None if the trigger was deleted",
+    },
     created_by: {
       anyOf: [
         {
@@ -47705,6 +47717,44 @@ export const $TriggerStoppedEventsPage = {
   required: ["items"],
   title: "TriggerStoppedEventsPage",
   description: "A page of a trigger's stopped events, newest first.",
+} as const
+
+export const $TriggerSummary = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "Trigger ID",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description: "Trigger name, or None if the trigger was deleted",
+    },
+    kind: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerKind",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Trigger kind, or None if the trigger was deleted",
+    },
+  },
+  type: "object",
+  required: ["id"],
+  title: "TriggerSummary",
+  description: "Summary of the trigger that started a session.",
 } as const
 
 export const $TriggerTargetType = {

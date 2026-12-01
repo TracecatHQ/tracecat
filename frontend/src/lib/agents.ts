@@ -5,6 +5,7 @@ import type {
   ApprovalRead,
   ChatReadMinimal,
   SessionChannelThread,
+  TriggerSummary,
   UserSummary,
   WorkflowExecutionStatus,
 } from "@/client"
@@ -156,6 +157,8 @@ export interface SessionListItem {
   created_at: string
   updated_at: string
   parent_workflow: WorkflowSummary | null
+  /** Trigger that started the session, if any and readable by the caller. */
+  trigger: TriggerSummary | null
   created_by: UserSummary | null
   derivedStatus: AgentDerivedStatus
   statusLabel: string

@@ -84,6 +84,7 @@ function sessionItem(
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     parent_workflow: null,
+    trigger: null,
     created_by: null,
     statusGroup: "approval_required",
     derivedStatus: "PENDING_APPROVAL",

@@ -17,6 +17,7 @@ import Link from "next/link"
 import { useState } from "react"
 import type { AgentSessionStatusGroup, SessionChannelThread } from "@/client"
 import { SlackChannelBadge } from "@/components/agents/agent-slack-badges"
+import { getTriggerKindIcon } from "@/components/triggers/trigger-kind-icons"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -117,12 +118,12 @@ const COLUMN_LABELS: Record<SessionColumnId, string> = {
   updated_at: "Updated",
 }
 
-const COLUMN_WIDTHS: Record<SessionColumnId, string> = {
-  source: "7rem",
-  workflow: "11rem",
-  created_by: "10rem",
-  created_at: "8rem",
-  updated_at: "8rem",
+const COLUMN_WIDTH_REM: Record<SessionColumnId, number> = {
+  source: 11,
+  workflow: 11,
+  created_by: 10,
+  created_at: 8,
+  updated_at: 8,
 }
 
 // The title column keeps a min width so it cannot be crushed to nothing. With
@@ -132,12 +133,17 @@ function gridStyle(columns: SessionColumnId[], showActions: boolean) {
   const tracks = [
     "1.25rem",
     "minmax(12rem,1fr)",
-    ...columns.map((column) => COLUMN_WIDTHS[column]),
+    ...columns.map((column) => `${COLUMN_WIDTH_REM[column]}rem`),
     ...(showActions ? ["2rem"] : []),
   ]
+  const minWidthRem =
+    13.25 +
+    columns.reduce((sum, column) => sum + COLUMN_WIDTH_REM[column], 0) +
+    (showActions ? 2 : 0) +
+    (tracks.length - 1) * 0.5
   return {
     gridTemplateColumns: tracks.join(" "),
-    minWidth: `${14 + columns.length * 8.5}rem`,
+    minWidth: `${minWidthRem}rem`,
   }
 }
 
@@ -310,6 +316,72 @@ function getWorkflowHref(
   }
 }
 
+function SourceCell({ session }: { session: SessionListItem }) {
+  const workspaceId = useWorkspaceId()
+  const trigger = session.trigger
+  if (trigger) {
+    const TriggerIcon = getTriggerKindIcon(trigger.kind)
+    if (trigger.name) {
+      return (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Link
+                href={`/workspaces/${workspaceId}/triggers/${trigger.id}`}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+                className={cn(
+                  badgeVariants({ variant: "secondary" }),
+                  "h-5 w-fit min-w-0 max-w-full gap-1 px-1.5 py-0 text-[10px] font-normal hover:bg-muted-foreground/20"
+                )}
+              >
+                <TriggerIcon className="size-3 shrink-0" />
+                <span className="shrink-0">Trigger</span>
+                <span
+                  className="shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+                <span className="truncate">{trigger.name}</span>
+              </Link>
+            </TooltipTrigger>
+            <TooltipContent>Trigger · {trigger.name}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )
+    }
+    return (
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Badge
+              variant="secondary"
+              className="h-5 w-fit gap-1 px-1.5 py-0 text-[10px] font-normal"
+            >
+              <TriggerIcon className="size-3 shrink-0" />
+              Trigger
+            </Badge>
+          </TooltipTrigger>
+          <TooltipContent>Started by a deleted trigger</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
+    )
+  }
+
+  const sourceConfig = SOURCE_CONFIGS[getSourceType(session.entity_type)]
+  const SourceIcon = sourceConfig.icon
+  return (
+    <Badge
+      variant="secondary"
+      className="h-5 w-fit gap-1 px-1.5 py-0 text-[10px] font-normal"
+    >
+      <SourceIcon className="size-3 shrink-0" />
+      {sourceConfig.label}
+    </Badge>
+  )
+}
+
 function WorkflowCell({ session }: { session: SessionListItem }) {
   const workspaceId = useWorkspaceId()
   const workflow = session.parent_workflow
@@ -353,22 +425,10 @@ function SessionRow({
   onSelect,
   onRequestDelete,
 }: SessionRowProps) {
-  const sourceConfig = SOURCE_CONFIGS[getSourceType(session.entity_type)]
-  const SourceIcon = sourceConfig.icon
-
   function renderCell(column: SessionColumnId) {
     switch (column) {
       case "source":
-        return (
-          <Badge
-            key={column}
-            variant="secondary"
-            className="h-5 w-fit gap-1 px-1.5 py-0 text-[10px] font-normal"
-          >
-            <SourceIcon className="size-3" />
-            {sourceConfig.label}
-          </Badge>
-        )
+        return <SourceCell key={column} session={session} />
       case "workflow":
         return <WorkflowCell key={column} session={session} />
       case "created_by":

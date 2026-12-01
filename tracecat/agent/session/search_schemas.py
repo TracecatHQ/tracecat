@@ -14,6 +14,21 @@ from tracecat.agent.session.types import (
     AgentSessionItemType,
     AgentSessionStatusGroup,
 )
+from tracecat.triggers.enums import TriggerKind
+
+
+class TriggerSummary(BaseModel):
+    """Summary of the trigger that started a session."""
+
+    id: uuid.UUID = Field(..., description="Trigger ID")
+    name: str | None = Field(
+        default=None,
+        description="Trigger name, or None if the trigger was deleted",
+    )
+    kind: TriggerKind | None = Field(
+        default=None,
+        description="Trigger kind, or None if the trigger was deleted",
+    )
 
 
 class WorkflowSummary(BaseModel):
@@ -56,6 +71,13 @@ class AgentSessionSearchItem(BaseModel):
     updated_at: datetime = Field(..., description="Last update timestamp")
     workflow: WorkflowSummary | None = Field(
         default=None, description="Associated workflow"
+    )
+    trigger: TriggerSummary | None = Field(
+        default=None,
+        description=(
+            "Trigger that started the session, if any and readable by the caller; "
+            "name and kind are None if the trigger was deleted"
+        ),
     )
     created_by: UserSummary | None = Field(
         default=None,

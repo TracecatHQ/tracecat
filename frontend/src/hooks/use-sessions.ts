@@ -158,6 +158,7 @@ export function searchItemToSessionListItem(
           wf_exec_id: item.workflow.wf_exec_id,
         }
       : null,
+    trigger: item.trigger ?? null,
     created_by: item.created_by ?? null,
 
     statusGroup: item.status_group,

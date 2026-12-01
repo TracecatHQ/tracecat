@@ -8381,6 +8381,10 @@ async def search_agent_sessions(
 ) -> CursorPaginatedResponse[AgentSessionSearchItem]:
     """Search the agent sessions shown on the Sessions page.
 
+    Each returned item includes ``status_group`` and, when started by a trigger
+    the caller can read, ``trigger`` (``id``, ``name``, and ``kind``; ``name``
+    and ``kind`` are null if the trigger was deleted).
+
     Args:
         workspace_id: The workspace ID.
         limit: Maximum items per page.
@@ -8401,7 +8405,9 @@ async def search_agent_sessions(
         order_by: created_at or updated_at. Defaults to created_at.
         sort: asc or desc. Defaults to desc.
 
-    Returns a paginated list of sessions, each with its ``status_group``.
+    Returns a paginated list of sessions, each with its ``status_group`` and,
+    when started by a trigger the caller can read, ``trigger`` (``id``,
+    ``name``, and ``kind``; ``name`` and ``kind`` are null if deleted).
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

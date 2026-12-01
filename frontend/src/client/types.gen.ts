@@ -1733,6 +1733,10 @@ export type AgentSessionSearchItem = {
    */
   workflow?: WorkflowSummary | null
   /**
+   * Trigger that started the session, if any and readable by the caller; name and kind are None if the trigger was deleted
+   */
+  trigger?: TriggerSummary | null
+  /**
    * User who created the source entity (None for automation-initiated items)
    */
   created_by?: UserSummary | null
@@ -14800,6 +14804,24 @@ export type TriggerStoppedEventsPage = {
    * Estimated total count from table statistics
    */
   total_estimate?: number | null
+}
+
+/**
+ * Summary of the trigger that started a session.
+ */
+export type TriggerSummary = {
+  /**
+   * Trigger ID
+   */
+  id: string
+  /**
+   * Trigger name, or None if the trigger was deleted
+   */
+  name?: string | null
+  /**
+   * Trigger kind, or None if the trigger was deleted
+   */
+  kind?: TriggerKind | null
 }
 
 /**
