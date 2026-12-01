@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import sqlalchemy as sa
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.dialects.postgresql import ARRAY, UUID, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -49,10 +49,13 @@ from tracecat.triggers.table_filter import compile_stored_filter
 SKIPPED_EVENT = "table_trigger.skipped"
 """Log event for a trigger a write did not evaluate, with ``reason``."""
 
-# Names of the old row's columns in the statement. User columns cannot start
-# with the internal prefix, so these never collide with the written row's.
+# Names the statement adds. User columns cannot start with the internal
+# prefix, so these never collide with the written row's columns.
 _OLD_ID = "__tc_old_id"
 _OLD = "__tc_old_"
+_INSERTED = "__tc_inserted"
+_WRITTEN = "__tc_written"
+_OLD_ROWS = "__tc_old_rows"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +68,7 @@ class OnlineTableTrigger:
     """The stored filter (``tracecat.triggers.table_filter``), or None."""
 
 
-_ONLINE_TRIGGERS = TypeAdapter(list[OnlineTableTrigger])
+_ONLINE_TRIGGER = TypeAdapter(OnlineTableTrigger)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +114,27 @@ async def load_table_for_write(
     if row is None:
         raise TracecatNotFoundError("Table not found")
     table, online = row
-    return table, _ONLINE_TRIGGERS.validate_python(online)
+    return table, _parse_triggers(table, online)
+
+
+def _parse_triggers(table: Table, online: list[Any]) -> list[OnlineTableTrigger]:
+    """The triggers this version can read; any other is skipped, never the write.
+
+    A trigger written by a newer release (an operation or filter this one
+    doesn't know) must not fail writes to its table during a rolling deploy.
+    """
+    triggers: list[OnlineTableTrigger] = []
+    for raw in online:
+        try:
+            triggers.append(_ONLINE_TRIGGER.validate_python(raw))
+        except ValidationError:
+            logger.warning(
+                SKIPPED_EVENT,
+                reason="metadata_error",
+                table_id=str(table.id),
+                trigger_id=str(raw.get("id")) if isinstance(raw, dict) else None,
+            )
+    return triggers
 
 
 @functools.cache
@@ -216,7 +239,7 @@ async def plan_table_triggers(
                 if trigger.filter is not None
                 else None
             )
-        except TracecatValidationError:
+        except (TracecatValidationError, ValidationError):
             logger.info(
                 SKIPPED_EVENT,
                 reason="filter_error",
@@ -263,6 +286,7 @@ def queue_trigger_events(
     output: Sequence[str],
     old_rows: sa.Select[Any] | None = None,
     compared: Sequence[str] = (),
+    upsert: bool = False,
 ) -> sa.Select[Any]:
     """Wrap a row write so the same statement queues its trigger events.
 
@@ -271,10 +295,14 @@ def queue_trigger_events(
         plan: The triggers to evaluate.
         output: Which columns the statement returns, as ``write`` did.
         old_rows: For updates and upserts, a select of ``id`` and ``compared``
-            over the rows the write may change. A written row it does not
-            return is an insert. None means every written row is an insert.
+            over the rows the write may change, read after they are locked.
+            None means every written row is an insert.
         compared: The columns the write sets; an update fires only when one
             of them changed.
+        upsert: ``write`` is an ``INSERT ... ON CONFLICT``. Each row is an
+            insert or an update by its ``xmax``, which is exact even when
+            another writer inserted the key after this statement's snapshot.
+            Such an update has no old row to compare, so it counts as changed.
 
     Returns:
         ``WITH written AS (write), old_rows AS (...), queued AS (INSERT INTO
@@ -282,10 +310,22 @@ def queue_trigger_events(
         SELECT <output> FROM written``. Postgres runs the outbox insert
         whether or not the result is read.
     """
-    written = write.cte("written")
+    if upsert:
+        # A row the statement inserted has xmax 0; one it updated, its own xid.
+        write = write.returning(sa.literal_column("xmax = 0").label(_INSERTED))
+    # Reserved names: user columns cannot start with the internal prefix, so
+    # neither these nor the filters' unqualified columns can be shadowed.
+    written = write.cte(_WRITTEN)
     source: sa.FromClause = written
-    inserted: ColumnElement[bool] = sa.true()
+    inserted: ColumnElement[bool] = (
+        written.c[_INSERTED]
+        if upsert
+        else (sa.true() if old_rows is None else sa.false())
+    )
     changed: ColumnElement[bool] = sa.true()
+    payload: ColumnElement[Any] = sa.func.to_jsonb(written.table_valued())
+    if upsert:
+        payload = payload.op("-")(sa.literal(_INSERTED, sa.Text))
     if old_rows is not None:
         # Prefixed names, so the filters' unqualified columns can only mean
         # the written row.
@@ -293,10 +333,11 @@ def queue_trigger_events(
         old = sa.select(
             old_src.c.id.label(_OLD_ID),
             *(old_src.c[name].label(f"{_OLD}{i}") for i, name in enumerate(compared)),
-        ).cte("old_rows")
-        inserted = old.c[_OLD_ID].is_(None)
+        ).cte(_OLD_ROWS)
         changed = sa.or_(
             inserted,
+            # Updated, but not in the snapshot: written concurrently.
+            old.c[_OLD_ID].is_(None),
             *(
                 old.c[f"{_OLD}{i}"].is_distinct_from(written.c[name])
                 for i, name in enumerate(compared)
@@ -312,13 +353,14 @@ def queue_trigger_events(
             sa.literal(TriggerKind.TABLE.value, sa.String),
             sa.literal(trigger.trigger_id, UUID(as_uuid=True)),
             sa.cast(sa.func.gen_random_uuid(), sa.Text),
-            sa.func.to_jsonb(written.table_valued()),
+            payload,
             sa.literal(list(plan.chain), ARRAY(UUID(as_uuid=True))),
         )
         .select_from(source)
         .where(
             _fires_on(trigger.operations, inserted, changed),
             trigger.predicate if trigger.predicate is not None else sa.true(),
+            _still_exists(trigger.trigger_id, plan.workspace_id),
         )
         for trigger in plan.triggers
     ]
@@ -339,6 +381,23 @@ def queue_trigger_events(
         .cte("queued")
     )
     return sa.select(*(written.c[name] for name in output)).add_cte(queued)
+
+
+def _still_exists(
+    trigger_id: uuid.UUID, workspace_id: uuid.UUID
+) -> ColumnElement[bool]:
+    """Whether the trigger still exists, holding it until the write commits.
+
+    A trigger deleted after the table read queues nothing (the outbox row's
+    key on it would fail the user's write), and one being deleted waits for
+    this write, whose events its delete then removes.
+    """
+    return (
+        sa.select(Trigger.id)
+        .where(Trigger.id == trigger_id, Trigger.workspace_id == workspace_id)
+        .with_for_update(read=True, key_share=True)
+        .exists()
+    )
 
 
 def _fires_on(

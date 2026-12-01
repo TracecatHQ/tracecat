@@ -416,6 +416,7 @@ class BaseTablesService(BaseWorkspaceService):
         *,
         compared: Sequence[str],
         output: Sequence[str] | None = None,
+        upsert: bool = False,
     ) -> sa.Select[Any]:
         """Lock the rows a write may change, then queue its trigger events in it.
 
@@ -442,6 +443,7 @@ class BaseTablesService(BaseWorkspaceService):
             output=visible if output is None else output,
             old_rows=old_rows,
             compared=compared,
+            upsert=upsert,
         )
 
     def _get_schema_name(self, workspace_id: WorkspaceUUID | None = None) -> str:
@@ -1466,6 +1468,7 @@ class BaseTablesService(BaseWorkspaceService):
                     output=visible,
                     old_rows=old_rows,
                     compared=compared,
+                    upsert=True,
                 )
 
         result = await _execute_row_write(
@@ -2297,6 +2300,7 @@ class BaseTablesService(BaseWorkspaceService):
                     target,
                     compared=compared,
                     output=["id"],
+                    upsert=True,
                 )
             result = await _execute_row_write(
                 conn.execute(write),

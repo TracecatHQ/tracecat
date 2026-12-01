@@ -22,11 +22,19 @@ from tests.database import TEST_DB_CONFIG
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_trigger_chain
-from tracecat.db.models import EventOutbox, Table, Workflow, Workspace
+from tracecat.db.models import (
+    EventOutbox,
+    Table,
+    TableTrigger,
+    Trigger,
+    Workflow,
+    Workspace,
+)
 from tracecat.db.rls import set_rls_context
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.service import BaseOrgService
+from tracecat.tables import service as tables_service_module
 from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
 from tracecat.tables.schemas import (
@@ -36,6 +44,7 @@ from tracecat.tables.schemas import (
     TableRowInsert,
 )
 from tracecat.tables.service import TablesService
+from tracecat.tables.triggers import load_table_for_write, queue_trigger_events
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TableTriggerOperation,
@@ -671,6 +680,124 @@ async def test_a_renamed_column_stays_matched(
     await _insert(tables, table, key="b", level="low")
 
     assert [q.payload["key"] for q in await _queued(session)] == ["a"]
+
+
+async def test_columns_named_like_the_statement_s_own_names_keep_the_full_row(
+    tables: TablesService,
+    triggers: TriggersService,
+    session: AsyncSession,
+    workflow: Workflow,
+) -> None:
+    table = await tables.create_table(
+        TableCreate(
+            name=f"shadow_{uuid.uuid4().hex[:6]}",
+            columns=[
+                TableColumnCreate(name="written", type=SqlType.TEXT),
+                TableColumnCreate(name="old_rows", type=SqlType.TEXT),
+                TableColumnCreate(name="key", type=SqlType.TEXT, is_index=True),
+            ],
+        )
+    )
+    await _trigger(triggers, table, workflow)
+
+    await _insert(tables, table, key="a", written="example")
+    await _insert(tables, table, key="b")
+    await tables.insert_row(
+        table, TableRowInsert(data={"key": "a", "written": "changed"}, upsert=True)
+    )
+
+    payloads = [q.payload for q in await _queued(session)]
+    assert [p["key"] for p in payloads] == ["a", "b", "a"]
+    assert [p["written"] for p in payloads] == ["example", None, "changed"]
+    assert all("__tc_inserted" not in p for p in payloads)
+
+
+async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
+    tables: TablesService,
+    triggers: TriggersService,
+    session: AsyncSession,
+    table: Table,
+    workflow: Workflow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _insert(tables, table, key="a", severity="low")
+    on_insert = await _trigger(triggers, table, workflow, None, [INSERT])
+    on_update = await _trigger(triggers, table, workflow, None, [UPDATE])
+
+    def hide_old_rows(*args: Any, **kwargs: Any) -> Any:
+        # As if another writer inserted the key after this statement's snapshot.
+        if (old_rows := kwargs.get("old_rows")) is not None:
+            kwargs["old_rows"] = old_rows.where(sa.false())
+        return queue_trigger_events(*args, **kwargs)
+
+    monkeypatch.setattr(tables_service_module, "queue_trigger_events", hide_old_rows)
+
+    await tables.insert_row(
+        table, TableRowInsert(data={"key": "a", "severity": "low"}, upsert=True)
+    )
+    await tables.batch_insert_rows(
+        table, [{"key": "a", "severity": "low"}], upsert=True
+    )
+
+    # The update is seen as one, and with no old row to compare, as changed.
+    assert [q.trigger_id for q in await _queued(session)] == [on_update, on_update]
+    assert on_insert not in {q.trigger_id for q in await _queued(session)}
+
+
+async def test_a_trigger_deleted_after_the_table_read_queues_nothing(
+    tables: TablesService,
+    triggers: TriggersService,
+    session: AsyncSession,
+    table: Table,
+    workflow: Workflow,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    deleted = await _trigger(triggers, table, workflow)
+    kept = await _trigger(triggers, table, workflow)
+
+    async def read_then_delete(*args: Any, **kwargs: Any) -> Any:
+        result = await load_table_for_write(*args, **kwargs)
+        # Deleted between the read that found it and the write statement.
+        await session.execute(sa.delete(Trigger).where(Trigger.id == deleted))
+        return result
+
+    monkeypatch.setattr(tables_service_module, "load_table_for_write", read_then_delete)
+
+    row = await _insert(tables, table, key="a", severity="high")
+
+    assert row["key"] == "a"
+    assert [q.trigger_id for q in await _queued(session)] == [kept]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"operations": ["insert", "delete"]},
+        {"filter": {"bogus": 1}},
+    ],
+)
+async def test_trigger_settings_this_version_cannot_read_skip_only_that_trigger(
+    tables: TablesService,
+    triggers: TriggersService,
+    session: AsyncSession,
+    table: Table,
+    workflow: Workflow,
+    stored: dict[str, Any],
+) -> None:
+    unreadable = await _trigger(triggers, table, workflow)
+    readable = await _trigger(triggers, table, workflow)
+    # As a newer release might write them during a rolling deploy.
+    await session.execute(
+        sa.update(TableTrigger)
+        .where(TableTrigger.trigger_id == unreadable)
+        .values(**stored)
+    )
+    await session.commit()
+
+    row = await _insert(tables, table, key="a", severity="high")
+
+    assert row["key"] == "a"
+    assert [q.trigger_id for q in await _queued(session)] == [readable]
 
 
 async def test_a_failed_write_queues_nothing(
