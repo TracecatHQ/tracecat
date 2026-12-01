@@ -1476,6 +1476,14 @@ function WorkflowRunsList({
     durationLabel !== null
   const noMode = () => {}
 
+  function setStatuses(value: string[]) {
+    setStatusFilter(value as RunStatus[])
+    // An emptied filter starts over as "is", not the last operator used.
+    if (value.length === 0) {
+      setStatusMode("include")
+    }
+  }
+
   function setRelationFilter(value: string[]) {
     const next = value.at(-1)
     setRelation(next === "root" || next === "child" ? next : "all")
@@ -1511,7 +1519,7 @@ function WorkflowRunsList({
       icon: <SignalIcon className={FILTER_ICON_CLASS} />,
       options: STATUS_FILTER_OPTIONS,
       value: statusFilter,
-      onChange: (value) => setStatusFilter(value as RunStatus[]),
+      onChange: setStatuses,
     },
     {
       kind: "multi",
@@ -1695,7 +1703,7 @@ function WorkflowRunsList({
                 noun="statuses"
                 options={STATUS_FILTER_OPTIONS}
                 value={statusFilter}
-                onChange={(value) => setStatusFilter(value as RunStatus[])}
+                onChange={setStatuses}
                 mode={statusMode}
                 onModeChange={setStatusMode}
               />
