@@ -512,7 +512,10 @@ async def test_case_task_run_continues_the_request_chain() -> None:
         scopes=frozenset({"case:read", "workflow:execute"}),
     )
     task = SimpleNamespace(
-        case_id=case_id, workflow_id=wf_id, default_trigger_values=None
+        case_id=case_id,
+        workflow_id=wf_id,
+        default_trigger_values=None,
+        task_action=None,
     )
     definition = SimpleNamespace(
         content={

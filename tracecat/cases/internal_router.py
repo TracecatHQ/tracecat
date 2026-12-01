@@ -1195,10 +1195,10 @@ async def _run_task_action(
     inputs: dict[str, Any] | None,
 ) -> CaseTaskRunResponse:
     """Run a task's registry action as a one-step workflow run."""
-    args: dict[str, Any] = {**(task.default_trigger_values or {}), **(inputs or {})}
+    inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
     try:
         target = await TaskActionsService(session, role=role).build_run_target(
-            task_action, args=args
+            task_action
         )
         exec_service = await WorkflowExecutionsService.connect(
             role=role, session=session
@@ -1206,7 +1206,7 @@ async def _run_task_action(
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=target.dsl,
             wf_id=target.wf_id,
-            payload={**args, "case_id": str(task.case_id), "task_id": str(task.id)},
+            payload={**inputs, "case_id": str(task.case_id), "task_id": str(task.id)},
             registry_lock=target.registry_lock,
             correlation_id=build_case_task_correlation_id(task.id),
             trigger_chain=await current_trigger_chain(session, role.workspace_id),

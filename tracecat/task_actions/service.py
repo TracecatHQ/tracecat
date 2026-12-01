@@ -245,6 +245,13 @@ class TaskActionsService(BaseWorkspaceService):
     async def delete_task_action(self, task_action_id: uuid.UUID) -> None:
         """Remove a task action that no case task uses."""
         task_action = await self.get_task_action(task_action_id)
+        # Wait out any task that is being linked right now, so the usage check
+        # below sees it instead of the delete nulling the new link
+        await self.session.execute(
+            select(TaskAction.id)
+            .where(TaskAction.id == task_action.id)
+            .with_for_update()
+        )
         task_ids = (
             await self.session.scalars(
                 select(CaseTask.id)
@@ -276,15 +283,14 @@ class TaskActionsService(BaseWorkspaceService):
                 f"Action {action_name!r} is not available in this workspace"
             ) from e
 
-    async def build_run_target(
-        self, task_action: TaskAction, *, args: dict[str, Any] | None = None
-    ) -> TaskActionRunTarget:
+    async def build_run_target(self, task_action: TaskAction) -> TaskActionRunTarget:
         """Resolve what to start for a run of this task action.
 
         A workflow runs its published definition. An action runs as a one-step
         workflow whose ID is the task action's ID, so its runs list and
         correlate the way workflow runs do. The action's arguments are the
-        task action's default ``args`` overlaid with ``args``.
+        task action's saved ``args``, which read the run's inputs from
+        ``TRIGGER``.
         """
         if task_action.kind == TaskActionKind.WORKFLOW.value:
             if task_action.workflow_id is None:
@@ -314,7 +320,7 @@ class TaskActionsService(BaseWorkspaceService):
         if action_name is None:
             raise TracecatValidationError("Task action has no action")
         registry_lock = await self._resolve_lock(action_name)
-        args = {**(task_action.args or {}), **(args or {})}
+        args = dict(task_action.args or {})
         dsl = DSLInput(
             title=action_name,
             description=f"Task action run of {action_name}",

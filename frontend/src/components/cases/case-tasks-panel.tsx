@@ -77,6 +77,29 @@ export function CaseTasksPanel({
     taskActions.forEach((item) => map.set(item.id, item))
     return map
   }, [taskActions])
+  const taskActionByWorkflowId = useMemo(() => {
+    const map = new Map<string, TaskActionRead>()
+    taskActions.forEach((item) => {
+      if (item.workflow_id) map.set(item.workflow_id, item)
+    })
+    return map
+  }, [taskActions])
+
+  /**
+   * The task's workflow wins over its task action link: an app version from
+   * before task actions writes only `workflow_id`, which leaves the link
+   * stale or empty until the task is next saved here.
+   */
+  function resolveTaskAction(task: CaseTaskRead): TaskActionRead | null {
+    if (task.workflow_id) {
+      const byWorkflow = taskActionByWorkflowId.get(task.workflow_id)
+      if (byWorkflow) return byWorkflow
+    }
+    if (task.task_action_id) {
+      return taskActionById.get(task.task_action_id) ?? null
+    }
+    return null
+  }
 
   // Alphabetical by title. Sorted here on a copy, so the shared query cache
   // keeps its server order for the switcher's ring and hover card.
@@ -134,11 +157,7 @@ export function CaseTasksPanel({
             key={task.id}
             task={task}
             editing={activeEditor === task.id}
-            taskAction={
-              task.task_action_id
-                ? (taskActionById.get(task.task_action_id) ?? null)
-                : null
-            }
+            taskAction={resolveTaskAction(task)}
             taskActions={taskActions}
             members={members ?? []}
             caseData={caseData}

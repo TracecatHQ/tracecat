@@ -155,13 +155,13 @@ async def create_task_action_run(
             correlation_id = build_case_task_correlation_id(task.id)
             # Same as running the task: its saved values are the base, and the
             # run sees the case and task it belongs to under TRIGGER
-            inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
             payload = {
-                **inputs,
+                **(task.default_trigger_values or {}),
+                **(inputs or {}),
                 "case_id": str(task.case_id),
                 "task_id": str(task.id),
             }
-        target = await service.build_run_target(task_action, args=inputs)
+        target = await service.build_run_target(task_action)
         executions = await WorkflowExecutionsService.connect(role=role)
         return executions.create_workflow_execution_nowait(
             dsl=target.dsl,

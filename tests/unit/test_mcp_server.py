@@ -5110,8 +5110,8 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         def __init__(self, session, role):
             pass
 
-        async def build_run_target(self, target, *, args):
-            built["args"] = args
+        async def build_run_target(self, target):
+            built["target"] = target
             return SimpleNamespace(
                 dsl="dsl",
                 wf_id=mcp_server.WorkflowUUID.new(task_action_id),
@@ -5145,6 +5145,10 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
     )
     monkeypatch.setattr(mcp_server, "TaskActionsService", _TaskActions)
     monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
+    required_scopes: list[str] = []
+    monkeypatch.setattr(
+        mcp_server, "check_scopes", lambda _role, scope: required_scopes.append(scope)
+    )
 
     result = await _tool(mcp_server.run_case_task)(
         workspace_id=str(ws_id),
@@ -5152,15 +5156,60 @@ async def test_run_case_task_runs_registry_action(monkeypatch):
         task_id=str(task_id),
         inputs={"value": "override"},
     )
+    assert required_scopes == ["workflow:execute"]
 
     payload = _payload(result)
     assert payload["execution_id"] == execution_id
-    assert built["args"] == {"value": "override"}
+    # Run inputs reach the action through TRIGGER, never as its arguments
+    assert built["target"] is task_action
     assert started["payload"] == {
         "value": "override",
         "case_id": str(case_id),
         "task_id": str(task_id),
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_create_case_comment_forwards_task_action(monkeypatch):
+    """A comment can run a task action, the way a / command does."""
+    case_id = uuid.uuid4()
+    task_action_id = uuid.uuid4()
+    case = SimpleNamespace(id=case_id)
+    created: dict[str, Any] = {}
+
+    async def _get_case(_case_id):
+        return case
+
+    class _Comments:
+        def __init__(self, session, role):
+            pass
+
+        async def create_comment(self, comment_case, params):
+            created["case"] = comment_case
+            created["params"] = params
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(get_case=_get_case, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "CaseCommentsService", _Comments)
+
+    await _tool(mcp_server.create_case_comment)(
+        workspace_id=str(uuid.uuid4()),
+        case_id=str(case_id),
+        content="",
+        task_action_id=str(task_action_id),
+    )
+
+    assert created["case"] is case
+    assert created["params"].task_action_id == task_action_id
+    assert created["params"].workflow_id is None
 
 
 @pytest.mark.anyio

@@ -8668,15 +8668,21 @@ async def create_case_comment(
     case_id: uuid.UUID,
     content: str,
     parent_id: uuid.UUID | None = None,
+    task_action_id: uuid.UUID | None = None,
 ) -> MCPMessageResponse:
     """Create a new comment on a case. Provide `parent_id` to reply to an
-    existing comment.
+    existing comment, or `task_action_id` to run a task action from the
+    comment the way a `/` command does.
 
     Args:
         workspace_id: The workspace ID.
         case_id: Case UUID.
-        content: Comment text (1–25 000 characters).
+        content: Comment text (up to 25 000 characters). May be empty when
+            `task_action_id` is set.
         parent_id: Optional parent comment UUID for creating a reply.
+        task_action_id: Optional task action UUID from `list_task_actions`
+            to run with this comment as its trigger. Needs `workflow:execute`
+            and the `case_addons` plan feature.
 
     Returns a confirmation message.
     """
@@ -8685,6 +8691,8 @@ async def create_case_comment(
         case_id = _coerce_uuid_arg(case_id, "case_id")
         if parent_id is not None:
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
+        if task_action_id is not None:
+            task_action_id = _coerce_uuid_arg(task_action_id, "task_action_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
@@ -8692,7 +8700,12 @@ async def create_case_comment(
                 raise ToolError(f"Case {case_id!r} not found")
             comments_svc = CaseCommentsService(session=svc.session, role=role)
             await comments_svc.create_comment(
-                case, CaseCommentCreate(content=content, parent_id=parent_id)
+                case,
+                CaseCommentCreate(
+                    content=content,
+                    parent_id=parent_id,
+                    task_action_id=task_action_id,
+                ),
             )
             return MCPMessageResponse(message="Comment created successfully")
     except ToolError:
@@ -9060,15 +9073,23 @@ async def run_case_task(
                 raise ToolError("Task not found in the specified case")
             if (task_action := task.task_action) and task_action.action_name:
                 # A registry action runs as a one-step workflow
-                args = {**(task.default_trigger_values or {}), **(inputs or {})}
+                check_scopes(role, "workflow:execute")
+                trigger_inputs = {
+                    **(task.default_trigger_values or {}),
+                    **(inputs or {}),
+                }
                 target = await TaskActionsService(
                     svc.session, role=role
-                ).build_run_target(task_action, args=args)
+                ).build_run_target(task_action)
                 exec_service = await WorkflowExecutionsService.connect(role=role)
                 response = await exec_service.create_workflow_execution_wait_for_start(
                     dsl=target.dsl,
                     wf_id=target.wf_id,
-                    payload={**args, "case_id": str(case_id), "task_id": str(task_id)},
+                    payload={
+                        **trigger_inputs,
+                        "case_id": str(case_id),
+                        "task_id": str(task_id),
+                    },
                     registry_lock=target.registry_lock,
                     correlation_id=build_case_task_correlation_id(task_id),
                 )

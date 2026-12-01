@@ -200,7 +200,7 @@ async def test_delete_is_blocked_while_a_case_task_uses_it(
     assert remaining is None
 
 
-async def test_action_runs_as_one_step_workflow_with_overlaid_args(
+async def test_action_runs_as_one_step_workflow_with_saved_args(
     service: TaskActionsService,
 ) -> None:
     task_action = await service.create_task_action(
@@ -209,12 +209,12 @@ async def test_action_runs_as_one_step_workflow_with_overlaid_args(
         )
     )
 
-    target = await service.build_run_target(task_action, args={"extra": 1})
+    target = await service.build_run_target(task_action)
 
     assert target.wf_id == WorkflowUUID.new(task_action.id)
     assert isinstance(target.dsl, DSLInput)
     assert [(a.action, a.args) for a in target.dsl.actions] == [
-        (ACTION_NAME, {"value": "${{ TRIGGER.case_id }}", "extra": 1})
+        (ACTION_NAME, {"value": "${{ TRIGGER.case_id }}"})
     ]
     assert target.registry_lock is not None
 

@@ -26,6 +26,7 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { TaskActionInputsDialog } from "@/components/task-actions/task-action-inputs-dialog"
 import { RowTimestamps } from "@/components/timestamps"
 import {
   AlertDialog,
@@ -95,6 +96,9 @@ export function TaskActionsDashboard() {
     direction: "asc",
   })
   const [pendingDelete, setPendingDelete] = useState<TaskActionRead | null>(
+    null
+  )
+  const [editingInputs, setEditingInputs] = useState<TaskActionRead | null>(
     null
   )
 
@@ -202,6 +206,7 @@ export function TaskActionsDashboard() {
                 workspaceId={workspaceId}
                 canManage={canManage}
                 onDelete={setPendingDelete}
+                onEditInputs={setEditingInputs}
               />
             ))}
             {hasNextPage ? (
@@ -220,6 +225,14 @@ export function TaskActionsDashboard() {
           </div>
         )}
       </div>
+
+      {editingInputs ? (
+        <TaskActionInputsDialog
+          key={editingInputs.id}
+          taskAction={editingInputs}
+          onClose={() => setEditingInputs(null)}
+        />
+      ) : null}
 
       <AlertDialog
         open={pendingDelete !== null}
@@ -261,11 +274,13 @@ function TaskActionRow({
   workspaceId,
   canManage,
   onDelete,
+  onEditInputs,
 }: {
   taskAction: TaskActionRead
   workspaceId: string
   canManage: boolean
   onDelete: (taskAction: TaskActionRead) => void
+  onEditInputs: (taskAction: TaskActionRead) => void
 }) {
   const isWorkflow = taskAction.kind === "workflow"
   const subtitle = isWorkflow
@@ -347,6 +362,11 @@ function TaskActionRow({
                 >
                   Open workflow
                 </Link>
+              </DropdownMenuItem>
+            ) : null}
+            {canManage && !isWorkflow ? (
+              <DropdownMenuItem onSelect={() => onEditInputs(taskAction)}>
+                Edit action inputs
               </DropdownMenuItem>
             ) : null}
             {canManage ? (
