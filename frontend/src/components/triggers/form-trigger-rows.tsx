@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils"
 
 const NO_FORMS: FormReadMinimal[] = []
 const PLAN_UNKNOWN = new Error("Couldn't check the plan")
+/** The event each open Radix tooltip closes on, from @radix-ui/react-tooltip. */
+const RADIX_TOOLTIP_OPEN = "tooltip.open"
 const READ_ONLY_NOTE =
   "Managed on the Forms page. An online form starts its workflow on each submission."
 
@@ -124,11 +126,17 @@ function FormTriggerRow({
   // A focusable lock would nest a control in the link, so the tooltip also
   // opens while the row itself has keyboard focus.
   const [noteOpen, setNoteOpen] = useState(false)
+  function openOnFocus() {
+    // Radix closes other open tooltips on this event, but sends it only when
+    // a tooltip opens itself, not when its `open` prop changes.
+    document.dispatchEvent(new CustomEvent(RADIX_TOOLTIP_OPEN))
+    setNoteOpen(true)
+  }
   return (
     <Link
       href={`/workspaces/${workspaceId}/forms/${form.id}`}
       className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
-      onFocus={() => setNoteOpen(true)}
+      onFocus={openOnFocus}
       onBlur={() => setNoteOpen(false)}
     >
       <ClipboardListIcon className="size-4 shrink-0 text-muted-foreground" />

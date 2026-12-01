@@ -338,6 +338,26 @@ describe("Forms in the Triggers tab", () => {
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
   })
 
+  it("shows one note when focus moves to a row while another lock is hovered", async () => {
+    const user = userEvent.setup()
+    const other = { ...FORM, id: "form-2", title: "Access request" }
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM, other], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    const otherRow = screen.getByRole("link", { name: /Access request/ })
+    await user.hover(within(otherRow).getByRole("img", { name: /^Read-only/ }))
+    await screen.findByRole("tooltip", {}, { timeout: 2000 })
+
+    while (document.activeElement !== row) {
+      await user.tab()
+    }
+    await waitFor(() => expect(screen.getAllByRole("tooltip")).toHaveLength(1))
+  })
+
   it("lists forms when the workspace has no triggers", async () => {
     jest
       .mocked(triggersListTriggers)
