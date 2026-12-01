@@ -19,14 +19,22 @@ from tracecat_ee.views.service import (
 )
 from tracecat_ee.workflow_run_views.service import WorkflowRunViewsService
 
+from tracecat.agent.common.stream_types import HarnessType
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
-from tracecat.agent.session.types import AgentSessionStatusGroup
+from tracecat.agent.session.search import AgentSessionSearchService
+from tracecat.agent.session.types import AgentSessionEntity, AgentSessionStatusGroup
 from tracecat.agent.session.view_schemas import (
     AgentSessionViewOrder,
     AgentSessionViewQuery,
 )
 from tracecat.auth.types import Role
-from tracecat.db.models import AgentSessionView, User, WorkflowRunView
+from tracecat.db.models import (
+    AgentSession,
+    AgentSessionView,
+    User,
+    Workflow,
+    WorkflowRunView,
+)
 from tracecat.exceptions import (
     EntitlementRequired,
     TracecatAuthorizationError,
@@ -414,3 +422,36 @@ def test_view_requests_are_validated() -> None:
     assert create.model_validate(
         {"name": "x", "query": {}, "columns": ["a", "a", "b"]}
     ).columns == ["a", "b"]
+
+
+async def test_session_search_names_the_workflow_run_that_started_it(
+    session: AsyncSession, actors: Actors
+) -> None:
+    workspace_id = actors.owner.workspace_id
+    assert workspace_id is not None
+    workflow = Workflow(
+        workspace_id=workspace_id, title="Alert triage", description="", alias="triage"
+    )
+    session.add(workflow)
+    await session.flush()
+    wf_exec_id = f"wf_synthetic/exec_{uuid.uuid4().hex}"
+    for source in (wf_exec_id, None):
+        session.add(
+            AgentSession(
+                workspace_id=workspace_id,
+                title="Agent action",
+                entity_type=AgentSessionEntity.WORKFLOW.value,
+                entity_id=workflow.id,
+                harness_type=HarnessType.CLAUDE_CODE.value,
+                source_wf_exec_id=source,
+            )
+        )
+    await session.flush()
+
+    page = await AgentSessionSearchService(session, actors.owner).list_items(
+        entity_type=AgentSessionEntity.WORKFLOW
+    )
+
+    summaries = [item.workflow for item in page.items if item.workflow is not None]
+    assert {summary.alias for summary in summaries} == {"triage"}
+    assert {summary.wf_exec_id for summary in summaries} == {wf_exec_id, None}

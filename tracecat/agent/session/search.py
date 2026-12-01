@@ -285,6 +285,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
                 AgentSession.entity_type,
                 AgentSession.entity_id,
                 AgentSession.curr_run_id,
+                AgentSession.source_wf_exec_id,
                 AgentSession.backend_id,
                 AgentSession.last_error,
                 AgentSession.created_at,
