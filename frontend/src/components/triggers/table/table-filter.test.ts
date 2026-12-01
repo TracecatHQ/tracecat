@@ -148,6 +148,15 @@ describe("table trigger filters", () => {
     ).toEqual({ field: "title", op: "in", value: [" pending ", "x"] })
   })
 
+  it("can't edit a list holding an empty or multi-line value", () => {
+    expect(
+      draftFromFilter({ field: "title", op: "not_in", value: ["a\nb", "c"] })
+    ).toBeNull()
+    expect(
+      draftFromFilter({ field: "title", op: "in", value: ["", "c"] })
+    ).toBeNull()
+  })
+
   it("keeps a stored list, empty ones too, until it is changed", () => {
     for (const op of ["in", "not_in"] as const) {
       const read = draftFromFilter({ field: "title", op, value: [] })!

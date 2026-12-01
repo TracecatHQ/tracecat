@@ -428,7 +428,7 @@ describe("Table triggers", () => {
     )
     const dialog = await screen.findByRole("dialog")
     expect(
-      within(dialog).getByText(/nested groups, which this form can't edit/)
+      within(dialog).getByText(/This form can't edit this filter/)
     ).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "Save" }))
 

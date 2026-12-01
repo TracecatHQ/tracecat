@@ -253,6 +253,15 @@ function rowFromNode(node: AnyFilter): ConditionDraft | null {
   }
   const row = { ...emptyCondition(), field: node.field, op: node.op, stored }
   if (Array.isArray(node.value)) {
+    // A text list is edited one value per line, so a value that is empty or
+    // holds a line break can't survive an edit: keep such a filter as stored.
+    const lineSafe = node.value.every(
+      (value) =>
+        typeof value !== "string" || (value !== "" && !value.includes("\n"))
+    )
+    if (!lineSafe) {
+      return null
+    }
     return { ...row, values: node.value.map(toText), storedList: node.value }
   }
   return { ...row, value: toText(node.value) }
@@ -278,7 +287,8 @@ function listValues(condition: ConditionDraft): string[] {
 
 /**
  * The builder state for a stored filter, or `null` when the builder can't
- * edit its shape (nested groups, or a `not` other than "is not empty").
+ * edit its shape (nested groups, a `not` other than "is not empty", or a
+ * list value that is empty or holds a line break).
  */
 export function draftFromFilter(
   filter: AnyFilter | null | undefined
