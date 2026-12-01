@@ -155,6 +155,7 @@ export function searchItemToSessionListItem(
           id: item.workflow.id,
           title: item.workflow.title,
           alias: item.workflow.alias,
+          wf_exec_id: item.workflow.wf_exec_id,
         }
       : null,
     created_by: item.created_by ?? null,

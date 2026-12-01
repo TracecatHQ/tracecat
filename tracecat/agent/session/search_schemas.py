@@ -22,6 +22,13 @@ class WorkflowSummary(BaseModel):
     id: uuid.UUID = Field(..., description="Workflow ID")
     title: str = Field(..., description="Workflow title")
     alias: str | None = Field(default=None, description="Workflow alias")
+    wf_exec_id: str | None = Field(
+        default=None,
+        description=(
+            "Execution ID of the workflow run that last started a turn on the "
+            "session; None for sessions recorded before runs were tracked"
+        ),
+    )
 
 
 class UserSummary(BaseModel):

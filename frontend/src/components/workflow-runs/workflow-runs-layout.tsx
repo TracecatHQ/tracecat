@@ -150,7 +150,7 @@ const STATUS_FILTER_OPTIONS: Array<{
     value: "FAILED",
     label: "Failed",
     icon: TrafficConeIcon,
-    iconClassName: "text-rose-600",
+    iconClassName: "text-red-600",
   },
   {
     value: "CANCELED",
@@ -162,7 +162,7 @@ const STATUS_FILTER_OPTIONS: Array<{
     value: "TERMINATED",
     label: "Terminated",
     icon: CirclePauseIcon,
-    iconClassName: "text-rose-600",
+    iconClassName: "text-red-600",
   },
   {
     value: "TIMED_OUT",
@@ -174,7 +174,7 @@ const STATUS_FILTER_OPTIONS: Array<{
     value: "COMPLETED",
     label: "Completed",
     icon: CheckCircleIcon,
-    iconClassName: "text-emerald-600",
+    iconClassName: "text-green-600",
   },
   {
     value: "CONTINUED_AS_NEW",
@@ -200,7 +200,7 @@ const TRIGGER_FILTER_OPTIONS: Array<{
     value: "scheduled",
     label: "Scheduled",
     icon: CalendarClockIcon,
-    iconClassName: "text-emerald-600",
+    iconClassName: "text-green-600",
   },
   {
     value: "webhook",

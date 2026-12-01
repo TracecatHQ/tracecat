@@ -16447,6 +16447,10 @@ export type WorkflowSummary = {
    * Workflow alias
    */
   alias?: string | null
+  /**
+   * Execution ID of the workflow run that last started a turn on the session; None for sessions recorded before runs were tracked
+   */
+  wf_exec_id?: string | null
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   WorkflowIcon,
   XCircleIcon,
 } from "lucide-react"
+import Link from "next/link"
 import { useState } from "react"
 import type { AgentSessionStatusGroup, SessionChannelThread } from "@/client"
 import { SlackChannelBadge } from "@/components/agents/agent-slack-badges"
@@ -26,7 +27,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
+import { Badge, badgeVariants } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Tooltip,
@@ -38,6 +39,7 @@ import UserAvatar from "@/components/user-avatar"
 import { useChannelThreadChannel } from "@/hooks/use-agent-channel-bots"
 import type { SessionListItem } from "@/lib/agents"
 import { getDisplayName as getUserDisplayName } from "@/lib/auth"
+import { parseExecutionId } from "@/lib/event-history"
 import type { SessionColumnId } from "@/lib/sessions"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -109,6 +111,7 @@ export const SESSION_STATUS_CONFIG: Record<
 
 const COLUMN_LABELS: Record<SessionColumnId, string> = {
   source: "Source",
+  workflow: "Workflow",
   created_by: "Created by",
   created_at: "Created",
   updated_at: "Updated",
@@ -116,6 +119,7 @@ const COLUMN_LABELS: Record<SessionColumnId, string> = {
 
 const COLUMN_WIDTHS: Record<SessionColumnId, string> = {
   source: "7rem",
+  workflow: "11rem",
   created_by: "10rem",
   created_at: "8rem",
   updated_at: "8rem",
@@ -263,6 +267,47 @@ export function SessionStatusIcon({
   )
 }
 
+/** Path to the run that started a session, or to its workflow when no run is recorded. */
+function getWorkflowHref(
+  workspaceId: string,
+  workflow: NonNullable<SessionListItem["parent_workflow"]>
+): string {
+  const workflowPath = `/workspaces/${workspaceId}/workflows/${workflow.id}`
+  if (!workflow.wf_exec_id) {
+    return workflowPath
+  }
+  try {
+    const [, executionSuffix] = parseExecutionId(workflow.wf_exec_id)
+    return `${workflowPath}/executions/${executionSuffix}`
+  } catch {
+    return workflowPath
+  }
+}
+
+function WorkflowCell({ session }: { session: SessionListItem }) {
+  const workspaceId = useWorkspaceId()
+  const workflow = session.parent_workflow
+  if (session.entity_type !== "workflow" || !workflow) {
+    return <span className="text-xs text-muted-foreground">—</span>
+  }
+  const label = workflow.alias || workflow.title
+  return (
+    <Link
+      href={getWorkflowHref(workspaceId, workflow)}
+      title={workflow.wf_exec_id ? `Open run of ${label}` : `Open ${label}`}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      className={cn(
+        badgeVariants({ variant: "secondary" }),
+        "h-5 w-fit max-w-full gap-1 px-1.5 py-0 text-[10px] font-normal hover:bg-muted-foreground/20"
+      )}
+    >
+      <WorkflowIcon className="size-3 shrink-0" />
+      <span className="truncate">{label}</span>
+    </Link>
+  )
+}
+
 interface SessionRowProps {
   session: SessionListItem
   columns: SessionColumnId[]
@@ -298,6 +343,8 @@ function SessionRow({
             {sourceConfig.label}
           </Badge>
         )
+      case "workflow":
+        return <WorkflowCell key={column} session={session} />
       case "created_by":
         return (
           <div key={column} className="flex min-w-0 items-center gap-1.5">

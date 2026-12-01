@@ -53675,6 +53675,19 @@ export const $WorkflowSummary = {
       title: "Alias",
       description: "Workflow alias",
     },
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description:
+        "Execution ID of the workflow run that last started a turn on the session; None for sessions recorded before runs were tracked",
+    },
   },
   type: "object",
   required: ["id", "title"],

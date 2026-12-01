@@ -1076,6 +1076,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
                     id=workflow.id,
                     title=workflow.title or "Untitled workflow",
                     alias=workflow.alias,
+                    wf_exec_id=session.source_wf_exec_id,
                 )
                 # Use workflow alias or title as the item title
                 title = workflow.alias or workflow.title or title

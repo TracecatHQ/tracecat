@@ -14,6 +14,8 @@ export type WorkflowSummary = {
   id: string
   title: string
   alias?: string | null
+  /** Execution ID of the workflow run that started the session, when recorded. */
+  wf_exec_id?: string | null
 }
 
 /**

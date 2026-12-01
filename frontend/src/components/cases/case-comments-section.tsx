@@ -116,7 +116,7 @@ function getWorkflowStatusBadge(status: WorkflowCommentStatus) {
           className="inline-flex items-center"
           role="img"
         >
-          <CircleCheckIcon className="size-4 fill-emerald-500 stroke-background" />
+          <CircleCheckIcon className="size-4 text-green-600" />
           <span className="sr-only">Completed</span>
         </span>
       )
@@ -127,7 +127,7 @@ function getWorkflowStatusBadge(status: WorkflowCommentStatus) {
           className="inline-flex items-center"
           role="img"
         >
-          <XCircleIcon className="size-4 fill-rose-500 stroke-background" />
+          <XCircleIcon className="size-4 text-red-600" />
           <span className="sr-only">Error</span>
         </span>
       )

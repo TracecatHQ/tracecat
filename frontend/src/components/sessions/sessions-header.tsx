@@ -7,6 +7,7 @@ import {
   LayersIcon,
   MousePointerClickIcon,
   UserIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react"
 import { type ReactNode, useMemo } from "react"
@@ -78,6 +79,7 @@ const SORT_OPTIONS: ListSortOption<SessionOrderBy>[] = [
 
 const COLUMN_LABELS: Record<SessionColumnId, string> = {
   source: "Source",
+  workflow: "Workflow",
   created_by: "Created by",
   created_at: "Created",
   updated_at: "Updated",
@@ -85,6 +87,7 @@ const COLUMN_LABELS: Record<SessionColumnId, string> = {
 
 const COLUMN_ICONS: Record<SessionColumnId, ReactNode> = {
   source: <LayersIcon className={ICON_CLASS} />,
+  workflow: <WorkflowIcon className={ICON_CLASS} />,
   created_by: <UserIcon className={ICON_CLASS} />,
   created_at: <CalendarIcon className={ICON_CLASS} />,
   updated_at: <ClockIcon className={ICON_CLASS} />,

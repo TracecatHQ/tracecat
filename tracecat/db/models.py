@@ -4838,6 +4838,14 @@ class AgentSession(WorkspaceModel):
             "triggered run's turn is admitted; empty when none did."
         ),
     )
+    source_wf_exec_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        doc=(
+            "Execution ID of the workflow run whose agent action last started "
+            "a turn on this session; null when no workflow run did."
+        ),
+    )
     # Legacy fork source. Dual-written until the compatibility window closes.
     parent_session_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,

@@ -132,6 +132,7 @@ function toUpperBound(date: Date): Date {
 /** Optional columns of the sessions list. The title always shows. */
 export type SessionColumnId =
   | "source"
+  | "workflow"
   | "created_by"
   | "created_at"
   | "updated_at"
@@ -139,6 +140,7 @@ export type SessionColumnId =
 /** Every optional sessions column, in display order. */
 export const SESSION_COLUMN_IDS: SessionColumnId[] = [
   "source",
+  "workflow",
   "created_by",
   "created_at",
   "updated_at",

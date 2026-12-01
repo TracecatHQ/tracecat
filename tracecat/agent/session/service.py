@@ -538,6 +538,7 @@ class AgentSessionService(BaseWorkspaceService):
         agents_binding: ResolvedAgentsConfig | None = None,
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
+        source_wf_exec_id: str | None = None,
     ) -> AgentSession:
         """Create a new agent session.
 
@@ -547,6 +548,8 @@ class AgentSessionService(BaseWorkspaceService):
             trigger_chain: The triggers that led to the session
                 (``tracecat.triggers.chain``). Internal; never taken from a
                 request body.
+            source_wf_exec_id: Execution ID of the workflow run creating the
+                session. Internal; never taken from a request body.
             agents_binding: Already-resolved internal subagent binding from the
                 workflow.
             persist_agents_binding: Store legacy session topology. New durable
@@ -628,6 +631,7 @@ class AgentSessionService(BaseWorkspaceService):
             harness_type=args.harness_type or backend.default_harness,
             spawned_by_session_id=args.spawned_by_session_id,
             trigger_chain=list(trigger_chain),
+            source_wf_exec_id=source_wf_exec_id,
         )
         # Use provided ID if given, otherwise DB default generates one
         if args.id:
@@ -978,6 +982,7 @@ class AgentSessionService(BaseWorkspaceService):
         agents_binding: ResolvedAgentsConfig | None = None,
         persist_agents_binding: bool = True,
         trigger_chain: Sequence[uuid.UUID] = (),
+        source_wf_exec_id: str | None = None,
     ) -> tuple[AgentSession, bool]:
         """Get an existing session or create a new one.
 
@@ -1000,6 +1005,7 @@ class AgentSessionService(BaseWorkspaceService):
             agents_binding=agents_binding,
             persist_agents_binding=persist_agents_binding,
             trigger_chain=trigger_chain,
+            source_wf_exec_id=source_wf_exec_id,
         )
         return new_session, True
 
@@ -1029,6 +1035,23 @@ class AgentSessionService(BaseWorkspaceService):
         ):
             return False
         agent_session.trigger_chain = list(trigger_chain)
+        self.session.add(agent_session)
+        return True
+
+    def stage_source_run(
+        self, agent_session: AgentSession, source_wf_exec_id: str | None
+    ) -> bool:
+        """Record the workflow run continuing a session, without committing.
+
+        A chat turn passes None and leaves the recorded run as it is. Returns
+        whether the row changed.
+        """
+        if (
+            source_wf_exec_id is None
+            or agent_session.source_wf_exec_id == source_wf_exec_id
+        ):
+            return False
+        agent_session.source_wf_exec_id = source_wf_exec_id
         self.session.add(agent_session)
         return True
 

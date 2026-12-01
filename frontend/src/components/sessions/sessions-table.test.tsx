@@ -176,6 +176,46 @@ describe("SessionsTable source", () => {
     renderRows([sessionItem("slack", null)])
 
     expect(screen.getByText("Chat")).toBeInTheDocument()
-    expect(screen.queryByText("Workflow")).not.toBeInTheDocument()
+    // Only the workflow column header, not a "Workflow" source badge.
+    expect(screen.getAllByText("Workflow")).toHaveLength(1)
+  })
+})
+
+describe("SessionsTable workflow", () => {
+  it("links a workflow session to the run that started it", () => {
+    mockPreview = false
+    renderRows([
+      {
+        ...sessionItem("run", null),
+        entity_type: "workflow",
+        parent_workflow: {
+          id: "wf-1",
+          title: "Triage alert",
+          alias: "triage",
+          wf_exec_id: "wf-1/exec-9",
+        },
+      },
+    ])
+
+    expect(screen.getByRole("link", { name: "triage" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-test/workflows/wf-1/executions/exec-9"
+    )
+  })
+
+  it("links to the workflow when no run is recorded", () => {
+    mockPreview = false
+    renderRows([
+      {
+        ...sessionItem("old", null),
+        entity_type: "workflow",
+        parent_workflow: { id: "wf-1", title: "Triage alert" },
+      },
+    ])
+
+    expect(screen.getByRole("link", { name: "Triage alert" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-test/workflows/wf-1"
+    )
   })
 })
