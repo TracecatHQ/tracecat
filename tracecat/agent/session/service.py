@@ -2900,6 +2900,8 @@ class AgentSessionService(BaseWorkspaceService):
                 start kept racing a concurrent one.
         """
         agent_session, backend = await self._message_session(session_id, request_id)
+        # No connection is held while Temporal answers.
+        await self.session.commit()
         admitted = False
         for _ in range(_MESSAGE_ADMISSION_TRIES):
             # Checked before admission: an accepted retry is never refused.
@@ -2909,6 +2911,7 @@ class AgentSessionService(BaseWorkspaceService):
             run_id = run
             if not admitted:
                 await self._admit_message(agent_session)
+                await self.session.commit()
                 admitted = True
                 # Spares building the config when the lock would refuse anyway. Our
                 # own reservation's ID was just read as missing, so it is not running.
@@ -2985,6 +2988,8 @@ class AgentSessionService(BaseWorkspaceService):
     ) -> MessageResult | TurnLifecycle:
         """Steer the session's running turn, or return the lifecycle seen if none."""
         agent_session, backend = await self._message_session(session_id, request_id)
+        # No connection is held while Temporal answers.
+        await self.session.commit()
         # Re-read even after a start saw another run: this message's own run may
         # have started and finished since, and must not be delivered twice.
         message_run = await self._message_run(backend, session_id, request_id)
@@ -2993,6 +2998,7 @@ class AgentSessionService(BaseWorkspaceService):
         await self._admit_message(agent_session)
         # The loaded row may name a run that has since released the session.
         await self.session.refresh(agent_session, ["curr_run_id"])
+        await self.session.commit()
         # A duplicate delivery may have reserved this message's run since the lookup.
         # The row proves only the reservation; never steer into it.
         if agent_session.curr_run_id == message_run:

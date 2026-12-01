@@ -1887,6 +1887,7 @@ async def test_backend_missing_execution_keeps_reconnect_terminal():
         RPCStatusCode.UNAVAILABLE,
         RPCStatusCode.DEADLINE_EXCEEDED,
         RPCStatusCode.RESOURCE_EXHAUSTED,
+        RPCStatusCode.CANCELLED,
     ],
 )
 async def test_control_lookup_outage_is_uncertain_not_finished(code):

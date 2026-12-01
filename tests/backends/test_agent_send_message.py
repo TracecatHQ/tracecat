@@ -57,7 +57,11 @@ from tracecat.agent.session.results import (
     RunStopping,
     RunSuperseded,
 )
-from tracecat.agent.session.service import AgentSessionService, message_run_id
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    SessionAwaitingApprovalsError,
+    message_run_id,
+)
 from tracecat.agent.session.types import TurnLifecycle, TurnLifecycleResult
 from tracecat.agent.types import AgentConfig
 from tracecat.db.models import AgentSession
@@ -81,6 +85,9 @@ class FakeTemporal:
     fault: Literal["lost", "ack_lost", "rejected"] | None = None
     # Runs as a start arrives, before Temporal handles it.
     on_start: Callable[[StartWorkflowExecutionRequest], Awaitable[None]] | None = None
+    # Whether `db` held a transaction at each describe.
+    db: AsyncSession | None = None
+    held: list[bool] = field(default_factory=list)
 
     async def rpc(self, rpc: str, req: Message, *_args, **_kwargs) -> Message:
         match req:
@@ -103,6 +110,8 @@ class FakeTemporal:
                     raise unavailable()
                 return StartWorkflowExecutionResponse(run_id=f"run-{len(self.starts)}")
             case DescribeWorkflowExecutionRequest():
+                if self.db is not None:
+                    self.held.append(self.db.in_transaction())
                 if (found := self.executions.get(req.execution.workflow_id)) is None:
                     raise not_found()
                 workflow_type, status = found
@@ -637,6 +646,48 @@ async def test_message_while_another_run_is_going_is_busy_on_claude(
     await assert_reserved_by(connection, session_id, first.run_id)
 
 
+async def test_a_message_holds_no_transaction_while_temporal_answers(
+    connection: AsyncConnection,
+) -> None:
+    fake = FakeTemporal()
+    async with AsyncSession(connection, expire_on_commit=False) as db:
+        context = await make_context(db)
+        session_id = context.session.id
+        with temporal(fake):
+            async with channel_service(db, context) as service:
+                first = await service.send_message(**message(session_id))
+                assert isinstance(first, RunStarted)
+                fake.db, fake.held = db, []
+                busy = await service.send_message(**message(session_id, "slack:Ev2"))
+
+    assert busy == RunBusy(run_id=first.run_id)
+    # Start then steer: each reads the message's run, then the running one.
+    assert fake.held == [False] * 4
+
+
+@pytest.mark.parametrize("verb", ["start_message", "steer_message"])
+async def test_awaiting_approvals_refuses_new_messages_but_not_accepted_retries(
+    connection: AsyncConnection, verb: str
+) -> None:
+    fake = FakeTemporal()
+    async with AsyncSession(connection, expire_on_commit=False) as db:
+        context = await make_context(db)
+        session_id = context.session.id
+        with temporal(fake):
+            async with channel_service(db, context) as service:
+                first = await service.start_message(**message(session_id))
+                fake.db, fake.held = db, []
+                with patch.object(
+                    service, "has_pending_approvals", AsyncMock(return_value=True)
+                ):
+                    retried = await getattr(service, verb)(**message(session_id))
+                    with pytest.raises(SessionAwaitingApprovalsError):
+                        await getattr(service, verb)(**message(session_id, "slack:Ev2"))
+
+    assert retried == first
+    assert fake.held and not any(fake.held)
+
+
 async def test_stop_targets_only_the_expected_run(
     connection: AsyncConnection,
 ) -> None:
@@ -684,9 +735,10 @@ def test_run_ids_are_stable_per_request_and_attempt() -> None:
     ("error", "raised"),
     [
         (unavailable(), SessionDispatchUncertain),
+        (RPCError("cancelled", RPCStatusCode.CANCELLED, b""), SessionDispatchUncertain),
         (RPCError("denied", RPCStatusCode.PERMISSION_DENIED, b""), RPCError),
     ],
-    ids=["transient", "permanent"],
+    ids=["transient", "cancelled", "permanent"],
 )
 async def test_only_a_transient_describe_failure_is_retryable(
     error: RPCError, raised: type[Exception]
