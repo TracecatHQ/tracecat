@@ -277,8 +277,12 @@ function getWorkflowHref(
     return workflowPath
   }
   try {
-    const [, executionSuffix] = parseExecutionId(workflow.wf_exec_id)
-    return `${workflowPath}/executions/${executionSuffix}`
+    // The run page rebuilds the execution ID from both URL segments, so the
+    // workflow segment must be the one the execution ID carries.
+    const [runWorkflowId, executionSuffix] = parseExecutionId(
+      workflow.wf_exec_id
+    )
+    return `/workspaces/${workspaceId}/workflows/${runWorkflowId}/executions/${executionSuffix}`
   } catch {
     return workflowPath
   }

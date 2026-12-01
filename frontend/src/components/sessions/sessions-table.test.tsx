@@ -189,17 +189,17 @@ describe("SessionsTable workflow", () => {
         ...sessionItem("run", null),
         entity_type: "workflow",
         parent_workflow: {
-          id: "wf-1",
+          id: "00000000-0000-4000-8000-000000000001",
           title: "Triage alert",
           alias: "triage",
-          wf_exec_id: "wf-1/exec-9",
+          wf_exec_id: "wf_short/exec_9",
         },
       },
     ])
 
     expect(screen.getByRole("link", { name: "triage" })).toHaveAttribute(
       "href",
-      "/workspaces/workspace-test/workflows/wf-1/executions/exec-9"
+      "/workspaces/workspace-test/workflows/wf_short/executions/exec_9"
     )
   })
 
