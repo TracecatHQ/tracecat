@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncGenerator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any, Never
 
 import pytest
+from botocore.exceptions import HTTPClientError
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
@@ -18,20 +20,32 @@ from temporalio.worker import Replayer, Worker
 from tests.shared import recorded_patch_ids
 from tracecat import config
 from tracecat.auth.types import Role
+from tracecat.dsl import action as action_module
 from tracecat.dsl import workflow as workflow_module
 from tracecat.dsl._converter import get_data_converter
-from tracecat.dsl.action import DSLActivities, PrepareSubflowActivityInput
-from tracecat.dsl.common import DSLEntrypoint, DSLInput, DSLRunArgs
+from tracecat.dsl.action import (
+    DSLActivities,
+    PrepareSubflowActivityInput,
+    shutdown_run_sync_loop,
+)
+from tracecat.dsl.common import RETRY_POLICIES, DSLEntrypoint, DSLInput, DSLRunArgs
 from tracecat.dsl.init_activities import (
     RunLimitsSnapshot,
     resolve_run_limits_activity,
     resolve_workflow_concurrency_limits_enabled_activity,
 )
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
-from tracecat.dsl.schemas import ActionStatement, RunActionInput
+from tracecat.dsl.schemas import (
+    ActionRetryPolicy,
+    ActionStatement,
+    GatherArgs,
+    RunActionInput,
+    ScatterArgs,
+)
 from tracecat.dsl.types import ActionErrorInfo, TaskExceptionInfo
 from tracecat.dsl.worker import new_sandbox_runner
 from tracecat.dsl.workflow import DSLWorkflow
+from tracecat.expressions.expectations import ExpectedField
 from tracecat.identifiers import OrganizationID
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.registry.lock.types import RegistryLock
@@ -494,3 +508,447 @@ async def test_dsl_workflow_replays_handler_terminal_replacement_history(
         interceptors=[RuntimeErrorAttributionInterceptor()],
     ).replay_workflow(history, raise_on_replay_failure=False)
     assert replay_result.replay_failure is None
+
+
+@activity.defn(name="execute_action_activity")
+async def _stub_noop_action_activity(
+    input: RunActionInput,
+    _role: Role,
+) -> StoredObject:
+    """Return a deterministic inline result for replay and retry tests."""
+    return InlineObject(
+        data={
+            "ref": input.task.ref,
+            "env": input.run_context.environment,
+            "ok": True,
+        }
+    )
+
+
+def _idempotent_retry_replay_run_args() -> DSLRunArgs:
+    """Build a workflow covering the non-subflow idempotent activity call sites."""
+    wf_id = WorkflowUUID.new_uuid4()
+    return DSLRunArgs(
+        role=Role(
+            type="service",
+            service_id="tracecat-runner",
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        wf_id=wf_id,
+        dsl=DSLInput(
+            title="Idempotent retry replay probe",
+            description="Cover normalize, env expr, retry_until, run_if, scatter/gather, returns",
+            entrypoint=DSLEntrypoint(
+                ref="setup_step",
+                expects={
+                    "env_name": ExpectedField(type="str", default="prod"),
+                    "items": ExpectedField(type="list[str]", default=["x"]),
+                    "empty_items": ExpectedField(type="list[str]", default=[]),
+                },
+            ),
+            actions=[
+                ActionStatement(
+                    ref="setup_step",
+                    action="core.noop",
+                    environment="${{ TRIGGER.env_name }}",
+                    args={},
+                    retry_policy=ActionRetryPolicy(
+                        retry_until="${{ ACTIONS.setup_step.result.ok == True }}"
+                    ),
+                ),
+                ActionStatement(
+                    ref="gated_step",
+                    action="core.noop",
+                    depends_on=["setup_step"],
+                    run_if="${{ ACTIONS.setup_step.result.ok == True }}",
+                    args={},
+                ),
+                ActionStatement(
+                    ref="scatter_items",
+                    action="core.transform.scatter",
+                    depends_on=["gated_step"],
+                    args=ScatterArgs(collection="${{ TRIGGER.items }}").model_dump(),
+                ),
+                ActionStatement(
+                    ref="process_item",
+                    action="core.noop",
+                    depends_on=["scatter_items"],
+                    args={"item": "${{ ACTIONS.scatter_items.result }}"},
+                ),
+                ActionStatement(
+                    ref="gather_items",
+                    action="core.transform.gather",
+                    depends_on=["process_item"],
+                    args=GatherArgs(
+                        items="${{ ACTIONS.process_item.result }}"
+                    ).model_dump(),
+                ),
+                ActionStatement(
+                    ref="scatter_empty",
+                    action="core.transform.scatter",
+                    depends_on=["gather_items"],
+                    args=ScatterArgs(
+                        collection="${{ TRIGGER.empty_items }}"
+                    ).model_dump(),
+                ),
+                ActionStatement(
+                    ref="process_empty",
+                    action="core.noop",
+                    depends_on=["scatter_empty"],
+                    args={},
+                ),
+                ActionStatement(
+                    ref="gather_empty",
+                    action="core.transform.gather",
+                    depends_on=["process_empty"],
+                    args=GatherArgs(
+                        items="${{ ACTIONS.process_empty.result }}"
+                    ).model_dump(),
+                ),
+            ],
+            returns={
+                "gathered": "${{ ACTIONS.gather_items.result }}",
+                "empty_gathered": "${{ ACTIONS.gather_empty.result }}",
+                "env": "${{ ACTIONS.setup_step.result.env }}",
+            },
+        ),
+        trigger_inputs=InlineObject(data={"items": ["a", "b"]}),
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "test"},
+            actions={"core.noop": "tracecat_registry"},
+        ),
+        time_anchor=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
+def _scatter_only_run_args(collection_expr: str) -> DSLRunArgs:
+    """Build a minimal scatter/gather workflow for retry policy tests."""
+    wf_id = WorkflowUUID.new_uuid4()
+    return DSLRunArgs(
+        role=Role(
+            type="service",
+            service_id="tracecat-runner",
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        wf_id=wf_id,
+        dsl=DSLInput(
+            title="Scatter retry probe",
+            description="Verify scatter activity retry vs fail-fast behavior",
+            entrypoint=DSLEntrypoint(ref="scatter_items"),
+            actions=[
+                ActionStatement(
+                    ref="scatter_items",
+                    action="core.transform.scatter",
+                    args=ScatterArgs(collection=collection_expr).model_dump(),
+                ),
+                ActionStatement(
+                    ref="process_item",
+                    action="core.noop",
+                    depends_on=["scatter_items"],
+                    args={"item": "${{ ACTIONS.scatter_items.result }}"},
+                ),
+                ActionStatement(
+                    ref="gather_items",
+                    action="core.transform.gather",
+                    depends_on=["process_item"],
+                    args=GatherArgs(
+                        items="${{ ACTIONS.process_item.result }}"
+                    ).model_dump(),
+                ),
+            ],
+            returns="${{ ACTIONS.gather_items.result }}",
+        ),
+        trigger_inputs=InlineObject(data={"items": ["a", "b"]}),
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "test"},
+            actions={"core.noop": "tracecat_registry"},
+        ),
+        time_anchor=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
+_IDEMPOTENT_ACTIVITY_TYPES = frozenset(
+    {
+        "normalize_trigger_inputs_activity",
+        "evaluate_single_expression_activity",
+        "handle_scatter_input_activity",
+        "evaluate_templated_object_activity",
+        "finalize_gather_activity",
+        "resolve_return_expression_activity",
+    }
+)
+
+
+@pytest.mark.anyio
+async def test_dsl_workflow_replays_fail_fast_history_under_idempotent_retry_policy(
+    replay_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Histories recorded under fail_fast replay cleanly with activity:retry_idempotent."""
+    temporal_client = replay_env.client
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
+    )
+
+    activities = [
+        _disable_workflow_concurrency_limits,
+        _unlimited_run_limits,
+        DSLActivities.compile_dsl_dependencies_activity,
+        DSLActivities.normalize_trigger_inputs_activity,
+        DSLActivities.evaluate_single_expression_activity,
+        DSLActivities.evaluate_templated_object_activity,
+        DSLActivities.handle_scatter_input_activity,
+        DSLActivities.finalize_gather_activity,
+        DSLActivities.noop_gather_action_activity,
+        DSLActivities.resolve_return_expression_activity,
+    ]
+
+    async def _run_once() -> tuple[Any, Any]:
+        task_queue = f"dsl-retry-replay-{uuid.uuid4()}"
+        run_args = _idempotent_retry_replay_run_args()
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            try:
+                async with (
+                    Worker(
+                        client=temporal_client,
+                        task_queue=task_queue,
+                        activities=activities,
+                        workflows=[DSLWorkflow],
+                        workflow_runner=new_sandbox_runner(),
+                        interceptors=[RuntimeErrorAttributionInterceptor()],
+                        activity_executor=executor,
+                    ),
+                    Worker(
+                        client=temporal_client,
+                        task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                        activities=[_stub_noop_action_activity],
+                    ),
+                ):
+                    handle = await temporal_client.start_workflow(
+                        DSLWorkflow.run,
+                        run_args,
+                        id=generate_exec_id(run_args.wf_id),
+                        task_queue=task_queue,
+                        execution_timeout=timedelta(seconds=60),
+                    )
+                    result = await handle.result()
+                    return result, await handle.fetch_history()
+            finally:
+                executor.shutdown(wait=True)
+                shutdown_run_sync_loop()
+
+    # Record a pre-change history where every idempotent site uses fail_fast (max_attempts=1).
+    with monkeypatch.context() as legacy_policy:
+        legacy_policy.setitem(
+            RETRY_POLICIES,
+            "activity:retry_idempotent",
+            RETRY_POLICIES["activity:fail_fast"],
+        )
+        legacy_result, legacy_history = await _run_once()
+
+    assert isinstance(legacy_result, InlineObject)
+    assert legacy_result.data["env"] == "prod"
+    assert legacy_result.data["empty_gathered"] == []
+    assert len(legacy_result.data["gathered"]) == 2
+
+    legacy_attempts = {
+        ev.activity_task_scheduled_event_attributes.activity_type.name: ev.activity_task_scheduled_event_attributes.retry_policy.maximum_attempts
+        for ev in legacy_history.events
+        if ev.HasField("activity_task_scheduled_event_attributes")
+        and ev.activity_task_scheduled_event_attributes.activity_type.name
+        in _IDEMPOTENT_ACTIVITY_TYPES
+    }
+    assert set(legacy_attempts) == _IDEMPOTENT_ACTIVITY_TYPES
+    assert all(attempts == 1 for attempts in legacy_attempts.values())
+
+    # Replay the legacy fail_fast history through the real retry_idempotent workflow code.
+    replay_result = await Replayer(
+        workflows=[DSLWorkflow],
+        workflow_runner=new_sandbox_runner(),
+        data_converter=temporal_client.data_converter,
+        interceptors=[RuntimeErrorAttributionInterceptor()],
+    ).replay_workflow(legacy_history, raise_on_replay_failure=False)
+    assert replay_result.replay_failure is None
+
+    # Confirm a fresh run under the real policy schedules max_attempts=3 on every site.
+    _, fresh_history = await _run_once()
+    fresh_attempts = [
+        (
+            ev.activity_task_scheduled_event_attributes.activity_type.name,
+            ev.activity_task_scheduled_event_attributes.retry_policy.maximum_attempts,
+        )
+        for ev in fresh_history.events
+        if ev.HasField("activity_task_scheduled_event_attributes")
+        and ev.activity_task_scheduled_event_attributes.activity_type.name
+        in _IDEMPOTENT_ACTIVITY_TYPES
+    ]
+    assert {name for name, _ in fresh_attempts} == _IDEMPOTENT_ACTIVITY_TYPES
+    assert all(attempts == 3 for _, attempts in fresh_attempts)
+
+
+@pytest.mark.anyio
+async def test_dsl_workflow_retries_transient_scatter_activity_failure(
+    replay_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A transient first-attempt scatter storage failure retries and completes."""
+    temporal_client = replay_env.client
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
+    )
+
+    original_materialize = action_module.materialize_context
+    scatter_attempts = 0
+
+    async def _flaky_materialize(ctx: Any) -> Any:
+        nonlocal scatter_attempts
+        if activity.info().activity_type == "handle_scatter_input_activity":
+            scatter_attempts += 1
+            if scatter_attempts == 1:
+                raise HTTPClientError(
+                    error=RuntimeError("simulated transient storage disconnect")
+                )
+        return await original_materialize(ctx)
+
+    monkeypatch.setattr(action_module, "materialize_context", _flaky_materialize)
+
+    task_queue = f"dsl-scatter-retry-{uuid.uuid4()}"
+    run_args = _scatter_only_run_args("${{ TRIGGER.items }}")
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        try:
+            async with (
+                Worker(
+                    client=temporal_client,
+                    task_queue=task_queue,
+                    activities=[
+                        _disable_workflow_concurrency_limits,
+                        _unlimited_run_limits,
+                        DSLActivities.compile_dsl_dependencies_activity,
+                        DSLActivities.handle_scatter_input_activity,
+                        DSLActivities.evaluate_templated_object_activity,
+                        DSLActivities.finalize_gather_activity,
+                        DSLActivities.noop_gather_action_activity,
+                        DSLActivities.resolve_return_expression_activity,
+                    ],
+                    workflows=[DSLWorkflow],
+                    workflow_runner=new_sandbox_runner(),
+                    interceptors=[RuntimeErrorAttributionInterceptor()],
+                    activity_executor=executor,
+                ),
+                Worker(
+                    client=temporal_client,
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    activities=[_stub_noop_action_activity],
+                ),
+            ):
+                handle = await temporal_client.start_workflow(
+                    DSLWorkflow.run,
+                    run_args,
+                    id=generate_exec_id(run_args.wf_id),
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=60),
+                )
+                result = await handle.result()
+                history = await handle.fetch_history()
+        finally:
+            executor.shutdown(wait=True)
+            shutdown_run_sync_loop()
+
+    assert scatter_attempts == 2
+    assert isinstance(result, InlineObject)
+    assert len(result.data) == 2
+
+    scatter_scheduled_ids = {
+        ev.event_id
+        for ev in history.events
+        if ev.HasField("activity_task_scheduled_event_attributes")
+        and ev.activity_task_scheduled_event_attributes.activity_type.name
+        == "handle_scatter_input_activity"
+    }
+    started_attempts = [
+        ev.activity_task_started_event_attributes.attempt
+        for ev in history.events
+        if ev.HasField("activity_task_started_event_attributes")
+        and ev.activity_task_started_event_attributes.scheduled_event_id
+        in scatter_scheduled_ids
+    ]
+    assert started_attempts == [2]
+
+
+@pytest.mark.anyio
+async def test_dsl_workflow_scatter_user_expression_error_fails_on_first_attempt(
+    replay_env: WorkflowEnvironment,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """User expression errors in scatter still fail fast on attempt 1."""
+    temporal_client = replay_env.client
+    monkeypatch.setattr(
+        config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
+    )
+
+    @activity.defn(
+        name=_activity_name(WorkflowsManagementService.get_error_handler_workflow_id)
+    )
+    async def _no_error_handler(
+        _input: GetErrorHandlerWorkflowIDActivityInputs,
+    ) -> None:
+        return None
+
+    task_queue = f"dsl-scatter-user-err-{uuid.uuid4()}"
+    # Non-iterable scalar triggers TracecatExpressionError -> non_retryable user ApplicationError.
+    run_args = _scatter_only_run_args("${{ 123 }}")
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        try:
+            async with (
+                Worker(
+                    client=temporal_client,
+                    task_queue=task_queue,
+                    activities=[
+                        _disable_workflow_concurrency_limits,
+                        _unlimited_run_limits,
+                        DSLActivities.compile_dsl_dependencies_activity,
+                        DSLActivities.handle_scatter_input_activity,
+                        _no_error_handler,
+                    ],
+                    workflows=[DSLWorkflow],
+                    workflow_runner=new_sandbox_runner(),
+                    interceptors=[RuntimeErrorAttributionInterceptor()],
+                    activity_executor=executor,
+                ),
+            ):
+                handle = await temporal_client.start_workflow(
+                    DSLWorkflow.run,
+                    run_args,
+                    id=generate_exec_id(run_args.wf_id),
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=60),
+                )
+                with pytest.raises(WorkflowFailureError) as exc_info:
+                    await handle.result()
+                history = await handle.fetch_history()
+        finally:
+            executor.shutdown(wait=True)
+            shutdown_run_sync_loop()
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.WORKFLOW_EXPRESSION_INVALID
+
+    scatter_scheduled_ids = {
+        ev.event_id
+        for ev in history.events
+        if ev.HasField("activity_task_scheduled_event_attributes")
+        and ev.activity_task_scheduled_event_attributes.activity_type.name
+        == "handle_scatter_input_activity"
+    }
+    started_attempts = [
+        ev.activity_task_started_event_attributes.attempt
+        for ev in history.events
+        if ev.HasField("activity_task_started_event_attributes")
+        and ev.activity_task_started_event_attributes.scheduled_event_id
+        in scatter_scheduled_ids
+    ]
+    assert started_attempts == [1]

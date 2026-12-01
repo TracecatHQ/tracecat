@@ -65,7 +65,7 @@ from tracecat.db.models import (
     PlatformRegistryVersion,
     Workspace,
 )
-from tracecat.dsl.action import DSLActivities
+from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
 from tracecat.dsl.client import get_temporal_client
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities, new_sandbox_runner
@@ -1983,7 +1983,11 @@ async def aioboto3_minio_client(monkeypatch):
 @pytest.fixture(scope="function")
 def threadpool() -> Iterator[ThreadPoolExecutor]:
     with ThreadPoolExecutor(max_workers=4) as executor:
-        yield executor
+        try:
+            yield executor
+        finally:
+            executor.shutdown(wait=True)
+            shutdown_run_sync_loop()
 
 
 @pytest.fixture(scope="function")

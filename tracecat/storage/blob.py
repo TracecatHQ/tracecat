@@ -114,7 +114,13 @@ def _safe_storage_error_code(value: object) -> str | None:
 # Shared S3/MinIO client config: explicit standard-mode retries so transient
 # failures (throttling, 5xx, connection resets) are retried with backoff instead
 # of surfacing on the first error.
+# Size the connection pool against the default worker concurrency
+# (TEMPORAL__THREADPOOL_MAX_WORKERS / TEMPORAL__MAX_CONCURRENT_ACTIVITIES = 100)
+# because sync DSL activities share one background I/O loop and S3 client
+# instead of creating one client (10 connections each) per worker thread.
+_STORAGE_CLIENT_MAX_POOL_CONNECTIONS = 100
 _STORAGE_CLIENT_CONFIG = AioConfig(
+    max_pool_connections=_STORAGE_CLIENT_MAX_POOL_CONNECTIONS,
     retries={
         # botocore's "max_attempts" means retries-after-initial; use
         # "total_max_attempts" so the knob is the total request count.
