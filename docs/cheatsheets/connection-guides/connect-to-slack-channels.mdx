@@ -29,13 +29,21 @@ On self-hosted Tracecat, a platform admin first [registers the Tracecat app](#re
 
 ## Add Tracecat to Slack
 
+You need a [saved preset](/agents/ai-preset-agent#configure-a-preset) with `Use in chat` on.
+
 1. In `Agents → Channels`, click `Add bot → Tracecat`.
-2. Under `Agent for DMs and unlisted channels`, choose an agent. The list shows agents with `Use in chat` on.
-3. Click `Continue in Slack`. Select your Slack workspace and click `Allow`.
+2. Under `Agent for DMs and unlisted channels`, choose an agent. The list shows agents with `Use in chat` on. This agent answers direct messages, so anyone in your Slack workspace can use its tools.
+3. Click `Continue in Slack`. In the same browser, select your Slack workspace and click `Allow`. Tracecat lists `Tracecat for Slack` on the Channels page.
 
 ![Add Tracecat sheet](/img/connection-guides/slack-channels/slack-add-tracecat.png)
 
-Run `/invite @Tracecat` in a channel, then send `@Tracecat What can you help me with?`. Mention the bot in the thread to continue.
+Run `/invite @Tracecat` in a channel whose members should have access to the agent's tools and approvals, then send `@Tracecat What can you help me with?`. Mention the bot in the thread to continue.
+
+<Accordion title="Can't install the app?">
+  If `Tracecat` shows `Not set up on this instance`, ask your platform admin to [register the platform Slack app](#register-the-platform-slack-app). For a bot dedicated to one agent, [connect a custom bot](#connect-a-custom-bot).
+
+  Free Slack workspaces can install up to 10 third-party or custom apps. For workspace restrictions, see [Slack's app limits](https://slack.com/help/articles/115002422943-Usage-limits-for-free-workspaces) and [app approval settings](https://slack.com/help/articles/222386767-Manage-app-approval-for-your-workspace/).
+</Accordion>
 
 ## Choose which agent answers
 
