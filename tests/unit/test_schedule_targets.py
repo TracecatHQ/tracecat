@@ -608,7 +608,10 @@ async def test_a_git_sync_keeps_an_unchanged_schedule_with_targets(
     temporal: _Temporal,
     switch_backs: list[uuid.UUID],
 ) -> None:
-    kept = await _schedule_trigger(session, triggers, svc_workspace)
+    # The file carries no inputs; the kept schedule keeps its saved ones.
+    kept = await _schedule_trigger(
+        session, triggers, svc_workspace, inputs={"region": "eu"}
+    )
     await triggers.create_binding(kept.trigger_id, _bind_agent(kept.preset))
     temporal.created.clear()
     workflow = await session.scalar(select(Workflow).where(Workflow.id == kept.own))
@@ -633,6 +636,9 @@ async def test_a_git_sync_keeps_an_unchanged_schedule_with_targets(
     ).all()
     assert {cron for _, cron in rows} == {None, "0 9 * * *"}
     assert (kept.schedule_id, None) in rows
+    assert await session.scalar(
+        select(Schedule.inputs).where(Schedule.id == kept.schedule_id)
+    ) == {"region": "eu"}
     assert [t for t, *_ in await _binding_rows(session, kept.trigger_id)] == [
         "workflow",
         "agent",
@@ -662,15 +668,15 @@ def starts(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> _Starts:
         yield session
 
     async def _connect(*, role: Role, session: AsyncSession) -> Any:
-        del role, session
-        return object()
+        del session
+        return SimpleNamespace(role=role)
 
-    async def _start_workflow(_: Any, **kwargs: Any) -> str:
+    async def _start_workflow(executions: Any, **kwargs: Any) -> str:
         target: WorkflowTarget = kwargs["target"]
         if target.binding_id == recorded.fail_binding:
             raise RuntimeError("Temporal is unavailable")
         seen = {w["wf_exec_id"] for w in recorded.workflows}
-        recorded.workflows.append(kwargs)
+        recorded.workflows.append(kwargs | {"role": executions.role})
         return "already_started" if kwargs["wf_exec_id"] in seen else "started"
 
     async def _start_agent(_: Any, **kwargs: Any) -> str:
@@ -758,13 +764,19 @@ async def test_a_fire_starts_every_online_target_once(
         fired.other_binding, key, setup.other
     )
     for start in by_workflow.values():
-        # What a scheduled run sees today: inputs, time anchor, timeout.
+        # What a scheduled run sees today: inputs and time anchor.
         assert start["payload"] == {"region": "eu"}
         assert start["trigger_type"] is TriggerType.SCHEDULED
         assert start["time_anchor"] == fired.input.scheduled_at
-        assert start["execution_timeout"] == timedelta(seconds=120)
         assert start["trigger_chain"] == [setup.trigger_id]
         assert start["target"].trigger_id == setup.trigger_id
+    # The own workflow keeps the schedule's runner role and timeout; another
+    # workflow starts as the trigger service, with its own timeout setting.
+    assert own["role"] == svc_role
+    assert own["execution_timeout"] == timedelta(seconds=120)
+    other = by_workflow[setup.other]
+    assert other["role"].service_id == "tracecat-triggers"
+    assert other["execution_timeout"] is None
     [agent] = starts.agents
     target: AgentTarget = agent["target"]
     assert target.binding_id == fired.agent_binding

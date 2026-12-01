@@ -107,8 +107,8 @@ class TriggerRunsService(BaseWorkspaceService):
         Root runs only; a workflow run's child runs inherit the attribute and
         are left out. Workflow runs need ``workflow:read`` and agent runs
         ``agent:read``; with one of them the page holds only that kind. A
-        schedule without an agent target starts workflow runs only, so it
-        needs ``workflow:read``.
+        schedule needs ``workflow:read``, and lists its agent runs too for a
+        caller with ``agent:read``.
 
         The filters narrow the same query and never widen it: ``statuses``
         keeps runs in any of those states, ``workflow_id`` keeps that
@@ -119,20 +119,18 @@ class TriggerRunsService(BaseWorkspaceService):
         Raises:
             ScopeDeniedError: Without the trigger's read scopes, or without
                 both ``workflow:read`` and ``agent:read`` (``workflow:read``
-                for a schedule without an agent target).
+                for a schedule).
             TriggerError: ``not_found`` if the workspace has no such trigger.
             ValueError: If the cursor belongs to another query.
         """
         trigger = await TriggersService(self.session, self.role).get_trigger(trigger_id)
         query_filter = get_handler(trigger.kind).runs_query_filter(trigger.config)
-        # A schedule with an agent target starts agent runs too.
-        workflows_only = query_filter.workflows_only and not any(
-            binding.target_type == TriggerTargetType.AGENT
-            for binding in trigger.bindings
-        )
-        if workflows_only:
+        if query_filter.workflows_only:
+            # A schedule needs workflow:read, as before it could start agents;
+            # the agent runs its starter started are listed when readable.
             check_scopes(self.role, "workflow:read")
-            workflows, agents = True, False
+            workflows = True
+            agents = has_scope(self.role.scopes or frozenset(), "agent:read")
         else:
             workflows = has_scope(self.role.scopes or frozenset(), "workflow:read")
             agents = has_scope(self.role.scopes or frozenset(), "agent:read")

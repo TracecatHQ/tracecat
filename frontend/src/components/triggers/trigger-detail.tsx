@@ -281,8 +281,10 @@ function TriggerDetailBody({
                     trigger={trigger}
                     binding={binding}
                     fixed={
-                      Boolean(fixedTargets) ||
-                      isOwnWorkflow(binding, ownWorkflowId)
+                      isOwnWorkflow(binding, ownWorkflowId) ||
+                      // Without the plan feature, targets kept from when the
+                      // org had it can still be turned off or removed.
+                      (Boolean(fixedTargets) && !definition?.targetsEntitlement)
                     }
                   />
                 ))}

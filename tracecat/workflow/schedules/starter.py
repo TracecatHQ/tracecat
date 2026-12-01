@@ -124,12 +124,17 @@ class _Fire:
     """What one fire's starts need, read once before any start."""
 
     role: Role
+    """The trigger service role other targets start as, as every trigger kind's do."""
+    own_workflow_id: uuid.UUID | None
     inputs: dict[str, Any] | None
     timeout: float | None
     targets: Sequence[Target]
     workflows: dict[uuid.UUID, PublishedWorkflow]
     presets: set[uuid.UUID]
     executions: WorkflowExecutionsService
+    own_executions: WorkflowExecutionsService
+    """Starts the schedule's own workflow as the schedule's runner role, the
+    identity and scopes its runs have always had."""
 
 
 @activity.defn
@@ -245,6 +250,7 @@ async def _load_fire(
     role = trigger_service_role(workspace_id, organization_id)
     return _Fire(
         role=role,
+        own_workflow_id=schedule.workflow_id,
         inputs=schedule.inputs,
         timeout=schedule.timeout,
         targets=targets,
@@ -259,6 +265,9 @@ async def _load_fire(
         # Reads the workspace's run settings now, on this session, so the
         # starts never open a connection for them.
         executions=await WorkflowExecutionsService.connect(role=role, session=session),
+        own_executions=await WorkflowExecutionsService.connect(
+            role=input.role, session=session
+        ),
     )
 
 
@@ -333,11 +342,14 @@ async def _start_workflow(
             workflow_id=str(target.workflow_id),
         )
         return "dropped"
-    timeout = fire.timeout
-    # A scheduled run sees what it sees today: the schedule's inputs, the
-    # scheduled time as its time anchor and the schedule's timeout.
+    # The own workflow's run sees what it sees today: the schedule's runner
+    # role, inputs, the scheduled time as its time anchor and the schedule's
+    # timeout. Other workflows get the inputs and time anchor, and keep their
+    # own timeout setting.
+    own = target.workflow_id == fire.own_workflow_id
+    timeout = fire.timeout if own else None
     return await start_workflow_target(
-        fire.executions,
+        fire.own_executions if own else fire.executions,
         target=target,
         published=published,
         wf_exec_id=trigger_exec_id(target.binding_id, key, target.workflow_id),

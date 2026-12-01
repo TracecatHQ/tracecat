@@ -639,6 +639,8 @@ class WorkflowImportService(BaseWorkspaceService):
                 _schedule_create(workflow, schedule_data)
                 for schedule_data in remote_schedules or []
             ],
+            # The file carries no inputs; a kept schedule keeps its own.
+            compare_inputs=False,
         )
 
         for schedule in stale:

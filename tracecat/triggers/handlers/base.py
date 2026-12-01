@@ -98,6 +98,8 @@ class RunsQueryFilter:
 
     scheduled_by: ScheduleUUID | None = None
     workflows_only: bool = False
+    """The kind's runs need ``workflow:read`` (a schedule's own runs are
+    workflow runs); agent runs are added for a caller with ``agent:read``."""
     allow_missing_search_attr: bool = True
 
 

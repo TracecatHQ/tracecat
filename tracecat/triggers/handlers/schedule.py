@@ -56,8 +56,9 @@ _SCHEDULE_TARGET_FIXED = (
 )
 
 
-# A Temporal schedule not found yet is waited for this long in all, about 5 s.
-_SWITCH_NOT_FOUND_ATTEMPTS = 10
+# A Temporal schedule not found yet is waited for this long in all, about 2 s,
+# while the trigger config lock is held.
+_SWITCH_NOT_FOUND_ATTEMPTS = 4
 _SWITCH_NOT_FOUND_DELAY_SECONDS = 0.5
 
 
@@ -257,7 +258,7 @@ async def sync_schedule_action(ctx: HandlerContext, trigger: Trigger) -> None:
 
 
 async def _switch_to_starter(schedule_id: uuid.UUID) -> None:
-    """Switch the action, waiting briefly for a schedule still being created.
+    """Switch the action, waiting up to about 2 s for a schedule being created.
 
     A new schedule's Temporal schedule is created after its commit, so a
     target added right after the schedule was created can arrive first.
@@ -306,11 +307,15 @@ def _switch_back_after_commit(
         try:
             async with get_async_session_bypass_rls_context_manager() as session:
                 await lock_trigger_config(session, workspace_id)
+                # Locked, so a settings update can't commit between this read
+                # and the switch and leave the action with a stale timeout.
                 schedule = await session.scalar(
-                    select(Schedule).where(
+                    select(Schedule)
+                    .where(
                         Schedule.workspace_id == workspace_id,
                         Schedule.trigger_id == trigger_id,
                     )
+                    .with_for_update()
                 )
                 if (
                     schedule is None

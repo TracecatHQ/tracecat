@@ -82,8 +82,12 @@ def default_trigger_name(
     return f"{title[: max(_NAME_MAX - len(suffix), 0)]}{suffix}"[:_NAME_MAX]
 
 
-def _same_settings(schedule: Schedule, params: ScheduleCreate) -> bool:
+def _same_settings(
+    schedule: Schedule, params: ScheduleCreate, *, compare_inputs: bool
+) -> bool:
     """Whether a desired schedule has exactly a saved schedule's settings."""
+    if compare_inputs and (schedule.inputs or {}) != (params.inputs or {}):
+        return False
     return (
         schedule.cron == params.cron
         and schedule.every == params.every
@@ -91,7 +95,6 @@ def _same_settings(schedule: Schedule, params: ScheduleCreate) -> bool:
         and schedule.start_at == params.start_at
         and schedule.end_at == params.end_at
         and (schedule.timeout or 0) == (params.timeout or 0)
-        and (schedule.inputs or {}) == (params.inputs or {})
         and schedule.status == params.status
     )
 
@@ -741,7 +744,11 @@ class WorkflowSchedulesService(BaseWorkspaceService):
             await self.session.flush()
 
     async def unkept_schedules(
-        self, existing: Sequence[Schedule], desired: Sequence[ScheduleCreate]
+        self,
+        existing: Sequence[Schedule],
+        desired: Sequence[ScheduleCreate],
+        *,
+        compare_inputs: bool = True,
     ) -> tuple[list[Schedule], list[ScheduleCreate]]:
         """Split a replacement of a workflow's schedules into what changes.
 
@@ -751,6 +758,12 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         its targets (decision 4a). Every other schedule is replaced, as it
         always was, so a schedule that only runs its workflow behaves as
         before. Each desired schedule keeps at most one existing one.
+
+        Args:
+            existing: The workflow's schedules.
+            desired: The schedules the edit or sync asks for.
+            compare_inputs: ``False`` for a Git sync, whose file carries no
+                inputs: a kept schedule keeps its saved inputs.
 
         Returns:
             The existing schedules to delete and the desired ones to create.
@@ -763,7 +776,8 @@ class WorkflowSchedulesService(BaseWorkspaceService):
                 (
                     params
                     for params in new
-                    if schedule.id in with_targets and _same_settings(schedule, params)
+                    if schedule.id in with_targets
+                    and _same_settings(schedule, params, compare_inputs=compare_inputs)
                 ),
                 None,
             )
@@ -776,10 +790,28 @@ class WorkflowSchedulesService(BaseWorkspaceService):
     async def _with_other_targets(
         self, schedules: Sequence[Schedule]
     ) -> set[uuid.UUID]:
-        """The schedules bound to a target other than their own workflow."""
+        """The schedules bound to a target other than their own workflow.
+
+        Locks their workflow, then their trigger rows, until commit first. A
+        binding write needs a key share on its trigger row, so one still in
+        flight is committed (and read here) before the replacement goes on,
+        and one that starts later waits for it. Workflow first, as schedule
+        updates lock it, so the two never wait on each other in a cycle.
+        """
         trigger_ids = {s.trigger_id: s for s in schedules if s.trigger_id is not None}
         if not trigger_ids:
             return set()
+        for workflow_id in sorted({s.workflow_id for s in schedules if s.workflow_id}):
+            await self._lock_workflow(workflow_id)
+        await self.session.execute(
+            select(Trigger.id)
+            .where(
+                Trigger.workspace_id == self.workspace_id,
+                Trigger.id.in_(trigger_ids),
+            )
+            .order_by(Trigger.id)
+            .with_for_update()
+        )
         rows = await self.session.execute(
             select(TriggerBinding.trigger_id, TriggerBinding.workflow_id).where(
                 TriggerBinding.workspace_id == self.workspace_id,
