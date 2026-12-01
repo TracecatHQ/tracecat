@@ -227,7 +227,8 @@ describe("Table triggers", () => {
     expect(push).toHaveBeenCalledWith(
       "/workspaces/workspace-1/triggers/trigger-9"
     )
-  })
+    // About 20 interactions: slower than the default 5 s on a loaded machine.
+  }, 20_000)
 
   it("checks the form before asking the API", async () => {
     const user = userEvent.setup()

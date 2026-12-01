@@ -149,7 +149,7 @@ function ConditionRow({
     // Keep the operation when the new column allows it; values may not fit
     // the new type, so they start empty.
     const op = nextOps.includes(condition.op) ? condition.op : "eq"
-    onChange({ field: name, op, value: "", values: [] })
+    onChange({ field: name, op, value: "", values: [], stored: undefined })
   }
 
   return (

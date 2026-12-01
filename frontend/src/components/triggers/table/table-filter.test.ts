@@ -6,6 +6,7 @@ import {
   fieldOfApiError,
   filterableColumns,
   filterFromDraft,
+  localizeDraft,
   opsFor,
   validateDraft,
 } from "@/components/triggers/table/table-filter"
@@ -125,6 +126,56 @@ describe("table trigger filters", () => {
       { field: "score", op: "not_in", value: "", values: ["1", "2"] },
     ])
     expect(read && filterFromDraft(read, FILTER_COLUMNS)).toEqual(stored)
+  })
+
+  it("keeps numbers JSON can't hold exactly as text", () => {
+    const filter = filterFromDraft(
+      draft([
+        { field: "score", op: "eq", value: "9007199254740993" },
+        { field: "score", op: "in", values: ["0.10000000000000000001", "7"] },
+      ]),
+      FILTER_COLUMNS
+    )
+    expect(filter).toEqual({
+      and: [
+        { field: "score", op: "eq", value: "9007199254740993" },
+        { field: "score", op: "in", value: ["0.10000000000000000001", 7] },
+      ],
+    })
+  })
+
+  it("sends an unchanged stored timestamp back exactly as stored", () => {
+    const columns = filterableColumns([
+      ...COLUMNS,
+      { id: "c8", name: "seen_at", type: "TIMESTAMPTZ" },
+    ])
+    const stored: Filter_Input = {
+      and: [
+        { field: "seen_at", op: "eq", value: "2026-11-30T12:00:00.123456Z" },
+        { field: "score", op: "eq", value: 9007199254740991 },
+      ],
+    }
+    const read = localizeDraft(draftFromFilter(stored)!, columns)
+    // The input shows local time to the second.
+    expect(read.conditions[0].value).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/
+    )
+    expect(filterFromDraft(read, columns)).toEqual(stored)
+
+    // An edited timestamp is read from the input.
+    const edited = {
+      ...read,
+      conditions: [
+        { ...read.conditions[0], value: "2026-11-30T13:00:00" },
+        read.conditions[1],
+      ],
+    }
+    const sent = filterFromDraft(edited, columns) as {
+      and: { value: string }[]
+    }
+    expect(sent.and[0].value).toBe(
+      new Date("2026-11-30T13:00:00").toISOString()
+    )
   })
 
   it("can't edit nested groups or other negations", () => {

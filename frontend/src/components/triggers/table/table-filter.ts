@@ -31,6 +31,12 @@ export interface ConditionDraft {
   value: string
   /** The values of `in` and `not_in`, as typed. */
   values: string[]
+  /**
+   * A stored filter's values by the text the builder shows for them. A value
+   * left as it was is sent back exactly as stored, not re-read from text
+   * (which would drop a timestamp's fractions of a second).
+   */
+  stored?: Map<string, AnyScalar>
 }
 
 /** The builder's state. */
@@ -233,7 +239,14 @@ function rowFromNode(node: AnyFilter): ConditionDraft | null {
   if (!isCondition(node)) {
     return null
   }
-  const row = { ...emptyCondition(), field: node.field, op: node.op }
+  const scalars = Array.isArray(node.value) ? node.value : [node.value]
+  const stored = new Map<string, AnyScalar>()
+  for (const scalar of scalars) {
+    if (scalar !== null && scalar !== undefined) {
+      stored.set(toText(scalar), scalar)
+    }
+  }
+  const row = { ...emptyCondition(), field: node.field, op: node.op, stored }
   if (Array.isArray(node.value)) {
     return { ...row, values: node.value.map(toText) }
   }
@@ -298,7 +311,17 @@ export function localizeDraft(
       if (column?.type !== "TIMESTAMPTZ" || isListOp(condition.op)) {
         return condition
       }
-      return { ...condition, value: toLocalDateTime(condition.value) }
+      const stored = new Map(
+        [...(condition.stored ?? [])].map(([text, scalar]) => [
+          toLocalDateTime(text),
+          scalar,
+        ])
+      )
+      return {
+        ...condition,
+        value: toLocalDateTime(condition.value),
+        stored,
+      }
     }),
   }
 }
@@ -311,8 +334,10 @@ function apiScalar(column: FilterColumn | undefined, text: string): AnyScalar {
   const family = column ? familyOf(column.type) : "text"
   switch (family) {
     case "number": {
+      // Only when JSON holds it exactly: a bigint or a long decimal goes as
+      // text, which the API reads as an exact decimal.
       const number = Number(text)
-      return text.trim() !== "" && Number.isFinite(number) ? number : text
+      return String(number) === text.trim() ? number : text
     }
     case "boolean":
       return text === "true"
@@ -378,13 +403,17 @@ export function filterFromDraft(
       return {
         field: condition.field,
         op: condition.op,
-        value: condition.values.map((value) => apiScalar(column, value)),
+        value: condition.values.map(
+          (value) => condition.stored?.get(value) ?? apiScalar(column, value)
+        ),
       }
     }
     return {
       field: condition.field,
       op: condition.op,
-      value: apiScalar(column, condition.value),
+      value:
+        condition.stored?.get(condition.value) ??
+        apiScalar(column, condition.value),
     }
   })
   if (nodes.length === 0) {
