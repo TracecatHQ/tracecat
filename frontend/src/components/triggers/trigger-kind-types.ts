@@ -64,12 +64,16 @@ export interface TriggerKindDefinition {
    */
   fixedTargets?: string
   /**
-   * The plan feature that lifts `fixedTargets`. With it, every target but the
-   * trigger's own workflow (`ownWorkflowId`) can be added, switched or removed.
+   * The plan feature that lets the kind take targets beyond its own
+   * workflow. With it, `fixedTargets` no longer applies; only the own
+   * workflow's target stays fixed.
    */
   targetsEntitlement?: EntitlementKey
-  /** The workflow the trigger belongs to. Its target always stays. */
-  ownWorkflowId?: (trigger: TriggerRead) => string | null
+  /**
+   * With `targetsEntitlement`, the scopes a trigger with no workflow of its
+   * own needs instead of `scopes`: it changes no workflow.
+   */
+  targetsScopes?: { create: string[]; update: string[]; delete: string[] }
   /** Where events come from, for the list's "Source" column. */
   describeSource: (trigger: TriggerRead) => string
   /** The Source column's heading on the kind's own tab, such as "Runs". */

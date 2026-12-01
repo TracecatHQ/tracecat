@@ -116,20 +116,26 @@ function TriggerDetailBody({
   }
   const definition = getTriggerKind(trigger)
   const { hasEntitlement } = useEntitlements()
-  // A kind whose targets the plan unlocks keeps only its own workflow fixed.
   const fixedTargets =
     definition?.targetsEntitlement &&
     hasEntitlement(definition.targetsEntitlement)
       ? undefined
       : definition?.fixedTargets
-  const ownWorkflowId = definition?.ownWorkflowId?.(trigger) ?? null
-  // The kind may need its own scopes too, such as schedule:update.
+  // A trigger's own workflow is always one of its targets.
+  const ownWorkflowId =
+    "workflow_id" in trigger.config && trigger.config.workflow_id
+      ? workflowUuidToShortId(trigger.config.workflow_id)
+      : null
+  // The kind may need its own scopes too, such as schedule:update. A trigger
+  // with no workflow of its own changes no workflow.
+  const kindScopes =
+    trigger.kind === "case_trigger" && ownWorkflowId === null
+      ? definition?.targetsScopes
+      : definition?.scopes
   const canUpdate =
-    canUpdateTriggers === true &&
-    hasScopes(definition?.scopes.update ?? []) === true
+    canUpdateTriggers === true && hasScopes(kindScopes?.update ?? []) === true
   const canDelete =
-    canDeleteTriggers === true &&
-    hasScopes(definition?.scopes.delete ?? []) === true
+    canDeleteTriggers === true && hasScopes(kindScopes?.delete ?? []) === true
   const Icon = definition?.icon ?? ZapIcon
   const canRunTarget = useCanRunTarget()
   // Putting the trigger online makes every online target live, so the API
@@ -281,10 +287,14 @@ function TriggerDetailBody({
                     trigger={trigger}
                     binding={binding}
                     fixed={
-                      isOwnWorkflow(binding, ownWorkflowId) ||
-                      // Without the plan feature, targets kept from when the
-                      // org had it can still be turned off or removed.
-                      (Boolean(fixedTargets) && !definition?.targetsEntitlement)
+                      // The own workflow's target never changes. A kind that
+                      // can take more targets keeps the others removable even
+                      // without its plan feature (removing never needs it).
+                      (Boolean(fixedTargets) &&
+                        !definition?.targetsEntitlement) ||
+                      (binding.target_type === "workflow" &&
+                        workflowUuidToShortId(binding.target_id) ===
+                          ownWorkflowId)
                     }
                   />
                 ))}
@@ -393,19 +403,6 @@ function TriggerTab({
   )
 }
 
-/** Whether a binding targets the trigger's own workflow, which always stays. */
-function isOwnWorkflow(
-  binding: TriggerBindingRead,
-  ownWorkflowId: string | null
-): boolean {
-  return (
-    ownWorkflowId !== null &&
-    binding.target_type === "workflow" &&
-    workflowUuidToShortId(binding.target_id) ===
-      workflowUuidToShortId(ownWorkflowId)
-  )
-}
-
 function targetHref(workspaceId: string, binding: TriggerBindingRead): string {
   if (binding.target_type === "agent") {
     return `/workspaces/${workspaceId}/agents/${binding.target_id}`
@@ -422,7 +419,7 @@ function TargetRow({
   workspaceId: string
   trigger: TriggerRead
   binding: TriggerBindingRead
-  /** The kind's targets can't change: no switch or remove. */
+  /** This target can't change: no switch or remove. */
   fixed: boolean
 }) {
   const canUpdate = useScopeCheck("trigger:update")
