@@ -16,13 +16,11 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
 import { useResponseActionMutations } from "@/hooks/use-response-actions"
@@ -119,17 +117,10 @@ export function ResponseActionIconDialog({
         if (!open) onClose()
       }}
     >
-      <DialogContent size="md">
-        <DialogHeader>
-          <DialogTitle>Edit icon</DialogTitle>
-          <DialogDescription>
-            Shown for {responseAction.title} on case tasks and in the response
-            actions list.
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent size="md" title={`Edit icon of ${responseAction.title}`}>
         <DialogBody>
           <div className="space-y-4">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 pr-8">
               <span className="flex size-9 shrink-0 items-center justify-center rounded border">
                 <ResponseActionIcon
                   responseAction={{
@@ -161,14 +152,21 @@ export function ResponseActionIconDialog({
               value={tab}
               onValueChange={(value) => setTab(value as IconTab)}
             >
-              <TabsList className="mb-3 h-8">
-                <TabsTrigger value="lucide" className="text-xs">
+              <TabsList className="h-9 w-full justify-start rounded-none bg-transparent p-0">
+                <TabsTrigger
+                  value="lucide"
+                  className="h-full rounded-none px-4 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                >
                   Icons
                 </TabsTrigger>
-                <TabsTrigger value="logo" className="text-xs">
+                <TabsTrigger
+                  value="logo"
+                  className="h-full rounded-none px-4 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                >
                   Logos
                 </TabsTrigger>
               </TabsList>
+              <Separator className="mb-3" />
               <TabsContent value="lucide" className="mt-0">
                 <div className="flex items-end gap-3">
                   <div className="flex flex-col gap-1.5">

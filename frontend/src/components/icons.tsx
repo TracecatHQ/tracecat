@@ -3377,9 +3377,22 @@ export function SnowflakeIcon({ className, ...rest }: IconProps) {
   )
 }
 
-/** Icon keys of the integration logos, such as `tools.slack`, sorted by name. */
+/**
+ * Icon keys of the integration logos, such as `tools.slack`, sorted by name.
+ * Integrations that share a logo are listed once, under the first key.
+ */
 export function getLogoIconKeys(): string[] {
+  const seen = new Set<unknown>()
   return Object.keys(UDFIcons)
     .filter((key) => key.startsWith("tools.") && key.split(".").length === 2)
     .sort()
+    .filter((key) => {
+      const renderer: IconRenderer = UDFIcons[key]
+      const source = renderer.source ?? renderer
+      if (seen.has(source)) {
+        return false
+      }
+      seen.add(source)
+      return true
+    })
 }

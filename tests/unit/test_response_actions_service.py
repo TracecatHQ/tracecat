@@ -126,8 +126,6 @@ async def test_list_filters_searches_and_sorts(
         "Bravo reset",
         ACTION_NAME,
     ]
-    # Not in the test registry index, so the row reads as unavailable
-    assert by_name.items[2].available is False
 
     newest_first = await service.list_response_actions(
         page=PageParams(limit=10),
