@@ -137,6 +137,23 @@ export function useResponseActionMutations(workspaceId: string) {
       }),
     onSuccess: invalidate,
   })
+  const updateResponseActionDetails = useMutation<
+    ResponseActionRead,
+    ApiError,
+    {
+      responseActionId: string
+      title: string | null
+      description: string | null
+    }
+  >({
+    mutationFn: async ({ responseActionId, title, description }) =>
+      await responseActionsUpdateResponseAction({
+        workspaceId,
+        responseActionId,
+        requestBody: { title, description },
+      }),
+    onSuccess: invalidate,
+  })
   const updateResponseActionIcon = useMutation<
     ResponseActionRead,
     ApiError,
@@ -161,6 +178,7 @@ export function useResponseActionMutations(workspaceId: string) {
   return {
     createResponseAction,
     updateResponseActionArgs,
+    updateResponseActionDetails,
     updateResponseActionIcon,
     deleteResponseAction,
   }

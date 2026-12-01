@@ -44,7 +44,7 @@ ACTION_RUN_REF = "run"
 def _name_expr() -> sa.ColumnElement[str]:
     return sa.func.lower(
         sa.func.coalesce(
-            Workflow.title, ResponseAction.title, ResponseAction.action_name, ""
+            ResponseAction.title, Workflow.title, ResponseAction.action_name, ""
         ),
         type_=sa.String(),
     )
@@ -144,8 +144,10 @@ class ResponseActionsService(BaseWorkspaceService):
                 items.append(
                     ResponseActionRead(
                         **common,
-                        title=workflow.title,
-                        description=workflow.description or None,
+                        title=response_action.title or workflow.title,
+                        description=response_action.description
+                        or workflow.description
+                        or None,
                         workflow_id=WorkflowUUID.new(workflow.id).short(),
                         workflow_alias=workflow.alias,
                         workflow_published=workflow.version is not None,
@@ -157,10 +159,11 @@ class ResponseActionsService(BaseWorkspaceService):
             items.append(
                 ResponseActionRead(
                     **common,
-                    title=(entry.default_title if entry else None)
-                    or response_action.title
+                    title=response_action.title
+                    or (entry.default_title if entry else None)
                     or action_name,
-                    description=(entry.description or None) if entry else None,
+                    description=response_action.description
+                    or ((entry.description or None) if entry else None),
                     action_name=action_name,
                     action_type=entry.action_type if entry else None,
                     action_group=entry.display_group if entry else None,
@@ -218,6 +221,8 @@ class ResponseActionsService(BaseWorkspaceService):
         values: dict[str, Any] = {
             "id": uuid.uuid4(),
             "workspace_id": self.workspace_id,
+            "title": params.title,
+            "description": params.description or None,
         }
         if params.workflow_id is not None:
             workflow_id = WorkflowUUID.new(params.workflow_id)
@@ -244,7 +249,7 @@ class ResponseActionsService(BaseWorkspaceService):
             values |= {
                 "kind": ResponseActionKind.ACTION.value,
                 "action_name": params.action_name,
-                "title": entry.default_title if entry else None,
+                "title": params.title or (entry.default_title if entry else None),
                 "args": params.args,
             }
         created_id = await self.session.scalar(
@@ -273,6 +278,19 @@ class ResponseActionsService(BaseWorkspaceService):
         response_action = await self.get_response_action(response_action_id)
         is_action = response_action.kind == ResponseActionKind.ACTION.value
         fields = params.model_fields_set
+        # A value equal to the workflow's own is not an override, so the
+        # response action keeps following the workflow when it is renamed
+        workflow = response_action.workflow
+        if "title" in fields:
+            title = params.title
+            if workflow is not None and title == workflow.title:
+                title = None
+            response_action.title = title or await self._default_title(response_action)
+        if "description" in fields:
+            description = params.description or None
+            if workflow is not None and description == (workflow.description or None):
+                description = None
+            response_action.description = description
         if "args" in fields:
             if not is_action and params.args is not None:
                 raise TracecatValidationError("args apply to actions only")
@@ -291,6 +309,13 @@ class ResponseActionsService(BaseWorkspaceService):
         await self.session.commit()
         await self.session.refresh(response_action)
         return response_action
+
+    async def _default_title(self, response_action: ResponseAction) -> str | None:
+        """Title stored when no custom one is set: an action's registry title."""
+        if (action_name := response_action.action_name) is None:
+            return None
+        entry = (await self._index_entries({action_name})).get(action_name)
+        return entry.default_title if entry else None
 
     @require_scope("workflow:update")
     async def delete_response_action(self, response_action_id: uuid.UUID) -> None:

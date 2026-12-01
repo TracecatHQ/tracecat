@@ -95,7 +95,7 @@ async def update_response_action(
     response_action_id: uuid.UUID,
     params: ResponseActionUpdate,
 ) -> ResponseActionRead:
-    """Update an action's default arguments or a workflow's custom icon."""
+    """Update a response action's title, description, arguments or custom icon."""
     service = ResponseActionsService(session, role=role)
     try:
         response_action = await service.update_response_action(

@@ -32,6 +32,19 @@ _ICON_COLOR_DESCRIPTION = "Hex color such as `#ef4444`. Applies to `lucide:` ico
 
 LUCIDE_ICON_PREFIX = "lucide:"
 
+ResponseActionTitle = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
+ResponseActionDescription = Annotated[
+    str, StringConstraints(strip_whitespace=True, max_length=2000)
+]
+_TITLE_DESCRIPTION = (
+    "Display title. Defaults to the title of the workflow or registry action."
+)
+_DESCRIPTION_DESCRIPTION = (
+    "Description. Defaults to the description of the workflow or registry action."
+)
+
 
 class ResponseActionRead(Schema):
     """A workflow or registry action that case tasks and comment commands may run."""
@@ -87,6 +100,12 @@ class ResponseActionCreate(Schema):
             "`TRIGGER`, the inputs the task or comment runs it with."
         ),
     )
+    title: ResponseActionTitle | None = Field(
+        default=None, description=_TITLE_DESCRIPTION
+    )
+    description: ResponseActionDescription | None = Field(
+        default=None, description=_DESCRIPTION_DESCRIPTION
+    )
     icon: ResponseActionIcon | None = Field(default=None, description=_ICON_DESCRIPTION)
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description=_ICON_COLOR_DESCRIPTION
@@ -110,6 +129,14 @@ class ResponseActionCreate(Schema):
 class ResponseActionUpdate(Schema):
     """Fields left out of the request keep their current value."""
 
+    title: ResponseActionTitle | None = Field(
+        default=None,
+        description=_TITLE_DESCRIPTION + " Null restores the default.",
+    )
+    description: ResponseActionDescription | None = Field(
+        default=None,
+        description=_DESCRIPTION_DESCRIPTION + " Null restores the default.",
+    )
     args: dict[str, Any] | None = Field(default=None)
     icon: ResponseActionIcon | None = Field(default=None, description=_ICON_DESCRIPTION)
     icon_color: ResponseActionIconColor | None = Field(

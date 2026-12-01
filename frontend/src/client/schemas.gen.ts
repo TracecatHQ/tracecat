@@ -35483,6 +35483,35 @@ export const $ResponseActionCreate = {
       description:
         "Default arguments for an action. Values may be expressions over `TRIGGER`, the inputs the task or comment runs it with.",
     },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+      description:
+        "Display title. Defaults to the title of the workflow or registry action.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+      description:
+        "Description. Defaults to the description of the workflow or registry action.",
+    },
     icon: {
       anyOf: [
         {
@@ -35725,6 +35754,35 @@ export const $ResponseActionSortBy = {
 
 export const $ResponseActionUpdate = {
   properties: {
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+      description:
+        "Display title. Defaults to the title of the workflow or registry action. Null restores the default.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+      description:
+        "Description. Defaults to the description of the workflow or registry action. Null restores the default.",
+    },
     args: {
       anyOf: [
         {

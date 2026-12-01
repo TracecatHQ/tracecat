@@ -11039,6 +11039,14 @@ export type ResponseActionCreate = {
     [key: string]: unknown
   } | null
   /**
+   * Display title. Defaults to the title of the workflow or registry action.
+   */
+  title?: string | null
+  /**
+   * Description. Defaults to the description of the workflow or registry action.
+   */
+  description?: string | null
+  /**
    * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
    */
   icon?: string | null
@@ -11110,6 +11118,14 @@ export type ResponseActionSortBy = "name" | "created_at" | "updated_at"
  * Fields left out of the request keep their current value.
  */
 export type ResponseActionUpdate = {
+  /**
+   * Display title. Defaults to the title of the workflow or registry action. Null restores the default.
+   */
+  title?: string | null
+  /**
+   * Description. Defaults to the description of the workflow or registry action. Null restores the default.
+   */
+  description?: string | null
   args?: {
     [key: string]: unknown
   } | null

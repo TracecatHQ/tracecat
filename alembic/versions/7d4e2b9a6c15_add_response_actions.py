@@ -43,6 +43,7 @@ def upgrade() -> None:
         sa.Column("workflow_id", sa.UUID(), nullable=True),
         sa.Column("action_name", sa.String(length=255), nullable=True),
         sa.Column("title", sa.String(length=255), nullable=True),
+        sa.Column("description", sa.Text(), nullable=True),
         sa.Column("icon", sa.String(length=255), nullable=True),
         sa.Column("icon_color", sa.String(length=7), nullable=True),
         sa.Column("args", postgresql.JSONB(astext_type=sa.Text()), nullable=True),

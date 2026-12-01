@@ -317,3 +317,36 @@ async def test_actions_search_and_sort_by_their_displayed_title(
         page=PageParams(limit=10), search="find host"
     )
     assert [item.action_name for item in found.items] == ["tools.example.lookup_host"]
+
+
+async def test_title_and_description_override_the_workflow_until_cleared(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    response_action = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            title="Contain host",
+            description="Network-isolate the host on the case.",
+        )
+    )
+    read = (await service.to_read([response_action]))[0]
+    assert (read.title, read.description) == (
+        "Contain host",
+        "Network-isolate the host on the case.",
+    )
+
+    found = await service.list_response_actions(
+        page=PageParams(limit=10), search="contain"
+    )
+    assert [item.id for item in found.items] == [response_action.id]
+
+    # Saving the workflow's own title is not an override
+    updated = await service.update_response_action(
+        response_action.id,
+        ResponseActionUpdate(title="Isolate endpoint", description=None),
+    )
+    assert updated.title is None
+    assert updated.description is None
+    read = (await service.to_read([updated]))[0]
+    assert (read.title, read.description) == ("Isolate endpoint", None)

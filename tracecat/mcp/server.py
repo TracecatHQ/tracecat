@@ -9344,6 +9344,8 @@ async def create_response_action(
     args: dict[str, Any] | None = None,
     icon: str | None = None,
     icon_color: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -9361,6 +9363,10 @@ async def create_response_action(
             as ``lucide:shield-check``, or ``logo:<icon key>`` such as
             ``logo:tools.slack``. Actions always use their registry icon.
         icon_color: Optional hex color such as ``#ef4444`` for a ``lucide:`` icon.
+        title: Optional display title. Defaults to the title of the workflow or
+            registry action.
+        description: Optional description. Defaults to the description of the
+            workflow or registry action.
 
     Returns JSON with the created response action.
     """
@@ -9373,6 +9379,8 @@ async def create_response_action(
             args=args,
             icon=icon,
             icon_color=icon_color,
+            title=title,
+            description=description,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -9398,19 +9406,27 @@ async def update_response_action(
     args: dict[str, Any] | None = None,
     icon: str | None = None,
     icon_color: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
 ) -> ResponseActionRead:
-    """Update a response action's default arguments or custom icon.
+    """Update a response action's title, description, default arguments or icon.
+
+    Fields left out keep their current value.
 
     Args:
         workspace_id: The workspace ID.
         response_action_id: Response action ID from ``list_response_actions``.
-        args: New default arguments for a registry action. Omit to clear them.
-            Ignored for workflows.
+        args: New default arguments for a registry action. Pass an empty
+            object to clear them. Omit to keep the current arguments.
         icon: Custom icon for a workflow: ``lucide:<icon name>`` or
             ``logo:<icon key>``. Pass an empty string to remove it. Omit to
             keep the current icon.
         icon_color: Hex color such as ``#ef4444`` for a ``lucide:`` icon. Pass
             an empty string to remove it. Omit to keep the current color.
+        title: Display title. Pass an empty string to restore the title of the
+            workflow or registry action. Omit to keep the current title.
+        description: Description. Pass an empty string to restore the default.
+            Omit to keep the current description.
 
     Returns JSON with the updated response action.
     """
@@ -9419,7 +9435,13 @@ async def update_response_action(
         response_action_id = _coerce_uuid_arg(response_action_id, "response_action_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
-            update: dict[str, Any] = {"args": args}
+            update: dict[str, Any] = {}
+            if args is not None:
+                update["args"] = args or None
+            if title is not None:
+                update["title"] = title.strip() or None
+            if description is not None:
+                update["description"] = description.strip() or None
             if icon is not None:
                 update["icon"] = icon or None
             if icon_color is not None:

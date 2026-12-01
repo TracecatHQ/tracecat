@@ -29,6 +29,7 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
@@ -104,6 +105,8 @@ export function ResponseActionsDashboard() {
   const [editingIcon, setEditingIcon] = useState<ResponseActionRead | null>(
     null
   )
+  const [editingDetails, setEditingDetails] =
+    useState<ResponseActionRead | null>(null)
   const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
     null
   )
@@ -219,6 +222,7 @@ export function ResponseActionsDashboard() {
                 onDelete={setPendingDelete}
                 onEditInputs={setEditingInputs}
                 onEditIcon={setEditingIcon}
+                onEditDetails={setEditingDetails}
               />
             ))}
             {hasNextPage ? (
@@ -243,6 +247,13 @@ export function ResponseActionsDashboard() {
           key={editingIcon.id}
           responseAction={editingIcon}
           onClose={() => setEditingIcon(null)}
+        />
+      ) : null}
+      {editingDetails ? (
+        <ResponseActionDetailsDialog
+          key={editingDetails.id}
+          responseAction={editingDetails}
+          onClose={() => setEditingDetails(null)}
         />
       ) : null}
       {editingInputs ? (
@@ -295,6 +306,7 @@ function ResponseActionRow({
   onDelete,
   onEditInputs,
   onEditIcon,
+  onEditDetails,
 }: {
   responseAction: ResponseActionRead
   workspaceId: string
@@ -302,6 +314,7 @@ function ResponseActionRow({
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
   onEditIcon: (responseAction: ResponseActionRead) => void
+  onEditDetails: (responseAction: ResponseActionRead) => void
 }) {
   const isWorkflow = responseAction.kind === "workflow"
   const subtitle = isWorkflow
@@ -378,6 +391,11 @@ function ResponseActionRow({
                 >
                   Open workflow
                 </Link>
+              </DropdownMenuItem>
+            ) : null}
+            {canManage ? (
+              <DropdownMenuItem onSelect={() => onEditDetails(responseAction)}>
+                Edit details
               </DropdownMenuItem>
             ) : null}
             {canManage && isWorkflow ? (

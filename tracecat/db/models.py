@@ -4222,8 +4222,9 @@ class ResponseAction(WorkspaceModel):
     title: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
-        doc="Registry title of an action when it was added, for search and sort.",
+        doc="Display title. Defaults to the action's registry title when added.",
     )
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     icon: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,

@@ -5273,12 +5273,24 @@ async def test_response_action_tools_call_service(monkeypatch):
     assert calls["create"].action_name == "core.transform.reshape"
 
     await _tool(mcp_server.update_response_action)(
-        workspace_id=workspace_id, response_action_id=str(response_action_id), args=None
+        workspace_id=workspace_id, response_action_id=str(response_action_id), args={}
     )
     updated_id, update = calls["update"]
     assert updated_id == response_action_id
     assert update.model_fields_set == {"args"}
     assert update.args is None
+
+    # Fields left out are not sent, so saved arguments survive other edits
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        title="Contain host",
+        description="",
+    )
+    _, update = calls["update"]
+    assert update.model_fields_set == {"title", "description"}
+    assert update.title == "Contain host"
+    assert update.description is None
 
     await _tool(mcp_server.update_response_action)(
         workspace_id=workspace_id,

@@ -13616,7 +13616,7 @@ export const responseActionsCreateResponseAction = (
 
 /**
  * Update Response Action
- * Update an action's default arguments or a workflow's custom icon.
+ * Update a response action's title, description, arguments or custom icon.
  * @param data The data for the request.
  * @param data.responseActionId
  * @param data.workspaceId
