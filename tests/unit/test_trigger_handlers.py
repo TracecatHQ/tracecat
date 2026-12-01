@@ -118,6 +118,9 @@ def test_source_filter_only_applies_to_source_backed_kinds() -> None:
         predicate = get_handler(kind).source_filter(source_id)
         if kind is TriggerKind.OBJECT_STORAGE:
             assert predicate is not None
+            compiled = predicate.compile()
+            assert "object_storage_trigger.source_id" in str(compiled)
+            assert source_id in compiled.params.values()
         else:
             assert predicate is None
 

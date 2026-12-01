@@ -118,8 +118,9 @@ class WebhookTriggerHandler(BaseTriggerHandler):
         """Send a trigger update to its webhook, which commits it.
 
         The webhook service locks the workflow and webhook before it writes
-        the trigger row, and commits. A config replaces every webhook setting;
-        its workflow must stay the webhook's.
+        the trigger row, and commits. A config updates the webhook settings it
+        names (omitted settings keep their saved values); its workflow must
+        stay the webhook's.
         """
         status = params.status
         if isinstance(params.config, WebhookTriggerConfig):
