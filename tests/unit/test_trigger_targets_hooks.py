@@ -206,6 +206,16 @@ def _bind(workflow_id: uuid.UUID) -> TriggerBindingCreate:
 _KINDS = pytest.mark.parametrize("kind", list(_HOOK_BY_KIND))
 
 
+def _refused_without_trigger_targets(kind: TriggerKind) -> Any:
+    """How a kind refuses a live target change without ``trigger_targets``.
+
+    A schedule keeps the refusal it gave before it could start other targets.
+    """
+    if kind is TriggerKind.SCHEDULE:
+        return pytest.raises(TriggerError, match="runs its schedule's workflow only")
+    return pytest.raises(EntitlementRequired)
+
+
 @_KINDS
 async def test_the_own_workflow_target_cannot_be_changed_or_removed(
     session: AsyncSession,
@@ -246,9 +256,8 @@ async def test_another_target_needs_trigger_targets_to_start(
     trigger_id, _, other = await _trigger(session, triggers, kind)
     before = await _bindings(session, trigger_id)
 
-    with pytest.raises(EntitlementRequired) as e:
+    with _refused_without_trigger_targets(kind):
         await triggers.create_binding(trigger_id, _bind(other))
-    assert e.value.entitlement == Entitlement.TRIGGER_TARGETS.value
     assert await _bindings(session, trigger_id) == before
     assert hook_calls == []
 
@@ -286,7 +295,7 @@ async def test_without_trigger_targets_other_targets_can_still_stop(
     await triggers.update_binding(
         trigger_id, binding_id, TriggerBindingUpdate(status=TriggerStatus.OFFLINE)
     )
-    with pytest.raises(EntitlementRequired):
+    with _refused_without_trigger_targets(kind):
         await triggers.update_binding(
             trigger_id, binding_id, TriggerBindingUpdate(status=TriggerStatus.ONLINE)
         )

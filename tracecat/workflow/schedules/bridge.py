@@ -3,7 +3,7 @@ from typing import Any, Literal
 
 import temporalio.client
 from temporalio.api.common.v1 import Payloads
-from temporalio.common import TypedSearchAttributes
+from temporalio.common import Priority, TypedSearchAttributes
 from temporalio.exceptions import TemporalError
 
 from tracecat import config
@@ -20,7 +20,12 @@ from tracecat.workflow.executions.enums import (
     TemporalSearchAttr,
     TriggerType,
 )
-from tracecat.workflow.schedules.schemas import ScheduleUpdate
+from tracecat.workflow.schedules.schemas import ScheduleTriggerArgs, ScheduleUpdate
+
+STARTER_EXECUTION_TIMEOUT = timedelta(hours=4)
+"""How long a starter run may last. It outlasts every retry of its activity
+(about 2 h 45 min at worst), and ends a run left waiting for a worker that
+does not know its type."""
 
 
 def build_schedule_search_attributes(role: Role) -> TypedSearchAttributes:
@@ -43,6 +48,99 @@ async def _get_handle(schedule_id: AnyScheduleID) -> temporalio.client.ScheduleH
     return client.get_schedule_handle(temporal_id)
 
 
+SCHEDULE_TRIGGER_WORKFLOW = "ScheduleTriggerWorkflow"
+"""The workflow type a schedule's action starts once it has targets other than
+its own workflow (``tracecat.workflow.schedules.starter``)."""
+
+
+def _temporal_ids(schedule_id: AnyScheduleID) -> tuple[ScheduleUUID, str]:
+    schedule_uuid = ScheduleUUID.new(schedule_id)
+    return schedule_uuid, schedule_uuid.to_legacy()
+
+
+def _workflow_action(
+    workflow_id: WorkflowID,
+    schedule_id: AnyScheduleID,
+    role: Role,
+    *,
+    timeout: float | None,
+    priority: Priority | None = None,
+) -> temporalio.client.ScheduleActionStartWorkflow:
+    """The action that starts the schedule's own workflow directly."""
+    # Importing here to avoid circular imports...
+    from tracecat.dsl.workflow import DSLWorkflow
+
+    schedule_kwargs: dict[str, Any] = {}
+    if timeout:
+        schedule_kwargs["execution_timeout"] = timedelta(seconds=timeout)
+    if task_timeout := config.TEMPORAL__TASK_TIMEOUT:
+        schedule_kwargs["task_timeout"] = timedelta(seconds=float(task_timeout))
+
+    schedule_uuid, temporal_schedule_id = _temporal_ids(schedule_id)
+    workflow_schedule_id = f"{workflow_id.short()}/{temporal_schedule_id}"
+    return temporalio.client.ScheduleActionStartWorkflow(
+        DSLWorkflow.run,
+        # Scheduled workflow only needs to know the workflow ID
+        # and the role of the user who scheduled it. Everything else
+        # is pulled inside the workflow itself.
+        # Pass the native ScheduleUUID (UUID) - it will be serialized as UUID string
+        DSLRunArgs(role=role, wf_id=workflow_id, schedule_id=schedule_uuid),
+        id=workflow_schedule_id,
+        task_queue=config.TEMPORAL__CLUSTER_QUEUE,
+        typed_search_attributes=build_schedule_search_attributes(role),
+        priority=org_priority(role.organization_id, priority or Priority.default),
+        **schedule_kwargs,
+    )
+
+
+def _starter_action(
+    schedule_id: AnyScheduleID, role: Role, *, priority: Priority | None = None
+) -> temporalio.client.ScheduleActionStartWorkflow:
+    """The action that starts every bound target through the starter workflow.
+
+    Its run carries no Tracecat search attributes, so run lists never show
+    it; the runs it starts carry the schedule's trigger ID instead.
+    """
+    schedule_uuid, temporal_schedule_id = _temporal_ids(schedule_id)
+    return temporalio.client.ScheduleActionStartWorkflow(
+        SCHEDULE_TRIGGER_WORKFLOW,
+        ScheduleTriggerArgs(role=role, schedule_id=schedule_uuid),
+        id=f"schedule-trigger/{temporal_schedule_id}",
+        task_queue=config.TRACECAT__BACKGROUND_QUEUE,
+        execution_timeout=STARTER_EXECUTION_TIMEOUT,
+        priority=org_priority(role.organization_id, priority or Priority.default),
+    )
+
+
+def is_starter_action(action: temporalio.client.ScheduleAction) -> bool:
+    """Whether a schedule's action starts the starter workflow."""
+    return (
+        isinstance(action, temporalio.client.ScheduleActionStartWorkflow)
+        and action.workflow == SCHEDULE_TRIGGER_WORKFLOW
+    )
+
+
+async def _action_role(action: temporalio.client.ScheduleActionStartWorkflow) -> Role:
+    """The role a schedule's runs start with, read from its action's argument."""
+    from tracecat.workflow.executions.common import extract_first
+
+    try:
+        raw_args = await extract_first(Payloads(payloads=[action.args[0]]))
+        if is_starter_action(action):
+            return ScheduleTriggerArgs.model_validate(raw_args).role
+        return DSLRunArgs.model_validate(raw_args).role
+    except Exception as e:
+        logger.warning(
+            "Error extracting role from schedule action",
+            error=e,
+        )
+        return Role(
+            type="service",
+            service_id="tracecat-schedule-runner",
+            scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-schedule-runner"],
+        )
+
+
 async def create_schedule(
     workflow_id: WorkflowID,
     schedule_id: AnyScheduleID,
@@ -56,20 +154,9 @@ async def create_schedule(
     timeout: float | None = None,
     status: Literal["online", "offline"] = "online",
 ) -> temporalio.client.ScheduleHandle:
-    # Importing here to avoid circular imports...
-    from tracecat.dsl.workflow import DSLWorkflow
-
     client = await get_temporal_client()
 
-    schedule_kwargs = {}
-    if timeout:
-        schedule_kwargs["execution_timeout"] = timedelta(seconds=timeout)
-    if task_timeout := config.TEMPORAL__TASK_TIMEOUT:
-        schedule_kwargs["task_timeout"] = timedelta(seconds=float(task_timeout))
-
-    schedule_uuid = ScheduleUUID.new(schedule_id)
-    temporal_schedule_id = schedule_uuid.to_legacy()
-    workflow_schedule_id = f"{workflow_id.short()}/{temporal_schedule_id}"
+    _, temporal_schedule_id = _temporal_ids(schedule_id)
 
     if (cron is None or not cron.strip()) and every is None:
         raise ValueError("Either cron or every must be provided for a schedule")
@@ -88,19 +175,7 @@ async def create_schedule(
     return await client.create_schedule(
         id=temporal_schedule_id,
         schedule=temporalio.client.Schedule(
-            action=temporalio.client.ScheduleActionStartWorkflow(
-                DSLWorkflow.run,
-                # Scheduled workflow only needs to know the workflow ID
-                # and the role of the user who scheduled it. Everything else
-                # is pulled inside the workflow itself.
-                # Pass the native ScheduleUUID (UUID) - it will be serialized as UUID string
-                DSLRunArgs(role=role, wf_id=workflow_id, schedule_id=schedule_uuid),
-                id=workflow_schedule_id,
-                task_queue=config.TEMPORAL__CLUSTER_QUEUE,
-                typed_search_attributes=build_schedule_search_attributes(role),
-                priority=org_priority(role.organization_id),
-                **schedule_kwargs,
-            ),
+            action=_workflow_action(workflow_id, schedule_id, role, timeout=timeout),
             spec=temporalio.client.ScheduleSpec(**spec_kwargs),
             policy=temporalio.client.SchedulePolicy(
                 # Allow overlapping workflows to run in parallel
@@ -109,6 +184,66 @@ async def create_schedule(
             state=temporalio.client.ScheduleState(paused=status != "online"),
         ),
     )
+
+
+async def use_starter_action(schedule_id: AnyScheduleID) -> None:
+    """Point the schedule's action at the starter workflow, if it isn't yet.
+
+    Changes later fires only; runs already started are untouched. The spec,
+    policy and paused state stay as they are.
+    """
+
+    async def _update(
+        input: temporalio.client.ScheduleUpdateInput,
+    ) -> temporalio.client.ScheduleUpdate | None:
+        schedule = input.description.schedule
+        action = schedule.action
+        if not isinstance(action, temporalio.client.ScheduleActionStartWorkflow):
+            raise NotImplementedError(
+                "Only ScheduleActionStartWorkflow is supported for now."
+            )
+        if is_starter_action(action):
+            return None
+        schedule.action = _starter_action(
+            schedule_id, await _action_role(action), priority=action.priority
+        )
+        return temporalio.client.ScheduleUpdate(schedule=schedule)
+
+    handle = await _get_handle(schedule_id)
+    await handle.update(_update)
+
+
+async def use_workflow_action(
+    schedule_id: AnyScheduleID, workflow_id: WorkflowID, *, timeout: float | None
+) -> None:
+    """Point the schedule's action back at its own workflow, if it isn't yet.
+
+    The action is rebuilt exactly as ``create_schedule`` builds it, from the
+    schedule row's workflow and timeout.
+    """
+
+    async def _update(
+        input: temporalio.client.ScheduleUpdateInput,
+    ) -> temporalio.client.ScheduleUpdate | None:
+        schedule = input.description.schedule
+        action = schedule.action
+        if not is_starter_action(action):
+            return None
+        if not isinstance(action, temporalio.client.ScheduleActionStartWorkflow):
+            raise NotImplementedError(
+                "Only ScheduleActionStartWorkflow is supported for now."
+            )
+        schedule.action = _workflow_action(
+            workflow_id,
+            schedule_id,
+            await _action_role(action),
+            timeout=timeout,
+            priority=action.priority,
+        )
+        return temporalio.client.ScheduleUpdate(schedule=schedule)
+
+    handle = await _get_handle(schedule_id)
+    await handle.update(_update)
 
 
 async def delete_schedule(schedule_id: AnyScheduleID) -> None:
@@ -143,28 +278,19 @@ async def update_schedule(schedule_id: AnyScheduleID, params: ScheduleUpdate) ->
 
         if "status" in set_fields:
             state.paused = set_fields["status"] != "online"
-        if isinstance(action, temporalio.client.ScheduleActionStartWorkflow):
-            # Extract role from existing schedule to rebuild search attributes
-            from tracecat.workflow.executions.common import extract_first
-
-            try:
-                raw_args = await extract_first(Payloads(payloads=[action.args[0]]))
-                run_args = DSLRunArgs.model_validate(raw_args)
-                role = run_args.role
-            except Exception as e:
-                logger.warning(
-                    "Error extracting role from schedule action",
-                    error=e,
-                )
-                role = Role(
-                    type="service",
-                    service_id="tracecat-schedule-runner",
-                    scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-schedule-runner"],
-                )
+        if not isinstance(action, temporalio.client.ScheduleActionStartWorkflow):
+            raise NotImplementedError(
+                "Only ScheduleActionStartWorkflow is supported for now."
+            )
+        # Extract role from existing schedule to rebuild search attributes
+        role = await _action_role(action)
+        # Rewriting the whole action must not drop the org's fairness key,
+        # including one the fairness backfill set after this read.
+        action.priority = org_priority(role.organization_id, action.priority)
+        # The starter reads inputs and timeout from the schedule row when it
+        # fires, and its own run carries no search attributes.
+        if not is_starter_action(action):
             action.typed_search_attributes = build_schedule_search_attributes(role)
-            # Rewriting the whole action must not drop the org's fairness key,
-            # including one the fairness backfill set after this read.
-            action.priority = org_priority(role.organization_id, action.priority)
             if "inputs" in set_fields:
                 action.args[0].dsl.trigger_inputs = set_fields["inputs"]  # type: ignore
             if "timeout" in set_fields:
@@ -172,10 +298,6 @@ async def update_schedule(schedule_id: AnyScheduleID, params: ScheduleUpdate) ->
                 action.execution_timeout = (
                     timedelta(seconds=timeout) if timeout else None
                 )
-        else:
-            raise NotImplementedError(
-                "Only ScheduleActionStartWorkflow is supported for now."
-            )
         # We only support one interval per schedule for now
         cron_enabled = False
         if "cron" in set_fields:

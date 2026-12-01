@@ -63,6 +63,13 @@ export interface TriggerKindDefinition {
    * this instead of the controls to add, switch or remove targets.
    */
   fixedTargets?: string
+  /**
+   * The plan feature that lifts `fixedTargets`. With it, every target but the
+   * trigger's own workflow (`ownWorkflowId`) can be added, switched or removed.
+   */
+  targetsEntitlement?: EntitlementKey
+  /** The workflow the trigger belongs to. Its target always stays. */
+  ownWorkflowId?: (trigger: TriggerRead) => string | null
   /** Where events come from, for the list's "Source" column. */
   describeSource: (trigger: TriggerRead) => string
   /** The Source column's heading on the kind's own tab, such as "Runs". */

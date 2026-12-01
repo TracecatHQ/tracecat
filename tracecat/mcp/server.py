@@ -7371,7 +7371,9 @@ async def create_trigger(
     `end_at`, `timeout` seconds and `inputs`), this creates the workflow's
     schedule, bound to that workflow; the workflow must have been saved. It
     needs `schedule:create`, `schedule:read` and `workflow:execute`. A
-    schedule's target is fixed: `create_trigger_binding` refuses one.
+    schedule always starts its workflow. With the `trigger_targets` plan
+    feature, `create_trigger_binding` adds other workflows and agents, each
+    started once per fire; without it, it refuses one.
 
     For `{"kind": "webhook", "workflow_id": ...}` (plus optional `methods`,
     `allowlisted_cidrs` and `include_headers`), this makes the workflow's
@@ -7493,9 +7495,12 @@ async def create_trigger_binding(
     `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a
     new session of the preset's current version with the instruction; the
     event is added to the first message as data. Needs `agent:execute`.
-    A trigger can be bound to the same target only once. A `schedule`,
-    `webhook` or `case_trigger` trigger's one target is its own workflow; it
-    takes no other. A `table` trigger's binding also needs `table:read`, since
+    A trigger can be bound to the same target only once. A `webhook` or
+    `case_trigger` trigger's one target is its own workflow; it takes no
+    other. A `schedule` trigger always starts its own workflow, and with the
+    `trigger_targets` plan feature also every other online target, once per
+    fire (an agent gets the scheduled time and the schedule's inputs as
+    data); without the feature it takes no other target. A `table` trigger's binding also needs `table:read`, since
     each row reaches the target.
 
     Args:
@@ -7531,9 +7536,12 @@ async def update_trigger_binding(
     online or changing its instruction needs `workflow:execute` or
     `agent:execute` for its target, as creating it does, and `table:read` for
     a `table` trigger. The target
-    cannot change; add a new binding for another target. A `schedule`,
-    `webhook` or `case_trigger` trigger's binding cannot change: take the
-    trigger offline instead.
+    cannot change; add a new binding for another target. A `webhook` or
+    `case_trigger` trigger's binding cannot change, nor can a `schedule`
+    trigger's binding to its own workflow: take the trigger offline instead.
+    A `schedule` trigger's other bindings need the `trigger_targets` plan
+    feature to go online or get a new instruction; taking one offline does
+    not.
 
     Args:
         workspace_id: The workspace ID.

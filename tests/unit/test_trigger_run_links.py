@@ -732,7 +732,8 @@ async def test_schedule_runs_are_the_runs_temporal_stamped_with_its_id(
 
     (call,) = executions.calls
     assert call["scheduled_by"] == sched.schedule_id
-    assert "trigger_id" not in call
+    # Matched as well, so runs the starter workflow started are listed too.
+    assert call["trigger_id"] == sched.trigger_id
     assert call["workflow_types"] == {DSL_WORKFLOW_TYPE}
     assert call["relation"] is WorkflowExecutionRelationFilter.ROOT
     assert call["pagination"].cursor == "c"
@@ -740,6 +741,27 @@ async def test_schedule_runs_are_the_runs_temporal_stamped_with_its_id(
     assert run.target_type is TriggerTargetType.WORKFLOW
     assert (run.target_name, run.workflow_id) == ("Nightly report", sched.workflow_id)
     assert (page.next_cursor, page.has_more) == ("next", True)
+
+
+async def test_schedule_runs_skip_the_trigger_id_until_the_namespace_has_it(
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    executions: FakeExecutions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
+    monkeypatch.setattr(
+        runs_service, "trigger_id_registered", AsyncMock(return_value=False)
+    )
+
+    await TriggerRunsService(session, svc_role).list_runs(
+        sched.trigger_id, CursorPaginationParams(limit=10)
+    )
+
+    (call,) = executions.calls
+    assert call["scheduled_by"] == sched.schedule_id
+    assert call["trigger_id"] is None
 
 
 async def test_schedule_runs_take_the_status_and_workflow_filters(

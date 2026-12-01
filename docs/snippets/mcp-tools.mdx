@@ -302,7 +302,7 @@
 
   For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`, the source must be an event source of this workspace that delivers object events (kind `aws_sns`). An empty `key_prefix` matches every key. A workflow that writes under the prefix it watches triggers itself. Needs the `object_triggers` plan feature.
 
-  For `{"kind": "schedule", "workflow_id": ..., "cron": "0 9 * * *"}` (or `"every": "PT1H"` instead of `cron`, plus optional `offset`, `start_at`, `end_at`, `timeout` seconds and `inputs`), this creates the workflow's schedule, bound to that workflow; the workflow must have been saved. It needs `schedule:create`, `schedule:read` and `workflow:execute`. A schedule's target is fixed: `create_trigger_binding` refuses one.
+  For `{"kind": "schedule", "workflow_id": ..., "cron": "0 9 * * *"}` (or `"every": "PT1H"` instead of `cron`, plus optional `offset`, `start_at`, `end_at`, `timeout` seconds and `inputs`), this creates the workflow's schedule, bound to that workflow; the workflow must have been saved. It needs `schedule:create`, `schedule:read` and `workflow:execute`. A schedule always starts its workflow. With the `trigger_targets` plan feature, `create_trigger_binding` adds other workflows and agents, each started once per fire; without it, it refuses one.
 
   For `{"kind": "webhook", "workflow_id": ...}` (plus optional `methods`, `allowlisted_cidrs` and `include_headers`), this makes the workflow's existing webhook a trigger, bound to that workflow. Settings you leave out keep the webhook's saved values, and so does its status unless you pass `status`. The webhook URL does not change. It needs `workflow:update` and `workflow:execute`, and fails if the webhook already is a trigger. Its target is fixed too. Manage its API key with the workflow's webhook.
 
@@ -320,13 +320,13 @@
 <ResponseField name="create_trigger_binding" type="tool">
   Bind a trigger to a Workflow or an Agent, so each event starts it.
 
-  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `schedule`, `webhook` or `case_trigger` trigger's one target is its own workflow; it takes no other. A `table` trigger's binding also needs `table:read`, since each row reaches the target.
+  `{"type": "workflow", "workflow_id": ...}` runs the workflow's published definition with the event as its trigger input. Needs `workflow:execute`. `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a new session of the preset's current version with the instruction; the event is added to the first message as data. Needs `agent:execute`. A trigger can be bound to the same target only once. A `webhook` or `case_trigger` trigger's one target is its own workflow; it takes no other. A `schedule` trigger always starts its own workflow, and with the `trigger_targets` plan feature also every other online target, once per fire (an agent gets the scheduled time and the schedule's inputs as data); without the feature it takes no other target. A `table` trigger's binding also needs `table:read`, since each row reaches the target.
 </ResponseField>
 
 <ResponseField name="update_trigger_binding" type="tool">
   Take a binding online or offline, or change an agent binding's instruction.
 
-  There is no delete tool: take a binding offline instead. Turning a binding online or changing its instruction needs `workflow:execute` or `agent:execute` for its target, as creating it does, and `table:read` for a `table` trigger. The target cannot change; add a new binding for another target. A `schedule`, `webhook` or `case_trigger` trigger's binding cannot change: take the trigger offline instead.
+  There is no delete tool: take a binding offline instead. Turning a binding online or changing its instruction needs `workflow:execute` or `agent:execute` for its target, as creating it does, and `table:read` for a `table` trigger. The target cannot change; add a new binding for another target. A `webhook` or `case_trigger` trigger's binding cannot change, nor can a `schedule` trigger's binding to its own workflow: take the trigger offline instead. A `schedule` trigger's other bindings need the `trigger_targets` plan feature to go online or get a new instruction; taking one offline does not.
 </ResponseField>
 
 <ResponseField name="list_workflow_tags" type="tool">

@@ -61,6 +61,7 @@ from tracecat.workflow.executions.enums import (
 )
 from tracecat.workflow.executions.schemas import WorkflowExecutionRelationFilter
 from tracecat.workflow.executions.service import WorkflowExecutionsService
+from tracecat.workflow.executions.trigger_link import trigger_id_registered
 
 DSL_WORKFLOW_TYPE = "DSLWorkflow"
 """Workflow runs; every other type a trigger starts is an agent turn."""
@@ -106,7 +107,8 @@ class TriggerRunsService(BaseWorkspaceService):
         Root runs only; a workflow run's child runs inherit the attribute and
         are left out. Workflow runs need ``workflow:read`` and agent runs
         ``agent:read``; with one of them the page holds only that kind. A
-        schedule starts workflow runs only, so it needs ``workflow:read``.
+        schedule without an agent target starts workflow runs only, so it
+        needs ``workflow:read``.
 
         The filters narrow the same query and never widen it: ``statuses``
         keeps runs in any of those states, ``workflow_id`` keeps that
@@ -117,14 +119,18 @@ class TriggerRunsService(BaseWorkspaceService):
         Raises:
             ScopeDeniedError: Without the trigger's read scopes, or without
                 both ``workflow:read`` and ``agent:read`` (``workflow:read``
-                for a schedule).
+                for a schedule without an agent target).
             TriggerError: ``not_found`` if the workspace has no such trigger.
             ValueError: If the cursor belongs to another query.
         """
         trigger = await TriggersService(self.session, self.role).get_trigger(trigger_id)
         query_filter = get_handler(trigger.kind).runs_query_filter(trigger.config)
-        if query_filter.workflows_only:
-            # A schedule starts workflow runs only.
+        # A schedule with an agent target starts agent runs too.
+        workflows_only = query_filter.workflows_only and not any(
+            binding.target_type == TriggerTargetType.AGENT
+            for binding in trigger.bindings
+        )
+        if workflows_only:
             check_scopes(self.role, "workflow:read")
             workflows, agents = True, False
         else:
@@ -153,11 +159,15 @@ class TriggerRunsService(BaseWorkspaceService):
         )
         try:
             if query_filter.scheduled_by is not None:
-                # Temporal stamps every run a schedule starts with the
-                # schedule's ID, so runs from before trigger links are found too.
+                # Temporal stamps every run a schedule's action starts with
+                # the schedule's ID, so runs from before trigger links are
+                # found too. Runs the starter workflow started carry the
+                # trigger's ID instead, once the namespace has it.
+                linked = await trigger_id_registered(await get_temporal_client())
                 page = await executions.list_executions_paginated(
                     pagination=params,
                     scheduled_by=query_filter.scheduled_by,
+                    trigger_id=trigger.id if linked else None,
                     workflow_types=workflow_types,
                     workflow_id=workflow_id,
                     statuses=statuses,

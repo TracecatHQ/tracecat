@@ -32,7 +32,6 @@ from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import (
     AgentPreset,
     EventSource,
@@ -63,9 +62,11 @@ from tracecat.triggers.handlers.base import (
 from tracecat.triggers.handlers.base import (
     get_trigger_row as _get_trigger_row,
 )
+from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.triggers.handlers.base import (
     not_found as _not_found,
 )
+from tracecat.triggers.handlers.schedule import sync_schedule_action
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsSourceConfig,
@@ -534,7 +535,7 @@ class TriggersService(BaseWorkspaceService):
         _check_can_run(self.role, params.target.type)
         await self._lock_config()
         trigger = await self._get_trigger_row(trigger_id)
-        await self._check_bindings_editable(trigger)
+        await self._check_bindings_editable(trigger, makes_live=True)
         _check_can_receive(self.role, TriggerKind(trigger.kind))
         binding = TriggerBinding(
             workspace_id=self.workspace_id,
@@ -594,9 +595,11 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
         trigger = await self._get_trigger_row(trigger_id)
-        await self._check_bindings_editable(trigger)
         makes_live = (
             params.status == TriggerStatus.ONLINE or params.instruction is not None
+        )
+        await self._check_bindings_editable(
+            trigger, binding=binding, makes_live=makes_live
         )
         if makes_live:
             _check_can_run(self.role, TriggerTargetType(binding.target_type))
@@ -632,7 +635,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
         trigger = await self._get_trigger_row(trigger_id)
-        await self._check_bindings_editable(trigger)
+        await self._check_bindings_editable(trigger, binding=binding, makes_live=False)
         deleted = await self.session.scalar(
             delete(TriggerBinding)
             .where(
@@ -741,8 +744,11 @@ class TriggersService(BaseWorkspaceService):
     ) -> None:
         """Keep a schedule's Temporal action in step with its targets.
 
-        Nothing to do yet: a schedule starts its own workflow only.
+        See ``sync_schedule_action``: switching to the starter happens now and
+        refuses the change if it fails; switching back happens after commit.
         """
+        del change
+        await sync_schedule_action(self._handler_context(), trigger)
 
     async def _webhook_targets_changed(
         self, trigger: Trigger, change: TargetsChange
@@ -819,12 +825,39 @@ class TriggersService(BaseWorkspaceService):
         if entitlement is not None and not await self.has_entitlement(entitlement):
             raise EntitlementRequired(entitlement.value)
 
-    async def _check_bindings_editable(self, trigger: Trigger) -> None:
-        """Refuse binding changes the trigger's kind cannot honour yet."""
+    async def _check_bindings_editable(
+        self,
+        trigger: Trigger,
+        *,
+        binding: TriggerBinding | None = None,
+        makes_live: bool,
+    ) -> None:
+        """Refuse binding changes the trigger's kind cannot honour.
+
+        A kind with ``targets_locked_message`` keeps today's refusal for an
+        organization without ``trigger_targets``. The one change it still
+        allows is taking offline or removing a target the trigger kept from
+        when the organization had it (decision 2a), never the own workflow's.
+        """
         kind = TriggerKind(trigger.kind)
         await self._check_kind_entitled(kind)
         if (fixed := _FIXED_TARGET_BY_KIND.get(kind)) is not None:
             raise TriggerError(TriggerErrorCode.INVALID, fixed)
+        locked = get_handler(kind).targets_locked_message
+        if locked is None or await self.has_entitlement(
+            TARGETS_ENTITLEMENT_BY_TRIGGER_KIND[kind]
+        ):
+            return
+        leftover = (
+            binding is not None
+            and not makes_live
+            and not (
+                binding.target_type == TriggerTargetType.WORKFLOW
+                and binding.workflow_id == await self._own_workflow_id(trigger)
+            )
+        )
+        if not leftover:
+            raise TriggerError(TriggerErrorCode.INVALID, locked)
 
     async def _lock_config(self) -> None:
         """Serialize this workspace's trigger config writes until commit.
@@ -834,12 +867,7 @@ class TriggersService(BaseWorkspaceService):
         changes that state takes this lock before reading, so the check never
         runs against a state another request is about to change.
         """
-        await pg_advisory_xact_lock(
-            self.session,
-            derive_lock_key_from_parts(
-                "tracecat.triggers.config", str(self.workspace_id)
-            ),
-        )
+        await lock_trigger_config(self.session, self.workspace_id)
 
     async def _check_can_run_bound(
         self, trigger_ids: Select[Any] | Sequence[uuid.UUID]

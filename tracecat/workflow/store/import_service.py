@@ -629,16 +629,25 @@ class WorkflowImportService(BaseWorkspaceService):
             session=self.session, role=self.role
         )
 
-        # Delete existing schedules (both DB and Temporal)
+        # Delete existing schedules (both DB and Temporal), except a schedule
+        # with other targets whose settings the file leaves unchanged.
         wf_id = WorkflowUUID.new(workflow.id)
         existing_schedules = await schedule_service.list_schedules(wf_id)
+        stale, new = await schedule_service.unkept_schedules(
+            existing_schedules,
+            [
+                _schedule_create(workflow, schedule_data)
+                for schedule_data in remote_schedules or []
+            ],
+        )
 
-        for schedule in existing_schedules:
+        for schedule in stale:
             await schedule_service.delete_schedule(schedule.id, commit=False)
         await self.session.flush()
 
         # Create new schedules
-        await self._create_schedules(workflow, remote_schedules)
+        for schedule_create in new:
+            await schedule_service.create_schedule(schedule_create, commit=False)
         await self.session.flush()
 
     async def _create_schedules(
@@ -655,19 +664,10 @@ class WorkflowImportService(BaseWorkspaceService):
         )
 
         for schedule_data in remote_schedules:
-            schedule_create = ScheduleCreate(
-                workflow_id=WorkflowUUID.new(workflow.id),
-                cron=schedule_data.cron,
-                every=schedule_data.every,
-                offset=schedule_data.offset,
-                start_at=schedule_data.start_at,
-                end_at=schedule_data.end_at,
-                timeout=schedule_data.timeout or 0,
-                status=schedule_data.status,
-            )
-
             # Create schedule using service (handles both DB and Temporal)
-            await schedule_service.create_schedule(schedule_create, commit=False)
+            await schedule_service.create_schedule(
+                _schedule_create(workflow, schedule_data), commit=False
+            )
         await self.session.flush()
 
     async def _update_webhook(
@@ -882,3 +882,19 @@ def _unique_temporary_workflow_alias(
         candidate = f"{base}-{suffix}"
     reserved_aliases.add(candidate)
     return candidate
+
+
+def _schedule_create(
+    workflow: Workflow, schedule_data: RemoteWorkflowSchedule
+) -> ScheduleCreate:
+    """The schedule a synced workflow file asks for."""
+    return ScheduleCreate(
+        workflow_id=WorkflowUUID.new(workflow.id),
+        cron=schedule_data.cron,
+        every=schedule_data.every,
+        offset=schedule_data.offset,
+        start_at=schedule_data.start_at,
+        end_at=schedule_data.end_at,
+        timeout=schedule_data.timeout or 0,
+        status=schedule_data.status,
+    )

@@ -58,6 +58,9 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
       "This deletes the workflow's schedule. The workflow stops running on it.",
     fixedTargets:
       "A schedule runs the workflow it was created for. To run another workflow, create another schedule.",
+    targetsEntitlement: "trigger_targets",
+    ownWorkflowId: (trigger) =>
+      trigger.config.kind === "schedule" ? trigger.config.workflow_id : null,
     describeSource: describeSchedule,
     sourceColumn: "Runs",
     CreateForm: ScheduleTriggerForm,

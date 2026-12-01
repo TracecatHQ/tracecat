@@ -204,10 +204,12 @@ conditions remain the ownership controls.
 
 A run a trigger starts carries the trigger's ID in the `TracecatTriggerId`
 search attribute: object storage triggers' workflow and agent runs, and
-webhooks and case triggers that have a trigger row. Schedules need no link:
-Temporal stamps every run a schedule starts with its built-in
+webhooks and case triggers that have a trigger row. A schedule's own runs need
+no link: Temporal stamps every run a schedule's action starts with its built-in
 `TemporalScheduledById`, so a schedule trigger lists all its runs, older ones
-included (workflow runs only, `workflow:read`). `list_trigger_runs` reads those runs (root runs only); workflow runs also
+included (workflow runs only, `workflow:read`, unless it has an agent target).
+A schedule with other targets starts every target through a starter workflow,
+and those runs carry `TracecatTriggerId`; the list reads both. `list_trigger_runs` reads those runs (root runs only); workflow runs also
 need `workflow:read` and agent runs `agent:read`. Its filters only narrow
 that: `status` (a list of run states), `workflow_id` (that workflow's runs, so
 no agent runs) and `target_type` (`workflow` or `agent`). A run doesn't record
@@ -231,8 +233,14 @@ schedule made either way shows in both. Creating one needs `schedule:create`,
 it or updating its config or status needs `schedule:update` (which grants
 `schedule:read`) on top of `trigger:update`, and a config replaces every
 schedule setting.
-Its one binding is fixed: `create_trigger_binding` and `update_trigger_binding`
-refuse it.
+It always starts its own workflow, and that binding cannot change. With the
+`trigger_targets` plan feature, `create_trigger_binding` adds other workflows
+and agents; each online target starts once per fire, an agent with the scheduled
+time and the schedule's inputs as data. A workflow edit or Git sync that leaves
+such a schedule's settings unchanged keeps it, with its ID and targets. Without
+the feature its other targets stop (its own workflow keeps running) and start
+again when it is back; `create_trigger_binding` and `update_trigger_binding`
+refuse every change except taking another target offline.
 
 A `webhook` trigger is the webhook `get_webhook` and `update_webhook` show and
 change, so a change made either way shows in both. Every workflow has one

@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { useTrigger, useTriggerMutations } from "@/hooks/use-triggers"
 import { getErrorStatus } from "@/lib/errors"
@@ -114,6 +115,14 @@ function TriggerDetailBody({
     stoppedCount = `${stoppedEvents.items.length}${stoppedEvents.hasNextPage ? "+" : ""}`
   }
   const definition = getTriggerKind(trigger)
+  const { hasEntitlement } = useEntitlements()
+  // A kind whose targets the plan unlocks keeps only its own workflow fixed.
+  const fixedTargets =
+    definition?.targetsEntitlement &&
+    hasEntitlement(definition.targetsEntitlement)
+      ? undefined
+      : definition?.fixedTargets
+  const ownWorkflowId = definition?.ownWorkflowId?.(trigger) ?? null
   // The kind may need its own scopes too, such as schedule:update.
   const canUpdate =
     canUpdateTriggers === true &&
@@ -247,7 +256,7 @@ function TriggerDetailBody({
                   it and the trigger are online.
                 </p>
               </div>
-              {canUpdate === true && !definition?.fixedTargets ? (
+              {canUpdate === true && !fixedTargets ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -271,15 +280,16 @@ function TriggerDetailBody({
                     workspaceId={workspaceId}
                     trigger={trigger}
                     binding={binding}
-                    fixed={Boolean(definition?.fixedTargets)}
+                    fixed={
+                      Boolean(fixedTargets) ||
+                      isOwnWorkflow(binding, ownWorkflowId)
+                    }
                   />
                 ))}
               </div>
             )}
-            {definition?.fixedTargets ? (
-              <p className="text-xs text-muted-foreground">
-                {definition.fixedTargets}
-              </p>
+            {fixedTargets ? (
+              <p className="text-xs text-muted-foreground">{fixedTargets}</p>
             ) : null}
           </section>
 
@@ -378,6 +388,19 @@ function TriggerTab({
         </span>
       ) : null}
     </TabsTrigger>
+  )
+}
+
+/** Whether a binding targets the trigger's own workflow, which always stays. */
+function isOwnWorkflow(
+  binding: TriggerBindingRead,
+  ownWorkflowId: string | null
+): boolean {
+  return (
+    ownWorkflowId !== null &&
+    binding.target_type === "workflow" &&
+    workflowUuidToShortId(binding.target_id) ===
+      workflowUuidToShortId(ownWorkflowId)
   )
 }
 

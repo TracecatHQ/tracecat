@@ -42,6 +42,8 @@ from tracecat.dsl.client import get_temporal_client
 from tracecat.dsl.common import DSLRunArgs
 from tracecat.identifiers import OrganizationID, ScheduleUUID
 from tracecat.workflow.executions.common import extract_first
+from tracecat.workflow.schedules.bridge import SCHEDULE_TRIGGER_WORKFLOW
+from tracecat.workflow.schedules.schemas import ScheduleTriggerArgs
 
 type BackfillOutcome = Literal[
     "updated",
@@ -93,7 +95,10 @@ async def _action_organization_id(
     start: NewWorkflowExecutionInfo,
 ) -> OrganizationID | None:
     """Return the organization in the role the schedule's runs start with."""
-    run_args = DSLRunArgs.model_validate(await extract_first(start.input))
+    raw_args = await extract_first(start.input)
+    if start.workflow_type.name == SCHEDULE_TRIGGER_WORKFLOW:
+        return ScheduleTriggerArgs.model_validate(raw_args).role.organization_id
+    run_args = DSLRunArgs.model_validate(raw_args)
     return run_args.role.organization_id
 
 

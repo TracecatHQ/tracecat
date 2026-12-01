@@ -1715,6 +1715,7 @@ class WorkflowExecutionsService:
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
         trigger_chain: Sequence[uuid.UUID] = (),
+        execution_timeout: datetime.timedelta | None = None,
     ) -> WorkflowExecutionCreateResponse:
         """Create a workflow execution and wait until Temporal acknowledges start.
 
@@ -1722,6 +1723,7 @@ class WorkflowExecutionsService:
         ``TracecatTriggerId`` once the namespace has it. ``trigger_chain`` is
         the run's trigger chain (``tracecat.triggers.chain``), the firing
         trigger last; empty when no trigger led to the run.
+        ``execution_timeout`` overrides the workflow's own timeout setting.
         """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
@@ -1740,6 +1742,7 @@ class WorkflowExecutionsService:
             correlation_id=correlation_id,
             trigger_id=trigger_id,
             trigger_chain=trigger_chain,
+            execution_timeout=execution_timeout,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -2167,9 +2170,14 @@ class WorkflowExecutionsService:
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
         trigger_chain: Sequence[uuid.UUID] = (),
+        execution_timeout: datetime.timedelta | None = None,
         **kwargs: Any,
     ) -> None:
-        """Start a DSL workflow run, paced by the org's start rate."""
+        """Start a DSL workflow run, paced by the org's start rate.
+
+        ``execution_timeout``, when given, replaces the timeout the workspace
+        settings and the workflow's own setting resolve to.
+        """
         if self.role is None:
             raise ValueError("Role is required to dispatch a workflow")
         # Refuse before reserving a start slot or storing the inputs.
@@ -2183,9 +2191,11 @@ class WorkflowExecutionsService:
             kwargs.setdefault(
                 "task_timeout", datetime.timedelta(seconds=float(task_timeout))
             )
-        if execution_timeout := await self._resolve_execution_timeout(
-            seconds=dsl.config.timeout
-        ):
+        if execution_timeout is None:
+            execution_timeout = await self._resolve_execution_timeout(
+                seconds=dsl.config.timeout
+            )
+        if execution_timeout:
             kwargs["execution_timeout"] = execution_timeout
         start_slot = await self._reserve_start()
 
