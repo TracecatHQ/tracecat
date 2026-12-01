@@ -376,17 +376,6 @@ def _start_registry_tool_call(
 _DEFAULT_DENIAL_REASON = "Tool denied by user"
 
 
-def _is_approved_call_authorized(
-    tool_name: str, build_result: BuildToolDefsResult
-) -> bool:
-    """Approved registry calls skip the trusted server, so they are authorized here.
-
-    The executor checks only the lock, which also pins template steps and
-    resource grants' actions; approval must never widen the tool policy.
-    """
-    return normalize_mcp_tool_name(tool_name) in build_result.allowed_actions()
-
-
 def _outside_tool_policy_result(tool_call: ApprovedToolCall) -> PendingToolResult:
     """Refuse an approved call to a tool this agent was never given."""
     return PendingToolResult(
@@ -2206,11 +2195,12 @@ class DurableAgentWorkflow:
                     DurableAgentWorkflowPatch.APPROVED_INTERNAL_TOOLS_VIA_MCP
                 ):
                     remote_mcp_tool_name = internal_tool_name
+            # Approved registry calls skip the trusted server, and the lock also
+            # pins template steps and resource grants' actions; authorize here.
             if (
                 remote_mcp_tool_name is None
-                and not _is_approved_call_authorized(
-                    tool_call.tool_name, mcp_build_result
-                )
+                and normalize_mcp_tool_name(tool_call.tool_name)
+                not in mcp_build_result.allowed_actions()
                 and workflow.patched(
                     DurableAgentWorkflowPatch.DENY_APPROVED_ACTIONS_OUTSIDE_POLICY
                 )
