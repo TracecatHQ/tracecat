@@ -13,6 +13,7 @@ import { NoOrganizationAccess } from "@/components/auth/no-organization-access"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { OrganizationBrandingStyle } from "@/components/branding/branding-style"
 import { CaseSelectionProvider } from "@/components/cases/case-selection-context"
+import { CaseViewHeaderSlotProvider } from "@/components/cases/case-view-header-slot"
 import { CommandPalette } from "@/components/command-palette/command-palette"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ControlsHeader } from "@/components/nav/controls-header"
@@ -242,6 +243,14 @@ function LastWorkspaceWriter({
 }
 
 function WorkspaceChildren({ children }: { children: React.ReactNode }) {
+  return (
+    <CaseViewHeaderSlotProvider>
+      <WorkspaceChildrenContent>{children}</WorkspaceChildrenContent>
+    </CaseViewHeaderSlotProvider>
+  )
+}
+
+function WorkspaceChildrenContent({ children }: { children: React.ReactNode }) {
   const params = useParams<{ workflowId?: string }>()
   const router = useRouter()
   const canReadWorkspace = useScopeCheck("workspace:read")

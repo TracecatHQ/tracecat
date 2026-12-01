@@ -30,6 +30,7 @@ import type {
   WorkflowRunViewQuery,
   WorkflowRunViewRead,
 } from "@/client"
+import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import {
   type FilterMode,
   FilterMultiSelect,
@@ -1531,57 +1532,64 @@ function WorkflowRunsList({
     <div className="flex size-full flex-col">
       <div className="shrink-0 border-b">
         <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
-          <div className="flex shrink-0 items-center gap-1">
+          <CaseViewHeaderPortal>
             <SavedViewMenu
               resource="runs"
               workspaceId={workspaceId}
               controls={controls}
               editor={editor}
             />
-          </div>
+          </CaseViewHeaderPortal>
           <ListHeaderSearch
             placeholder="Search runs..."
             value={searchTerm}
             onChange={(event) => setSearchTerm(event.target.value)}
           />
 
-          {showPaginationControls && (
-            <div className="ml-auto flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">
-                {showingLabel ?? `${runs.length} runs`}
-              </span>
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex h-7 items-center gap-1 px-1 text-xs text-muted-foreground transition-colors",
-                  hasPreviousPage
-                    ? "hover:text-foreground"
-                    : "cursor-not-allowed opacity-50"
-                )}
-                disabled={!hasPreviousPage || isLoading}
-                onClick={goToPreviousPage}
-                aria-label="Previous page"
-              >
-                <ChevronLeftIcon className="mr-1 size-3.5" />
-                <span>Prev</span>
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex h-7 items-center gap-1 px-1 text-xs text-muted-foreground transition-colors",
-                  hasNextPage
-                    ? "hover:text-foreground"
-                    : "cursor-not-allowed opacity-50"
-                )}
-                disabled={!hasNextPage || isLoading}
-                onClick={goToNextPage}
-                aria-label="Next page"
-              >
-                <span>Next</span>
-                <ChevronRightIcon className="ml-1 size-3.5" />
-              </button>
-            </div>
-          )}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {showPaginationControls && (
+              <>
+                <span className="text-xs text-muted-foreground">
+                  {showingLabel ?? `${runs.length} runs`}
+                </span>
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 px-1 text-xs text-muted-foreground transition-colors",
+                    hasPreviousPage
+                      ? "hover:text-foreground"
+                      : "cursor-not-allowed opacity-50"
+                  )}
+                  disabled={!hasPreviousPage || isLoading}
+                  onClick={goToPreviousPage}
+                  aria-label="Previous page"
+                >
+                  <ChevronLeftIcon className="mr-1 size-3.5" />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 px-1 text-xs text-muted-foreground transition-colors",
+                    hasNextPage
+                      ? "hover:text-foreground"
+                      : "cursor-not-allowed opacity-50"
+                  )}
+                  disabled={!hasNextPage || isLoading}
+                  onClick={goToNextPage}
+                  aria-label="Next page"
+                >
+                  <span>Next</span>
+                  <ChevronRightIcon className="ml-1 size-3.5" />
+                </button>
+              </>
+            )}
+            <ListColumnPicker
+              options={RUN_COLUMN_OPTIONS}
+              visibleColumnIds={columns}
+              onToggle={(id) => toggleColumn(id as RunColumnId)}
+            />
+          </div>
         </header>
 
         {editor.mode && (
@@ -1599,7 +1607,7 @@ function WorkflowRunsList({
           />
         )}
 
-        <div className="flex flex-wrap items-center gap-2 py-2 pl-3 pr-4">
+        <div className="flex items-start gap-2 py-2 pl-3 pr-4">
           {runs.length > 0 && (
             <button
               type="button"
@@ -1621,126 +1629,124 @@ function WorkflowRunsList({
             </button>
           )}
 
-          <FilterMultiSelect
-            placeholder="Relation"
-            icon={SignalIcon}
-            value={[relation]}
-            options={RELATION_OPTIONS}
-            onChange={(value) => {
-              const nextRelation = value.at(-1) ?? "all"
-              setRelation(nextRelation)
-            }}
-            mode="include"
-            onModeChange={() => {}}
-            allowExclude={false}
-          />
-
-          <FilterMultiSelect
-            placeholder="Status"
-            icon={SignalIcon}
-            value={statusFilter}
-            options={STATUS_FILTER_OPTIONS}
-            onChange={setStatusFilter}
-            mode={statusMode}
-            onModeChange={setStatusMode}
-          />
-
-          <FilterMultiSelect
-            placeholder="Trigger"
-            icon={WebhookIcon}
-            value={triggerFilter}
-            options={TRIGGER_FILTER_OPTIONS}
-            onChange={setTriggerFilter}
-            mode="include"
-            onModeChange={() => {}}
-            allowExclude={false}
-          />
-
-          <FilterMultiSelect
-            placeholder="User"
-            icon={UserIcon}
-            value={userFilter}
-            options={userFilterOptions}
-            onChange={(values) => {
-              const nextUserId = values.at(-1)
-              setUserFilter(nextUserId ? [nextUserId] : [])
-            }}
-            mode="include"
-            onModeChange={() => {}}
-            allowExclude={false}
-            modeLabel="Triggered by"
-          />
-
-          <TimeFilterButton
-            label="Start time"
-            value={startTimeFilter}
-            onChange={setStartTimeFilter}
-          />
-
-          <TimeFilterButton
-            label="End time"
-            value={closeTimeFilter}
-            onChange={setCloseTimeFilter}
-          />
-
-          <DurationFilterButton
-            minSeconds={durationMinSeconds}
-            maxSeconds={durationMaxSeconds}
-            onChange={({ minSeconds, maxSeconds }) => {
-              setDurationMinSeconds(minSeconds)
-              setDurationMaxSeconds(maxSeconds)
-            }}
-          />
-
-          {selectedCount > 0 ? (
-            <>
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                  "border-orange-500/40 bg-orange-500/10 text-orange-700 hover:bg-orange-500/15 dark:text-orange-300",
-                  "disabled:cursor-not-allowed disabled:opacity-50"
-                )}
-                disabled={selectedRunningCount === 0 || isMutating}
-                onClick={() => setBulkCancelConfirmOpen(true)}
-              >
-                Cancel selected ({selectedRunningCount})
-              </button>
-
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                  "border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300",
-                  "disabled:cursor-not-allowed disabled:opacity-50"
-                )}
-                disabled={selectedRunningCount === 0 || isMutating}
-                onClick={() => setBulkTerminateConfirmOpen(true)}
-              >
-                Terminate selected ({selectedRunningCount})
-              </button>
-
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
-                  "border-blue-500/40 bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 dark:text-blue-300",
-                  "disabled:cursor-not-allowed disabled:opacity-50"
-                )}
-                disabled={isMutating}
-                onClick={openBulkResetDialog}
-              >
-                Reset selected ({selectedCount})
-              </button>
-            </>
-          ) : null}
-
-          <div className="ml-auto flex items-center gap-1.5">
-            <ListColumnPicker
-              options={RUN_COLUMN_OPTIONS}
-              visibleColumnIds={columns}
-              onToggle={(id) => toggleColumn(id as RunColumnId)}
+          <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <legend className="sr-only">Run filters</legend>
+            <FilterMultiSelect
+              placeholder="Relation"
+              icon={SignalIcon}
+              value={[relation]}
+              options={RELATION_OPTIONS}
+              onChange={(value) => {
+                const nextRelation = value.at(-1) ?? "all"
+                setRelation(nextRelation)
+              }}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
             />
+
+            <FilterMultiSelect
+              placeholder="Status"
+              icon={SignalIcon}
+              value={statusFilter}
+              options={STATUS_FILTER_OPTIONS}
+              onChange={setStatusFilter}
+              mode={statusMode}
+              onModeChange={setStatusMode}
+            />
+
+            <FilterMultiSelect
+              placeholder="Trigger"
+              icon={WebhookIcon}
+              value={triggerFilter}
+              options={TRIGGER_FILTER_OPTIONS}
+              onChange={setTriggerFilter}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
+            />
+
+            <FilterMultiSelect
+              placeholder="User"
+              icon={UserIcon}
+              value={userFilter}
+              options={userFilterOptions}
+              onChange={(values) => {
+                const nextUserId = values.at(-1)
+                setUserFilter(nextUserId ? [nextUserId] : [])
+              }}
+              mode="include"
+              onModeChange={() => {}}
+              allowExclude={false}
+              modeLabel="Triggered by"
+            />
+
+            <TimeFilterButton
+              label="Start time"
+              value={startTimeFilter}
+              onChange={setStartTimeFilter}
+            />
+
+            <TimeFilterButton
+              label="End time"
+              value={closeTimeFilter}
+              onChange={setCloseTimeFilter}
+            />
+
+            <DurationFilterButton
+              minSeconds={durationMinSeconds}
+              maxSeconds={durationMaxSeconds}
+              onChange={({ minSeconds, maxSeconds }) => {
+                setDurationMinSeconds(minSeconds)
+                setDurationMaxSeconds(maxSeconds)
+              }}
+            />
+
+            {selectedCount > 0 ? (
+              <>
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
+                    "border-orange-500/40 bg-orange-500/10 text-orange-700 hover:bg-orange-500/15 dark:text-orange-300",
+                    "disabled:cursor-not-allowed disabled:opacity-50"
+                  )}
+                  disabled={selectedRunningCount === 0 || isMutating}
+                  onClick={() => setBulkCancelConfirmOpen(true)}
+                >
+                  Cancel selected ({selectedRunningCount})
+                </button>
+
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
+                    "border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300",
+                    "disabled:cursor-not-allowed disabled:opacity-50"
+                  )}
+                  disabled={selectedRunningCount === 0 || isMutating}
+                  onClick={() => setBulkTerminateConfirmOpen(true)}
+                >
+                  Terminate selected ({selectedRunningCount})
+                </button>
+
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex h-6 items-center rounded-md border px-2 text-xs font-medium transition-colors",
+                    "border-blue-500/40 bg-blue-500/10 text-blue-700 hover:bg-blue-500/15 dark:text-blue-300",
+                    "disabled:cursor-not-allowed disabled:opacity-50"
+                  )}
+                  disabled={isMutating}
+                  onClick={openBulkResetDialog}
+                >
+                  Reset selected ({selectedCount})
+                </button>
+              </>
+            ) : null}
+          </fieldset>
+
+          <div className="flex shrink-0 items-center gap-1.5">
             <Tooltip>
               <TooltipTrigger asChild>
                 <div>

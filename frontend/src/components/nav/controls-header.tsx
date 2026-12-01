@@ -3000,6 +3000,9 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
         ) : (
           titleContent
         )}
+        {(pagePath === "/sessions" || pagePath === "/runs") && (
+          <CaseViewHeaderSlot />
+        )}
         {isCasesListPage && (
           <>
             <CaseViewHeaderSlot />

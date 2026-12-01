@@ -18,6 +18,7 @@ import {
   CaseMultiFilterChip,
   isDateFilterActive,
 } from "@/components/cases/case-filter-chips"
+import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import type { FilterOption } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { SESSION_STATUS_CONFIG } from "@/components/sessions/sessions-table"
@@ -271,9 +272,7 @@ export function SessionsHeader({
   return (
     <div className="shrink-0 border-b">
       <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
-        {viewMenu && (
-          <div className="flex shrink-0 items-center gap-1">{viewMenu}</div>
-        )}
+        {viewMenu && <CaseViewHeaderPortal>{viewMenu}</CaseViewHeaderPortal>}
         <ListHeaderSearch
           aria-label="Search sessions"
           placeholder="Search sessions..."
