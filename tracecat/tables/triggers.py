@@ -302,7 +302,9 @@ def queue_trigger_events(
         upsert: ``write`` is an ``INSERT ... ON CONFLICT``. Each row is an
             insert or an update by its ``xmax``, which is exact even when
             another writer inserted the key after this statement's snapshot.
-            Such an update has no old row to compare, so it counts as changed.
+            Such an update has no old row to compare, so it counts as changed:
+            a real change is never missed, at the cost of at most one extra
+            event when both writers wrote the same values.
 
     Returns:
         ``WITH written AS (write), old_rows AS (...), queued AS (INSERT INTO

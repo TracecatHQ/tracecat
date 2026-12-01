@@ -720,6 +720,11 @@ async def test_an_upsert_of_a_row_the_snapshot_missed_is_an_update(
     workflow: Workflow,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Two upserts of a new key at once: the second updates a row it never saw.
+
+    It is an update (by ``xmax``), and with no old values to compare it fires
+    as changed, even with identical values: an extra event, never a missed one.
+    """
     await _insert(tables, table, key="a", severity="low")
     on_insert = await _trigger(triggers, table, workflow, None, [INSERT])
     on_update = await _trigger(triggers, table, workflow, None, [UPDATE])
