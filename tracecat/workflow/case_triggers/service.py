@@ -390,10 +390,10 @@ class CaseTriggersService(BaseWorkspaceService):
         that has a row gets its status, name and timestamp written with it.
 
         Args:
-            check_targets: Require the right to run the trigger's other online
-                targets when the update puts it online or changes what an
-                online one matches, as ``TriggersService`` does. Set by the
-                workflow page's writes; the Triggers tab checks this itself.
+            check_targets: Require the rights to put the trigger's other
+                online targets to work (``_check_can_run_other_targets``) when
+                the update puts it online or changes what an online one
+                matches. Set by every write a person makes; Git sync does not.
         """
         title = await self._lock_workflow(workflow_id)
         updates = params.model_dump(exclude_unset=True)
@@ -461,31 +461,38 @@ class CaseTriggersService(BaseWorkspaceService):
         return case_trigger
 
     async def _check_can_run_other_targets(self, case_trigger: CaseTrigger) -> None:
-        """Require the right to run each online target besides the own workflow.
+        """Require the rights to put the trigger's other online targets to work.
+
+        Each target besides the own workflow gets every matching case event,
+        so it needs the right to run it and ``case:read``, as binding it does
+        (``TriggersService.create_binding``). A trigger whose only target is
+        its own workflow needs nothing more than it always has.
 
         Raises:
             ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
-                for such a target.
+                for such a target, or without ``case:read``.
         """
         if case_trigger.trigger_id is None:
             return
-        target_types = await self.session.scalars(
-            select(TriggerBinding.target_type)
-            .where(
-                TriggerBinding.workspace_id == self.workspace_id,
-                TriggerBinding.trigger_id == case_trigger.trigger_id,
-                TriggerBinding.status == TriggerStatus.ONLINE.value,
+        stmt = select(TriggerBinding.target_type).where(
+            TriggerBinding.workspace_id == self.workspace_id,
+            TriggerBinding.trigger_id == case_trigger.trigger_id,
+            TriggerBinding.status == TriggerStatus.ONLINE.value,
+        )
+        if case_trigger.workflow_id is not None:
+            stmt = stmt.where(
                 or_(
                     TriggerBinding.workflow_id.is_(None),
                     TriggerBinding.workflow_id != case_trigger.workflow_id,
-                ),
+                )
             )
-            .distinct()
-        )
+        target_types = list((await self.session.scalars(stmt.distinct())).all())
         for target_type in target_types:
             check_scopes(
                 self.role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
             )
+        if target_types:
+            check_scopes(self.role, "case:read")
 
     async def _write_trigger_row(
         self,
@@ -658,7 +665,7 @@ class CaseTriggersService(BaseWorkspaceService):
         """
         workflow_id = await self._lock_trigger_case_trigger(trigger_id)
         return await self._update_case_trigger(
-            workflow_id, params, trigger_name=trigger_name
+            workflow_id, params, trigger_name=trigger_name, check_targets=True
         )
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -807,6 +814,7 @@ class CaseTriggersService(BaseWorkspaceService):
         if (tag_filters := updates.get("tag_filters")) is not None:
             resolved_tags = await self._resolve_tag_filters(tag_filters)
         case_trigger = await self._lock_standalone_case_trigger(trigger_id)
+        was_online = case_trigger.status == TriggerStatus.ONLINE
         if "status" in updates and updates["status"] is not None:
             case_trigger.status = updates["status"]
         if (event_types := updates.get("event_types")) is not None:
@@ -817,6 +825,11 @@ class CaseTriggersService(BaseWorkspaceService):
             raise TracecatValidationError(
                 "event_types must be non-empty when status is online"
             )
+        makes_live = case_trigger.status == TriggerStatus.ONLINE and (
+            not was_online or "event_types" in updates or "tag_filters" in updates
+        )
+        if makes_live:
+            await self._check_can_run_other_targets(case_trigger)
         self.session.add(case_trigger)
         await self.session.flush()
         # The database trigger copies the status; writing it here keeps the

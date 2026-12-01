@@ -1039,6 +1039,100 @@ class TestScopes:
             )
 
 
+class TestActivationScopes:
+    """Putting extra targets to work by turning the trigger on, or widening
+    what it matches, needs what binding them needs: ``case:read`` too."""
+
+    @staticmethod
+    def _without_case_read(role: Role) -> Role:
+        assert role.scopes is not None
+        # ``case:update`` implies ``case:read``.
+        return role.model_copy(
+            update={"scopes": role.scopes - {"case:read", "case:update"}}
+        )
+
+    async def test_turning_on_in_the_tab_needs_case_read_for_extra_targets(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        entitlements: _Entitlements,
+    ) -> None:
+        entitlements.trigger_targets = True
+        trigger = await _add_case_trigger(session, svc_role)
+        await _bind_agent(session, svc_role, trigger)
+        assert trigger.trigger_id is not None
+        trigger_id = trigger.trigger_id
+        trigger.status = "offline"
+        await session.commit()
+        online = TriggerUpdate(status=TriggerStatus.ONLINE)
+
+        with patch.object(
+            CaseTriggersService,
+            "_ensure_workflow_has_runnable_definition",
+            AsyncMock(),
+        ):
+            with pytest.raises(ScopeDeniedError):
+                await TriggersService(
+                    session, self._without_case_read(svc_role)
+                ).update_trigger(trigger_id, online)
+            await session.rollback()
+            await TriggersService(session, svc_role).update_trigger(trigger_id, online)
+
+    async def test_own_workflow_only_needs_no_case_read(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        entitlements: _Entitlements,
+    ) -> None:
+        """Unchanged: a trigger that starts only its own workflow is turned
+        on with the scopes it always needed."""
+        trigger = await _add_case_trigger(session, svc_role)
+        assert trigger.trigger_id is not None
+        trigger_id = trigger.trigger_id
+        trigger.status = "offline"
+        await session.commit()
+
+        with patch.object(
+            CaseTriggersService,
+            "_ensure_workflow_has_runnable_definition",
+            AsyncMock(),
+        ):
+            await TriggersService(
+                session, self._without_case_read(svc_role)
+            ).update_trigger(trigger_id, TriggerUpdate(status=TriggerStatus.ONLINE))
+
+    async def test_widening_a_live_standalone_trigger_needs_case_read(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        entitlements: _Entitlements,
+    ) -> None:
+        entitlements.trigger_targets = True
+        trigger = await _add_case_trigger(session, svc_role, own_workflow=False)
+        await _bind_agent(session, svc_role, trigger)
+        assert trigger.trigger_id is not None
+        trigger_id = trigger.trigger_id
+        widen = TriggerUpdate(
+            config=CaseEventTriggerConfig(
+                kind=TriggerKind.CASE_TRIGGER,
+                event_types=[CaseEventType.CASE_UPDATED, CaseEventType.FIELDS_CHANGED],
+            )
+        )
+
+        with pytest.raises(ScopeDeniedError):
+            await TriggersService(
+                session, self._without_case_read(svc_role)
+            ).update_trigger(trigger_id, widen)
+        await session.rollback()
+        # Renaming and turning it off stay open.
+        await TriggersService(
+            session, self._without_case_read(svc_role)
+        ).update_trigger(
+            trigger_id, TriggerUpdate(name="Renamed", status=TriggerStatus.OFFLINE)
+        )
+        await TriggersService(session, svc_role).update_trigger(trigger_id, widen)
+
+
 def test_agent_session_id_is_fixed_per_binding_and_event() -> None:
     """An agent target's session is derived from the binding and event, so a
     repeat finds the session the first start made."""

@@ -846,7 +846,7 @@ class CaseTriggerOutboxDispatcher:
                 event_id=str(event.id),
                 wf_exec_id=wf_exec_id,
                 error_type=type(e).__name__,
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
             )
 
     async def _disable_invalid_trigger(
@@ -976,7 +976,7 @@ class CaseTriggerOutboxDispatcher:
             log.error(
                 "Comment workflow cannot start",
                 error_type=type(e).__name__,
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
             )
             return False
         return True
