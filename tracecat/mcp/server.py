@@ -483,8 +483,9 @@ _PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
     "Tables and cases the agent may use, each as `kind` (`table` or `case`), "
     "`resource_id`, and `access` (`read` or `write`; write includes read). "
     "The agent gets tools pinned to each resource and cannot reach others "
-    "through them. Get table IDs from `list_tables` and case IDs from "
-    "`list_cases`."
+    "through them. Binding needs `table:read` or `case:read`, plus "
+    "`table:update` or `case:update` for `write`. Get table IDs from "
+    "`list_tables` and case IDs from `list_cases`."
 )
 
 
@@ -12303,6 +12304,9 @@ async def create_agent_preset(
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to create agent preset", error=str(e))
         raise ToolError(f"Failed to create agent preset: {e}") from None
@@ -12442,6 +12446,9 @@ async def update_agent_preset(
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error(
             "Failed to update agent preset", error=str(e), preset_slug=preset_slug

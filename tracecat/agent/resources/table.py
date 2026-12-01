@@ -114,7 +114,7 @@ class LoadedTable(LoadedResource):
     table: Table
 
     def arguments(self, operation: ResourceOperation) -> type[BaseModel]:
-        # Built per call: an unsupported column fails only the tools that use it.
+        # An unsupported column fails only the tools that use it.
         match operation.name:
             case "lookup_rows":
                 names = [column.name for column in _user_columns(self.table)]
@@ -158,6 +158,8 @@ class TableResourceKind(ResourceKindSpec):
     kind = ResourceKind.TABLE
     pinned_arg = "table"
     binding_column = AgentPresetVersionResource.__table__.c.table_id
+    read_scope = "table:read"
+    update_scope = "table:update"
     operations = (
         ResourceOperation(
             name="search_rows",
@@ -215,9 +217,17 @@ class TableResourceKind(ResourceKindSpec):
         workspace_id: WorkspaceID,
         keys: Collection[str],
     ) -> dict[str, uuid.UUID]:
+        # Tables store names lowercase; an exact match wins, as in get_table_by_name.
+        lowered = {key: key.lower() for key in keys}
         rows = await session.execute(
             select(Table.name, Table.id).where(
-                Table.workspace_id == workspace_id, Table.name.in_(keys)
+                Table.workspace_id == workspace_id,
+                Table.name.in_({*keys, *lowered.values()}),
             )
         )
-        return dict(rows.tuples().all())
+        ids = dict(rows.tuples().all())
+        return {
+            key: table_id
+            for key in keys
+            if (table_id := ids.get(key) or ids.get(lowered[key])) is not None
+        }

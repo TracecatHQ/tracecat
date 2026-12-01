@@ -313,6 +313,30 @@ async def test_execute_action_tool_translates_remote_cancellation(
 
 
 @pytest.mark.anyio
+async def test_execute_action_tool_error_does_not_chain_the_original(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        authorized_action,
+        "execute_action",
+        AsyncMock(side_effect=RuntimeError("secret detail")),
+    )
+    registry_lock = RegistryLock(
+        origins={"tracecat_registry": "pinned-version"},
+        actions={"core.http_request": "tracecat_registry"},
+    )
+
+    with pytest.raises(ToolError, match="Action execution failed") as exc:
+        await trusted_server._execute_registry_action(
+            "core.http_request",
+            {"url": "https://example.com"},
+            _build_claims(registry_lock=registry_lock),
+        )
+    assert exc.value.__cause__ is None
+    assert exc.value.__context__ is None
+
+
+@pytest.mark.anyio
 async def test_execute_action_tool_surfaces_builtin_registry_sync_pending(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2124,6 +2148,30 @@ async def test_build_token_scoped_tools_lists_granted_resource_tools(
     )
     monkeypatch.setattr(trusted_server, "list_resource_tools", fake_list_resource_tools)
 
-    tools = (await trusted_server._build_token_scoped_tools(_resource_claims())).tools
+    build = await trusted_server._build_token_scoped_tools(_resource_claims())
 
-    assert [tool.name for tool in tools] == ["resource__table__alerts__search_rows"]
+    assert [tool.name for tool in build.tools] == [
+        "resource__table__alerts__search_rows"
+    ]
+    assert build.cacheable
+
+
+@pytest.mark.anyio
+async def test_listing_missing_a_resource_tool_is_not_cached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_lock_definitions(action_names, lock, organization_id):
+        return {}
+
+    async def no_resource_tools(claims):
+        return []
+
+    monkeypatch.setattr(
+        trusted_server, "fetch_tool_definitions_for_lock", fake_lock_definitions
+    )
+    monkeypatch.setattr(trusted_server, "list_resource_tools", no_resource_tools)
+
+    build = await trusted_server._build_token_scoped_tools(_resource_claims())
+
+    assert build.tools == []
+    assert not build.cacheable

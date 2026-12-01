@@ -750,6 +750,14 @@ class AgentPresetService(BaseWorkspaceService):
                     )
                 ),
             )
+        if preset.tool_approvals:
+            pruned = await self._without_stale_resource_rules(
+                preset.tool_approvals,
+                resource_bindings,
+                [spec.skill_version_id for spec in binding_specs],
+            )
+            if pruned is not None:
+                preset.tool_approvals = pruned
         await self.publish_preset_head(preset, resource_bindings=resource_bindings)
         await self.session.commit()
         await self.session.refresh(preset)
@@ -940,10 +948,9 @@ class AgentPresetService(BaseWorkspaceService):
         resource_bindings: list[ResourceBinding] | None = None
         if "resource_bindings" in params.model_fields_set:
             requested = params.resource_bindings or []
-            await self.resources.validate(requested)
-            if set(requested) != set(
-                await self.resources.for_version(preset.current_version_id)
-            ):
+            current = await self.resources.for_version(preset.current_version_id)
+            await self.resources.validate(requested, current=current)
+            if set(requested) != set(current):
                 resource_bindings = requested
                 execution_changed = True
         requested_skills = None
@@ -1109,7 +1116,7 @@ class AgentPresetService(BaseWorkspaceService):
         """
         if not any(resource_tool_key(name) for name in approvals):
             return None
-        from_skills, _ = await self.resources.skill_bindings(skill_version_ids)
+        from_skills = await self.resources.skill_bindings(skill_version_ids)
         if not (stale := stale_resource_rules(approvals, [*bindings, *from_skills])):
             return None
         return {name: v for name, v in approvals.items() if name not in stale}
@@ -3154,7 +3161,8 @@ class AgentPresetService(BaseWorkspaceService):
         """Create and flush a new immutable version from the preset head.
 
         Skills attached since the previous version must find their declared
-        tables and cases; carried-over skills drop missing ones instead.
+        tables and cases, and the caller must be able to bind them;
+        carried-over skills drop missing ones instead.
         """
         if not preset_locked:
             await self._lock_preset_row(preset.id)
@@ -3183,16 +3191,18 @@ class AgentPresetService(BaseWorkspaceService):
                 ]
             )
         )[preset.id]
-        skills_changed = {
-            binding.skill_id for binding in resolved_binding_specs
-        } != await self._version_skill_ids(preset.current_version_id)
+        previous_skill_ids = await self._version_skill_ids(preset.current_version_id)
         self._validate_effective_tool_count(
             policy,
             await self.resources.effective(
                 resource_bindings,
                 [binding.skill_version_id for binding in resolved_binding_specs],
                 model_provider=preset.model_provider,
-                require_skill_resources=skills_changed,
+                attached_skill_version_ids={
+                    binding.skill_version_id
+                    for binding in resolved_binding_specs
+                    if binding.skill_id not in previous_skill_ids
+                },
             ),
         )
         preset.enable_internet_access = (

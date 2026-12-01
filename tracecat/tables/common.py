@@ -100,7 +100,9 @@ def column_json_schema(
         case SqlType.TIMESTAMPTZ:
             schema = {"type": "string", "format": "date-time"}
         case SqlType.JSONB:
-            return {}
+            if nullable:
+                return {}
+            return {"type": ["object", "array", "string", "number", "boolean"]}
     return {"anyOf": [schema, {"type": "null"}]} if nullable else schema
 
 

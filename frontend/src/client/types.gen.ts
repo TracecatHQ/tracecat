@@ -1138,7 +1138,10 @@ export type AgentPresetResourceBindingRead = {
   kind: ResourceKind
   resource_id: string
   access: ResourceAccess
-  name: string
+  /**
+   * Table name, or case short ID; null, with no tools, when the caller cannot read the resource.
+   */
+  name?: string | null
   tools: Array<AgentPresetResourceToolRead>
 }
 
@@ -1208,7 +1211,10 @@ export type AgentPresetSkillResourceBindingRead = {
   kind: ResourceKind
   resource_id: string
   access: ResourceAccess
-  name: string
+  /**
+   * Table name, or case short ID; null, with no tools, when the caller cannot read the resource.
+   */
+  name?: string | null
   tools: Array<AgentPresetResourceToolRead>
   skill_id: string
   skill_name: string

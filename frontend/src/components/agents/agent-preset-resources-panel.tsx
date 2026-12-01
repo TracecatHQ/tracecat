@@ -216,7 +216,8 @@ function groupSkillBindings(
       groups.set(key, {
         kind: binding.kind,
         resourceId: binding.resource_id,
-        name: binding.name,
+        // Null when the viewer cannot read the resource.
+        name: binding.name ?? binding.resource_id,
         access: binding.access,
         skillNames: [binding.skill_name],
         tools: binding.tools,

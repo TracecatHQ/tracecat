@@ -5174,3 +5174,198 @@ async def test_preset_read_lists_resource_tools_with_registry_approval_defaults(
         await service.get_current_version_for_preset(preset)
     )
     assert version.skill_resource_bindings == read.skill_resource_bindings
+
+
+def _without_scopes(role: Role, *prefixes: str) -> Role:
+    assert role.scopes is not None
+    return role.model_copy(
+        update={
+            "scopes": frozenset(
+                scope for scope in role.scopes if not scope.startswith(prefixes)
+            )
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_binding_a_resource_needs_its_read_and_update_scopes(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    read_alerts = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+    )
+    write_alerts = read_alerts.model_copy(update={"access": ResourceAccess.WRITE})
+    no_tables = AgentPresetService(
+        session=session, role=_without_scopes(svc_admin_role, "table:")
+    )
+    with pytest.raises(ScopeDeniedError) as denied:
+        await no_tables.create_preset(
+            agent_preset_create_params.model_copy(
+                update={"resource_bindings": [read_alerts]}
+            )
+        )
+    assert denied.value.missing_scopes == ["table:read"]
+
+    read_only = _without_scopes(svc_admin_role, "table:")
+    assert read_only.scopes is not None
+    read_only = read_only.model_copy(
+        update={"scopes": read_only.scopes | {"table:read"}}
+    )
+    reader = AgentPresetService(session=session, role=read_only)
+    with pytest.raises(ScopeDeniedError) as denied:
+        await reader.create_preset(
+            agent_preset_create_params.model_copy(
+                update={"resource_bindings": [write_alerts]}
+            )
+        )
+    assert denied.value.missing_scopes == ["table:update"]
+    preset = await reader.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"resource_bindings": [read_alerts]}
+        )
+    )
+    with pytest.raises(ScopeDeniedError):
+        await reader.update_preset(
+            preset, AgentPresetUpdate(resource_bindings=[write_alerts])
+        )
+
+    # Editors without table scopes can still save the unchanged list.
+    preset = await no_tables.update_preset(
+        preset,
+        AgentPresetUpdate(instructions="Changed.", resource_bindings=[read_alerts]),
+    )
+    assert await no_tables.resources.for_version(preset.current_version_id) == [
+        read_alerts
+    ]
+
+
+@pytest.mark.anyio
+async def test_attaching_a_skill_needs_scopes_for_its_resources(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    skill = await _resource_skill(session, svc_admin_role, "alert-skill", ["alerts"])
+    no_tables = AgentPresetService(
+        session=session, role=_without_scopes(svc_admin_role, "table:")
+    )
+    preset = await no_tables.create_preset(agent_preset_create_params)
+
+    with pytest.raises(ScopeDeniedError) as denied:
+        await no_tables.update_preset(
+            preset,
+            AgentPresetUpdate(skills=[AgentPresetSkillBindingBase(skill_id=skill.id)]),
+        )
+    assert denied.value.missing_scopes == ["table:read"]
+
+
+@pytest.mark.anyio
+async def test_carried_over_skill_with_missing_table_does_not_block_attach(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    old = await _resource_skill(session, svc_admin_role, "alert-skill", ["alerts"])
+    new = await _resource_skill(session, svc_admin_role, "asset-skill", ["assets"])
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"skills": [AgentPresetSkillBindingBase(skill_id=old.id)]}
+        )
+    )
+    await TablesService(session=session, role=svc_admin_role).delete_table(alerts)
+
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            skills=[
+                AgentPresetSkillBindingBase(skill_id=old.id),
+                AgentPresetSkillBindingBase(skill_id=new.id),
+            ]
+        ),
+    )
+    read = await service.build_preset_read(preset)
+    assert [b.name for b in read.skill_resource_bindings] == ["assets"]
+
+
+@pytest.mark.anyio
+async def test_skill_table_reference_matches_stored_lowercase_name(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    customers = await _resource_table(session, svc_admin_role, "Customers")
+    assert customers.name == "customers"
+    skill = await _resource_skill(
+        session, svc_admin_role, "customer-skill", ["Customers"]
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"skills": [AgentPresetSkillBindingBase(skill_id=skill.id)]}
+        )
+    )
+    agent_config = await service._version_to_agent_config(
+        await service.get_current_version_for_preset(preset)
+    )
+    assert agent_config.resource_bindings == [
+        ResourceBinding(
+            kind=ResourceKind.TABLE,
+            resource_id=customers.id,
+            access=ResourceAccess.READ,
+        )
+    ]
+
+
+@pytest.mark.anyio
+async def test_preset_read_hides_resource_names_from_non_readers(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    binding = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"resource_bindings": [binding]})
+    )
+
+    no_tables = AgentPresetService(
+        session=session, role=_without_scopes(svc_admin_role, "table:")
+    )
+    [hidden] = (await no_tables.build_preset_read(preset)).resource_bindings
+    assert (hidden.resource_id, hidden.name, hidden.tools) == (alerts.id, None, [])
+
+
+@pytest.mark.anyio
+async def test_create_preset_drops_rules_for_unbound_resources(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    bound = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.READ
+    )
+    probe = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"slug": "probe", "resource_bindings": [bound]}
+        )
+    )
+    [tool, *_] = (await service.build_preset_read(probe)).resource_bindings[0].tools
+
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"tool_approvals": {tool.name: True, "core.http_request": True}}
+        )
+    )
+    assert preset.tool_approvals == {"core.http_request": True}

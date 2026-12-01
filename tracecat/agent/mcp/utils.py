@@ -90,7 +90,7 @@ def sanitize_tool_description(description: str) -> str:
     """
     collapsed = " ".join(description.split())
     if len(collapsed) > TOOL_DESCRIPTION_MAX_CHARS:
-        collapsed = f"{collapsed[:TOOL_DESCRIPTION_MAX_CHARS]}…"
+        collapsed = f"{collapsed[: TOOL_DESCRIPTION_MAX_CHARS - 1]}…"
     return collapsed
 
 

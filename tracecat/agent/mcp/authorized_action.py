@@ -7,8 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Coroutine
 from typing import Any
 
 from fastmcp.exceptions import ToolError
@@ -28,11 +27,13 @@ from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
 
 
-@contextmanager
-def action_tool_errors(action_name: str, claims: MCPTokenClaims) -> Iterator[None]:
-    """Turn registry action failures into tool errors safe to show the model."""
+async def await_with_action_tool_errors[T](
+    coro: Coroutine[Any, Any, T], action_name: str, claims: MCPTokenClaims
+) -> T:
+    """Await ``coro``, turning action failures into tool errors safe to show
+    the model."""
     try:
-        yield
+        return await coro
     except ActionExecutionError as e:
         raise ToolError(str(e)) from e
     except ExecutionError as e:
@@ -62,7 +63,8 @@ def action_tool_errors(action_name: str, claims: MCPTokenClaims) -> Iterator[Non
             workspace_id=str(claims.workspace_id),
             error_type=type(e).__name__,
         )
-        raise ToolError("Action execution failed") from None
+    # Raised after the handler so the original is not kept as __context__.
+    raise ToolError("Action execution failed")
 
 
 async def run_authorized_action(
@@ -90,18 +92,19 @@ async def run_authorized_action(
         ToolError: If the registry lock does not bind the action, or the
             action fails.
     """
-    with action_tool_errors(action_name, claims):
-        if action_name not in registry_lock.actions:
-            # The token's compile-time lock is the scope; fail closed.
-            raise ToolError(
-                f"Tool '{tool_name or action_name}' not bound in registry lock"
-            )
-        result = await execute_action(
+    if action_name not in registry_lock.actions:
+        # The token's compile-time lock is the scope; fail closed.
+        raise ToolError(f"Tool '{tool_name or action_name}' not bound in registry lock")
+    result = await await_with_action_tool_errors(
+        execute_action(
             action_name,
             args,
             claims,
             registry_lock,
             tool_call_id=tool_call_id,
             tunnel=tunnel,
-        )
-        return json.dumps(result, default=str)
+        ),
+        action_name,
+        claims,
+    )
+    return json.dumps(result, default=str)

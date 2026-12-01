@@ -89,7 +89,10 @@ import { Badge } from "@/components/ui/badge"
 import { Trace } from "@/components/ui/trace"
 import { toast } from "@/components/ui/use-toast"
 import { extensions } from "@/extensions"
-import { useAgentPreset } from "@/hooks/use-agent-presets"
+import {
+  useAgentPreset,
+  useAgentPresetVersion,
+} from "@/hooks/use-agent-presets"
 import { useAuth } from "@/hooks/use-auth"
 import {
   makeContinueMessage,
@@ -493,14 +496,26 @@ export function ChatSessionPane({
   )
   const showMessageAuthors =
     sharedByType || teammateSent || Boolean(channelSync?.enabled)
-  const { preset: agentPreset } = useAgentPreset(
-    workspaceId,
+  // Execute-only members can open the chat without reading the preset.
+  const canReadAgents = useScopeCheck("agent:read") === true
+  const agentPresetId =
     chat && "agent_preset_id" in chat ? chat.agent_preset_id : null
+  const { preset: agentPreset } = useAgentPreset(workspaceId, agentPresetId, {
+    enabled: canReadAgents,
+  })
+  // Tool names come from the version the session runs, not the current one.
+  const { presetVersion: agentPresetVersion } = useAgentPresetVersion(
+    workspaceId,
+    agentPresetId,
+    chat && "agent_preset_version_id" in chat
+      ? chat.agent_preset_version_id
+      : null,
+    { enabled: canReadAgents }
   )
   const agentName = agentPreset?.name ?? "Agent"
   const resourceToolNames = useMemo(
-    () => getResourceToolNames(agentPreset),
-    [agentPreset]
+    () => getResourceToolNames(agentPresetVersion ?? agentPreset),
+    [agentPresetVersion, agentPreset]
   )
   // Name the missing scope only where it is why a shared session is read-only.
   let readonlyDescription =

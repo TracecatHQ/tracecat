@@ -42,7 +42,7 @@ from tracecat.agent.common.types import (
     is_stdio_mcp_server,
 )
 from tracecat.agent.mcp.authorized_action import (
-    action_tool_errors,
+    await_with_action_tool_errors,
     run_authorized_action,
 )
 from tracecat.agent.mcp.internal_tools import (
@@ -97,6 +97,7 @@ from tracecat.integrations.mcp_validation import (
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
 from tracecat.registry.lock.service import RegistryLockService
+from tracecat.registry.lock.types import RegistryLock
 
 _TOKEN_TOOL_CACHE_MAX_SIZE = 256
 _USER_MCP_DISCOVERY_CACHE_TTL_SECONDS = 45.0
@@ -838,7 +839,10 @@ async def _build_token_scoped_tools(claims: MCPTokenClaims) -> _TokenScopedToolB
     return _TokenScopedToolBuild(
         tools=tools,
         failed_user_mcp_servers=failed_user_mcp_servers,
-        cacheable=not unavailable_user_mcp_tool_names and not failed_user_mcp_servers,
+        # Resource tools missing from the listing are dropped live; do not cache.
+        cacheable=not unavailable_user_mcp_tool_names
+        and not failed_user_mcp_servers
+        and len(resource_definitions) == len(claims.resource_grants),
     )
 
 
@@ -876,11 +880,11 @@ async def _execute_registry_action(
     if (registry_lock := claims.registry_lock) is None:
         # Signed tokens cannot be mutated after issue. Tokens minted before
         # this claim existed get a one-action lock as a rollout fallback.
-        with action_tool_errors(normalized_action_name, claims):
-            async with RegistryLockService.with_session() as lock_service:
-                registry_lock = await lock_service.resolve_lock_with_bindings(
-                    {normalized_action_name}
-                )
+        registry_lock = await await_with_action_tool_errors(
+            _resolve_one_action_lock(normalized_action_name),
+            normalized_action_name,
+            claims,
+        )
     return await run_authorized_action(
         normalized_action_name,
         args,
@@ -889,6 +893,11 @@ async def _execute_registry_action(
         tool_call_id=tool_call_id,
         tunnel=claims.tool_tunnels.get(normalized_action_name),
     )
+
+
+async def _resolve_one_action_lock(action_name: str) -> RegistryLock:
+    async with RegistryLockService.with_session() as lock_service:
+        return await lock_service.resolve_lock_with_bindings({action_name})
 
 
 async def _execute_user_mcp(

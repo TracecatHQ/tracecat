@@ -8,6 +8,7 @@ import {
   AgentPresetResourcesPanel,
   type ToolApprovalRule,
 } from "@/components/agents/agent-preset-resources-panel"
+import { resourceToolCount } from "@/components/agents/resource-binding-controls"
 
 jest.mock("@/components/agents/resource-binding-controls", () => ({
   ...jest.requireActual("@/components/agents/resource-binding-controls"),
@@ -267,5 +268,17 @@ describe("AgentPresetResourcesPanel approvals", () => {
     expect(
       screen.queryByText("Remove the skill to drop its resources.")
     ).toBeNull()
+  })
+})
+
+describe("resourceToolCount", () => {
+  it("counts each resource once, at its widest access", () => {
+    expect(
+      resourceToolCount([
+        { kind: "table", resourceId: TABLE_ID, access: "read" },
+        { kind: "table", resourceId: TABLE_ID, access: "write" },
+        { kind: "case", resourceId: TABLE_ID, access: "read" },
+      ])
+    ).toBe(6)
   })
 })

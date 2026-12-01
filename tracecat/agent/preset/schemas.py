@@ -13,7 +13,7 @@ from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.schemas import SkillName
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
-from tracecat.agent.types import AgentConfig, OutputType
+from tracecat.agent.types import OutputType
 from tracecat.core.schemas import Schema
 from tracecat.identifiers import WorkspaceID
 from tracecat.identifiers.workflow import WorkflowIDShort
@@ -108,8 +108,11 @@ class AgentPresetResourceToolRead(Schema):
 class AgentPresetResourceBindingRead(ResourceBinding):
     """A table or case bound to a preset, with its current name and tools."""
 
-    name: str
-    """Table name, or case short ID."""
+    name: str | None = Field(
+        default=None,
+        description="Table name, or case short ID; null, with no tools, when "
+        "the caller cannot read the resource.",
+    )
     tools: list[AgentPresetResourceToolRead]
 
 
@@ -516,46 +519,6 @@ class AgentPresetRead(AgentPresetExecutionConfig):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
-
-    def to_agent_config(self) -> AgentConfig:
-        """Convert the preset into an executable agent configuration."""
-
-        return AgentConfig(
-            model_name=self.model_name,
-            model_provider=self.model_provider,
-            catalog_id=self.catalog_id,
-            base_url=self.base_url,
-            instructions=self.instructions,
-            output_type=self.output_type,
-            actions=self.actions,
-            namespaces=self.namespaces,
-            tool_approvals=self.tool_approvals,
-            tool_tunnels=self.tool_tunnels,
-            agents=self.agents,
-            retries=self.retries,
-            enable_thinking=self.enable_thinking,
-            enable_internet_access=self.enable_internet_access,
-            library_skills=self.library_skills,
-            resource_bindings=[
-                ResourceBinding(
-                    kind=binding.kind,
-                    resource_id=binding.resource_id,
-                    access=binding.access,
-                )
-                for binding in self.resource_bindings
-            ]
-            or None,
-        )
-
-
-class AgentPresetWithConfig(AgentPresetRead):
-    """Agent preset with the resolved configuration attached."""
-
-    config: AgentConfig
-
-    @classmethod
-    def from_preset(cls, preset: AgentPresetRead) -> AgentPresetWithConfig:
-        return cls(**preset.model_dump(), config=preset.to_agent_config())
 
 
 class AgentPresetVersionReadMinimal(Schema):

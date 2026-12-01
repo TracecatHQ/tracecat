@@ -40,7 +40,7 @@ export function getResourceToolNames(
     ...(preset?.skill_resource_bindings ?? []),
   ]) {
     for (const tool of binding.tools) {
-      names.set(tool.name, binding.name)
+      if (binding.name) names.set(tool.name, binding.name)
     }
   }
   return names

@@ -1,5 +1,9 @@
 import { isMap } from "yaml"
-import { $SkillResources, type ResourceAccess } from "@/client"
+import {
+  $SkillResources,
+  $SkillTableResource,
+  type ResourceAccess,
+} from "@/client"
 import {
   readFrontmatterMetadataEntry,
   writeFrontmatterMetadataEntry,
@@ -7,6 +11,9 @@ import {
 
 /** Per-kind cap, from the backend's `SkillResources` model. */
 export const MAX_SKILL_RESOURCES = $SkillResources.properties.cases.maxItems
+
+const TABLE_NAME = $SkillTableResource.properties.name
+const TABLE_NAME_RE = new RegExp(TABLE_NAME.pattern)
 
 const HYPHENATED_UUID =
   "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
@@ -60,7 +67,8 @@ function parseEntries<K extends "name" | "id">(
   key: K,
   normalize: (value: string) => string | null
 ): Array<Record<K, string> & { access: ResourceAccess }> | null {
-  if (raw === undefined || raw === null) return []
+  // An explicit null is invalid for the backend, unlike an omitted list.
+  if (raw === undefined) return []
   if (!Array.isArray(raw) || raw.length > MAX_SKILL_RESOURCES) return null
   const entries: Array<Record<K, string> & { access: ResourceAccess }> = []
   for (const entry of raw) {
@@ -96,7 +104,9 @@ export function readSkillFrontmatterResources(
     return { valid: false, message: INVALID }
   }
   const tables = parseEntries(raw.tables, "name", (name) =>
-    name.length > 0 && name.length <= 255 ? name : null
+    name.length <= TABLE_NAME.maxLength && TABLE_NAME_RE.test(name)
+      ? name
+      : null
   )
   const cases = parseEntries(raw.cases, "id", canonicalUuid)
   if (!tables || !cases) return { valid: false, message: INVALID }

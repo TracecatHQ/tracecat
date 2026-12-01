@@ -47,6 +47,7 @@ import {
   type AgentPresetCreate,
   type AgentPresetRead,
   type AgentPresetReadMinimal,
+  type AgentPresetSkillResourceBindingRead,
   type AgentPresetSubagentEligibility,
   type AgentPresetUpdate,
   type AnyAttachedSubagentRef,
@@ -81,6 +82,7 @@ import {
 } from "@/components/agents/agent-preset-resources-panel"
 import { AgentPresetVersionSelect } from "@/components/agents/agent-preset-version-select"
 import { AgentChannelsPanel } from "@/components/agents/external-channels/agent-channels-panel"
+import { resourceToolCount } from "@/components/agents/resource-binding-controls"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   ChatHistoryDropdown,
@@ -2433,6 +2435,7 @@ function AgentPresetRail({
     savedSkillIds,
     savedNamespaces: preset?.namespaces,
     savedSkillActions: preset?.tool_policy?.skill_actions,
+    savedSkillResourceBindings: preset?.skill_resource_bindings,
     maxTools: preset?.tool_policy?.max_tools,
   })
   const { groups: channelTools, failedPlugins: failedChannelPlugins } =
@@ -2514,6 +2517,7 @@ function AgentPresetRail({
                       isSaving={isSaving}
                       maxTools={toolPolicy.maxTools}
                       skillActions={toolPolicy.skillActions}
+                      resourceToolCount={toolPolicy.resourceToolCount}
                       channelTools={channelTools}
                       onEmptied={back}
                     />
@@ -2553,6 +2557,9 @@ function AgentPresetRail({
                       savedSkillIds={savedSkillIds}
                       maxTools={preset?.tool_policy?.max_tools}
                       savedSkillActions={preset?.tool_policy?.skill_actions}
+                      savedSkillResourceBindings={
+                        preset?.skill_resource_bindings
+                      }
                       savedNamespaces={preset?.namespaces}
                       form={form}
                       isSaving={isSaving}
@@ -2975,6 +2982,7 @@ function useLiveToolPolicy({
   savedSkillIds,
   savedNamespaces,
   savedSkillActions,
+  savedSkillResourceBindings,
   maxTools,
 }: {
   workspaceId: string
@@ -2982,9 +2990,19 @@ function useLiveToolPolicy({
   savedSkillIds?: string[]
   savedNamespaces?: string[] | null
   savedSkillActions?: string[] | null
+  /** Resources the saved skills declare; unsaved skills are not counted. */
+  savedSkillResourceBindings?: AgentPresetSkillResourceBindingRead[]
   maxTools?: number | null
-}): { skillActions?: string[] | null; maxTools?: number | null } {
+}): {
+  skillActions?: string[] | null
+  maxTools?: number | null
+  resourceToolCount: number
+} {
   const skills = useWatch({ control: form.control, name: "skills" })
+  const resourceBindings = useWatch({
+    control: form.control,
+    name: "resourceBindings",
+  })
   const namespaces = useWatch({ control: form.control, name: "namespaces" })
   const selectedMcpIntegrations = useWatch({
     control: form.control,
@@ -3030,6 +3048,14 @@ function useLiveToolPolicy({
     maxTools:
       maxTools ??
       (savedSkillIds === undefined ? preview?.max_tools : undefined),
+    resourceToolCount: resourceToolCount([
+      ...(resourceBindings ?? []),
+      ...(savedSkillResourceBindings ?? []).map((binding) => ({
+        kind: binding.kind,
+        resourceId: binding.resource_id,
+        access: binding.access,
+      })),
+    ]),
   }
 }
 
@@ -3038,6 +3064,7 @@ export function AgentPresetConfigurationPanel({
   workspaceId,
   savedSkillIds,
   savedNamespaces,
+  savedSkillResourceBindings,
   form,
   isSaving,
   registryActions,
@@ -3054,6 +3081,7 @@ export function AgentPresetConfigurationPanel({
   workspaceId: string
   savedSkillIds?: string[]
   savedNamespaces?: string[] | null
+  savedSkillResourceBindings?: AgentPresetSkillResourceBindingRead[]
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   registryActions?: RegistryActionReadMinimal[]
@@ -3073,6 +3101,7 @@ export function AgentPresetConfigurationPanel({
     savedSkillIds,
     savedNamespaces,
     savedSkillActions,
+    savedSkillResourceBindings,
     maxTools,
   })
   return (
@@ -3085,6 +3114,7 @@ export function AgentPresetConfigurationPanel({
       isSaving={isSaving}
       maxTools={policy.maxTools}
       skillActions={policy.skillActions}
+      resourceToolCount={policy.resourceToolCount}
       channelTools={channelTools}
       failedChannelPlugins={failedChannelPlugins}
       onOpenGroup={onOpenGroup}
@@ -4221,7 +4251,8 @@ function presetToFormValues(preset: AgentPresetRead): AgentPresetFormValues {
           kind: binding.kind,
           resourceId: binding.resource_id,
           access: binding.access,
-          name: binding.name,
+          // Null when the viewer cannot read the resource.
+          name: binding.name ?? "",
         })
       ) ?? [],
     retries: preset.retries ?? DEFAULT_RETRIES,

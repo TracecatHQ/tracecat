@@ -170,6 +170,7 @@ export function AgentPresetRailTools({
   isSaving,
   maxTools,
   skillActions,
+  resourceToolCount,
   channelTools = NO_CHANNEL_TOOLS,
   failedChannelPlugins = NO_FAILED_PLUGINS,
   onOpenGroup,
@@ -182,6 +183,8 @@ export function AgentPresetRailTools({
   isSaving: boolean
   maxTools?: number | null
   skillActions?: string[] | null
+  /** Tools the bound tables and cases add toward `maxTools`. */
+  resourceToolCount?: number
   /** Granted by the agent's channel connections; empty when not connected. */
   channelTools?: AgentPresetChannelToolGroup[]
   /** Plugins whose channel tools could not be read. */
@@ -453,6 +456,7 @@ export function AgentPresetRailTools({
         onOpenChange={setPickerOpen}
         maxTools={maxTools}
         skillActions={skillActions ?? undefined}
+        resourceToolCount={resourceToolCount}
         disabled={isSaving}
         value={value}
         onChange={onChange}
@@ -474,6 +478,7 @@ type RailToolGroupProps = {
   isSaving: boolean
   maxTools?: number | null
   skillActions?: string[] | null
+  resourceToolCount?: number
   channelTools?: AgentPresetChannelToolGroup[]
   /** Called after "Remove all" empties the group. */
   onEmptied?: () => void
@@ -517,6 +522,7 @@ function RegistryToolGroupDetail({
   isSaving,
   maxTools,
   skillActions,
+  resourceToolCount,
   channelTools,
   onEmptied,
   ready,
@@ -702,6 +708,7 @@ function RegistryToolGroupDetail({
         onOpenChange={setPickerOpen}
         maxTools={maxTools}
         skillActions={skillActions ?? undefined}
+        resourceToolCount={resourceToolCount}
         disabled={isSaving}
         value={value}
         onChange={onChange}

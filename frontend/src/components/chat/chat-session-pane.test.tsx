@@ -30,7 +30,10 @@ import {
   ChatSessionPane,
 } from "@/components/chat/chat-session-pane"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { useAgentPreset } from "@/hooks/use-agent-presets"
+import {
+  useAgentPreset,
+  useAgentPresetVersion,
+} from "@/hooks/use-agent-presets"
 import { useGetChatVercel } from "@/hooks/use-chat"
 import { useSessionChannelSync } from "@/hooks/use-session-channel-sync"
 import type { RunningComposer, RunningComposerContext } from "@/lib/extensions"
@@ -197,6 +200,7 @@ jest.mock("@/hooks/use-session-channel-sync", () => ({
 }))
 jest.mock("@/hooks/use-agent-presets", () => ({
   useAgentPreset: jest.fn(() => ({ preset: undefined })),
+  useAgentPresetVersion: jest.fn(() => ({ presetVersion: undefined })),
   useAgentPresets: jest.fn(() => ({
     presets: [],
     presetsIsLoading: false,
@@ -1407,6 +1411,41 @@ describe("ChatSessionPane author labels", () => {
       preset.mockReturnValue({ preset: undefined } as ReturnType<
         typeof useAgentPreset
       >)
+    }
+  })
+
+  it("reads the session's pinned preset version only with agent:read", async () => {
+    const pinned = {
+      ...webChat,
+      agent_preset_version_id: "version-1",
+    } as Parameters<typeof ChatSessionPane>[0]["chat"]
+    renderChatSessionPane({ chat: pinned })
+    await screen.findByText("triage this")
+    expect(useAgentPresetVersion).toHaveBeenLastCalledWith(
+      "workspace-1",
+      "preset-1",
+      "version-1",
+      { enabled: true }
+    )
+
+    jest.mocked(useScopeCheck).mockReturnValue(false)
+    try {
+      renderChatSessionPane({ chat: pinned })
+      await waitFor(() =>
+        expect(useAgentPreset).toHaveBeenLastCalledWith(
+          "workspace-1",
+          "preset-1",
+          { enabled: false }
+        )
+      )
+      expect(useAgentPresetVersion).toHaveBeenLastCalledWith(
+        "workspace-1",
+        "preset-1",
+        "version-1",
+        { enabled: false }
+      )
+    } finally {
+      jest.mocked(useScopeCheck).mockReturnValue(true)
     }
   })
 

@@ -47,6 +47,10 @@ class ResourceKindSpec(ABC):
     A table column, not the mapped attribute, whose descriptor breaks on instances.
     """
     operations: ClassVar[tuple[ResourceOperation, ...]]
+    read_scope: ClassVar[str]
+    """Scope a user needs to see the resource, or to bind it."""
+    update_scope: ClassVar[str]
+    """Scope a user also needs to bind it with write access."""
 
     @abstractmethod
     async def load(

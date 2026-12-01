@@ -3919,8 +3919,17 @@ export const $AgentPresetResourceBindingRead = {
       $ref: "#/components/schemas/ResourceAccess",
     },
     name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Name",
+      description:
+        "Table name, or case short ID; null, with no tools, when the caller cannot read the resource.",
     },
     tools: {
       items: {
@@ -3932,7 +3941,7 @@ export const $AgentPresetResourceBindingRead = {
   },
   additionalProperties: false,
   type: "object",
-  required: ["kind", "resource_id", "access", "name", "tools"],
+  required: ["kind", "resource_id", "access", "tools"],
   title: "AgentPresetResourceBindingRead",
   description:
     "A table or case bound to a preset, with its current name and tools.",
@@ -4108,8 +4117,17 @@ export const $AgentPresetSkillResourceBindingRead = {
       $ref: "#/components/schemas/ResourceAccess",
     },
     name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Name",
+      description:
+        "Table name, or case short ID; null, with no tools, when the caller cannot read the resource.",
     },
     tools: {
       items: {
@@ -4134,7 +4152,6 @@ export const $AgentPresetSkillResourceBindingRead = {
     "kind",
     "resource_id",
     "access",
-    "name",
     "tools",
     "skill_id",
     "skill_name",
@@ -42473,8 +42490,9 @@ export const $SkillTableResource = {
   properties: {
     name: {
       type: "string",
-      maxLength: 255,
+      maxLength: 100,
       minLength: 1,
+      pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$",
       title: "Name",
     },
     access: {

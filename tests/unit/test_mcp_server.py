@@ -12627,6 +12627,39 @@ async def test_update_agent_preset_passes_resource_bindings(
         ]
 
 
+@pytest.mark.anyio
+async def test_update_agent_preset_reports_missing_resource_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            return SimpleNamespace(slug=preset_slug)
+
+        async def update_preset(self, current_preset: Any, params: Any) -> None:
+            raise ScopeDeniedError(
+                required_scopes=["table:read"], missing_scopes=["table:read"]
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    with pytest.raises(ToolError, match="Missing required scope: table:read"):
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            resource_bindings=[],
+        )
+
+
 def test_preset_mcp_tools_document_resource_bindings() -> None:
     for tool in (mcp_server.create_agent_preset, mcp_server.update_agent_preset):
         assert "resource_bindings" in (tool.__doc__ or "")

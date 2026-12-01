@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from sqlalchemy import select
 
@@ -14,12 +14,13 @@ from tracecat.agent.preset.schemas import (
     AgentPresetSkillResourceBindingRead,
 )
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
-from tracecat.agent.resources.enums import ResourceAccess
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.kinds import RESOURCE_KINDS, load_resources
 from tracecat.agent.resources.names import resource_tool_names
 from tracecat.agent.resources.policy import resource_rule_names
 from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.types import SkillResources
+from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.db.models import AgentPresetVersionResource, SkillVersion
 from tracecat.exceptions import TracecatValidationError
 from tracecat.logger import logger
@@ -38,20 +39,50 @@ class PresetResourceBindingService(BaseWorkspaceService):
 
     service_name = "agent_preset_resources"
 
-    async def validate(self, bindings: Sequence[ResourceBinding]) -> None:
-        """Check bindings are unique and name resources in this workspace."""
+    async def validate(
+        self,
+        bindings: Sequence[ResourceBinding],
+        *,
+        current: Collection[ResourceBinding] = (),
+    ) -> None:
+        """Check bindings are unique, bindable by the caller and name resources
+        in this workspace.
+
+        Bindings already in ``current`` skip the scope check, so an unchanged
+        list saves for any editor.
+
+        Raises:
+            ScopeDeniedError: If the caller may not bind a new binding.
+            TracecatValidationError: If bindings repeat or are not found.
+        """
         keys = [(binding.kind, binding.resource_id) for binding in bindings]
         if len(set(keys)) != len(keys):
             raise TracecatValidationError(
                 "Each table or case can be bound once",
                 detail={"code": "duplicate_resource_bindings"},
             )
+        self.check_can_bind(set(bindings).difference(current))
         found = await load_resources(self.session, self.workspace_id, keys)
         if missing := sorted(str(key[1]) for key in keys if key not in found):
             raise TracecatValidationError(
                 "Bound tables or cases were not found in this workspace",
                 detail={"code": "resource_bindings_not_found", "resource_ids": missing},
             )
+
+    def check_can_bind(self, bindings: Iterable[ResourceBinding]) -> None:
+        """Check the caller can read each resource, and update it for write access.
+
+        The agent uses a bound resource for every user who runs it.
+
+        Raises:
+            ScopeDeniedError: If the caller lacks a binding's scope.
+        """
+        for binding in bindings:
+            spec = RESOURCE_KINDS[binding.kind]
+            scopes = [spec.read_scope]
+            if binding.access == ResourceAccess.WRITE:
+                scopes.append(spec.update_scope)
+            check_scopes(self.role, *scopes)
 
     async def for_version(self, version_id: uuid.UUID | None) -> list[ResourceBinding]:
         """Return a version's bindings in insertion order."""
@@ -107,12 +138,24 @@ class PresetResourceBindingService(BaseWorkspaceService):
         """Attach current names and tools; deleted resources are dropped.
 
         ``tool_approvals`` are the preset's stored rules, matched to each tool.
+        A resource the caller cannot read keeps its row without its name or
+        tools, whose names embed it.
         """
         found = await load_resources(
             self.session, self.workspace_id, [(b.kind, b.resource_id) for b in bindings]
         )
+        scopes = self.role.scopes or frozenset()
+        readable = {
+            kind
+            for kind, spec in RESOURCE_KINDS.items()
+            if has_scope(scopes, spec.read_scope)
+        }
         tools = {
-            binding: resource_tool_names(binding, resource)
+            binding: (
+                resource_tool_names(binding, resource)
+                if binding.kind in readable
+                else {}
+            )
             for binding in bindings
             if (resource := found.get((binding.kind, binding.resource_id))) is not None
         }
@@ -124,7 +167,11 @@ class PresetResourceBindingService(BaseWorkspaceService):
         return [
             AgentPresetResourceBindingRead(
                 **binding.model_dump(),
-                name=found[(binding.kind, binding.resource_id)].name,
+                name=(
+                    found[(binding.kind, binding.resource_id)].name
+                    if binding.kind in readable
+                    else None
+                ),
                 tools=[
                     AgentPresetResourceToolRead(
                         name=name,
@@ -175,25 +222,25 @@ class PresetResourceBindingService(BaseWorkspaceService):
 
     async def skill_bindings(
         self, skill_version_ids: Sequence[uuid.UUID]
-    ) -> tuple[list[ResourceBinding], dict[str, list[str]]]:
-        """Resolve skill-declared resources to bindings in this workspace.
-
-        Returns:
-            The resolved bindings, and the unresolved resource names by kind.
-        """
-        declared, missing = await self._resolve_skill_references(skill_version_ids)
-        return merge_resource_bindings([binding for _, binding in declared]), missing
+    ) -> list[ResourceBinding]:
+        """Resolve skill-declared resources to bindings; missing ones are omitted."""
+        declared, _ = await self._resolve_skill_references(skill_version_ids)
+        return merge_resource_bindings([binding for _, binding in declared])
 
     async def _resolve_skill_references(
         self, skill_version_ids: Sequence[uuid.UUID]
-    ) -> tuple[list[tuple[uuid.UUID, ResourceBinding]], dict[str, list[str]]]:
+    ) -> tuple[
+        list[tuple[uuid.UUID, ResourceBinding]],
+        list[tuple[uuid.UUID, ResourceKind, str]],
+    ]:
         """Resolve each skill version's declared resources, unmerged.
 
         Returns:
-            (skill version ID, binding) pairs, and unresolved names by kind.
+            (skill version ID, binding) pairs, and (skill version ID, kind,
+            reference key) for each unresolved reference.
         """
         if not skill_version_ids:
-            return [], {}
+            return [], []
         declared = [
             (version_id, SkillResources.model_validate(resources))
             for version_id, resources in (
@@ -208,7 +255,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
             if resources is not None
         ]
         bindings: list[tuple[uuid.UUID, ResourceBinding]] = []
-        missing: dict[str, list[str]] = {}
+        unresolved: list[tuple[uuid.UUID, ResourceKind, str]] = []
         for kind, spec in RESOURCE_KINDS.items():
             references = [
                 (version_id, reference)
@@ -233,9 +280,12 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 for version_id, reference in references
                 if reference.key in ids
             )
-            if unresolved := sorted(keys - ids.keys()):
-                missing[kind] = unresolved
-        return bindings, missing
+            unresolved.extend(
+                (version_id, kind, reference.key)
+                for version_id, reference in references
+                if reference.key not in ids
+            )
+        return bindings, unresolved
 
     async def effective(
         self,
@@ -243,30 +293,42 @@ class PresetResourceBindingService(BaseWorkspaceService):
         skill_version_ids: Sequence[uuid.UUID],
         *,
         model_provider: str,
-        require_skill_resources: bool = False,
+        attached_skill_version_ids: Collection[uuid.UUID] = (),
     ) -> list[ResourceBinding]:
         """Merge preset and skill bindings and check the Bedrock cap.
 
-        Missing skill resources are dropped with a warning, or rejected with
-        ``require_skill_resources`` (set when the skills just changed).
+        ``attached_skill_version_ids`` are skills new to the preset: their
+        resources must exist and the caller must be able to bind them. Other
+        skills' missing resources are dropped with a warning.
 
         Raises:
-            TracecatValidationError: If the Bedrock cap is exceeded, or a
-                required skill resource is missing.
+            ScopeDeniedError: If the caller may not bind an attached skill's
+                resource.
+            TracecatValidationError: If the Bedrock cap is exceeded, or an
+                attached skill's resource is missing.
         """
-        skill_bindings, missing = await self.skill_bindings(skill_version_ids)
-        if missing and require_skill_resources:
+        attached = set(attached_skill_version_ids)
+        declared, unresolved = await self._resolve_skill_references(skill_version_ids)
+        if missing := _keys_by_kind(
+            (version_id, kind, key)
+            for version_id, kind, key in unresolved
+            if version_id in attached
+        ):
             raise TracecatValidationError(
                 f"Attached skills use tables or cases that do not exist: {missing}",
                 detail={"code": "skill_resources_unavailable", "missing": missing},
             )
-        if missing:
+        if unresolved:
             # Matches deleted directly-bound resources, which cascade away.
             logger.warning(
                 "Dropping skill resources that do not exist",
                 workspace_id=str(self.workspace_id),
-                missing=missing,
+                missing=_keys_by_kind(unresolved),
             )
+        self.check_can_bind(
+            binding for version_id, binding in declared if version_id in attached
+        )
+        skill_bindings = merge_resource_bindings([binding for _, binding in declared])
         merged = merge_resource_bindings(list(bindings), skill_bindings)
         if model_provider == "bedrock" and len(merged) > BEDROCK_MAX_RESOURCE_BINDINGS:
             raise TracecatValidationError(
@@ -280,3 +342,13 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 },
             )
         return merged
+
+
+def _keys_by_kind(
+    references: Iterable[tuple[uuid.UUID, ResourceKind, str]],
+) -> dict[str, list[str]]:
+    """Unresolved reference keys by kind, sorted and deduplicated."""
+    by_kind: dict[str, set[str]] = {}
+    for _, kind, key in references:
+        by_kind.setdefault(kind.value, set()).add(key)
+    return {kind: sorted(keys) for kind, keys in by_kind.items()}

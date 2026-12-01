@@ -416,7 +416,11 @@ async def _resource_tool_scope(
             agent_preparation_failed(retryable=False)
         )
     try:
-        build = await build_resource_tools(bindings, workspace_id=role.workspace_id)
+        # The tools run as a service principal; grant only actions the invoker
+        # could execute itself.
+        build = await build_resource_tools(
+            bindings, workspace_id=role.workspace_id, scopes=role.scopes or frozenset()
+        )
     except ResourceToolError as e:
         raise_application_error_from_classification(
             RuntimeErrorClassification.user(

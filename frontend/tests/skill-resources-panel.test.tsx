@@ -1,16 +1,36 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { parse } from "yaml"
 import { SkillResourcesPanel } from "@/components/skills/skill-resources-panel"
+import { toast } from "@/components/ui/use-toast"
 import {
+  MAX_SKILL_RESOURCES,
   readSkillFrontmatterResources,
   updateSkillFrontmatterResources,
 } from "@/lib/skill-resources"
 
 const CASE_ID = "00000000-0000-4000-8000-0000000000aa"
 
+type MockPickedCase = { id: string; short_id: string }
+let mockPickedCases: MockPickedCase[] = []
+
 jest.mock("@/components/cases/case-sub-cases", () => ({
-  CasePickerDialog: () => null,
+  CasePickerDialog: ({
+    open,
+    onConfirm,
+  }: {
+    open: boolean
+    onConfirm: (items: MockPickedCase[]) => unknown
+  }) =>
+    open ? (
+      <button type="button" onClick={() => onConfirm(mockPickedCases)}>
+        Confirm cases
+      </button>
+    ) : null,
 }))
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: () => true,
+}))
+jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 jest.mock("@/lib/hooks", () => ({
   useListTables: () => ({
     tables: [
@@ -51,11 +71,16 @@ describe("skill frontmatter resources", () => {
     })
   })
 
-  it("rejects entries the backend model would reject", () => {
+  it.each([
+    "    tables:\n      - id: x\n",
+    "    tables: null\n",
+    "    tables:\n",
+    "    cases: null\n",
+    "    tables:\n      - name: my-table\n",
+  ])("rejects entries the backend model would reject: %j", (resources) => {
     expect(
-      readSkillFrontmatterResources(
-        "metadata:\n  resources:\n    tables:\n      - id: x\n"
-      ).valid
+      readSkillFrontmatterResources(`metadata:\n  resources:\n${resources}`)
+        .valid
     ).toBe(false)
   })
 
@@ -170,5 +195,59 @@ describe("SkillResourcesPanel", () => {
       { name: "alerts", access: "write" },
       { name: "assets", access: "read" },
     ])
+  })
+
+  it("adds picked cases with read access", async () => {
+    mockPickedCases = [
+      { id: "00000000-0000-4000-8000-0000000000bb", short_id: "CASE-0043" },
+    ]
+    const onChange = jest.fn()
+    render(
+      <SkillResourcesPanel
+        workspaceId="ws"
+        frontmatter={FRONTMATTER}
+        onChange={onChange}
+      />
+    )
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add" }), {
+      key: "Enter",
+    })
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add case" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cases" }))
+
+    expect(parse(onChange.mock.calls[0][0]).metadata.resources.cases).toEqual([
+      { id: CASE_ID, access: "read" },
+      { id: "00000000-0000-4000-8000-0000000000bb", access: "read" },
+    ])
+    expect(toast).not.toHaveBeenCalled()
+  })
+
+  it("tells the user how many cases went over the cap", async () => {
+    mockPickedCases = Array.from(
+      { length: MAX_SKILL_RESOURCES + 1 },
+      (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        short_id: `CASE-${i + 1}`,
+      })
+    )
+    const onChange = jest.fn()
+    render(
+      <SkillResourcesPanel
+        workspaceId="ws"
+        frontmatter={FRONTMATTER}
+        onChange={onChange}
+      />
+    )
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add" }), {
+      key: "Enter",
+    })
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add case" }))
+    fireEvent.click(screen.getByRole("button", { name: "Confirm cases" }))
+
+    const cases = parse(onChange.mock.calls[0][0]).metadata.resources.cases
+    expect(cases).toHaveLength(MAX_SKILL_RESOURCES)
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "2 cases were not added" })
+    )
   })
 })

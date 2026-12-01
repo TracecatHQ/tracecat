@@ -520,12 +520,18 @@ under a group's `supersedes` namespaces are left out at run time.
 
 `resource_bindings` on `create_agent_preset` and `update_agent_preset` binds
 tables and cases (`kind`, `resource_id`, `access` of `read` or `write`).
-`get_agent_preset` returns them with each resource's current name. At run time
-the agent gets tools pinned to each bound resource, named like
-`resource.table.<name>.search_rows`; skills add their own through
-`metadata.resources` in SKILL.md. Bedrock agents can bind at most 8.
+Binding a resource needs its read scope (`table:read`, `case:read`), plus its
+update scope for `write`; attaching a skill checks the resources it declares
+the same way. `get_agent_preset` returns them with each resource's current
+name, or no name and tools if the caller cannot read it. At run time the agent
+gets tools pinned to each bound resource, named like
+`resource.table.<slug>_<hash8>.search_rows`, where the slug comes from the
+resource's name and the 8-character hash from its ID; skills add their own
+through `metadata.resources` in SKILL.md. Tools whose action the invoking user
+cannot execute are left out. Bedrock agents can bind at most 8.
 `get_agent_preset` lists those tools under `resource_bindings[].tools`, and
 the skills' resources under `skill_resource_bindings` (read-only). Each tool
-has its `action` and that action's registry `requires_approval` default; a
-`tool_approvals` rule keyed by the exact `tools[].name`, then for the action,
-overrides it.
+has its `action` and that action's registry `requires_approval` default.
+`tool_approvals` uses the first rule found: the exact `tools[].name`, then the
+tool's older names after a resource rename (`tools[].rule_names`, in order),
+then the action, then the registry default.

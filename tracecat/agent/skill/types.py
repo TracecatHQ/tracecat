@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from tracecat.agent.resources.enums import ResourceAccess
+from tracecat.tables.schemas import IDENTIFIER_PATTERN
 
 if TYPE_CHECKING:
     from tracecat.db.models import MCPIntegration, SkillVersion
@@ -79,7 +80,13 @@ class SkillTableResource(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    # Matches table names case-insensitively, as tables store them lowercase.
+    name: Annotated[
+        str,
+        StringConstraints(
+            min_length=1, max_length=100, pattern=IDENTIFIER_PATTERN.pattern
+        ),
+    ]
     access: ResourceAccess = ResourceAccess.READ
 
 

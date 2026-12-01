@@ -1,6 +1,7 @@
 """Names, operations and approvals of generated resource tools.
 
-Executor- and MCP-free so preset services and token code can import it.
+Free of the trusted server and executor so preset services and token code
+can import it.
 """
 
 from __future__ import annotations

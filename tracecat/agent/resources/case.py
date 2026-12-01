@@ -57,6 +57,8 @@ class CaseResourceKind(ResourceKindSpec):
     kind = ResourceKind.CASE
     pinned_arg = "case_id"
     binding_column = AgentPresetVersionResource.__table__.c.case_id
+    read_scope = "case:read"
+    update_scope = "case:update"
     operations = (
         ResourceOperation(
             name="get",

@@ -48,6 +48,7 @@ from tracecat.cases.service import CasesService
 from tracecat.db.models import Table, Workspace
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.tables.common import column_json_schema
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import (
     TableColumnCreate,
@@ -58,6 +59,8 @@ from tracecat.tables.schemas import (
 from tracecat.tables.service import TablesService
 
 pytestmark = pytest.mark.usefixtures("db")
+
+_ALL_SCOPES = frozenset({"*"})
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -120,7 +123,9 @@ async def test_read_binding_generates_only_read_tools(
     table = await _alerts(tables)
 
     build = await build_resource_tools(
-        [_table_binding(table, ResourceAccess.READ)], workspace_id=svc_workspace.id
+        [_table_binding(table, ResourceAccess.READ)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
 
     names = _names(build)
@@ -139,7 +144,9 @@ async def test_write_binding_types_columns_and_hides_pinned_arg(
     table = await _alerts(tables)
 
     build = await build_resource_tools(
-        [_table_binding(table, ResourceAccess.WRITE)], workspace_id=svc_workspace.id
+        [_table_binding(table, ResourceAccess.WRITE)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
 
     names = _names(build)
@@ -163,7 +170,9 @@ async def test_row_data_passes_through_for_the_tables_service_to_validate(
 ) -> None:
     table = await _alerts(tables)
     build = await build_resource_tools(
-        [_table_binding(table, ResourceAccess.WRITE)], workspace_id=svc_workspace.id
+        [_table_binding(table, ResourceAccess.WRITE)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
     grant = build.grants[_names(build)["update_row"]]
     row_id = str(uuid.uuid4())
@@ -201,7 +210,9 @@ async def test_insert_schema_requires_non_nullable_columns_without_default(
         )
     )
     build = await build_resource_tools(
-        [_table_binding(table, ResourceAccess.WRITE)], workspace_id=svc_workspace.id
+        [_table_binding(table, ResourceAccess.WRITE)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
     names = _names(build)
 
@@ -263,7 +274,9 @@ async def test_lookup_rows_can_match_null(
 ) -> None:
     table = await _alerts(tables)
     build = await build_resource_tools(
-        [_table_binding(table, ResourceAccess.READ)], workspace_id=svc_workspace.id
+        [_table_binding(table, ResourceAccess.READ)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
 
     args = await resource_tool_call_args(
@@ -283,7 +296,9 @@ async def test_binding_to_another_workspace_resource_fails(
 
     with pytest.raises(ResourceToolError) as exc:
         await build_resource_tools(
-            [_table_binding(table, ResourceAccess.READ)], workspace_id=uuid.uuid4()
+            [_table_binding(table, ResourceAccess.READ)],
+            workspace_id=uuid.uuid4(),
+            scopes=_ALL_SCOPES,
         )
     assert exc.value.code == ResourceToolErrorCode.RESOURCE_NOT_FOUND
 
@@ -294,7 +309,9 @@ async def test_rename_and_recreate_cannot_redirect_grant(
 ) -> None:
     table = await _alerts(tables)
     build = await build_resource_tools(
-        [_table_binding(table, ResourceAccess.READ)], workspace_id=svc_workspace.id
+        [_table_binding(table, ResourceAccess.READ)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
     name = _names(build)["search_rows"]
     grant = build.grants[name]
@@ -340,7 +357,9 @@ async def test_model_args_never_override_pinned_values(
 ) -> None:
     table = await _alerts(tables)
     build = await build_resource_tools(
-        [_table_binding(table, ResourceAccess.READ)], workspace_id=svc_workspace.id
+        [_table_binding(table, ResourceAccess.READ)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
 
     with pytest.raises(ResourceToolError) as exc:
@@ -374,6 +393,7 @@ async def test_case_tools_pin_case_id(
             )
         ],
         workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
     )
     name = _names(build)["add_comment"]
     assert name.startswith(f"resource.case.case_{case.case_number:04d}_")
@@ -503,7 +523,9 @@ async def test_approval_rules_survive_a_table_rename(
 ) -> None:
     alerts = await _alerts(tables, name="alerts_q4")
     binding = _table_binding(alerts, ResourceAccess.WRITE)
-    before = await build_resource_tools([binding], workspace_id=svc_workspace.id)
+    before = await build_resource_tools(
+        [binding], workspace_id=svc_workspace.id, scopes=_ALL_SCOPES
+    )
     old_insert = next(
         name for name, g in before.grants.items() if g.operation == "insert_row"
     )
@@ -513,7 +535,9 @@ async def test_approval_rules_survive_a_table_rename(
     approvals = {old_insert: True, old_search: False}
 
     await tables.update_table(alerts, TableUpdate(name="alerts_q5"))
-    after = await build_resource_tools([binding], workspace_id=svc_workspace.id)
+    after = await build_resource_tools(
+        [binding], workspace_id=svc_workspace.id, scopes=_ALL_SCOPES
+    )
     assert old_insert not in after.grants
     new_insert = next(
         name for name, g in after.grants.items() if g.operation == "insert_row"
@@ -567,3 +591,43 @@ def test_stale_resource_rules_match_bound_resources_by_id_hash() -> None:
     )
 
     assert stale_resource_rules(approvals, [binding]) == {unbound, wrong_kind}
+
+
+@pytest.mark.anyio
+async def test_only_actions_the_invoker_can_execute_are_granted(
+    tables: TablesService, svc_workspace: Workspace
+) -> None:
+    table = await _alerts(tables)
+
+    build = await build_resource_tools(
+        [_table_binding(table, ResourceAccess.WRITE)],
+        workspace_id=svc_workspace.id,
+        scopes=frozenset({"action:core.table.search_rows:execute"}),
+    )
+
+    assert set(_names(build)) == {"search_rows"}
+    assert set(build.definitions) == set(build.grants)
+
+
+@pytest.mark.anyio
+async def test_unsupported_column_skips_only_the_tools_that_use_it(
+    session: AsyncSession, tables: TablesService, svc_workspace: Workspace
+) -> None:
+    table = await _alerts(tables)
+    table.columns[0].type = "GEOMETRY"
+    await session.flush()
+
+    build = await build_resource_tools(
+        [_table_binding(table, ResourceAccess.WRITE)],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
+    )
+
+    assert set(_names(build)) == {"search_rows", "lookup_rows"}
+    assert set(build.definitions) == set(build.grants)
+
+
+def test_non_nullable_json_column_excludes_null() -> None:
+    assert column_json_schema(SqlType.JSONB, options=None, nullable=True) == {}
+    schema = column_json_schema(SqlType.JSONB, options=None, nullable=False)
+    assert "null" not in schema["type"]

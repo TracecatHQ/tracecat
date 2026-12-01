@@ -29,6 +29,7 @@ from tracecat.agent.resources.kinds import (
 from tracecat.agent.resources.names import resource_tool_names
 from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
 from tracecat.agent.tokens import MCPTokenClaims
+from tracecat.authz.controls import has_scope
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.identifiers import WorkspaceID
@@ -52,11 +53,20 @@ def _describe(
         if resource is None:
             continue
         operation = granted_operation(grant)
+        try:
+            arguments = resource.arguments(operation)
+        except ResourceToolError as e:
+            logger.warning(
+                "Skipping resource tool whose arguments cannot be described",
+                tool_name=name,
+                code=e.code,
+            )
+            continue
         description = f"{operation.summary}. {resource.description}"
         definitions[name] = MCPToolDefinition(
             name=name,
             description=sanitize_tool_description(description),
-            parameters_json_schema=resource.arguments(operation).model_json_schema(),
+            parameters_json_schema=arguments.model_json_schema(),
         )
     return definitions
 
@@ -69,9 +79,15 @@ class ResourceToolBuild:
 
 
 async def build_resource_tools(
-    bindings: Sequence[ResourceBinding], *, workspace_id: WorkspaceID
+    bindings: Sequence[ResourceBinding],
+    *,
+    workspace_id: WorkspaceID,
+    scopes: frozenset[str],
 ) -> ResourceToolBuild:
     """Mint grants for an agent's bound resources and describe their tools.
+
+    Only operations whose action ``scopes`` may execute are granted, as with
+    a preset's own actions. Tools that cannot be described are not granted.
 
     Raises:
         ResourceToolError: If a bound resource is not in the workspace.
@@ -87,12 +103,18 @@ async def build_resource_tools(
                 code=ResourceToolErrorCode.RESOURCE_NOT_FOUND,
             )
         for name, operation in resource_tool_names(binding, resource).items():
+            if not has_scope(scopes, f"action:{operation.action}:execute"):
+                continue
             grants[name] = ResourceToolGrant(
                 kind=binding.kind,
                 resource_id=binding.resource_id,
                 operation=operation.name,
             )
-    return ResourceToolBuild(grants=grants, definitions=_describe(grants, loaded))
+    definitions = _describe(grants, loaded)
+    return ResourceToolBuild(
+        grants={name: grant for name, grant in grants.items() if name in definitions},
+        definitions=definitions,
+    )
 
 
 async def list_resource_tools(claims: MCPTokenClaims) -> list[MCPToolDefinition]:
@@ -192,4 +214,6 @@ async def execute_resource_tool(
         claims.registry_lock,
         tool_name=tool_name,
         tool_call_id=tool_call_id,
+        # Resource tools run internal core actions, never customer tunnels.
+        tunnel=None,
     )

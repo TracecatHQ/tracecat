@@ -7,6 +7,7 @@ import {
   RESOURCE_KIND_UI,
   ResourceAccessSelect,
 } from "@/components/agents/resource-binding-controls"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   ListSearchField,
   ListSearchToggle,
@@ -20,6 +21,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { toast } from "@/components/ui/use-toast"
 import { useGetCase } from "@/lib/hooks"
 import {
   MAX_SKILL_RESOURCES,
@@ -101,7 +103,11 @@ function CaseResourceRow({
   workspaceId: string
   caseId: string
 }) {
-  const { caseData } = useGetCase({ caseId, workspaceId })
+  const canReadCases = useScopeCheck("case:read") === true
+  const { caseData } = useGetCase(
+    { caseId, workspaceId },
+    { enabled: canReadCases }
+  )
   return (
     <ResourceRow
       {...props}
@@ -240,7 +246,7 @@ export function SkillResourcesPanel({
       )}
       {tables.map((table, index) => (
         <ResourceRow
-          key={`table:${table.name}`}
+          key={`table:${index}:${table.name}`}
           kind="table"
           label={table.name}
           display={table.name}
@@ -252,7 +258,7 @@ export function SkillResourcesPanel({
       ))}
       {cases.map((entry, index) => (
         <CaseResourceRow
-          key={`case:${entry.id}`}
+          key={`case:${index}:${entry.id}`}
           workspaceId={workspaceId}
           caseId={entry.id}
           access={entry.access}
@@ -291,6 +297,14 @@ export function SkillResourcesPanel({
                   id,
                   access: "read" as const,
                 }))
+                const dropped =
+                  cases.length + added.length - MAX_SKILL_RESOURCES
+                if (dropped > 0) {
+                  toast({
+                    title: `${dropped} ${dropped === 1 ? "case was" : "cases were"} not added`,
+                    description: `A skill can use at most ${MAX_SKILL_RESOURCES} cases.`,
+                  })
+                }
                 write({
                   tables,
                   cases: [...cases, ...added].slice(0, MAX_SKILL_RESOURCES),

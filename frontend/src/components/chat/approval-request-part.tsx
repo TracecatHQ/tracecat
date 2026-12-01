@@ -414,7 +414,7 @@ export function ApprovalRequestPart({
                     <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
                     <ApprovalToolName
                       tool={tool}
-                      className="shrink-0 text-[12.5px] font-medium"
+                      className="min-w-0 truncate text-[12.5px] font-medium"
                     />
                     <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
                       {summarizeArgs(approval.args)}

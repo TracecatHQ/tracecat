@@ -93,6 +93,9 @@ from tracecat.agent.metrics import TurnOutcome
 from tracecat.agent.otel_config import AgentOtelConfig, ResolvedAgentOtelConfig
 from tracecat.agent.otel_delivery import OtelDeliveryPool
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
+from tracecat.agent.resources.tools import ResourceToolBuild
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.runtime.claude_code.broker import (
     ClaudeTurnRequest,
     ConcurrentSessionTurnError,
@@ -4093,3 +4096,31 @@ class TestSandboxedAgentExecutorJobCleanup:
             if read_only_dir.exists():
                 read_only_dir.chmod(0o700)
             shutil.rmtree(job_dir, ignore_errors=True)
+
+
+@pytest.mark.anyio
+async def test_resource_tools_are_built_for_the_invokers_scopes(
+    monkeypatch: pytest.MonkeyPatch, mock_role: Role
+) -> None:
+    build = AsyncMock(return_value=ResourceToolBuild(grants={}, definitions={}))
+    monkeypatch.setattr(agent_activities, "build_resource_tools", build)
+
+    @asynccontextmanager
+    async def policy_service(**_kwargs: Any) -> AsyncIterator[Any]:
+        yield SimpleNamespace(registry_approval_defaults=AsyncMock(return_value=set()))
+
+    monkeypatch.setattr(
+        agent_activities.PresetToolPolicyService, "with_session", policy_service
+    )
+    role = mock_role.model_copy(
+        update={"scopes": frozenset({"action:core.table.search_rows:execute"})}
+    )
+    binding = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=uuid.uuid4(), access=ResourceAccess.READ
+    )
+
+    await agent_activities._resource_tool_scope([binding], role=role, tool_approvals={})
+
+    build.assert_awaited_once_with(
+        [binding], workspace_id=role.workspace_id, scopes=role.scopes
+    )

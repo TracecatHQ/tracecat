@@ -3884,6 +3884,8 @@ class Case(WorkspaceModel):
             initially="DEFERRED",
         ),
         Index("ix_case_cursor_pagination", "workspace_id", "created_at", "id"),
+        # Target of the agent resource bindings' same-workspace foreign key.
+        UniqueConstraint("id", "workspace_id"),
         # Leads with parent_id so it also serves the ON DELETE SET NULL lookup
         # when a parent case is deleted.
         Index(
@@ -5729,7 +5731,11 @@ class AgentPresetVersion(WorkspaceModel):
     """
 
     __tablename__ = "agent_preset_version"
-    __table_args__ = (UniqueConstraint("workspace_id", "preset_id", "version"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "preset_id", "version"),
+        # Target of the resource bindings' same-workspace foreign key.
+        UniqueConstraint("id", "workspace_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -6514,23 +6520,32 @@ class AgentPresetVersionResource(WorkspaceModel):
         CheckConstraint("num_nonnulls(table_id, case_id) = 1", name="one_resource"),
         UniqueConstraint("preset_version_id", "table_id"),
         UniqueConstraint("preset_version_id", "case_id"),
+        # A binding never names another workspace's version, table or case.
+        ForeignKeyConstraint(
+            ["preset_version_id", "workspace_id"],
+            ["agent_preset_version.id", "agent_preset_version.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["table_id", "workspace_id"],
+            ["tables.id", "tables.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["case_id", "workspace_id"],
+            ["case.id", "case.workspace_id"],
+            ondelete="CASCADE",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
     )
     preset_version_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("agent_preset_version.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
+        UUID, nullable=False, index=True
     )
-    table_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("tables.id", ondelete="CASCADE"), nullable=True, index=True
-    )
-    case_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID, ForeignKey("case.id", ondelete="CASCADE"), nullable=True, index=True
-    )
+    table_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True, index=True)
+    case_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True, index=True)
     access: Mapped[ResourceAccess] = mapped_column(
         String(16), nullable=False, doc="read or write; write includes read"
     )
