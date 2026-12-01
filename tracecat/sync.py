@@ -8,6 +8,8 @@ from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
+from pydantic import ValidationError
+
 
 class PushStatus(StrEnum):
     """Status of a push/commit operation."""
@@ -256,6 +258,18 @@ def serializable_validation_errors(
         else:
             normalized.append({"error": safe_error})
     return normalized
+
+
+def validation_summary(exc: ValidationError) -> str:
+    """Return a short `field: message` summary of a Pydantic validation error."""
+    parts: list[str] = []
+    for error in exc.errors(include_url=False, include_input=False):
+        message = error["msg"].removeprefix("Value error, ")
+        if location := ".".join(str(item) for item in error["loc"]):
+            parts.append(f"{location}: {message}")
+        else:
+            parts.append(message)
+    return "; ".join(parts)
 
 
 def _json_safe(value: Any) -> Any:

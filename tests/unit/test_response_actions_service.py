@@ -1,0 +1,353 @@
+import uuid
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.auth.types import Role
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
+from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
+from tracecat.cases.service import CasesService, CaseTasksService
+from tracecat.db.models import ResponseAction, Workflow
+from tracecat.dsl.common import DSLInput
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
+from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.pagination import PageParams
+from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.enums import (
+    ResponseActionErrorCode,
+    ResponseActionKind,
+    ResponseActionSortBy,
+)
+from tracecat.response_actions.schemas import (
+    ResponseActionCreate,
+    ResponseActionUpdate,
+)
+from tracecat.response_actions.service import ResponseActionsService
+
+pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
+
+ACTION_NAME = "core.transform.reshape"
+
+
+@pytest.fixture
+def service(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> ResponseActionsService:
+    service = ResponseActionsService(session=session, role=svc_role)
+
+    # The test database has no synced registry; availability is the lock
+    # service's concern and is covered by its own tests.
+    async def resolve_lock(action_name: str) -> RegistryLock:
+        if not action_name.startswith("core."):
+            raise TracecatValidationError(f"Action {action_name!r} is not available")
+        return RegistryLock(
+            origins={"tracecat_registry": "test"},
+            actions={action_name: "tracecat_registry"},
+        )
+
+    monkeypatch.setattr(service, "_resolve_lock", resolve_lock)
+    return service
+
+
+async def _workflow(session: AsyncSession, role: Role, title: str) -> Workflow:
+    workflow = Workflow(
+        title=title,
+        description="",
+        status="offline",
+        alias=None,
+        workspace_id=role.workspace_id,
+    )
+    session.add(workflow)
+    await session.commit()
+    await session.refresh(workflow)
+    return workflow
+
+
+async def test_create_workflow_response_action_and_reject_duplicate(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    params = ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
+
+    created = await service.create_response_action(params)
+
+    assert created.kind == ResponseActionKind.WORKFLOW.value
+    assert created.workflow_id == workflow.id
+    assert (
+        await service.require_for_workflow(WorkflowUUID.new(workflow.id))
+    ).id == created.id
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await service.create_response_action(params)
+    assert exc_info.value.detail == {
+        "code": ResponseActionErrorCode.ALREADY_EXISTS.value
+    }
+
+
+async def test_create_rejects_unknown_workflow_and_unavailable_action(
+    service: ResponseActionsService,
+) -> None:
+    with pytest.raises(TracecatNotFoundError):
+        await service.create_response_action(
+            ResponseActionCreate(workflow_id=WorkflowUUID.new(uuid.uuid4()))
+        )
+    with pytest.raises(TracecatValidationError, match="not available"):
+        await service.create_response_action(
+            ResponseActionCreate(action_name="tools.missing.action")
+        )
+
+
+async def test_workflow_outside_response_actions_is_rejected(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Unlisted")
+
+    with pytest.raises(TracecatValidationError, match="not a response action"):
+        await service.require_for_workflow(WorkflowUUID.new(workflow.id))
+
+
+async def test_list_filters_searches_and_sorts(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    for title in ("Bravo reset", "Alpha isolate"):
+        workflow = await _workflow(session, svc_role, title)
+        await service.create_response_action(
+            ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
+        )
+    await service.create_response_action(ResponseActionCreate(action_name=ACTION_NAME))
+
+    by_name = await service.list_response_actions(page=PageParams(limit=10))
+    assert [item.title for item in by_name.items] == [
+        "Alpha isolate",
+        "Bravo reset",
+        ACTION_NAME,
+    ]
+
+    newest_first = await service.list_response_actions(
+        page=PageParams(limit=10),
+        sort_by=ResponseActionSortBy.CREATED_AT,
+        descending=True,
+    )
+    # The test session is one transaction, so timestamps tie and ID breaks it
+    assert len(newest_first.items) == 3
+
+    actions = await service.list_response_actions(
+        page=PageParams(limit=10), kind=ResponseActionKind.ACTION
+    )
+    assert [item.action_name for item in actions.items] == [ACTION_NAME]
+
+    found = await service.list_response_actions(
+        page=PageParams(limit=10), search="ISOL"
+    )
+    assert [item.title for item in found.items] == ["Alpha isolate"]
+
+
+async def test_list_pages_with_cursor(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    for title in ("A", "B", "C"):
+        workflow = await _workflow(session, svc_role, title)
+        await service.create_response_action(
+            ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
+        )
+
+    first = await service.list_response_actions(page=PageParams(limit=2))
+    assert [item.title for item in first.items] == ["A", "B"]
+    assert first.next_cursor is not None
+
+    second = await service.list_response_actions(
+        page=PageParams(limit=2, cursor=first.next_cursor)
+    )
+    assert [item.title for item in second.items] == ["C"]
+    assert second.next_cursor is None
+
+
+async def test_delete_is_blocked_while_a_case_task_uses_it(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    response_action = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    case = await CasesService(session=session, role=svc_role).create_case(
+        CaseCreate(
+            summary="Case",
+            description="",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    tasks = CaseTasksService(session=session, role=svc_role)
+    task = await tasks.create_task(
+        case.id, CaseTaskCreate(title="Run it", response_action_id=response_action.id)
+    )
+    assert task.response_action_id == response_action.id
+    assert task.workflow_id is None
+
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await service.delete_response_action(response_action.id)
+    assert exc_info.value.detail == {
+        "code": ResponseActionErrorCode.IN_USE.value,
+        "referenced_by": [str(task.id)],
+    }
+    listed = await service.list_response_actions(page=PageParams(limit=10))
+    assert listed.items[0].task_count == 1
+
+    await tasks.delete_task(task.id)
+    await service.delete_response_action(response_action.id)
+    remaining = await session.scalar(
+        select(ResponseAction.id).where(ResponseAction.id == response_action.id)
+    )
+    assert remaining is None
+
+
+async def test_action_runs_as_one_step_workflow_with_saved_args(
+    service: ResponseActionsService,
+) -> None:
+    response_action = await service.create_response_action(
+        ResponseActionCreate(
+            action_name=ACTION_NAME, args={"value": "${{ TRIGGER.case_id }}"}
+        )
+    )
+
+    target = await service.build_run_target(response_action)
+
+    assert target.wf_id == WorkflowUUID.new(response_action.id)
+    assert isinstance(target.dsl, DSLInput)
+    assert [(a.action, a.args) for a in target.dsl.actions] == [
+        (ACTION_NAME, {"value": "${{ TRIGGER.case_id }}"})
+    ]
+    assert target.registry_lock is not None
+
+
+async def test_workflow_response_action_args_are_its_trigger_defaults(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Workflow")
+    response_action = await service.create_response_action(
+        ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
+    )
+
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(args={"a": 1})
+    )
+    assert updated.args == {"a": 1}
+    assert await service.workflow_trigger_defaults(workflow.id) == {"a": 1}
+    with pytest.raises(TracecatValidationError, match="not published"):
+        await service.build_run_target(response_action)
+
+
+async def test_workflow_custom_icon_is_saved_and_color_follows_lucide(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Workflow")
+    response_action = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            icon="lucide:shield-check",
+            icon_color="#ef4444",
+        )
+    )
+    read = (await service.to_read([response_action]))[0]
+    assert (read.icon, read.icon_color) == ("lucide:shield-check", "#ef4444")
+
+    # Leaving a field out keeps it.
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(icon_color="#22c55e")
+    )
+    assert (updated.icon, updated.icon_color) == ("lucide:shield-check", "#22c55e")
+
+    # A logo has no color, so the saved one is dropped.
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(icon="logo:tools.slack")
+    )
+    assert (updated.icon, updated.icon_color) == ("logo:tools.slack", None)
+    with pytest.raises(TracecatValidationError):
+        await service.update_response_action(
+            response_action.id, ResponseActionUpdate(icon_color="#22c55e")
+        )
+
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(icon=None)
+    )
+    assert (updated.icon, updated.icon_color) == (None, None)
+
+
+async def test_custom_icon_is_rejected_for_registry_actions(
+    service: ResponseActionsService,
+) -> None:
+    with pytest.raises(ValueError):
+        ResponseActionCreate(action_name=ACTION_NAME, icon="lucide:zap")
+    with pytest.raises(ValueError):
+        ResponseActionCreate(action_name=ACTION_NAME, icon="shield")
+    response_action = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    with pytest.raises(TracecatValidationError):
+        await service.update_response_action(
+            response_action.id, ResponseActionUpdate(icon="lucide:zap")
+        )
+
+
+async def test_actions_search_and_sort_by_their_displayed_title(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    await service.create_response_action(
+        ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
+    )
+    # Sorts under its identifier ("tools...") unless the title is used
+    session.add(
+        ResponseAction(
+            workspace_id=svc_role.workspace_id,
+            kind="action",
+            action_name="tools.example.lookup_host",
+            title="Find host",
+        )
+    )
+    await session.commit()
+
+    by_name = await service.list_response_actions(page=PageParams(limit=10))
+    assert [item.title for item in by_name.items] == ["Find host", "Isolate endpoint"]
+
+    found = await service.list_response_actions(
+        page=PageParams(limit=10), search="find host"
+    )
+    assert [item.action_name for item in found.items] == ["tools.example.lookup_host"]
+
+
+async def test_title_and_description_override_the_workflow_until_cleared(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    response_action = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            title="Contain host",
+            description="Network-isolate the host on the case.",
+        )
+    )
+    read = (await service.to_read([response_action]))[0]
+    assert (read.title, read.description) == (
+        "Contain host",
+        "Network-isolate the host on the case.",
+    )
+
+    found = await service.list_response_actions(
+        page=PageParams(limit=10), search="contain"
+    )
+    assert [item.id for item in found.items] == [response_action.id]
+
+    # Saving the workflow's own title is not an override
+    updated = await service.update_response_action(
+        response_action.id,
+        ResponseActionUpdate(title="Isolate endpoint", description=None),
+    )
+    assert updated.title is None
+    assert updated.description is None
+    read = (await service.to_read([updated]))[0]
+    assert (read.title, read.description) == ("Isolate endpoint", None)

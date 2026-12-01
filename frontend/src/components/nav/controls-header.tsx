@@ -91,6 +91,7 @@ import {
   FolderPathBreadcrumb,
   normalizeFolderPath,
 } from "@/components/nav/folder-path-breadcrumb"
+import { CreateResponseActionButton } from "@/components/response-actions/create-response-action-dialog"
 import { CreateSkillButton } from "@/components/skills/create-skill-button"
 import { SkillLibrarySkillActions } from "@/components/skills/skill-library-skill-view"
 import {
@@ -365,6 +366,20 @@ function TablesActions() {
         onOpenChange={(open) => setActiveDialog(open ? "folder" : null)}
         parentPath={currentFolderPath}
       />
+    </>
+  )
+}
+
+function ResponseActionsHeaderActions() {
+  const canManage = useScopeCheck("workflow:update") === true
+  return (
+    <>
+      <WorkspaceResourceSyncActions
+        label="response actions"
+        branchSlug="response-actions"
+        resources={["response_action"]}
+      />
+      {canManage ? <CreateResponseActionButton /> : null}
     </>
   )
 }
@@ -2712,6 +2727,13 @@ function getPageConfig(
   if (pagePath.startsWith("/actions")) {
     return {
       title: "Actions",
+    }
+  }
+
+  if (pagePath.startsWith("/response-actions")) {
+    return {
+      title: "Response actions",
+      actions: <ResponseActionsHeaderActions />,
     }
   }
 

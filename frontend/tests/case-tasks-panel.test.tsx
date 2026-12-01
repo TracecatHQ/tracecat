@@ -4,15 +4,15 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { CaseRead, CaseTaskRead, WorkflowReadMinimal } from "@/client"
+import type { CaseRead, CaseTaskRead, ResponseActionRead } from "@/client"
 import { CaseTasksPanel } from "@/components/cases/case-tasks-panel"
+import { useAllResponseActions } from "@/hooks/use-response-actions"
 import { useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
   useCaseTasks,
   useCreateCaseTask,
   useDeleteCaseTask,
   useUpdateCaseTask,
-  useWorkflowManager,
 } from "@/lib/hooks"
 
 jest.mock("@/lib/hooks", () => ({
@@ -20,7 +20,22 @@ jest.mock("@/lib/hooks", () => ({
   useCreateCaseTask: jest.fn(),
   useUpdateCaseTask: jest.fn(),
   useDeleteCaseTask: jest.fn(),
-  useWorkflowManager: jest.fn(),
+}))
+
+jest.mock("@/hooks/use-response-actions", () => ({
+  useAllResponseActions: jest.fn(),
+  useRunResponseAction: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}))
+
+jest.mock("@/hooks/use-workflow-runs", () => ({
+  useCaseTaskWorkflowRuns: () => ({
+    runs: [],
+    isLoading: false,
+    error: null,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: jest.fn(),
+  }),
 }))
 
 jest.mock("@/hooks/use-workspace", () => ({
@@ -66,8 +81,8 @@ const mockUseUpdateCaseTask = useUpdateCaseTask as jest.MockedFunction<
 const mockUseDeleteCaseTask = useDeleteCaseTask as jest.MockedFunction<
   typeof useDeleteCaseTask
 >
-const mockUseWorkflowManager = useWorkflowManager as jest.MockedFunction<
-  typeof useWorkflowManager
+const mockUseAllResponseActions = useAllResponseActions as jest.MockedFunction<
+  typeof useAllResponseActions
 >
 const mockUseWorkspaceMembers = useWorkspaceMembers as jest.MockedFunction<
   typeof useWorkspaceMembers
@@ -100,6 +115,7 @@ function makeTask(overrides: Partial<CaseTaskRead> = {}): CaseTaskRead {
     status: "todo",
     assignee: null,
     workflow_id: null,
+    response_action_id: null,
     ...overrides,
   }
 }
@@ -165,11 +181,19 @@ describe("CaseTasksPanel", () => {
       deleteTaskIsPending: false,
       deleteTaskError: null,
     } as unknown as ReturnType<typeof useDeleteCaseTask>)
-    mockUseWorkflowManager.mockReturnValue({
-      workflows: [
-        { id: "wf-1", title: "Containment workflow" },
-      ] as WorkflowReadMinimal[],
-    } as unknown as ReturnType<typeof useWorkflowManager>)
+    mockUseAllResponseActions.mockReturnValue({
+      responseActions: [
+        {
+          id: "ta-1",
+          kind: "workflow",
+          title: "Containment workflow",
+          workflow_id: "wf-1",
+          workflow_published: true,
+        },
+      ] as ResponseActionRead[],
+      isLoading: false,
+      error: null,
+    })
     mockUseWorkspaceMembers.mockReturnValue({
       members: [
         {
@@ -185,7 +209,7 @@ describe("CaseTasksPanel", () => {
 
   // --- Read mode ----------------------------------------------------------
 
-  it("renders a row per task with an inert title", () => {
+  it("renders a row per task without opening the composer from the title", () => {
     setTasks([
       makeTask({ id: "t1", title: "Plain task" }),
       makeTask({ id: "t2", title: "Documented task", description: "Notes" }),
@@ -195,10 +219,7 @@ describe("CaseTasksPanel", () => {
 
     expect(screen.getByText("Plain task")).toBeInTheDocument()
     expect(screen.getByText("Documented task")).toBeInTheDocument()
-    // Titles are text, not buttons: clicking them must do nothing.
-    expect(
-      screen.queryByRole("button", { name: "Plain task" })
-    ).not.toBeInTheDocument()
+    // The title opens the details drawer, never the composer.
     fireEvent.click(screen.getByText("Plain task"))
     expect(screen.queryByLabelText("Task title")).not.toBeInTheDocument()
   })
@@ -220,50 +241,37 @@ describe("CaseTasksPanel", () => {
     ).toEqual(["Alpha", "bravo", "Task 2", "Task 10"])
   })
 
-  it("hides the description until the chevron expands it", () => {
+  it("opens the task details drawer from the title instead of expanding the row", () => {
     setTasks([
       makeTask({ id: "t1", title: "Documented task", description: "- a" }),
     ])
 
     renderPanel()
 
-    // Collapsed at rest: the chevron is the only trace of the description.
-    expect(
-      screen.queryByTestId("task-description-viewer")
-    ).not.toBeInTheDocument()
-    const chevron = screen.getByRole("button", { name: "Show description" })
-    expect(chevron).toHaveAttribute("aria-expanded", "false")
-
-    fireEvent.click(chevron)
-    expect(screen.getByTestId("task-description-viewer")).toHaveTextContent(
-      "- a"
-    )
-
-    fireEvent.click(screen.getByRole("button", { name: "Hide description" }))
-    expect(
-      screen.queryByTestId("task-description-viewer")
-    ).not.toBeInTheDocument()
-  })
-
-  it("renders neither a chevron nor a description region when the description is empty", () => {
-    setTasks([makeTask({ id: "t1", title: "Plain task" })])
-
-    renderPanel()
-
-    expect(
-      screen.queryByTestId("task-description-viewer")
-    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Show description" })
     ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("task-description-viewer")
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "View task details: Documented task",
+      })
+    )
+    expect(screen.getByTestId("task-description-viewer")).toHaveTextContent(
+      "- a"
+    )
   })
 
-  it("orders one dense line: status, title, then the priority/assignee/workflow cluster", () => {
+  it("orders one dense line: status, title, then the workflow/priority/assignee cluster", () => {
     setTasks([
       makeTask({
         id: "t1",
         title: "Ordered task",
         workflow_id: "wf-1",
+        response_action_id: "ta-1",
         assignee: {
           id: "user-1",
           email: "analyst@example.com",
@@ -282,9 +290,9 @@ describe("CaseTasksPanel", () => {
     const sequence = [
       screen.getByRole("button", { name: /change status/i }),
       screen.getByText("Ordered task"),
+      screen.getByRole("button", { name: /run workflow/i }),
       screen.getByRole("button", { name: /set priority/i }),
       screen.getByRole("button", { name: /assign to/i }),
-      screen.getByRole("button", { name: /run workflow/i }),
     ]
     for (let i = 0; i < sequence.length - 1; i++) {
       // DOCUMENT_POSITION_FOLLOWING: the next element comes after this one.
@@ -334,6 +342,7 @@ describe("CaseTasksPanel", () => {
         id: "t1",
         description: "Has description",
         workflow_id: "wf-1",
+        response_action_id: "ta-1",
         assignee: {
           id: "user-1",
           email: "analyst@example.com",
@@ -519,7 +528,7 @@ describe("CaseTasksPanel", () => {
   // --- Workflow pill: run in read mode ------------------------------------
 
   it("runs the linked workflow from the pill instead of a play button", () => {
-    setTasks([makeTask({ workflow_id: "wf-1" })])
+    setTasks([makeTask({ workflow_id: "wf-1", response_action_id: "ta-1" })])
 
     renderPanel()
 
@@ -538,7 +547,7 @@ describe("CaseTasksPanel", () => {
   })
 
   it("hides the workflow pill entirely when no workflow is set", () => {
-    setTasks([makeTask({ workflow_id: null })])
+    setTasks([makeTask({ response_action_id: null })])
 
     renderPanel()
 
@@ -584,7 +593,7 @@ describe("CaseTasksPanel", () => {
       status: "todo",
       priority: "unknown",
       assignee_id: null,
-      workflow_id: null,
+      response_action_id: null,
     })
     // default_trigger_values must never ride along — sending it as null
     // erases trigger defaults written by WorkflowTriggerDialog.
@@ -714,7 +723,7 @@ describe("CaseTasksPanel", () => {
       screen.getByRole("menuitem", { name: /set priority/i })
     ).toBeInTheDocument()
     expect(
-      screen.getByRole("menuitem", { name: /set workflow/i })
+      screen.getByRole("menuitem", { name: /set action/i })
     ).toBeInTheDocument()
     expect(
       screen.getByRole("menuitem", { name: /edit task/i })
@@ -775,7 +784,7 @@ describe("CaseTasksPanel", () => {
       status: "todo",
       priority: "unknown",
       assignee_id: null,
-      workflow_id: null,
+      response_action_id: null,
     })
     // default_trigger_values must never ride along — sending it as null
     // erases trigger defaults written by WorkflowTriggerDialog.
@@ -793,7 +802,7 @@ describe("CaseTasksPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Create task" }))
     await user.keyboard("Run containment")
-    fireEvent.click(screen.getByRole("button", { name: "Workflow" }))
+    fireEvent.click(screen.getByRole("button", { name: "Action" }))
     fireEvent.click(
       await screen.findByRole("option", { name: /containment workflow/i })
     )
@@ -802,7 +811,7 @@ describe("CaseTasksPanel", () => {
     await waitFor(() => expect(createTask).toHaveBeenCalledTimes(1))
     expect(createTask.mock.calls[0][0]).toMatchObject({
       title: "Run containment",
-      workflow_id: "wf-1",
+      response_action_id: "ta-1",
     })
   })
 
@@ -810,8 +819,10 @@ describe("CaseTasksPanel", () => {
     renderPanel()
 
     fireEvent.click(screen.getByRole("button", { name: "Create task" }))
-    fireEvent.click(screen.getByRole("button", { name: "Workflow" }))
-    const search = await screen.findByPlaceholderText("Search workflows…")
+    fireEvent.click(screen.getByRole("button", { name: "Action" }))
+    const search = await screen.findByPlaceholderText(
+      "Search response actions…"
+    )
     fireEvent.keyDown(search, { key: "Escape" })
 
     // Radix portals the palette, but React synthetic events still bubble
@@ -819,7 +830,7 @@ describe("CaseTasksPanel", () => {
     // instead of letting it cancel the card underneath.
     await waitFor(() =>
       expect(
-        screen.queryByPlaceholderText("Search workflows…")
+        screen.queryByPlaceholderText("Search response actions…")
       ).not.toBeInTheDocument()
     )
     expect(screen.getByPlaceholderText("Task title")).toBeInTheDocument()

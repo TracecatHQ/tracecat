@@ -115,6 +115,7 @@
               "automations/cases/linked-rows",
               "automations/cases/sub-cases",
               "automations/cases/tasks",
+              "automations/cases/response-actions",
               "automations/cases/correlations",
               "automations/cases/agent-mentions",
               "automations/cases/workflow-triggers",

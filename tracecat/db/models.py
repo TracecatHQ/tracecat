@@ -3951,6 +3951,11 @@ class CaseComment(WorkspaceModel):
         nullable=True,
         doc="Workflow alias snapshot captured when the comment was created.",
     )
+    workflow_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Registry action the comment ran instead of a workflow, if any.",
+    )
     workflow_wf_exec_id: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
@@ -4185,6 +4190,58 @@ class CaseTriggerOutbox(WorkspaceModel):
     )
 
 
+class ResponseAction(WorkspaceModel):
+    """A workflow or registry action that case tasks and comment commands may run."""
+
+    __tablename__ = "response_action"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "workflow_id"),
+        UniqueConstraint("workspace_id", "action_name"),
+        CheckConstraint(
+            "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
+            " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
+            name="kind_target",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    action_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Display title. Defaults to the action's registry title when added.",
+    )
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Custom icon of a workflow: `lucide:<name>` or `logo:<icon key>`.",
+    )
+    icon_color: Mapped[str | None] = mapped_column(
+        String(7), nullable=True, doc="Hex color of a lucide custom icon."
+    )
+    args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Default arguments for an action; may hold TRIGGER expressions.",
+    )
+
+    workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+
+
 class CaseTask(WorkspaceModel):
     __tablename__ = "case_task"
 
@@ -4224,6 +4281,12 @@ class CaseTask(WorkspaceModel):
         ForeignKey("workflow.id", ondelete="SET NULL"),
         nullable=True,
     )
+    response_action_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("response_action.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     default_trigger_values: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,
@@ -4233,6 +4296,9 @@ class CaseTask(WorkspaceModel):
     case: Mapped[Case] = relationship("Case", back_populates="tasks")
     assignee: Mapped[User | None] = relationship("User", lazy="selectin")
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+    response_action: Mapped[ResponseAction | None] = relationship(
+        "ResponseAction", lazy="selectin"
+    )
 
 
 class Interaction(WorkspaceModel):
