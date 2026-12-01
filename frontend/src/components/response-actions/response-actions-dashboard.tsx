@@ -31,6 +31,7 @@ import {
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
+import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { RowTimestamps } from "@/components/timestamps"
 import {
   AlertDialog,
@@ -82,11 +83,6 @@ const RESPONSE_ACTION_SORT_OPTIONS: Array<
   { value: "created_at", label: "Created", icon: ClockPlusIcon },
   { value: "updated_at", label: "Updated", icon: PencilLineIcon },
 ]
-
-const ACTION_TYPE_LABELS: Record<string, string> = {
-  udf: "Python UDF",
-  template: "YAML template",
-}
 
 const badgeClassName = "h-5 px-2 text-[10px] font-normal"
 
@@ -299,10 +295,6 @@ function ResponseActionRow({
     : responseAction.action_name
   const taskCount = responseAction.task_count ?? 0
   const inUse = taskCount > 0
-  let typeLabel = "Workflow"
-  if (!isWorkflow) {
-    typeLabel = ACTION_TYPE_LABELS[responseAction.action_type ?? ""] ?? "Action"
-  }
 
   return (
     <Item
@@ -348,9 +340,7 @@ function ResponseActionRow({
             Unavailable
           </Badge>
         ) : null}
-        <Badge variant="secondary" className={badgeClassName}>
-          {typeLabel}
-        </Badge>
+        <ResponseActionTypeBadge responseAction={responseAction} />
         <Badge variant="secondary" className={badgeClassName}>
           {taskCount} {taskCount === 1 ? "task" : "tasks"}
         </Badge>

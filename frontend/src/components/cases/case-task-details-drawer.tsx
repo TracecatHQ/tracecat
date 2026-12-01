@@ -22,6 +22,7 @@ import {
 import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
 import { WorkflowExecutionStatusIcon } from "@/components/executions/nav"
 import { getIcon } from "@/components/icons"
+import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -45,11 +46,6 @@ export interface CaseTaskDetailsDrawerProps {
   workspaceId: string
   open: boolean
   onOpenChange: (open: boolean) => void
-}
-
-const ACTION_TYPE_LABELS: Record<string, string> = {
-  udf: "Python UDF",
-  template: "YAML template",
 }
 
 /**
@@ -226,10 +222,6 @@ function ResponseActionSection({
   const subtitle = isWorkflow
     ? responseAction.workflow_alias
     : responseAction.action_name
-  let typeLabel = "Workflow"
-  if (!isWorkflow) {
-    typeLabel = ACTION_TYPE_LABELS[responseAction.action_type ?? ""] ?? "Action"
-  }
   return (
     <DetailCard title="Response action" count={1}>
       <div className="flex items-center gap-3 px-3 py-2.5">
@@ -257,12 +249,7 @@ function ResponseActionSection({
             </span>
           ) : null}
         </div>
-        <Badge
-          variant="secondary"
-          className="h-5 shrink-0 px-2 text-[10px] font-normal"
-        >
-          {typeLabel}
-        </Badge>
+        <ResponseActionTypeBadge responseAction={responseAction} />
         <Button
           variant="outline"
           size="sm"
