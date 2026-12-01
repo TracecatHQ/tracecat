@@ -1007,6 +1007,7 @@ class TestScopes:
         """Turning a case trigger on from the workflow page makes its other
         targets live, so it needs the right to run them, as the Triggers tab
         does."""
+        entitlements.trigger_targets = True
         trigger = await _add_case_trigger(session, svc_role)
         await _bind_agent(session, svc_role, trigger)
         assert trigger.workflow_id is not None and svc_role.scopes is not None
@@ -1100,6 +1101,35 @@ class TestActivationScopes:
             await TriggersService(
                 session, self._without_case_read(svc_role)
             ).update_trigger(trigger_id, TriggerUpdate(status=TriggerStatus.ONLINE))
+
+    async def test_without_the_entitlement_extra_targets_need_nothing(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        entitlements: _Entitlements,
+    ) -> None:
+        """After a downgrade the extra targets do not run, so turning the
+        trigger on needs only what its own workflow needs."""
+        trigger = await _add_case_trigger(session, svc_role)
+        await _bind_agent(session, svc_role, trigger)
+        assert trigger.workflow_id is not None and svc_role.scopes is not None
+        workflow_id = WorkflowUUID.new(trigger.workflow_id)
+        trigger.status = "offline"
+        await session.commit()
+        limited = self._without_case_read(svc_role)
+        assert limited.scopes is not None
+        no_agent = limited.model_copy(
+            update={"scopes": limited.scopes - {"agent:execute"}}
+        )
+
+        with patch.object(
+            CaseTriggersService,
+            "_ensure_workflow_has_runnable_definition",
+            AsyncMock(),
+        ):
+            await CaseTriggersService(session, no_agent).update_case_trigger(
+                workflow_id, CaseTriggerUpdate(status="online")
+            )
 
     async def test_widening_a_live_standalone_trigger_needs_case_read(
         self,

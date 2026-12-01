@@ -126,13 +126,16 @@ function TriggerDetailBody({
     "workflow_id" in trigger.config && trigger.config.workflow_id
       ? workflowUuidToShortId(trigger.config.workflow_id)
       : null
-  // The kind may need its own scopes too, such as schedule:update.
+  // The kind may need its own scopes too, such as schedule:update. A trigger
+  // with no workflow of its own changes no workflow.
+  const kindScopes =
+    trigger.kind === "case_trigger" && ownWorkflowId === null
+      ? definition?.targetsScopes
+      : definition?.scopes
   const canUpdate =
-    canUpdateTriggers === true &&
-    hasScopes(definition?.scopes.update ?? []) === true
+    canUpdateTriggers === true && hasScopes(kindScopes?.update ?? []) === true
   const canDelete =
-    canDeleteTriggers === true &&
-    hasScopes(definition?.scopes.delete ?? []) === true
+    canDeleteTriggers === true && hasScopes(kindScopes?.delete ?? []) === true
   const Icon = definition?.icon ?? ZapIcon
   const canRunTarget = useCanRunTarget()
   // Putting the trigger online makes every online target live, so the API

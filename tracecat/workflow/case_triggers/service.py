@@ -291,12 +291,17 @@ class CaseTriggersService(BaseWorkspaceService):
         create_missing_tags: bool = False,
         commit: bool = True,
     ) -> CaseTrigger:
-        """Apply case-trigger config from sync without checking entitlements."""
+        """Apply case-trigger config from sync without checking entitlements.
+
+        The repository is the source of truth, so neither are the rights to
+        run the trigger's other targets checked.
+        """
         return await self._upsert_case_trigger(
             workflow_id,
             params,
             create_missing_tags=create_missing_tags,
             commit=commit,
+            check_targets=False,
         )
 
     async def _upsert_case_trigger(
@@ -306,7 +311,7 @@ class CaseTriggersService(BaseWorkspaceService):
         *,
         create_missing_tags: bool = False,
         commit: bool = True,
-        check_targets: bool = False,
+        check_targets: bool = True,
     ) -> CaseTrigger:
         await self._lock_workflow(workflow_id)
         try:
@@ -381,7 +386,7 @@ class CaseTriggersService(BaseWorkspaceService):
         commit: bool = True,
         trigger_name: str | None = None,
         as_trigger: bool = False,
-        check_targets: bool = False,
+        check_targets: bool = True,
     ) -> CaseTrigger:
         """Apply ``params`` and keep the case trigger's trigger row in step.
 
@@ -393,7 +398,7 @@ class CaseTriggersService(BaseWorkspaceService):
             check_targets: Require the rights to put the trigger's other
                 online targets to work (``_check_can_run_other_targets``) when
                 the update puts it online or changes what an online one
-                matches. Set by every write a person makes; Git sync does not.
+                matches. On by default; only Git sync turns it off.
         """
         title = await self._lock_workflow(workflow_id)
         updates = params.model_dump(exclude_unset=True)
@@ -466,7 +471,9 @@ class CaseTriggersService(BaseWorkspaceService):
         Each target besides the own workflow gets every matching case event,
         so it needs the right to run it and ``case:read``, as binding it does
         (``TriggersService.create_binding``). A trigger whose only target is
-        its own workflow needs nothing more than it always has.
+        its own workflow needs nothing more than it always has, and neither
+        does an organization without ``trigger_targets``: dispatch starts only
+        own workflows then.
 
         Raises:
             ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
@@ -487,12 +494,15 @@ class CaseTriggersService(BaseWorkspaceService):
                 )
             )
         target_types = list((await self.session.scalars(stmt.distinct())).all())
+        if not target_types or not await self.has_entitlement(
+            Entitlement.TRIGGER_TARGETS
+        ):
+            return
         for target_type in target_types:
             check_scopes(
                 self.role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
             )
-        if target_types:
-            check_scopes(self.role, "case:read")
+        check_scopes(self.role, "case:read")
 
     async def _write_trigger_row(
         self,
@@ -815,21 +825,25 @@ class CaseTriggersService(BaseWorkspaceService):
             resolved_tags = await self._resolve_tag_filters(tag_filters)
         case_trigger = await self._lock_standalone_case_trigger(trigger_id)
         was_online = case_trigger.status == TriggerStatus.ONLINE
-        if "status" in updates and updates["status"] is not None:
-            case_trigger.status = updates["status"]
-        if (event_types := updates.get("event_types")) is not None:
-            case_trigger.event_types = [CaseEventType(evt).value for evt in event_types]
-        if resolved_tags is not None:
-            case_trigger.tag_filters = resolved_tags
-        if case_trigger.status == TriggerStatus.ONLINE and not case_trigger.event_types:
+        status = updates.get("status") or case_trigger.status
+        event_types = updates.get("event_types")
+        if status == TriggerStatus.ONLINE and not (
+            event_types if event_types is not None else case_trigger.event_types
+        ):
             raise TracecatValidationError(
                 "event_types must be non-empty when status is online"
             )
-        makes_live = case_trigger.status == TriggerStatus.ONLINE and (
+        makes_live = status == TriggerStatus.ONLINE and (
             not was_online or "event_types" in updates or "tag_filters" in updates
         )
+        # Checked before anything is written, so a refusal leaves no change.
         if makes_live:
             await self._check_can_run_other_targets(case_trigger)
+        case_trigger.status = status
+        if event_types is not None:
+            case_trigger.event_types = [CaseEventType(evt).value for evt in event_types]
+        if resolved_tags is not None:
+            case_trigger.tag_filters = resolved_tags
         self.session.add(case_trigger)
         await self.session.flush()
         # The database trigger copies the status; writing it here keeps the

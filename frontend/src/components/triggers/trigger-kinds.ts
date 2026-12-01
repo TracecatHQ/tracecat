@@ -115,6 +115,8 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     fixedTargets:
       "A case trigger runs the workflow it belongs to. To run another workflow, use that workflow's case trigger.",
     targetsEntitlement: "trigger_targets",
+    // One with no workflow of its own: the API's read scope only.
+    targetsScopes: { create: ["workflow:read"], update: [], delete: [] },
     describeSource: describeCaseTrigger,
     sourceColumn: "Case events",
     CreateForm: CaseTriggerTriggerForm,

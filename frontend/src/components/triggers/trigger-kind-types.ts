@@ -69,6 +69,11 @@ export interface TriggerKindDefinition {
    * workflow's target stays fixed.
    */
   targetsEntitlement?: EntitlementKey
+  /**
+   * With `targetsEntitlement`, the scopes a trigger with no workflow of its
+   * own needs instead of `scopes`: it changes no workflow.
+   */
+  targetsScopes?: { create: string[]; update: string[]; delete: string[] }
   /** Where events come from, for the list's "Source" column. */
   describeSource: (trigger: TriggerRead) => string
   /** The Source column's heading on the kind's own tab, such as "Runs". */

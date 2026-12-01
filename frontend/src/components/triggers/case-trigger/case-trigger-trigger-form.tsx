@@ -12,6 +12,7 @@ import {
   TriggerWorkflowSelect,
 } from "@/components/triggers/trigger-form-fields"
 import type { TriggerKindFormProps } from "@/components/triggers/trigger-kind-types"
+import { useHasScopes } from "@/components/triggers/trigger-target-scopes"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -31,7 +32,11 @@ export function CaseTriggerTriggerForm({
 }: TriggerKindFormProps) {
   const workspaceId = useWorkspaceId()
   const { hasEntitlement } = useEntitlements()
+  const hasScopes = useHasScopes()
   const canHaveNoWorkflow = hasEntitlement("trigger_targets")
+  // Using a workflow's case trigger changes and runs that workflow.
+  const canUseWorkflow =
+    hasScopes(["workflow:update", "workflow:execute"]) === true
   const [noWorkflow, setNoWorkflow] = useState(false)
   const [workflowId, setWorkflowId] = useState("")
   const [eventTypes, setEventTypes] = useState<CaseEventType[]>([])
@@ -86,7 +91,7 @@ export function CaseTriggerTriggerForm({
     }
   }
 
-  const standalone = canHaveNoWorkflow && noWorkflow
+  const standalone = canHaveNoWorkflow && (noWorkflow || !canUseWorkflow)
   const locked = pending || (!standalone && loadingSettings)
 
   function handleNoWorkflowChange(checked: boolean) {
@@ -167,9 +172,9 @@ export function CaseTriggerTriggerForm({
           </div>
           <Switch
             id={`${formId}-no-workflow`}
-            checked={noWorkflow}
+            checked={standalone}
             onCheckedChange={handleNoWorkflowChange}
-            disabled={pending}
+            disabled={pending || !canUseWorkflow}
           />
         </div>
       ) : null}

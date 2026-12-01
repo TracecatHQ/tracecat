@@ -285,6 +285,38 @@ describe("Case trigger triggers", () => {
     expect(triggersGetCaseTrigger).not.toHaveBeenCalled()
   })
 
+  it("lets a role that can't change workflows create one with no workflow", async () => {
+    targetsEntitled = true
+    scopes = { ...scopes, "workflow:update": false, "workflow:execute": false }
+    const user = userEvent.setup()
+    jest.mocked(triggersCreateTrigger).mockResolvedValue({
+      ...CASE_TRIGGER,
+      config: { ...CASE_CONFIG, workflow_id: null },
+      bindings: [],
+    })
+
+    renderWithClient(<CreateTriggerDialog open onOpenChange={jest.fn()} />)
+
+    await user.click(screen.getByRole("button", { name: /Case event/ }))
+    const toggle = screen.getByRole("switch", {
+      name: "No workflow of its own",
+    })
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
+    await user.type(screen.getByLabelText("Name"), "Case triage")
+    await user.click(screen.getByRole("button", { name: "Create trigger" }))
+
+    await waitFor(() =>
+      expect(triggersCreateTrigger).toHaveBeenCalledWith({
+        workspaceId: "workspace-1",
+        requestBody: {
+          name: "Case triage",
+          config: { kind: "case_trigger", event_types: [], tag_filters: [] },
+        },
+      })
+    )
+  })
+
   it("hides the no-workflow option without trigger_targets", async () => {
     const user = userEvent.setup()
 
