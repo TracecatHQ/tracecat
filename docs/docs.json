@@ -56,7 +56,8 @@
                   "automations/triggers/case-triggers",
                   "automations/triggers/comment-triggers",
                   "automations/triggers/forms",
-                  "automations/triggers/object-storage"
+                  "automations/triggers/object-storage",
+                  "automations/triggers/table-triggers"
                 ]
               },
               {

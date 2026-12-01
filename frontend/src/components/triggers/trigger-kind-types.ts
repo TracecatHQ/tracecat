@@ -3,12 +3,8 @@ import type { ComponentType } from "react"
 import type { TriggerCreate, TriggerKind, TriggerRead } from "@/client"
 import type { EntitlementKey } from "@/hooks/use-entitlements"
 
-/**
- * The trigger kinds the Triggers tab can create and show. `table` has no form
- * or details yet, so the tab treats table triggers as a kind this build does
- * not know until it does.
- */
-export type ShownTriggerKind = Exclude<TriggerKind, "table">
+/** The trigger kinds the Triggers tab can create and show: all of them. */
+export type ShownTriggerKind = TriggerKind
 
 /** The config of a new trigger, a union over trigger kinds. */
 export type TriggerConfig = TriggerCreate["config"]
@@ -47,6 +43,11 @@ export interface TriggerKindDefinition {
   icon: LucideIcon
   /** The plan feature the kind needs, or `null` for every plan. */
   entitlement: EntitlementKey | null
+  /**
+   * The create menu leaves the kind out, instead of showing it locked, while
+   * the plan lacks `entitlement`.
+   */
+  hiddenWhenLocked?: boolean
   /**
    * Scopes the kind needs on top of `trigger:create`, `trigger:update` and
    * `trigger:delete`. Only names `useHasScopes` covers.

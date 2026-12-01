@@ -78,6 +78,7 @@ const KIND_TABS: readonly KindTab[] = [
   "webhook",
   "case_trigger",
   "object_storage",
+  "table",
   "form",
 ]
 

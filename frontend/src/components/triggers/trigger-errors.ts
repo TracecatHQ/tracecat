@@ -8,6 +8,7 @@ const SCOPE_ACTIONS: Record<string, string> = {
   "schedule:create": "create schedules",
   "schedule:update": "change schedules",
   "schedule:delete": "delete schedules",
+  "table:read": "read tables",
   "workflow:execute": "run workflows",
   "agent:execute": "run agents",
 }

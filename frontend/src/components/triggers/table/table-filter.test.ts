@@ -1,0 +1,206 @@
+import type { Filter_Input, TableColumnRead } from "@/client"
+import {
+  describeFilter,
+  draftFromFilter,
+  type FilterDraft,
+  fieldOfApiError,
+  filterableColumns,
+  filterFromDraft,
+  opsFor,
+  validateDraft,
+} from "@/components/triggers/table/table-filter"
+
+const COLUMNS: TableColumnRead[] = [
+  { id: "c1", name: "severity", type: "SELECT", options: ["low", "high"] },
+  { id: "c2", name: "score", type: "INTEGER" },
+  { id: "c3", name: "title", type: "TEXT" },
+  { id: "c4", name: "resolved", type: "BOOLEAN" },
+  { id: "c5", name: "due", type: "DATE" },
+  { id: "c6", name: "raw", type: "JSONB" },
+  { id: "c7", name: "labels", type: "MULTI_SELECT" },
+]
+const FILTER_COLUMNS = filterableColumns(COLUMNS)
+
+function draft(conditions: Partial<FilterDraft["conditions"][number]>[]) {
+  return {
+    match: "and",
+    conditions: conditions.map((each, index) => ({
+      key: `k${index}`,
+      field: "",
+      op: "eq",
+      value: "",
+      values: [],
+      ...each,
+    })),
+  } satisfies FilterDraft
+}
+
+describe("table trigger filters", () => {
+  it("offers the columns and operations the API accepts", () => {
+    expect(FILTER_COLUMNS.map((column) => column.name)).toEqual([
+      "severity",
+      "score",
+      "title",
+      "resolved",
+      "due",
+      "created_at",
+      "updated_at",
+    ])
+    const byName = (name: string) =>
+      FILTER_COLUMNS.find((column) => column.name === name)!
+    expect(opsFor(byName("title"))).toEqual([
+      "eq",
+      "ne",
+      "contains",
+      "starts_with",
+      "in",
+      "not_in",
+      "is_null",
+      "is_not_null",
+    ])
+    expect(opsFor(byName("score"))).toContain("gte")
+    expect(opsFor(byName("score"))).not.toContain("contains")
+    expect(opsFor(byName("resolved"))).toEqual([
+      "eq",
+      "ne",
+      "is_null",
+      "is_not_null",
+    ])
+    expect(opsFor(byName("severity"))).not.toContain("gt")
+    expect(opsFor(byName("created_at"))).toContain("lt")
+  })
+
+  it("builds the API's tree from the builder, typed by column", () => {
+    const filter = filterFromDraft(
+      draft([
+        { field: "severity", op: "in", values: ["high", "low"] },
+        { field: "score", op: "gte", value: "50" },
+        { field: "resolved", op: "eq", value: "false" },
+        { field: "title", op: "is_not_null" },
+        { field: "due", op: "is_null" },
+      ]),
+      FILTER_COLUMNS
+    )
+    expect(filter).toEqual({
+      and: [
+        { field: "severity", op: "in", value: ["high", "low"] },
+        { field: "score", op: "gte", value: 50 },
+        { field: "resolved", op: "eq", value: false },
+        { not: { field: "title", op: "is_null" } },
+        { field: "due", op: "is_null" },
+      ],
+    })
+  })
+
+  it("sends one condition bare, none as null, and text a number can't read as typed", () => {
+    expect(filterFromDraft(draft([]), FILTER_COLUMNS)).toBeNull()
+    expect(
+      filterFromDraft(
+        draft([{ field: "score", op: "eq", value: "ten" }]),
+        FILTER_COLUMNS
+      )
+    ).toEqual({ field: "score", op: "eq", value: "ten" })
+  })
+
+  it("reads a flat stored filter back into the builder", () => {
+    const stored: Filter_Input = {
+      or: [
+        { field: "severity", op: "eq", value: "high" },
+        { not: { field: "title", op: "is_null" } },
+        { field: "score", op: "not_in", value: [1, 2] },
+      ],
+    }
+    const read = draftFromFilter(stored)
+    expect(read?.match).toBe("or")
+    expect(
+      read?.conditions.map(({ field, op, value, values }) => ({
+        field,
+        op,
+        value,
+        values,
+      }))
+    ).toEqual([
+      { field: "severity", op: "eq", value: "high", values: [] },
+      { field: "title", op: "is_not_null", value: "", values: [] },
+      { field: "score", op: "not_in", value: "", values: ["1", "2"] },
+    ])
+    expect(read && filterFromDraft(read, FILTER_COLUMNS)).toEqual(stored)
+  })
+
+  it("can't edit nested groups or other negations", () => {
+    expect(
+      draftFromFilter({
+        and: [
+          { field: "score", op: "gt", value: 1 },
+          {
+            or: [
+              { field: "severity", op: "eq", value: "high" },
+              { field: "title", op: "contains", value: "x" },
+            ],
+          },
+        ],
+      })
+    ).toBeNull()
+    expect(
+      draftFromFilter({ not: { field: "score", op: "eq", value: 1 } })
+    ).toBeNull()
+  })
+
+  it("describes a filter in words, nested groups and deleted columns too", () => {
+    expect(
+      describeFilter({
+        and: [
+          { field: "severity", op: "eq", value: "high" },
+          { field: "score", op: "gte", value: 50 },
+          {
+            or: [
+              { not: { field: "title", op: "is_null" } },
+              {
+                field: "6f1c2a7e-3b4d-4e5f-9a1b-2c3d4e5f6a7b",
+                op: "in",
+                value: ["a", "b"],
+              },
+            ],
+          },
+        ],
+      })
+    ).toBe(
+      'severity is "high" and score ≥ 50 and (title is not empty or (deleted column) is any of "a", "b")'
+    )
+  })
+
+  it("flags conditions the API would refuse before sending", () => {
+    const errors = validateDraft(
+      draft([
+        { field: "" },
+        { field: "6f1c2a7e-3b4d-4e5f-9a1b-2c3d4e5f6a7b" },
+        { field: "score", op: "eq", value: " " },
+        { field: "severity", op: "in", values: [] },
+        { field: "resolved", op: "contains", value: "x" },
+        { field: "title", op: "is_null" },
+      ]),
+      FILTER_COLUMNS
+    )
+    expect(errors).toEqual({
+      k0: "Pick a column.",
+      k1: "This column no longer exists. Pick another column or remove this condition.",
+      k2: "Enter a value.",
+      k3: "Add at least one value.",
+      k4: "Pick an operation.",
+    })
+  })
+
+  it("finds the column an API validation error names", () => {
+    expect(
+      fieldOfApiError(
+        "Invalid filter condition for field 'score' with operation 'gte': value is invalid for number"
+      )
+    ).toBe("score")
+    expect(
+      fieldOfApiError(
+        `Invalid filter condition for field "it's" with operation 'eq': unknown field "it's"`
+      )
+    ).toBe("it's")
+    expect(fieldOfApiError("Table not found")).toBeNull()
+  })
+})
