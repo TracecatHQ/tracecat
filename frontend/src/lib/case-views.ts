@@ -132,6 +132,29 @@ function excludedTagsFromFilter(
 }
 
 /**
+ * Split a saved filter tree into the filter bar's tag exclusion and the rest
+ * of the tree, or return null when the tree holds no such exclusion.
+ *
+ * {@link mergeViewQuery} appends the exclusion as the last branch of an
+ * `and` when the view already had a filter tree, so it is split back out.
+ */
+function splitTagExclusion(
+  filter: Filter_Output | null | undefined
+): { excludedTags: string[]; rest: Filter_Output | null } | null {
+  const excludedTags = excludedTagsFromFilter(filter)
+  if (excludedTags) return { excludedTags, rest: null }
+  if (!filter || !("and" in filter)) return null
+  const lastTags = excludedTagsFromFilter(filter.and.at(-1))
+  if (!lastTags) return null
+  const others = filter.and.slice(0, -1)
+  if (others.length === 0) return { excludedTags: lastTags, rest: null }
+  return {
+    excludedTags: lastTags,
+    rest: others.length === 1 ? others[0] : { and: others },
+  }
+}
+
+/**
  * Turn the filter bar's state into the query a saved view stores.
  *
  * Status, priority, and severity exclusions become the list of values to
@@ -305,17 +328,18 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
   const query: CaseCriteria_Output = view.query
   // A tag exclusion saved from the filter bar loads back into the tag chip.
   // With included tags too, the bar has no room for it, so it stays read-only.
-  const excludedTags =
+  const tagExclusion =
     hasValue(query.tags) || view.empty_rules.tags
       ? null
-      : excludedTagsFromFilter(query.filters)
+      : splitTagExclusion(query.filters)
   const extraQuery: Record<string, unknown> = {}
   const extraLabels: string[] = []
   for (const [field, value] of Object.entries(query)) {
-    if (!hasValue(value)) continue
-    if (field === "filters" && excludedTags) continue
+    const extraValue =
+      field === "filters" && tagExclusion ? tagExclusion.rest : value
+    if (!hasValue(extraValue)) continue
     if (!FILTER_BAR_FIELDS.has(field as keyof CaseCriteria_Output)) {
-      extraQuery[field] = value
+      extraQuery[field] = extraValue
       extraLabels.push(extraLabel(field, query))
     }
   }
@@ -390,8 +414,8 @@ export function viewToFilters(view: CaseViewDetail): CaseViewFilters {
     priorityFilter: query.priority ?? [],
     severityFilter: query.severity ?? [],
     assigneeFilter: query.assignee_id ?? [],
-    tagFilter: excludedTags ?? query.tags ?? [],
-    tagMode: excludedTags ? "exclude" : "include",
+    tagFilter: tagExclusion?.excludedTags ?? query.tags ?? [],
+    tagMode: tagExclusion ? "exclude" : "include",
     dropdownFilters,
     createdAfter,
     updatedAfter,

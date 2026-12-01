@@ -139,6 +139,33 @@ describe("viewToFilters", () => {
     expect(extraQuery).toEqual({ filters: exclusion })
   })
 
+  it("splits a tag exclusion back out of a view's advanced filters", () => {
+    const advanced = {
+      field: "payload.source",
+      op: "eq" as const,
+      value: "edr",
+    }
+    const barQuery = filtersToViewQuery({
+      ...DEFAULT_CASES_FILTERS,
+      tagFilter: ["noisy-alert"],
+      tagMode: "exclude",
+    })
+    const saved = mergeViewQuery({ filters: advanced }, barQuery)
+
+    const { filters, extraQuery } = viewToFilters(makeView({ query: saved }))
+
+    expect(filters.tagFilter).toEqual(["noisy-alert"])
+    expect(filters.tagMode).toBe("exclude")
+    expect(extraQuery).toEqual({ filters: advanced })
+    // Saving again stores the same tree instead of nesting the exclusion.
+    expect(
+      viewQueriesEqual(
+        mergeViewQuery(extraQuery, filtersToViewQuery(filters)),
+        saved
+      )
+    ).toBe(true)
+  })
+
   it("loads the Assigned to me view with sub-cases and no date filter", () => {
     const { filters } = viewToFilters(
       makeView({
