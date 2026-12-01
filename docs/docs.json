@@ -330,6 +330,7 @@
               "tools/vercel_security",
               "tools/virustotal",
               "tools/wazuh",
+              "tools/workday",
               "tools/x",
               "tools/zendesk"
             ]

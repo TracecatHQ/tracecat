@@ -2852,6 +2852,63 @@
           "https://docs.cribl.io/cribl-as-code/api-auth/"
         ]
       }
+    },
+    {
+      "slug": "workday-mcp",
+      "docs": "https://developer.workday.com/documentation/GUID-949559e7-10c3-438a-abb2-e452c23d9da8-enHYPHENus/AgentReadyMCPTools",
+      "connection_spec": {
+        "server_type": "http",
+        "auth_type": "OAUTH2",
+        "server_uri": "https://{AGENT_GATEWAY_HOST}/{TENANT}/mcp",
+        "scopes": [],
+        "oauth_authorization_endpoint": null,
+        "oauth_token_endpoint": null,
+        "credentials": [
+          {
+            "key": "AGENT_GATEWAY_HOST",
+            "label": "Agent gateway host",
+            "description": "Workday agent gateway host for your tenant's region, e.g. us.agent.workday.com. The MCP endpoint is https://{AGENT_GATEWAY_HOST}/{TENANT}/mcp.",
+            "required": true,
+            "secret": false,
+            "placeholder": "us.agent.workday.com",
+            "default_value": "us.agent.workday.com",
+            "target": "server_uri"
+          },
+          {
+            "key": "TENANT",
+            "label": "Workday tenant",
+            "description": "Your Workday tenant name.",
+            "required": true,
+            "secret": false,
+            "target": "server_uri"
+          },
+          {
+            "key": "client_id",
+            "label": "OAuth client ID",
+            "description": "Client ID of the agent registered in Workday's Agent System of Record (ASOR) with Tracecat's /integrations/callback URL as the redirect URI. Workday does not support dynamic client registration.",
+            "required": true,
+            "secret": false,
+            "target": "oauth_client"
+          },
+          {
+            "key": "client_secret",
+            "label": "OAuth client secret",
+            "description": "Client secret of the same registered agent.",
+            "required": true,
+            "secret": true,
+            "target": "oauth_client"
+          }
+        ],
+        "_research": {
+          "confidence": "medium",
+          "docker_only": false,
+          "notes": "Workday hosts Agent-Ready MCP tools at https://{agentGatewayRegionEndpoint}/{tenantName}/mcp (e.g. us.agent.workday.com). Auth is OAuth 2.1 authorization code with PKCE issuing Agent System User (ASU) tokens; access tokens last four hours. An unauthenticated POST returns 401 with WWW-Authenticate resource_metadata at /.well-known/oauth-protected-resource/{tenant}/mcp, which names https://{host}/{tenant} as the authorization server, so endpoints are discovered and left null. Authorization server metadata could not be confirmed without a real tenant. Clients must be registered through the ASOR API; there is no DCR, so client ID and secret are required. Tools are per-agent configured in the tenant and change weekly without versioning; Workday positions them for AI agents, not hard-coded integrations.",
+          "sources": [
+            "https://developer.workday.com/documentation/GUID-949559e7-10c3-438a-abb2-e452c23d9da8-enHYPHENus/AgentReadyMCPTools",
+            "https://developer.workday.com/mcp-explorer"
+          ]
+        }
+      }
     }
   ]
 }

@@ -458,6 +458,13 @@
       "description": "Query Cribl Search, inspect Stream pipelines, Sources, and Destinations, and check system health",
       "category": "SIEM / Datalake",
       "icon": "https://www.google.com/s2/favicons?domain=cribl.io&sz=128"
+    },
+    {
+      "slug": "workday-mcp",
+      "name": "Workday",
+      "description": "Look up workers, organizations, and business processes with Workday Agent-Ready MCP tools",
+      "category": "HR",
+      "icon": "https://www.google.com/s2/favicons?domain=www.workday.com&sz=128"
     }
   ]
 }
