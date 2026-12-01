@@ -68,7 +68,7 @@ import {
 } from "@/hooks/use-chat"
 import { useChatPresetManager } from "@/hooks/use-chat-preset-manager"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { INBOX_POLL_MS } from "@/hooks/use-inbox"
+import { SESSIONS_POLL_MS } from "@/hooks/use-sessions"
 import {
   type ChatModelNotice,
   getModelUnavailableMessage,
@@ -195,7 +195,7 @@ export function ChatInterface({
     {
       // Without a viewer id the "mine" list would widen to every chat.
       enabled: !mineAcrossChannels || user?.id !== undefined,
-      pollMs: isWorkspaceChat ? INBOX_POLL_MS : undefined,
+      pollMs: isWorkspaceChat ? SESSIONS_POLL_MS : undefined,
     }
   )
 

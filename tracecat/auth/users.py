@@ -39,6 +39,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.cases.views.ownership import delete_personal_case_views
+from tracecat_ee.views.service import delete_personal_views
 
 from tracecat import config
 from tracecat.audit.service import AuditService
@@ -917,6 +918,7 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
         # first so a concurrent MCP token rotation cannot deadlock with it.
         await lock_mcp_refresh_token_users(self._user_db.session, [user.id])
         await delete_personal_case_views(self._user_db.session, user.id)
+        await delete_personal_views(self._user_db.session, user.id)
 
     async def saml_callback(
         self,

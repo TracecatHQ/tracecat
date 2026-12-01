@@ -144,6 +144,7 @@ def _args(
     config: AgentConfig | None = None,
     preset_slug: str | None = None,
     trigger_chain: list[uuid.UUID] | None = None,
+    source_wf_exec_id: str | None = None,
 ) -> AgentWorkflowArgs:
     return AgentWorkflowArgs(
         role=_role(),
@@ -168,6 +169,7 @@ def _args(
         entity_id=entity_id,
         continue_existing_session=continue_existing_session,
         trigger_chain=trigger_chain or [],
+        source_wf_exec_id=source_wf_exec_id,
     )
 
 
@@ -178,9 +180,12 @@ def _service(
     created = SimpleNamespace(id=None, title="Alert triage", backend_id=backend_id)
 
     async def get_or_create_session(
-        args: AgentSessionCreate, *, trigger_chain: Sequence[uuid.UUID] = ()
+        args: AgentSessionCreate,
+        *,
+        trigger_chain: Sequence[uuid.UUID] = (),
+        source_wf_exec_id: str | None = None,
     ):
-        del trigger_chain
+        del trigger_chain, source_wf_exec_id
         if existing is not None:
             return existing, False
         created.id = args.id
@@ -221,6 +226,7 @@ def _service(
         auto_title_session_on_first_prompt=AsyncMock(),
         prepare_new_turn=AsyncMock(side_effect=prepare_new_turn),
         adopt_trigger_chain=AsyncMock(),
+        stage_source_run=Mock(return_value=False),
     )
 
 
@@ -259,12 +265,15 @@ def _existing(**overrides: Any) -> SimpleNamespace:
 
 
 def _continuing(
-    existing: SimpleNamespace, trigger_chain: list[uuid.UUID] | None = None
+    existing: SimpleNamespace,
+    trigger_chain: list[uuid.UUID] | None = None,
+    source_wf_exec_id: str | None = None,
 ) -> AgentWorkflowArgs:
     return _args(
         session_id=existing.id,
         continue_existing_session=True,
         trigger_chain=trigger_chain,
+        source_wf_exec_id=source_wf_exec_id,
     )
 
 
@@ -359,6 +368,37 @@ async def test_a_triggered_run_continuing_a_session_hands_it_its_chain() -> None
     with _activity_env(service, selected="oss"):
         await _prepare(_continuing(existing, trigger_chain=chain))
     service.adopt_trigger_chain.assert_awaited_once_with(existing, chain)
+
+
+@pytest.mark.anyio
+async def test_a_new_session_records_the_run_that_started_it() -> None:
+    service = _service()
+    with _activity_env(service, selected="external"):
+        await _prepare(_args(source_wf_exec_id="wf_1/exec_1"))
+    kwargs = service.get_or_create_session.await_args.kwargs
+    assert kwargs["source_wf_exec_id"] == "wf_1/exec_1"
+
+
+@pytest.mark.anyio
+async def test_a_run_continuing_a_session_becomes_its_recorded_run() -> None:
+    existing = _existing()
+    service = _service(existing=existing)
+    service.stage_source_run.return_value = True
+    with _activity_env(service, selected="oss"):
+        await _prepare(_continuing(existing, source_wf_exec_id="wf_1/exec_2"))
+    service.stage_source_run.assert_called_once_with(existing, "wf_1/exec_2")
+    service.session.commit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_a_refused_continuation_keeps_the_recorded_run() -> None:
+    existing = _existing()
+    service = _service(existing=existing)
+    service.prepare_new_turn.side_effect = TracecatConflictError("session busy")
+    with _activity_env(service, selected="oss"):
+        with pytest.raises(ApplicationError):
+            await _prepare(_continuing(existing, source_wf_exec_id="wf_1/exec_2"))
+    service.stage_source_run.assert_not_called()
 
 
 @pytest.mark.anyio

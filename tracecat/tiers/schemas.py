@@ -181,6 +181,12 @@ class EffectiveEntitlements(Schema):
         description="Whether the organization may set its own logo, primary"
         " colors, and sign-in page terms notice",
     )
+    custom_views: bool = Field(
+        default=False,
+        title="Custom views",
+        description="Whether users may save custom views of workflow runs and"
+        " agent sessions",
+    )
 
 
 class TierRead(Schema):

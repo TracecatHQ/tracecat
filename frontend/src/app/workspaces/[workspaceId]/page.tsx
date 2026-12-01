@@ -43,7 +43,7 @@ export default function WorkspacePage() {
   const canViewIntegrations = useScopeCheck("integration:read")
   const canViewServiceAccounts = useScopeCheck("workspace:service_account:read")
   const canViewMembers = useScopeCheck("workspace:member:read")
-  const canViewInbox = useScopeCheck("inbox:read")
+  const canViewSessions = useScopeCheck("agent:read")
   const canReadWorkspace = useScopeCheck("workspace:read")
 
   const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
@@ -63,7 +63,7 @@ export default function WorkspacePage() {
       canViewIntegrations,
       canViewServiceAccounts,
       canViewMembers,
-      canViewInbox,
+      canViewSessions,
       canReadWorkspace,
     ].some((value) => value === undefined)
 
@@ -112,8 +112,8 @@ export default function WorkspacePage() {
     if (canViewMembers === true) {
       return `${basePath}/members`
     }
-    if (canViewInbox === true) {
-      return `${basePath}/inbox`
+    if (canViewSessions === true) {
+      return `${basePath}/sessions`
     }
     return null
   }, [
@@ -121,7 +121,7 @@ export default function WorkspacePage() {
     workspaceChatEnabled,
     canViewAgents,
     canViewCases,
-    canViewInbox,
+    canViewSessions,
     canViewIntegrations,
     canViewMembers,
     canViewSecrets,

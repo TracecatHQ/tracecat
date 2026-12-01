@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from tracecat.agent.catalog import router as agent_catalog_router
 from tracecat.agent.folders import router as agent_folder_router
 from tracecat.agent.preset import router as agent_preset_router
+from tracecat.agent.session import router as agent_session_router
 from tracecat.agent.skill import router as skill_router
 from tracecat.agent.skill.folders import router as skill_folder_router
 from tracecat.agent.skill.tags import definitions_router as skill_tag_definitions_router
@@ -27,7 +28,6 @@ from tracecat.contexts import ctx_role
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.forms import internal_router as internal_forms_router
 from tracecat.forms import router as forms_router
-from tracecat.inbox import router as inbox_router
 from tracecat.integrations import router as integrations_router
 from tracecat.invitations import router as invitations_router
 from tracecat.organization import router as organization_router
@@ -558,11 +558,13 @@ async def test_case_tag_assignment_scope_guards(
 @pytest.mark.parametrize(
     ("endpoint", "required_scope"),
     [
-        (inbox_router.get_pending_count, "inbox:read"),
-        (inbox_router.list_items, "inbox:read"),
+        (agent_session_router.get_pending_session_count, "agent:read"),
+        (agent_session_router.search_sessions, "agent:read"),
     ],
 )
-async def test_inbox_scope_guards(endpoint: AsyncEndpoint, required_scope: str) -> None:
+async def test_agent_session_search_scope_guards(
+    endpoint: AsyncEndpoint, required_scope: str
+) -> None:
     await _assert_endpoint_requires_scope(endpoint, required_scope)
 
 

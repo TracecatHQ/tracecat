@@ -340,6 +340,7 @@ async def prepare_workflow_agent_turn_activity(
                         backend_id=backend_id,
                     ),
                     trigger_chain=args.trigger_chain,
+                    source_wf_exec_id=args.source_wf_exec_id,
                 )
                 if created:
                     await service.auto_title_session_on_first_prompt(
@@ -369,6 +370,8 @@ async def prepare_workflow_agent_turn_activity(
                 # continuation never rewrites the running turn's chain. The
                 # turn starts after this activity, so its tool calls see it.
                 await service.adopt_trigger_chain(agent_session, args.trigger_chain)
+                if service.stage_source_run(agent_session, args.source_wf_exec_id):
+                    await service.session.commit()
         except EntitlementRequired as e:
             # Retrying cannot help until the entitlement is restored.
             raise ApplicationError(

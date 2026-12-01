@@ -62,6 +62,13 @@ class AgentWorkflowArgs(BaseModel):
             "turn creates. Empty for chat turns."
         ),
     )
+    source_wf_exec_id: str | None = Field(
+        default=None,
+        description=(
+            "Execution ID of the calling workflow run, recorded on the session. "
+            "None for chat turns."
+        ),
+    )
 
 
 class WorkflowApprovalSubmission(BaseModel):

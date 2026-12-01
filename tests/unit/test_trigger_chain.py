@@ -418,6 +418,36 @@ async def test_adopt_trigger_chain(
     assert db.commit.await_count == int(writes)
 
 
+@pytest.mark.parametrize(
+    ("stored", "incoming", "expected", "changed"),
+    [
+        pytest.param(None, "wf_1/exec_1", "wf_1/exec_1", True, id="first-run"),
+        pytest.param("wf_1/exec_1", "wf_1/exec_2", "wf_1/exec_2", True, id="later-run"),
+        pytest.param("wf_1/exec_1", "wf_1/exec_1", "wf_1/exec_1", False, id="same-run"),
+        pytest.param("wf_1/exec_1", None, "wf_1/exec_1", False, id="chat-turn-keeps"),
+    ],
+)
+def test_stage_source_run(
+    stored: str | None, incoming: str | None, expected: str, changed: bool
+) -> None:
+    db = AsyncMock()
+    db.add = Mock()
+    service = AgentSessionService(
+        db,
+        role=Role(
+            type="service",
+            service_id="tracecat-runner",
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+    )
+    agent_session = AgentSession(source_wf_exec_id=stored)
+
+    assert service.stage_source_run(agent_session, incoming) is changed
+    assert agent_session.source_wf_exec_id == expected
+    db.commit.assert_not_awaited()
+
+
 @pytest.mark.anyio
 async def test_core_workflow_run_continues_the_request_chain() -> None:
     """``core.workflow.run`` from an action or agent uses the internal run route."""

@@ -4,7 +4,8 @@ This router consolidates chat and session endpoints into a unified /agent/sessio
 """
 
 import uuid
-from typing import Annotated, Any
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
@@ -61,9 +62,15 @@ from tracecat.agent.session.schemas import (
     AgentSessionUpdate,
     RetitleJobRead,
 )
+from tracecat.agent.session.search import AgentSessionSearchService
+from tracecat.agent.session.search_schemas import (
+    AgentSessionPendingCount,
+    AgentSessionSearchItem,
+)
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import (
     AgentSessionEntity,
+    AgentSessionStatusGroup,
     TurnLifecycle,
     is_session_owner,
 )
@@ -95,6 +102,9 @@ from tracecat.exceptions import (
 )
 from tracecat.logger import logger
 from tracecat.observability.otel import set_current_span_attributes
+from tracecat.pagination import CursorPaginatedResponse
+from tracecat.tiers.entitlements import check_entitlement
+from tracecat.tiers.enums import Entitlement
 
 router = APIRouter(prefix="/agent/sessions", tags=["agent-sessions"])
 
@@ -490,6 +500,113 @@ async def list_sessions(
         participating=participating,
         limit=limit,
     )
+
+
+@router.get("/pending-count")
+@require_scope("agent:read")
+async def get_pending_session_count(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> AgentSessionPendingCount:
+    """Get the number of sessions waiting on an approval."""
+    svc = AgentSessionSearchService(session, role)
+    return AgentSessionPendingCount(count=await svc.count_pending_items())
+
+
+@router.get("/search")
+@require_scope("agent:read")
+async def search_sessions(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    limit: int = Query(
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        ge=config.TRACECAT__LIMIT_MIN,
+        le=config.TRACECAT__LIMIT_CURSOR_MAX,
+    ),
+    cursor: str | None = Query(default=None),
+    reverse: bool = Query(default=False),
+    order_by: Literal["created_at", "updated_at"] | None = Query(
+        default=None,
+        description="Column to order by. Defaults to created_at.",
+    ),
+    sort: Literal["asc", "desc"] | None = Query(
+        default=None, description="Sort direction. Defaults to desc."
+    ),
+    search: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Case-insensitive search on session title",
+    ),
+    case_id: uuid.UUID | None = Query(
+        default=None,
+        description="Only root sessions associated with this case",
+    ),
+    statuses: set[AgentSessionStatusGroup] | None = Query(
+        default=None,
+        alias="status",
+        description="Only sessions in one of these statuses",
+    ),
+    entity_type: AgentSessionEntity | None = Query(
+        default=None,
+        description="Only sessions of this entity type",
+    ),
+    created_by: uuid.UUID | None = Query(
+        default=None,
+        description="Only sessions created by this user",
+    ),
+    agent_preset_id: uuid.UUID | None = Query(
+        default=None,
+        description="Only sessions that run this agent preset",
+    ),
+    created_after: datetime | None = Query(
+        default=None,
+        description="Only sessions created at or after this time (ISO 8601)",
+    ),
+    updated_after: datetime | None = Query(
+        default=None,
+        description="Only sessions updated at or after this time (ISO 8601)",
+    ),
+    created_before: datetime | None = Query(
+        default=None,
+        description="Only sessions created at or before this time (ISO 8601)",
+    ),
+    updated_before: datetime | None = Query(
+        default=None,
+        description="Only sessions updated at or before this time (ISO 8601)",
+    ),
+) -> CursorPaginatedResponse[AgentSessionSearchItem]:
+    """Search the sessions shown on the Sessions page, with cursor pagination.
+
+    Filtering by case requires the case add-ons entitlement.
+    """
+    if case_id is not None:
+        await check_entitlement(session, role, Entitlement.CASE_ADDONS)
+
+    svc = AgentSessionSearchService(session, role)
+    try:
+        return await svc.list_items(
+            limit=limit,
+            cursor=cursor,
+            reverse=reverse,
+            order_by=order_by,
+            sort=sort,
+            search=(search.strip() or None) if search else None,
+            case_id=case_id,
+            statuses=statuses,
+            entity_type=entity_type,
+            created_by=created_by,
+            agent_preset_id=agent_preset_id,
+            created_after=created_after,
+            updated_after=updated_after,
+            created_before=created_before,
+            updated_before=updated_before,
+        )
+    except ValueError as e:
+        logger.warning("Invalid session search request", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
 
 
 @router.get("/{session_id}")

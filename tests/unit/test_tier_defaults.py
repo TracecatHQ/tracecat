@@ -29,6 +29,7 @@ _FALSE_BY_DEFAULT = {
     "trigger_targets": False,
     "table_triggers": False,
     "custom_branding": False,
+    "custom_views": False,
 }
 
 

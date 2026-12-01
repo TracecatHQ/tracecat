@@ -323,8 +323,6 @@ SYSTEM_SCOPE_DEFINITIONS: list[ScopeDefinition] = [
         "delete",
         "Delete form submissions",
     ),
-    # Inbox scopes
-    ScopeDefinition("inbox:read", "inbox", "read", "View inbox items"),
     # Table scopes
     ScopeDefinition("table:read", "table", "read", "View tables"),
     ScopeDefinition("table:create", "table", "create", "Create new tables"),

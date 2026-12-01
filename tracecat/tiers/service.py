@@ -210,6 +210,7 @@ class TierService(BaseService):
             trigger_targets=resolve_entitlement("trigger_targets"),
             table_triggers=resolve_entitlement("table_triggers"),
             custom_branding=resolve_entitlement("custom_branding"),
+            custom_views=resolve_entitlement("custom_views"),
         )
 
 

@@ -75,6 +75,8 @@ class CreateSessionInput(BaseModel):
     prompt_run_id: uuid.UUID | None = None
     # The calling workflow run's trigger chain, for a session this creates.
     trigger_chain: TriggerChain = Field(default_factory=list)
+    # The calling workflow run, recorded on the session.
+    source_wf_exec_id: str | None = None
 
 
 class CreateSessionResult(BaseModel):
@@ -198,6 +200,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     agents_binding=input.agents_binding,
                     persist_agents_binding=input.enforce_session_agents_binding,
                     trigger_chain=input.trigger_chain,
+                    source_wf_exec_id=input.source_wf_exec_id,
                 )
 
             # This activity belongs to the built-in durable workflow. Never let
@@ -266,6 +269,7 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                 # as the turn claim, after every check above passed.
                 if not created:
                     service.stage_trigger_chain(agent_session, input.trigger_chain)
+                    service.stage_source_run(agent_session, input.source_wf_exec_id)
                 service.session.add(agent_session)
                 await service.session.commit()
                 started = (agent_session.workspace_id, agent_session.active_stream_id)

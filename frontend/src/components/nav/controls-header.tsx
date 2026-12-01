@@ -2892,9 +2892,9 @@ function getPageConfig(
     }
   }
 
-  if (pagePath.startsWith("/inbox")) {
+  if (pagePath.startsWith("/sessions")) {
     return {
-      title: "Inbox",
+      title: "Sessions",
     }
   }
 
@@ -3021,6 +3021,9 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
           </div>
         ) : (
           titleContent
+        )}
+        {(pagePath === "/sessions" || pagePath === "/runs") && (
+          <CaseViewHeaderSlot />
         )}
         {isCasesListPage && (
           <>

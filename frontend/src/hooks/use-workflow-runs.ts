@@ -480,30 +480,6 @@ export function useWorkflowRunMutations() {
   }
 }
 
-export function groupWorkflowRunsByStatus(runs: WorkflowRunReadMinimal[]) {
-  const groups: Record<string, WorkflowRunReadMinimal[]> = {
-    RUNNING: [],
-    FAILED: [],
-    CANCELED: [],
-    TERMINATED: [],
-    TIMED_OUT: [],
-    COMPLETED: [],
-    CONTINUED_AS_NEW: [],
-    UNKNOWN: [],
-  }
-
-  for (const run of runs) {
-    const key = run.status ?? "UNKNOWN"
-    if (key in groups) {
-      groups[key].push(run)
-    } else {
-      groups.UNKNOWN.push(run)
-    }
-  }
-
-  return groups
-}
-
 const CASE_TASK_RUNS_PAGE_SIZE = 20
 const CASE_TASK_RUNS_POLL_MS = 5000
 

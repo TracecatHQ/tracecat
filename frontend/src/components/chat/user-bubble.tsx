@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react"
-import type { InboxChannelThread } from "@/client"
+import type { SessionChannelThread } from "@/client"
 import {
   Message,
   MessageAvatar,
@@ -22,7 +22,7 @@ import { useOptionalWorkspaceId } from "@/providers/workspace-id"
 
 /** The session's linked channel thread, which names where Slack messages came from. */
 export const SessionChannelThreadContext =
-  createContext<InboxChannelThread | null>(null)
+  createContext<SessionChannelThread | null>(null)
 
 /**
  * A user's message: its author, text, and a channel message's forwards and thread.
@@ -164,7 +164,7 @@ function ChannelName({
   thread,
 }: {
   workspaceId: string
-  thread: InboxChannelThread
+  thread: SessionChannelThread
 }) {
   const channel = useChannelThreadChannel(workspaceId, thread)
   return channel ? `From #${channel.name}` : "From Slack"
