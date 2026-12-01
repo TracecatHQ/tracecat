@@ -34,6 +34,7 @@ import {
   type ToolIndex,
   type ToolSelectionValue,
 } from "@/lib/agent-preset-tools"
+import { parseResourceToolName } from "@/lib/resource-tool-names"
 import { cn } from "@/lib/utils"
 
 const COUNT_BADGE =
@@ -275,7 +276,10 @@ export const ToolSelectionList = memo(function ToolSelectionList({
     : []
   const otherRules = rules.filter(
     (rule) =>
-      rule.allow && !selected.has(rule.tool) && !skillKeys.has(rule.tool)
+      rule.allow &&
+      !selected.has(rule.tool) &&
+      !skillKeys.has(rule.tool) &&
+      !parseResourceToolName(rule.tool)
   )
   const search = query.trim().toLowerCase()
 
