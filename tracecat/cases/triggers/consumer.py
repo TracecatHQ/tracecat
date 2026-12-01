@@ -449,6 +449,9 @@ class CaseTriggerConsumer:
         stmt = select(CaseTrigger).where(
             CaseTrigger.workspace_id == workspace_id,
             CaseTrigger.status == "online",
+            # Case triggers with no workflow of their own start their targets
+            # from the outbox dispatcher only.
+            CaseTrigger.workflow_id.is_not(None),
             or_(
                 *[
                     CaseTrigger.event_types.contains([matching_event_type])

@@ -989,8 +989,12 @@ def _check_can_receive(role: Role, kind: TriggerKind) -> None:
     """A live binding hands every event to its target, where the caller can
     read it, so it needs the scope that reads the kind's events and settings
     (``TriggerHandler.read_scope``): ``table:read`` for the rows a ``table``
-    trigger delivers."""
-    if (scope := get_handler(kind).read_scope) is not None:
+    trigger delivers. A kind whose events carry more than its settings also
+    names ``TriggerHandler.receive_scope``: ``case:read`` for case events."""
+    handler = get_handler(kind)
+    if (scope := handler.read_scope) is not None:
+        check_scopes(role, scope)
+    if (scope := handler.receive_scope) is not None:
         check_scopes(role, scope)
 
 
