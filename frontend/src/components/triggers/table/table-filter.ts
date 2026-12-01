@@ -255,9 +255,10 @@ function rowFromNode(node: AnyFilter): ConditionDraft | null {
   if (Array.isArray(node.value)) {
     // A text list is edited one value per line, so a value that is empty or
     // holds a line break can't survive an edit: keep such a filter as stored.
+    // A textarea turns "\r" and "\r\n" into "\n" too.
     const lineSafe = node.value.every(
       (value) =>
-        typeof value !== "string" || (value !== "" && !value.includes("\n"))
+        typeof value !== "string" || (value !== "" && !/[\r\n]/.test(value))
     )
     if (!lineSafe) {
       return null

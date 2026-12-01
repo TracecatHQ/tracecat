@@ -155,6 +155,9 @@ describe("table trigger filters", () => {
     expect(
       draftFromFilter({ field: "title", op: "in", value: ["", "c"] })
     ).toBeNull()
+    expect(
+      draftFromFilter({ field: "title", op: "not_in", value: ["a\rb", "c"] })
+    ).toBeNull()
   })
 
   it("keeps a stored list, empty ones too, until it is changed", () => {
