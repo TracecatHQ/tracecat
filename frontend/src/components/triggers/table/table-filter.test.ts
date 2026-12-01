@@ -213,12 +213,20 @@ describe("table trigger filters", () => {
   })
 
   it("reads a stored timestamp without an offset as UTC, as the API does", () => {
-    expect(toLocalDateTime("2026-11-30T12:00:00")).toBe(
-      toLocalDateTime("2026-11-30T12:00:00Z")
-    )
-    expect(toLocalDateTime("2026-11-30T12:00:00+00:00")).toBe(
-      toLocalDateTime("2026-11-30T12:00:00Z")
-    )
+    // In UTC the two readings agree, so check from a zone where they don't.
+    const zone = process.env.TZ
+    process.env.TZ = "America/New_York"
+    try {
+      expect(toLocalDateTime("2026-11-30T12:00:00")).toBe("2026-11-30T07:00:00")
+      expect(toLocalDateTime("2026-11-30T12:00:00Z")).toBe(
+        "2026-11-30T07:00:00"
+      )
+      expect(toLocalDateTime("2026-11-30T12:00:00+00:00")).toBe(
+        "2026-11-30T07:00:00"
+      )
+    } finally {
+      process.env.TZ = zone
+    }
   })
 
   it("sends an unchanged stored timestamp back exactly as stored", () => {
