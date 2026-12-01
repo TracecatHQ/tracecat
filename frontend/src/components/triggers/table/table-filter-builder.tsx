@@ -157,53 +157,61 @@ function ConditionRow({
       role="group"
       aria-label={label}
       aria-describedby={error ? errorId : undefined}
-      className="space-y-1"
+      className="space-y-1 rounded-md border p-2"
     >
-      <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
-        <Select
-          value={column ? condition.field : ""}
-          onValueChange={pickColumn}
-          disabled={disabled}
-        >
-          <SelectTrigger
-            className="h-8 w-full text-xs sm:w-36 sm:shrink-0"
-            aria-label={`${label} column`}
-            aria-invalid={Boolean(error) && !column}
-          >
-            <SelectValue placeholder={columnPlaceholder} />
-          </SelectTrigger>
-          <SelectContent>
-            {columns.map((each) => (
-              <SelectItem key={each.name} value={each.name} className="text-xs">
-                {each.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={column ? condition.op : ""}
-          // Radix reports "" when the options change under a value; that
-          // isn't a pick.
-          onValueChange={(op) => {
-            if (op) onChange({ op: op as DraftOp })
-          }}
-          disabled={disabled || !column}
-        >
-          <SelectTrigger
-            className="h-8 w-[calc(100%-2.5rem)] text-xs sm:w-36 sm:shrink-0"
-            aria-label={`${label} operation`}
-          >
-            <SelectValue placeholder="Operation" />
-          </SelectTrigger>
-          <SelectContent>
-            {ops.map((op) => (
-              <SelectItem key={op} value={op} className="text-xs">
-                {opLabel(op, column)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <div className="order-last w-full min-w-0 sm:order-none sm:flex-1">
+      {/* Column and operation share a line; the value gets the full width
+          under them, since a dialog row is too narrow for all three. */}
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex gap-2">
+            <Select
+              value={column ? condition.field : ""}
+              onValueChange={pickColumn}
+              disabled={disabled}
+            >
+              <SelectTrigger
+                className="h-8 min-w-0 flex-1 text-xs"
+                aria-label={`${label} column`}
+                aria-invalid={Boolean(error) && !column}
+              >
+                <SelectValue placeholder={columnPlaceholder} />
+              </SelectTrigger>
+              <SelectContent>
+                {columns.map((each) => (
+                  <SelectItem
+                    key={each.name}
+                    value={each.name}
+                    className="text-xs"
+                  >
+                    {each.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={column ? condition.op : ""}
+              // Radix reports "" when the options change under a value; that
+              // isn't a pick.
+              onValueChange={(op) => {
+                if (op) onChange({ op: op as DraftOp })
+              }}
+              disabled={disabled || !column}
+            >
+              <SelectTrigger
+                className="h-8 min-w-0 flex-1 text-xs"
+                aria-label={`${label} operation`}
+              >
+                <SelectValue placeholder="Operation" />
+              </SelectTrigger>
+              <SelectContent>
+                {ops.map((op) => (
+                  <SelectItem key={op} value={op} className="text-xs">
+                    {opLabel(op, column)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           {column && !isValueless(condition.op) ? (
             <ConditionValue
               label={`${label} value`}

@@ -376,7 +376,12 @@ export function validateDraft(
       if (condition.values.length === 0) {
         errors[condition.key] = "Add at least one value."
       }
-    } else if (!isValueless(condition.op) && condition.value.trim() === "") {
+    } else if (
+      !isValueless(condition.op) &&
+      condition.value.trim() === "" &&
+      // A text column can hold "" or spaces, so a stored one is kept.
+      !(column.type === "TEXT" && condition.stored?.has(condition.value))
+    ) {
       errors[condition.key] = "Enter a value."
     }
   }
@@ -423,6 +428,33 @@ export function filterFromDraft(
     return nodes[0]
   }
   return draft.match === "and" ? { and: nodes } : { or: nodes }
+}
+
+/**
+ * Whether a filter holds an integer the browser can't hold exactly. Typed
+ * numbers that large are sent as text, so one here came from a stored filter
+ * and was already rounded when the browser read it.
+ */
+export function hasInexactNumber(filter: AnyFilter | null): boolean {
+  if (filter === null) {
+    return false
+  }
+  if ("and" in filter) {
+    return filter.and.some(hasInexactNumber)
+  }
+  if ("or" in filter) {
+    return filter.or.some(hasInexactNumber)
+  }
+  if ("not" in filter) {
+    return hasInexactNumber(filter.not)
+  }
+  const values = Array.isArray(filter.value) ? filter.value : [filter.value]
+  return values.some(
+    (value) =>
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      !Number.isSafeInteger(value)
+  )
 }
 
 const UUID_PATTERN =

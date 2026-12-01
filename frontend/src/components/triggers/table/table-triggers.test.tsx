@@ -363,9 +363,11 @@ describe("Table triggers", () => {
 
     renderWithClient(<TriggerDetail triggerId="trigger-9" />)
 
+    // A top-level group shows one condition per line.
+    expect(await screen.findByText("All of")).toBeInTheDocument()
     expect(
-      await screen.findByText('severity is "high" and score ≥ 50')
-    ).toBeInTheDocument()
+      screen.getAllByRole("listitem").map((item) => item.textContent)
+    ).toEqual(['severity is "high"', "score ≥ 50"])
     await user.click(screen.getByRole("button", { name: "Edit settings" }))
 
     const dialog = await screen.findByRole("dialog")

@@ -14,6 +14,7 @@ import {
   fieldOfApiError,
   filterableColumns,
   filterFromDraft,
+  hasInexactNumber,
   localizeDraft,
   validateDraft,
 } from "@/components/triggers/table/table-filter"
@@ -175,6 +176,12 @@ export function TableTriggerForm({
       filter = filterFromDraft(draft, columns)
     }
     if (invalid) {
+      return
+    }
+    if (hasInexactNumber(filter)) {
+      setFilterError(
+        "This filter holds a whole number larger than 9007199254740991, which the browser can't keep exact. Replace that condition, or change the filter through the API or MCP."
+      )
       return
     }
     try {

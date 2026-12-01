@@ -3,7 +3,11 @@
 import { PencilIcon, TriangleAlertIcon } from "lucide-react"
 import Link from "next/link"
 import { useState } from "react"
-import type { TableTriggerOperation, TriggerRead } from "@/client"
+import type {
+  Filter_Output,
+  TableTriggerOperation,
+  TriggerRead,
+} from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { describeFilter } from "@/components/triggers/table/table-filter"
 import { TableTriggerForm } from "@/components/triggers/table/table-trigger-form"
@@ -96,7 +100,7 @@ export function TableTriggerDetails({
         <dt className="text-muted-foreground">Only rows where</dt>
         <dd className="min-w-0 break-words">
           {config.filter ? (
-            <span className="font-mono">{describeFilter(config.filter)}</span>
+            <FilterSummary filter={config.filter} />
           ) : (
             <span className="text-muted-foreground">Every row</span>
           )}
@@ -121,6 +125,33 @@ export function TableTriggerDetails({
           onOpenChange={setEditOpen}
         />
       ) : null}
+    </div>
+  )
+}
+
+/** A stored filter in words: one line per top-level condition. */
+function FilterSummary({ filter }: { filter: Filter_Output }) {
+  let joiner: string | null = null
+  let children: Filter_Output[] = [filter]
+  if ("and" in filter) {
+    joiner = "All of"
+    children = filter.and
+  } else if ("or" in filter) {
+    joiner = "Any of"
+    children = filter.or
+  }
+  if (joiner === null || children.length < 2) {
+    return <span className="font-mono">{describeFilter(filter)}</span>
+  }
+  return (
+    <div className="space-y-1">
+      <p className="text-muted-foreground">{joiner}</p>
+      <ul className="space-y-0.5 font-mono">
+        {children.map((child, index) => (
+          // Conditions have no ID; the stored order is stable.
+          <li key={index}>{describeFilter(child)}</li>
+        ))}
+      </ul>
     </div>
   )
 }

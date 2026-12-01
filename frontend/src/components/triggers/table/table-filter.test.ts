@@ -6,6 +6,7 @@ import {
   fieldOfApiError,
   filterableColumns,
   filterFromDraft,
+  hasInexactNumber,
   localizeDraft,
   opsFor,
   validateDraft,
@@ -176,6 +177,54 @@ describe("table trigger filters", () => {
     expect(sent.and[0].value).toBe(
       new Date("2026-11-30T13:00:00").toISOString()
     )
+  })
+
+  it("keeps a stored empty text value but asks for one on a new row", () => {
+    const read = draftFromFilter({
+      or: [
+        { field: "title", op: "eq", value: "" },
+        { field: "title", op: "ne", value: "  " },
+      ],
+    })!
+    expect(validateDraft(read, FILTER_COLUMNS)).toEqual({})
+    expect(filterFromDraft(read, FILTER_COLUMNS)).toEqual({
+      or: [
+        { field: "title", op: "eq", value: "" },
+        { field: "title", op: "ne", value: "  " },
+      ],
+    })
+    expect(
+      validateDraft(
+        draft([{ field: "title", op: "eq", value: "" }]),
+        FILTER_COLUMNS
+      )
+    ).toEqual({ k0: "Enter a value." })
+  })
+
+  it("spots a stored integer the browser already rounded", () => {
+    expect(
+      hasInexactNumber({
+        and: [
+          { field: "title", op: "eq", value: "x" },
+          { not: { field: "score", op: "in", value: [1, 2 ** 53 + 2] } },
+        ],
+      })
+    ).toBe(true)
+    expect(
+      hasInexactNumber({
+        field: "score",
+        op: "eq",
+        value: Number.MAX_SAFE_INTEGER,
+      })
+    ).toBe(false)
+    // Typed large numbers go as text, and decimals are not integers.
+    expect(
+      hasInexactNumber({ field: "score", op: "eq", value: "9007199254740993" })
+    ).toBe(false)
+    expect(hasInexactNumber({ field: "score", op: "gt", value: 1.5 })).toBe(
+      false
+    )
+    expect(hasInexactNumber(null)).toBe(false)
   })
 
   it("can't edit nested groups or other negations", () => {
