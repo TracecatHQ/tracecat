@@ -376,22 +376,16 @@ def _start_registry_tool_call(
 _DEFAULT_DENIAL_REASON = "Tool denied by user"
 
 
-def _is_pinned_but_unlisted(
-    tool_name: str, registry_lock: RegistryLock, build_result: BuildToolDefsResult
-) -> bool:
-    """Whether an approved registry call would run an action the agent lacks.
+def _is_outside_tool_policy(tool_name: str, build_result: BuildToolDefsResult) -> bool:
+    """Whether an approved registry call names an action the agent was not given.
 
-    The lock also pins resource grants' actions, and the executor checks only
-    the lock; names outside it fail there.
+    The executor checks only the lock, which also pins template steps and
+    resource grants' actions; approval must never widen the tool policy.
     """
-    action_name = normalize_mcp_tool_name(tool_name)
-    return (
-        action_name in registry_lock.actions
-        and action_name not in build_result.allowed_actions()
-    )
+    return normalize_mcp_tool_name(tool_name) not in build_result.allowed_actions()
 
 
-def _unlisted_tool_result(tool_call: ApprovedToolCall) -> PendingToolResult:
+def _outside_tool_policy_result(tool_call: ApprovedToolCall) -> PendingToolResult:
     """Refuse an approved call to a tool this agent was never given."""
     return PendingToolResult(
         tool_call_id=tool_call.tool_call_id,
@@ -2212,14 +2206,12 @@ class DurableAgentWorkflow:
                     remote_mcp_tool_name = internal_tool_name
             if (
                 remote_mcp_tool_name is None
-                and _is_pinned_but_unlisted(
-                    tool_call.tool_name, registry_lock, mcp_build_result
-                )
+                and _is_outside_tool_policy(tool_call.tool_name, mcp_build_result)
                 and workflow.patched(
-                    DurableAgentWorkflowPatch.DENY_UNLISTED_APPROVED_ACTIONS
+                    DurableAgentWorkflowPatch.DENY_APPROVED_ACTIONS_OUTSIDE_POLICY
                 )
             ):
-                pending_results.append(_unlisted_tool_result(tool_call))
+                pending_results.append(_outside_tool_policy_result(tool_call))
                 continue
             try:
                 if remote_mcp_tool_name is not None:

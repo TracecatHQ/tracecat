@@ -62,4 +62,6 @@ class DurableAgentWorkflowPatch(StrEnum):
     APPROVAL_STREAM_V2 = "durable-agent-approval-stream-v2"
     RESOLVE_AGENT_CONFIG = "durable-agent-resolve-agent-config-v1"
     APPROVED_INTERNAL_TOOLS_VIA_MCP = "durable-agent-approved-internal-tools-via-mcp-v1"
-    DENY_UNLISTED_APPROVED_ACTIONS = "durable-agent-deny-unlisted-approved-actions-v1"
+    DENY_APPROVED_ACTIONS_OUTSIDE_POLICY = (
+        "durable-agent-deny-unlisted-approved-actions-v1"
+    )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -1128,6 +1129,112 @@ async def test_approved_registry_calls_outside_allowed_actions_are_refused() -> 
     assert "not available" in pending["smuggled"].raw_result
     assert not pending["listed"].is_error
     assert not pending["resource"].is_error
+
+
+def _tool_definitions(*names: str) -> dict[str, MCPToolDefinition]:
+    return {
+        name: MCPToolDefinition(name=name, description="d", parameters_json_schema={})
+        for name in names
+    }
+
+
+def _resource_only_build_result() -> BuildToolDefsResult:
+    resource_tool = "resource.table.alerts_1a2b3c4d.insert_row"
+    return BuildToolDefsResult(
+        tool_definitions=_tool_definitions(resource_tool),
+        registry_lock=RegistryLock(
+            origins={"tracecat_registry": "v"},
+            actions={"core.table.insert_row": "tracecat_registry"},
+        ),
+        resource_grants={
+            resource_tool: ResourceToolGrant(
+                kind=ResourceKind.TABLE,
+                resource_id=uuid.uuid4(),
+                operation="insert_row",
+            )
+        },
+    )
+
+
+def _template_build_result() -> BuildToolDefsResult:
+    # Template step actions are pinned in the lock but never given to the agent.
+    return BuildToolDefsResult(
+        tool_definitions=_tool_definitions("tools.acme.safe_lookup"),
+        registry_lock=RegistryLock(
+            origins={"git+ssh://acme": "v"},
+            actions={
+                "tools.acme.safe_lookup": "git+ssh://acme",
+                "tools.acme.delete_user": "git+ssh://acme",
+            },
+        ),
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("build_result_factory", "tool_name", "dispatched"),
+    [
+        pytest.param(
+            _resource_only_build_result,
+            "mcp__tracecat-registry__core__table__insert_row",
+            False,
+            id="resource-grant-action",
+        ),
+        pytest.param(
+            _template_build_result,
+            "mcp__tracecat-registry__tools__acme__delete_user",
+            False,
+            id="template-step-action",
+        ),
+        pytest.param(
+            _template_build_result,
+            "tools.acme.safe_lookup",
+            True,
+            id="allowed-action",
+        ),
+    ],
+)
+async def test_forged_registry_approvals_run_only_allowed_actions(
+    build_result_factory: Callable[[], BuildToolDefsResult],
+    tool_name: str,
+    dispatched: bool,
+) -> None:
+    workflow_instance = DurableAgentWorkflow(_build_workflow_args(_user_role()))
+    workflow_instance._initialize_run()
+    build_result = build_result_factory()
+    admission = AsyncMock(return_value=None)
+    reconcile = AsyncMock(return_value=SimpleNamespace(results=[]))
+
+    with (
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.patched", return_value=True
+        ),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.now",
+            return_value=datetime(2026, 7, 14, tzinfo=UTC),
+        ),
+        patch.object(workflow_instance._tool_admission, "execute", admission),
+        patch(
+            "tracecat_ee.agent.workflows.durable.workflow.execute_activity", reconcile
+        ),
+    ):
+        await workflow_instance._execute_and_reconcile_approved_tools(
+            approved_tools=[
+                ApprovedToolCall(tool_call_id="forged", tool_name=tool_name, args={})
+            ],
+            denied_tools=[],
+            registry_lock=build_result.registry_lock,
+            mcp_build_result=build_result,
+            internal_tool_context=None,
+            token_ttl_seconds=365,
+            active_stream_id=None,
+        )
+
+    assert admission.call_count == int(dispatched)
+    [pending] = reconcile.call_args.args[1].pending_results
+    assert pending.is_error is not dispatched
+    if not dispatched:
+        assert "not available" in pending.raw_result
 
 
 def test_build_approved_tool_run_input_is_deterministic() -> None:
