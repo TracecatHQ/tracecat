@@ -1,5 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime"
+import type { NextRouter } from "next/router"
 import type { ReactNode } from "react"
 import {
   type FormReadMinimal,
@@ -356,6 +358,39 @@ describe("Forms in the Triggers tab", () => {
       await user.tab()
     }
     await waitFor(() => expect(screen.getAllByRole("tooltip")).toHaveLength(1))
+  })
+
+  it("doesn't open the form when the note is clicked", async () => {
+    const user = userEvent.setup()
+    const push = jest.fn()
+    // next/link routes through the pages router context.
+    const router = {
+      push,
+      replace: jest.fn(),
+      prefetch: jest.fn(() => Promise.resolve()),
+      isLocaleDomain: false,
+    } as unknown as NextRouter
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(
+      <RouterContext.Provider value={router}>
+        <WorkspaceTriggers />
+      </RouterContext.Provider>
+    )
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    await user.hover(within(row).getByRole("img", { name: /^Read-only/ }))
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: 2000 })
+    await user.click(tooltip.parentElement as HTMLElement)
+    expect(push).not.toHaveBeenCalled()
+
+    await user.click(within(row).getByText("Form submissions"))
+    expect(push).toHaveBeenCalledWith(
+      "/workspaces/workspace-1/forms/form-1",
+      expect.anything()
+    )
   })
 
   it("lists forms when the workspace has no triggers", async () => {

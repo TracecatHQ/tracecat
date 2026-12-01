@@ -152,7 +152,14 @@ function FormTriggerRow({
               <LockKeyholeIcon className="size-3" />
             </span>
           </TooltipTrigger>
-          <TooltipContent className="max-w-xs">{READ_ONLY_NOTE}</TooltipContent>
+          <TooltipContent
+            className="max-w-xs"
+            // The note is portaled out of the link, but React still bubbles
+            // its clicks to it.
+            onClick={(event) => event.stopPropagation()}
+          >
+            {READ_ONLY_NOTE}
+          </TooltipContent>
         </Tooltip>
       </span>
       {kindColumn ? (
