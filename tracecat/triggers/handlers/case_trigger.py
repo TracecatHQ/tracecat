@@ -54,6 +54,8 @@ class CaseTriggerHandler(BaseTriggerHandler):
     kind: TriggerKind = TriggerKind.CASE_TRIGGER
     entitlement: Entitlement | None = Entitlement.CASE_ADDONS
     read_scope: str | None = "workflow:read"
+    # A target gets the case's content with each event.
+    receive_scope: str | None = "case:read"
     source_kinds: frozenset[EventSourceKind] = frozenset()
     # Targets are managed through bindings: adding one needs
     # ``trigger_targets`` (``TriggersService._targets_changed``).

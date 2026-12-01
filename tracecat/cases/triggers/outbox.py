@@ -53,10 +53,11 @@ def is_workflow_originated(event: CaseEvent) -> bool:
     return isinstance(event.data, dict) and bool(event.data.get("wf_exec_id"))
 
 
-async def is_case_trigger_originated(
+async def case_trigger_chain(
     session: AsyncSession, workspace_id: uuid.UUID
-) -> bool:
-    """Whether a run or agent that a case trigger started made this change.
+) -> tuple[uuid.UUID, ...]:
+    """The trigger chain of the change, if a run or agent that a case trigger
+    started made it; otherwise empty.
 
     Case triggers that start their bound targets give each run and agent
     session a trigger chain that holds the case trigger. Their case changes do
@@ -71,18 +72,17 @@ async def is_case_trigger_originated(
     """
     chain = await current_trigger_chain(session, workspace_id)
     if not chain:
-        return False
-    return bool(
-        await session.scalar(
-            select(
-                exists().where(
-                    Trigger.workspace_id == workspace_id,
-                    Trigger.id.in_(chain),
-                    Trigger.kind == TriggerKind.CASE_TRIGGER.value,
-                )
+        return ()
+    has_case_trigger = await session.scalar(
+        select(
+            exists().where(
+                Trigger.workspace_id == workspace_id,
+                Trigger.id.in_(chain),
+                Trigger.kind == TriggerKind.CASE_TRIGGER.value,
             )
         )
     )
+    return chain if has_case_trigger else ()
 
 
 async def has_online_trigger(
@@ -118,8 +118,14 @@ async def enqueue_case_trigger(
             session, event.workspace_id, CaseEventType(event.type)
         ):
             return
-        if await is_case_trigger_originated(session, event.workspace_id):
+        if await case_trigger_chain(session, event.workspace_id):
             return
+    elif chain := await case_trigger_chain(session, event.workspace_id):
+        # The picked workflow still runs, carrying the chain on so its own
+        # case changes fire nothing; the comment fires no case triggers.
+        comment_workflow = comment_workflow.model_copy(
+            update={"trigger_chain": list(chain)}
+        )
 
     session.add(
         CaseTriggerOutbox(
@@ -152,8 +158,8 @@ async def enqueue_case_triggers(
         if not online[key]:
             continue
         if event.workspace_id not in originated:
-            originated[event.workspace_id] = await is_case_trigger_originated(
-                session, event.workspace_id
+            originated[event.workspace_id] = bool(
+                await case_trigger_chain(session, event.workspace_id)
             )
         if not originated[event.workspace_id]:
             session.add(

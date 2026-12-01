@@ -58,6 +58,7 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers import start as trigger_start
@@ -101,12 +102,20 @@ def case_trigger_exec_id(
 
 
 def _own_workflow_only(trigger: CaseTrigger, targets: Sequence[Target]) -> bool:
-    """Whether a trigger's only online target is its own workflow."""
+    """Whether a trigger with a workflow of its own has no online target but
+    that workflow.
+
+    No online target at all counts too: the own workflow's target cannot be
+    turned off or removed, so that is a row written outside the service, and
+    today's code starts the own workflow regardless.
+    """
+    if trigger.workflow_id is None:
+        return False
     match targets:
+        case []:
+            return True
         case [WorkflowTarget(workflow_id=workflow_id)]:
-            return (
-                trigger.workflow_id is not None and workflow_id == trigger.workflow_id
-            )
+            return workflow_id == trigger.workflow_id
         case _:
             return False
 
@@ -388,7 +397,12 @@ class CaseTriggerOutboxDispatcher:
             if row is None:
                 return
             comment_workflow = _parse_comment_workflow(row)
-            if loaded := await _load_event_and_case(session, row):
+            # A comment posted by work a case trigger started fires no case
+            # triggers (``case_trigger_chain``); only its picked workflow runs.
+            fires_triggers = comment_workflow is None or not (
+                comment_workflow.trigger_chain
+            )
+            if fires_triggers and (loaded := await _load_event_and_case(session, row)):
                 event, case = loaded
                 role = await self._get_service_role(session, row.workspace_id)
                 # Try every start before failing the row, so one run that
@@ -657,7 +671,7 @@ class CaseTriggerOutboxDispatcher:
                 log.error(
                     "Dropping case trigger target that cannot start",
                     error_type=type(e).__name__,
-                    error=str(e),
+                    error=redact_sensitive_text(str(e)),
                 )
             except Exception as e:
                 failures.append(e)
@@ -951,6 +965,7 @@ class CaseTriggerOutboxDispatcher:
                 registry_lock=RegistryLock.model_validate(defn.registry_lock)
                 if defn.registry_lock
                 else None,
+                trigger_chain=trigger.trigger_chain,
             )
         except WorkflowAlreadyStartedError:
             # The ID may be held by a tombstone from an earlier attempt that

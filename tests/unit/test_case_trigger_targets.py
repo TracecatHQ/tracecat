@@ -45,7 +45,7 @@ from tracecat.db.models import (
     TriggerBinding,
     Workflow,
 )
-from tracecat.exceptions import EntitlementRequired
+from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.dispatch_types import PublishedWorkflow
@@ -67,6 +67,8 @@ from tracecat.triggers.schemas import (
 )
 from tracecat.triggers.service import TriggersService
 from tracecat.triggers.start import trigger_exec_id, trigger_run_uuid
+from tracecat.workflow.case_triggers.schemas import CaseTriggerUpdate
+from tracecat.workflow.case_triggers.service import CaseTriggersService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -654,6 +656,61 @@ class TestDispatch:
             [exec_id, case_trigger_exec_id(event.id, own_workflow_id)]
         )
 
+    async def test_comment_from_case_trigger_work_fires_no_case_trigger(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+    ) -> None:
+        """A comment that picks a workflow, posted by work a case trigger
+        started, still runs the picked workflow, carrying the chain on, but
+        fires no case trigger."""
+        entitlements.trigger_targets = True
+        trigger = await _add_case_trigger(
+            session, svc_role, event_types=("comment_created",)
+        )
+        assert trigger.trigger_id is not None
+        trigger_id = trigger.trigger_id
+        await _bind_agent(session, svc_role, trigger)
+        picked_workflow_id = await _add_workflow(session, svc_role)
+        exec_id = generate_exec_id(WorkflowUUID.new(picked_workflow_id))
+        comment = CaseComment(
+            workspace_id=test_case.workspace_id,
+            case_id=test_case.id,
+            content="Run this",
+            workflow_id=picked_workflow_id,
+            workflow_wf_exec_id=exec_id,
+            workflow_status=CaseCommentWorkflowStatus.RUNNING.value,
+        )
+        session.add(comment)
+        await session.flush()
+        token = ctx_trigger_chain.set((trigger_id,))
+        try:
+            await CaseEventsService(session=session, role=svc_role).create_event(
+                test_case,
+                CommentCreatedEvent(comment_id=comment.id, thread_root_id=comment.id),
+                comment_workflow=CaseCommentWorkflowTrigger(
+                    workflow_id=picked_workflow_id,
+                    wf_exec_id=exec_id,
+                    comment_id=comment.id,
+                    comment="Run this",
+                    triggered_by_type="service",
+                ),
+            )
+        finally:
+            ctx_trigger_chain.reset(token)
+        await session.commit()
+
+        await _dispatch_rows()
+
+        assert starts.workflow_exec_ids() == [exec_id]
+        [call] = starts.workflow.await_args_list
+        assert call.kwargs["trigger_chain"] == [trigger_id]
+        starts.agent.assert_not_awaited()
+        assert await _outbox_count(session) == 0
+
 
 # ----- Loop guard -----
 
@@ -911,6 +968,75 @@ class TestManage:
         assert isinstance(read.config, CaseEventTriggerConfigRead)
         assert read.config.workflow_id == own
         assert read.config.event_types == ["case_closed"]
+
+
+class TestScopes:
+    async def test_a_live_target_needs_case_read(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        entitlements: _Entitlements,
+    ) -> None:
+        """A target gets the case's content, so binding one needs case:read."""
+        entitlements.trigger_targets = True
+        trigger = await _add_case_trigger(session, svc_role)
+        assert trigger.trigger_id is not None and svc_role.scopes is not None
+        trigger_id = trigger.trigger_id
+        other = await _add_workflow(session, svc_role)
+        await session.commit()
+        # ``case:update`` implies ``case:read``.
+        no_case_read = svc_role.model_copy(
+            update={"scopes": svc_role.scopes - {"case:read", "case:update"}}
+        )
+
+        with pytest.raises(ScopeDeniedError):
+            await TriggersService(session, no_case_read).create_binding(
+                trigger_id, _bind(other)
+            )
+        await session.rollback()
+        await TriggersService(session, svc_role).create_binding(
+            trigger_id, _bind(other)
+        )
+
+    async def test_workflow_page_cannot_put_an_agent_target_live_without_its_scope(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        entitlements: _Entitlements,
+    ) -> None:
+        """Turning a case trigger on from the workflow page makes its other
+        targets live, so it needs the right to run them, as the Triggers tab
+        does."""
+        trigger = await _add_case_trigger(session, svc_role)
+        await _bind_agent(session, svc_role, trigger)
+        assert trigger.workflow_id is not None and svc_role.scopes is not None
+        workflow_id = WorkflowUUID.new(trigger.workflow_id)
+        trigger.status = "offline"
+        await session.commit()
+        no_agent_execute = svc_role.model_copy(
+            update={"scopes": svc_role.scopes - {"agent:execute"}}
+        )
+        online = CaseTriggerUpdate(status="online")
+
+        with (
+            patch.object(
+                CaseTriggersService,
+                "_ensure_workflow_has_runnable_definition",
+                AsyncMock(),
+            ),
+        ):
+            with pytest.raises(ScopeDeniedError):
+                await CaseTriggersService(
+                    session, no_agent_execute
+                ).update_case_trigger(workflow_id, online)
+            await session.rollback()
+            # Taking it offline needs nothing more.
+            await CaseTriggersService(session, no_agent_execute).update_case_trigger(
+                workflow_id, CaseTriggerUpdate(status="offline")
+            )
+            await CaseTriggersService(session, svc_role).update_case_trigger(
+                workflow_id, online
+            )
 
 
 def test_agent_session_id_is_fixed_per_binding_and_event() -> None:

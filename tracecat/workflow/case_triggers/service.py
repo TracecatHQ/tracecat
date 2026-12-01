@@ -26,11 +26,11 @@ from collections.abc import Iterable
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import check_scopes, require_scope
 from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
     CaseTag,
@@ -51,6 +51,7 @@ from tracecat.managed_resources.guard import ensure_unmanaged
 from tracecat.service import BaseWorkspaceService, requires_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig, CaseTriggerUpdate
 from tracecat.workspace_sync.enums import SyncResourceType
 
@@ -279,6 +280,7 @@ class CaseTriggersService(BaseWorkspaceService):
             params,
             create_missing_tags=create_missing_tags,
             commit=commit,
+            check_targets=True,
         )
 
     async def sync_case_trigger(
@@ -304,6 +306,7 @@ class CaseTriggersService(BaseWorkspaceService):
         *,
         create_missing_tags: bool = False,
         commit: bool = True,
+        check_targets: bool = False,
     ) -> CaseTrigger:
         await self._lock_workflow(workflow_id)
         try:
@@ -319,6 +322,7 @@ class CaseTriggersService(BaseWorkspaceService):
                 ),
                 create_missing_tags=create_missing_tags,
                 commit=commit,
+                check_targets=check_targets,
             )
         except TracecatNotFoundError:
             resolved_tags = await self._resolve_tag_filters(
@@ -365,6 +369,7 @@ class CaseTriggersService(BaseWorkspaceService):
             params,
             create_missing_tags=create_missing_tags,
             commit=commit,
+            check_targets=True,
         )
 
     async def _update_case_trigger(
@@ -376,12 +381,19 @@ class CaseTriggersService(BaseWorkspaceService):
         commit: bool = True,
         trigger_name: str | None = None,
         as_trigger: bool = False,
+        check_targets: bool = False,
     ) -> CaseTrigger:
         """Apply ``params`` and keep the case trigger's trigger row in step.
 
         A case trigger that is online after the update (or ``as_trigger``, a
         create from the Triggers tab) gets a trigger row if it has none. One
         that has a row gets its status, name and timestamp written with it.
+
+        Args:
+            check_targets: Require the right to run the trigger's other online
+                targets when the update puts it online or changes what an
+                online one matches, as ``TriggersService`` does. Set by the
+                workflow page's writes; the Triggers tab checks this itself.
         """
         title = await self._lock_workflow(workflow_id)
         updates = params.model_dump(exclude_unset=True)
@@ -421,6 +433,13 @@ class CaseTriggersService(BaseWorkspaceService):
             )
         if status == "online":
             await self._ensure_workflow_has_runnable_definition(workflow_id)
+        makes_live = status == "online" and (
+            case_trigger.status != "online"
+            or "event_types" in updates
+            or "tag_filters" in updates
+        )
+        if check_targets and makes_live:
+            await self._check_can_run_other_targets(case_trigger)
 
         case_trigger.status = status
         case_trigger.event_types = list(event_types) if event_types is not None else []
@@ -440,6 +459,33 @@ class CaseTriggersService(BaseWorkspaceService):
         else:
             await self.session.flush()
         return case_trigger
+
+    async def _check_can_run_other_targets(self, case_trigger: CaseTrigger) -> None:
+        """Require the right to run each online target besides the own workflow.
+
+        Raises:
+            ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
+                for such a target.
+        """
+        if case_trigger.trigger_id is None:
+            return
+        target_types = await self.session.scalars(
+            select(TriggerBinding.target_type)
+            .where(
+                TriggerBinding.workspace_id == self.workspace_id,
+                TriggerBinding.trigger_id == case_trigger.trigger_id,
+                TriggerBinding.status == TriggerStatus.ONLINE.value,
+                or_(
+                    TriggerBinding.workflow_id.is_(None),
+                    TriggerBinding.workflow_id != case_trigger.workflow_id,
+                ),
+            )
+            .distinct()
+        )
+        for target_type in target_types:
+            check_scopes(
+                self.role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
+            )
 
     async def _write_trigger_row(
         self,

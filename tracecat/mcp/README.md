@@ -259,7 +259,8 @@ config or status, need `workflow:update` on top of `trigger:create` or
 feature; they refuse a managed workflow, as `update_case_trigger` does. Its
 own workflow's binding cannot be changed or removed. With the
 `trigger_targets` plan feature, `create_trigger_binding` adds other workflows
-and agents, and each matching case event starts every online binding once
+and agents (also needing `case:read`, since each case event reaches the
+target), and each matching case event starts every online binding once
 (an agent gets the event as data in its first message). Without it, only the
 own workflow starts.
 

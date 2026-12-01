@@ -7505,7 +7505,8 @@ async def create_trigger_binding(
     `webhook` trigger's one target is its own workflow; it takes no other. A
     `case_trigger` trigger takes other targets with the `trigger_targets` plan
     feature, and each case event starts every online one once; its own
-    workflow's binding cannot be changed or removed. A `table` trigger's
+    workflow's binding cannot be changed or removed. Its binding also needs
+    `case:read`, since each case event reaches the target. A `table` trigger's
     binding also needs `table:read`, since each row reaches the target.
 
     Args:

@@ -106,6 +106,14 @@ class CaseCommentWorkflowTrigger(BaseModel):
             "so retrying the row for another run does not handle it again."
         ),
     )
+    trigger_chain: list[uuid.UUID] = Field(
+        default_factory=list,
+        description=(
+            "Set when a run or agent a case trigger started posted the "
+            "comment: its trigger chain. The picked run carries it on, and "
+            "the comment fires no case triggers."
+        ),
+    )
 
     @model_validator(mode="after")
     def _exec_id_names_the_workflow(self) -> Self:
