@@ -24,6 +24,7 @@ import type {
 import {
   describeWebhook,
   WebhookTriggerDetails,
+  webhookFixedTargets,
 } from "@/components/triggers/webhook/webhook-trigger-details"
 import { WebhookTriggerForm } from "@/components/triggers/webhook/webhook-trigger-form"
 
@@ -83,8 +84,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
       "It keeps the webhook's on/off status. If it's offline, put it online to start accepting requests at its URL.",
     deleteDescription:
       "This turns the workflow's webhook off and removes it from this list. The webhook, its settings and its URL stay on the workflow; turning it on again lists it here again.",
-    fixedTargets:
-      "A webhook runs the workflow it belongs to. To run another workflow, use that workflow's webhook.",
+    fixedTargetsFor: webhookFixedTargets,
     describeSource: describeWebhook,
     sourceColumn: "Request rules",
     CreateForm: WebhookTriggerForm,

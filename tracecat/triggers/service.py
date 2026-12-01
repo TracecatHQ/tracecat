@@ -66,6 +66,9 @@ from tracecat.triggers.handlers.base import (
 from tracecat.triggers.handlers.base import (
     not_found as _not_found,
 )
+from tracecat.triggers.handlers.webhook import (
+    check_targets_change as check_webhook_targets_change,
+)
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsSourceConfig,
@@ -749,8 +752,11 @@ class TriggersService(BaseWorkspaceService):
     ) -> None:
         """Hold a webhook's targets to its wait mode.
 
-        Nothing to do yet: a webhook starts its own workflow only.
+        With wait mode on, a webhook starts its own workflow only, so putting
+        any target to work is refused (``check_targets_change``).
         """
+        if change.makes_live:
+            await check_webhook_targets_change(self.session, self.workspace_id, trigger)
 
     async def _case_trigger_targets_changed(
         self, trigger: Trigger, change: TargetsChange

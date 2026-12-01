@@ -63,6 +63,15 @@ export interface TriggerKindDefinition {
    * this instead of the controls to add, switch or remove targets.
    */
   fixedTargets?: string
+  /**
+   * Set when whether the targets are fixed depends on the trigger and the
+   * plan: why they are, or `undefined` when they can change. Overrides
+   * `fixedTargets`.
+   */
+  fixedTargetsFor?: (
+    trigger: TriggerRead,
+    hasTriggerTargets: boolean
+  ) => string | undefined
   /** Where events come from, for the list's "Source" column. */
   describeSource: (trigger: TriggerRead) => string
   /** The Source column's heading on the kind's own tab, such as "Runs". */

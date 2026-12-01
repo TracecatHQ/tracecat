@@ -10541,6 +10541,40 @@ async def test_trigger_tools_take_the_webhook_kind(
 
 
 @pytest.mark.anyio
+async def test_update_trigger_sets_webhook_wait_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wait mode travels in the webhook config; the service checks the plan."""
+    trigger_id, read = uuid.uuid4(), object()
+    update_trigger = AsyncMock()
+    _patch_triggers(
+        monkeypatch,
+        update_trigger=update_trigger,
+        get_trigger=AsyncMock(return_value=read),
+    )
+    workflow_id = uuid.uuid4()
+    config = mcp_server.TriggerUpdate.model_validate(
+        {
+            "config": {
+                "kind": "webhook",
+                "workflow_id": str(workflow_id),
+                "awaitable": False,
+            }
+        }
+    ).config
+
+    result = await _call_trigger_tool(
+        "update_trigger", trigger_id=str(trigger_id), config=config
+    )
+
+    assert result is read
+    [call] = update_trigger.await_args_list
+    params = call.args[1]
+    assert params.config.awaitable is False
+    assert params.config.model_fields_set == {"kind", "workflow_id", "awaitable"}
+
+
+@pytest.mark.anyio
 async def test_trigger_tools_take_the_case_trigger_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { useTrigger, useTriggerMutations } from "@/hooks/use-triggers"
 import { getErrorStatus } from "@/lib/errors"
@@ -104,16 +105,30 @@ function TriggerDetailBody({
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const isObjectStorage = trigger.kind === "object_storage"
-  const tab = triggerTabFromParam(searchParams?.get("tab"), isObjectStorage)
+  // Events wait in the outbox for object storage, and for a webhook with
+  // wait mode off.
+  const hasOutbox =
+    isObjectStorage ||
+    (trigger.config.kind === "webhook" && !trigger.config.awaitable)
+  const tab = triggerTabFromParam(searchParams?.get("tab"), hasOutbox)
   // A database read, done on load so the tab can show a count.
   const stoppedEvents = useTriggerStoppedEvents(workspaceId, trigger.id, {
-    enabled: isObjectStorage,
+    enabled: hasOutbox,
   })
   let stoppedCount: string | undefined
   if (!stoppedEvents.isLoading && !stoppedEvents.error) {
     stoppedCount = `${stoppedEvents.items.length}${stoppedEvents.hasNextPage ? "+" : ""}`
   }
   const definition = getTriggerKind(trigger)
+  const { hasEntitlement } = useEntitlements()
+  const fixedTargets = definition?.fixedTargetsFor
+    ? definition.fixedTargetsFor(trigger, hasEntitlement("trigger_targets"))
+    : definition?.fixedTargets
+  // A trigger's own workflow stays bound; to stop it, turn the trigger off.
+  const ownWorkflowId =
+    "workflow_id" in trigger.config
+      ? workflowUuidToShortId(trigger.config.workflow_id)
+      : undefined
   // The kind may need its own scopes too, such as schedule:update.
   const canUpdate =
     canUpdateTriggers === true &&
@@ -227,7 +242,7 @@ function TriggerDetailBody({
         <TabsList className="flex h-auto w-full justify-start gap-5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0">
           <TriggerTab value="overview" label="Overview" />
           <TriggerTab value="runs" label="Runs" />
-          {isObjectStorage ? (
+          {hasOutbox ? (
             <TriggerTab
               value="stopped-events"
               label="Stopped events"
@@ -247,7 +262,7 @@ function TriggerDetailBody({
                   it and the trigger are online.
                 </p>
               </div>
-              {canUpdate === true && !definition?.fixedTargets ? (
+              {canUpdate === true && !fixedTargets ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -271,15 +286,18 @@ function TriggerDetailBody({
                     workspaceId={workspaceId}
                     trigger={trigger}
                     binding={binding}
-                    fixed={Boolean(definition?.fixedTargets)}
+                    fixed={
+                      Boolean(fixedTargets) ||
+                      (binding.target_type === "workflow" &&
+                        workflowUuidToShortId(binding.target_id) ===
+                          ownWorkflowId)
+                    }
                   />
                 ))}
               </div>
             )}
-            {definition?.fixedTargets ? (
-              <p className="text-xs text-muted-foreground">
-                {definition.fixedTargets}
-              </p>
+            {fixedTargets ? (
+              <p className="text-xs text-muted-foreground">{fixedTargets}</p>
             ) : null}
           </section>
 
@@ -299,7 +317,7 @@ function TriggerDetailBody({
         <TabsContent value="runs" className="mt-0">
           <TriggerRunsPanel workspaceId={workspaceId} trigger={trigger} />
         </TabsContent>
-        {isObjectStorage ? (
+        {hasOutbox ? (
           <TabsContent value="stopped-events" className="mt-0">
             <TriggerStoppedEventsPanel events={stoppedEvents} />
           </TabsContent>
@@ -345,12 +363,12 @@ type TriggerTab = "overview" | "runs" | "stopped-events"
 /** The tab a `tab` search param names; anything else opens Overview. */
 function triggerTabFromParam(
   tab: string | null | undefined,
-  isObjectStorage: boolean
+  hasOutbox: boolean
 ): TriggerTab {
   if (tab === "runs") {
     return "runs"
   }
-  if (tab === "stopped-events" && isObjectStorage) {
+  if (tab === "stopped-events" && hasOutbox) {
     return "stopped-events"
   }
   return "overview"

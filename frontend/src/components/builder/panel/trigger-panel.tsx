@@ -973,6 +973,13 @@ export function WebhookControls({
             disabled
           />
         </div>
+        {webhook.awaitable === false ? (
+          <p className="text-xs text-muted-foreground">
+            Wait mode is off: each request also starts this webhook&apos;s other
+            targets, and the /wait and /draft URLs answer 409. Change it in the
+            Triggers tab.
+          </p>
+        ) : null}
       </div>
     </div>
   )
