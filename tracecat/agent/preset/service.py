@@ -70,8 +70,6 @@ from tracecat.agent.preset.types import (
     StdioMCPIntegrationSnapshot,
 )
 from tracecat.agent.resources.kinds import resource_tool_count
-from tracecat.agent.resources.names import resource_tool_key
-from tracecat.agent.resources.policy import stale_resource_rules
 from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.bindings import (
     SkillBindingService,
@@ -471,7 +469,7 @@ class AgentPresetService(BaseWorkspaceService):
             params.resource_bindings,
             await self.resources.skill_bindings(inputs.skill_version_ids),
         )
-        self._validate_effective_tool_count(policy, resource_bindings)
+        # Over-limit drafts still preview so the picker can show counts; saves enforce.
         return self._tool_policy_read(policy, resource_tool_count(resource_bindings))
 
     async def list_channel_tools(
@@ -754,13 +752,11 @@ class AgentPresetService(BaseWorkspaceService):
                 ),
             )
         if preset.tool_approvals:
-            pruned = await self._without_stale_resource_rules(
+            preset.tool_approvals = await self.resources.without_stale_rules(
                 preset.tool_approvals,
                 resource_bindings,
                 [spec.skill_version_id for spec in binding_specs],
             )
-            if pruned is not None:
-                preset.tool_approvals = pruned
         await self.publish_preset_head(preset, resource_bindings=resource_bindings)
         await self.session.commit()
         await self.session.refresh(preset)
@@ -927,9 +923,16 @@ class AgentPresetService(BaseWorkspaceService):
 
         The read API reports internet access as on when the tool policy
         forces it, so a form resends that value even when the stored flag is
-        off.
+        off. It also hides resource tool rules for tools no binding generates.
         """
         values = _preset_values(preset, fields)
+        if preset.tool_approvals and "tool_approvals" in values:
+            skills = await self._list_head_skill_bindings(preset.id)
+            values["tool_approvals"] = await self.resources.without_stale_rules(
+                preset.tool_approvals,
+                await self.resources.for_version(preset.current_version_id),
+                [skill.skill_version_id for skill in skills],
+            )
         if "enable_internet_access" in values:
             policy = (await self.resolve_tool_policies([preset]))[preset.id]
             values["enable_internet_access"] = (
@@ -1055,14 +1058,14 @@ class AgentPresetService(BaseWorkspaceService):
         # A managed preset's rules belong to its package.
         if locked_values is None:
             approvals = set_fields.get("tool_approvals", preset.tool_approvals) or {}
-            pruned = await self._without_stale_resource_rules(
+            pruned = await self.resources.without_stale_rules(
                 approvals,
                 resource_bindings
                 if resource_bindings is not None
                 else await self.resources.for_version(preset.current_version_id),
                 [binding.skill_version_id for binding in publish_specs],
             )
-            if pruned is not None:
+            if pruned != approvals:
                 set_fields["tool_approvals"] = pruned
 
         policy = (
@@ -1105,24 +1108,6 @@ class AgentPresetService(BaseWorkspaceService):
         await self.session.commit()
         await self.session.refresh(preset)
         return preset
-
-    async def _without_stale_resource_rules(
-        self,
-        approvals: Mapping[str, bool],
-        bindings: Sequence[ResourceBinding],
-        skill_version_ids: Sequence[uuid.UUID],
-    ) -> dict[str, bool] | None:
-        """Approvals minus resource tool rules for unbound resources, or None if
-        nothing is stale.
-
-        Keeps a rule from reviving when its table or case is bound again.
-        """
-        if not any(resource_tool_key(name) for name in approvals):
-            return None
-        from_skills = await self.resources.skill_bindings(skill_version_ids)
-        if not (stale := stale_resource_rules(approvals, [*bindings, *from_skills])):
-            return None
-        return {name: v for name, v in approvals.items() if name not in stale}
 
     async def _lock_update_skill_bindings(
         self, preset: AgentPreset, params: AgentPresetUpdate

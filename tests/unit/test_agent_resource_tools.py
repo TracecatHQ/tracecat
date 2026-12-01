@@ -673,17 +673,32 @@ def test_rule_names_list_own_name_then_older_names_asking_first() -> None:
     ]
 
 
-def test_stale_resource_rules_match_bound_resources_by_id_hash() -> None:
+def test_stale_resource_rules_match_generated_tools_by_id_hash() -> None:
     bound_id, unbound_id = uuid.uuid4(), uuid.uuid4()
     bound = f"resource.table.renamed_{resource_id_hash(bound_id)}.search_rows"
     unbound = f"resource.table.alerts_{resource_id_hash(unbound_id)}.search_rows"
     wrong_kind = f"resource.case.c_{resource_id_hash(bound_id)}.get"
-    approvals = {bound: True, unbound: True, wrong_kind: True, "core.x": True}
-    binding = ResourceBinding(
+    write_tool = f"resource.table.renamed_{resource_id_hash(bound_id)}.insert_row"
+    approvals = {
+        bound: True,
+        unbound: True,
+        wrong_kind: True,
+        write_tool: True,
+        "core.x": True,
+    }
+    read = ResourceBinding(
         kind=ResourceKind.TABLE, resource_id=bound_id, access=ResourceAccess.READ
     )
+    write = read.model_copy(update={"access": ResourceAccess.WRITE})
 
-    assert stale_resource_rules(approvals, [binding]) == {unbound, wrong_kind}
+    # Read access does not generate the write tool, so its rule is stale.
+    assert stale_resource_rules(approvals, [read]) == {
+        unbound,
+        wrong_kind,
+        write_tool,
+    }
+    # Any binding granting write keeps it.
+    assert stale_resource_rules(approvals, [read, write]) == {unbound, wrong_kind}
 
 
 @pytest.mark.anyio

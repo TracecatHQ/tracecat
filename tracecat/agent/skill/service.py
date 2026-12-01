@@ -1554,13 +1554,21 @@ class SkillService(SkillBindingService):
         await self.validate_publication_names({skill.id: manifest_name})
         if validation.resources is not None:
             # Presets follow skill heads, so new declarations bind for every user.
-            declared, _ = await resolve_skill_resources(
-                self.session, self.workspace_id, validation.resources
+            resolved, _ = await resolve_skill_resources(
+                self.session,
+                self.workspace_id,
+                {
+                    "declared": validation.resources,
+                    "previous": await self._head_resources(skill),
+                },
             )
-            previous, _ = await resolve_skill_resources(
-                self.session, self.workspace_id, await self._head_resources(skill)
+            check_can_bind(
+                self.role,
+                newly_granted(
+                    [binding for owner, binding in resolved if owner == "declared"],
+                    [binding for owner, binding in resolved if owner == "previous"],
+                ),
             )
-            check_can_bind(self.role, newly_granted(declared, previous))
         sorted_file_refs = sorted(file_refs, key=lambda item: item[0])
         manifest_payload = [
             {

@@ -36,13 +36,13 @@ import {
   buildToolIndex,
   getBlockedActions,
   getToolApproval,
+  otherApprovalRules,
   removeTools,
   setToolApproval,
   type ToolEntry,
   type ToolIndex,
   withChannelTools,
 } from "@/lib/agent-preset-tools"
-import { parseResourceToolName } from "@/lib/resource-tool-names"
 import { cn } from "@/lib/utils"
 
 const EMPTY_ACTIONS: RegistryActionReadMinimal[] = []
@@ -212,14 +212,9 @@ export function AgentPresetRailTools({
   )
   // Tools granted outside the list, by a skill or a channel connection.
   const grantedKeys = [...skillOnly, ...channelKeys]
-  const granted = new Set(grantedKeys)
-  const otherRules = value.toolApprovals.filter(
-    (rule) =>
-      rule.allow &&
-      !selected.has(rule.tool) &&
-      !granted.has(rule.tool) &&
-      // Resource tool rules live with their bindings in the Resources tab.
-      !parseResourceToolName(rule.tool)
+  const otherRules = otherApprovalRules(
+    value.toolApprovals,
+    new Set([...selected, ...grantedKeys])
   )
   // Superseded groups cannot run while connected, so their asks do not count.
   const supersededApprovals = groups

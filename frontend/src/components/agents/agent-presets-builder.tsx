@@ -77,13 +77,9 @@ import {
 } from "@/components/agents/agent-preset-rail-tools"
 import {
   AgentPresetResourcesPanel,
-  dropDetachedSkillRules,
   type ResourceBindingFormValue,
 } from "@/components/agents/agent-preset-resources-panel"
-import {
-  describeOutput,
-  useLiveToolPolicy,
-} from "@/components/agents/agent-preset-tool-policy"
+import { useLiveToolPolicy } from "@/components/agents/agent-preset-tool-policy"
 import { AgentPresetVersionSelect } from "@/components/agents/agent-preset-version-select"
 import { AgentChannelsPanel } from "@/components/agents/external-channels/agent-channels-panel"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -2418,23 +2414,6 @@ function AgentPresetRail({
   const attachedSkillBindings = (preset?.skill_resource_bindings ?? []).filter(
     (binding) => skills?.some((skill) => skill.skillId === binding.skill_id)
   )
-  function removeSkill(index: number) {
-    const detachedId = form.getValues("skills")[index]?.skillId
-    function isDetached(binding: { skill_id: string }): boolean {
-      return binding.skill_id === detachedId
-    }
-    const rules = form.getValues("toolApprovals")
-    const next = dropDetachedSkillRules(
-      rules,
-      attachedSkillBindings.filter(isDetached),
-      attachedSkillBindings.filter((binding) => !isDetached(binding)),
-      form.getValues("resourceBindings"),
-      preset?.resource_bindings ?? []
-    )
-    onRemoveSkillBinding(index)
-    if (next.length !== rules.length)
-      form.setValue("toolApprovals", next, { shouldDirty: true })
-  }
   const { hasEntitlement } = useEntitlements()
   // Approver policy is enterprise; tool approvals themselves stay open.
   const approversEnabled = hasEntitlement("rbac_addons")
@@ -2592,7 +2571,7 @@ function AgentPresetRail({
                     savedBindings={preset?.skills}
                     lockedSkillIds={packageSkillIds}
                     onAddSkillBinding={onAddSkillBinding}
-                    onRemoveSkillBinding={removeSkill}
+                    onRemoveSkillBinding={onRemoveSkillBinding}
                   />
                 </TabsContent>
                 <TabsContent value="subagents" className="mt-0">
@@ -2947,6 +2926,38 @@ const OUTPUT_PRIMITIVES: Array<{ value: AgentOutputPrimitive; label: string }> =
     { value: "float", label: "Float" },
     { value: "bool", label: "Boolean" },
   ]
+
+/** Label and detail of the configured output type. */
+function describeOutput(
+  kind: AgentPresetFormValues["outputTypeKind"],
+  dataType: string | undefined,
+  json: string | undefined
+): { label: string; meta: string; invalid: boolean } {
+  if (kind === "data-type") {
+    return { label: "Structured", meta: dataType ?? "", invalid: false }
+  }
+  if (kind !== "json") {
+    return { label: "Text", meta: "", invalid: false }
+  }
+  try {
+    const parsed = JSON.parse(json ?? "")
+    const properties =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed.properties
+        : undefined
+    if (!properties || typeof properties !== "object") {
+      return { label: "JSON schema", meta: "", invalid: false }
+    }
+    const count = Object.keys(properties).length
+    return {
+      label: "JSON schema",
+      meta: `${count} ${count === 1 ? "field" : "fields"}`,
+      invalid: false,
+    }
+  } catch {
+    return { label: "JSON schema", meta: "invalid", invalid: true }
+  }
+}
 
 /** Configure tools, previewing skill-granted tools from the current form. */
 export function AgentPresetConfigurationPanel({

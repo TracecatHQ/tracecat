@@ -6,7 +6,6 @@ import type {
 } from "@/client"
 import {
   AgentPresetResourcesPanel,
-  dropDetachedSkillRules,
   type ToolApprovalRule,
 } from "@/components/agents/agent-preset-resources-panel"
 
@@ -187,34 +186,18 @@ describe("AgentPresetResourcesPanel approvals", () => {
     ])
   })
 
-  it("drops a removed table's rules, under any name", () => {
-    const onChange = renderPanel([
-      { tool: "core.table.search_rows", allow: true },
-      { tool: TOOLS[0].name, allow: true },
-      { tool: OLD_INSERT, allow: false },
-    ])
-    fireEvent.click(screen.getByRole("button", { name: "Remove alerts" }))
-
-    expect(onChange).toHaveBeenCalledWith([
-      { tool: "core.table.search_rows", allow: true },
-    ])
-  })
-
-  it("drops write tool rules when access drops to read", () => {
+  it("leaves rule pruning to the server on remove and downgrade", () => {
     const onChange = renderPanel([
       { tool: TOOLS[0].name, allow: true },
       { tool: TOOLS[2].name, allow: false },
     ])
     fireEvent.change(
       screen.getByRole("combobox", { name: "Access to alerts" }),
-      {
-        target: { value: "read" },
-      }
+      { target: { value: "read" } }
     )
+    fireEvent.click(screen.getByRole("button", { name: "Remove alerts" }))
 
-    expect(onChange).toHaveBeenCalledWith([
-      { tool: TOOLS[0].name, allow: true },
-    ])
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it("lists skill resources read-only inside their kind group", () => {
@@ -255,38 +238,5 @@ describe("AgentPresetResourcesPanel approvals", () => {
     expect(
       screen.getByRole("button", { name: "Remove alerts" })
     ).toBeInTheDocument()
-  })
-
-  it("drops a detached skill's rules unless another source still generates them", () => {
-    const assetsTool = FROM_SKILL[0].tools[0].name
-    const alertsSearch = TOOLS[0].name
-    const rules = [
-      { tool: assetsTool, allow: true },
-      { tool: alertsSearch, allow: true },
-      { tool: "core.http_request", allow: true },
-    ]
-    const detached = [
-      ...FROM_SKILL,
-      { ...FROM_SKILL[0], resource_id: TABLE_ID, tools: [TOOLS[0]] },
-    ]
-    const bound = [
-      {
-        kind: "table" as const,
-        resourceId: TABLE_ID,
-        access: "read" as const,
-        name: "alerts",
-      },
-    ]
-
-    expect(dropDetachedSkillRules(rules, detached, [], bound, SAVED)).toEqual([
-      { tool: alertsSearch, allow: true },
-      { tool: "core.http_request", allow: true },
-    ])
-    expect(
-      dropDetachedSkillRules(rules, detached, FROM_SKILL, [], SAVED)
-    ).toEqual([
-      { tool: assetsTool, allow: true },
-      { tool: "core.http_request", allow: true },
-    ])
   })
 })

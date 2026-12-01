@@ -74,48 +74,6 @@ function setRule(
   )
 }
 
-/** Drops the rules of tools a binding no longer generates, under any name. */
-export function dropToolRules(
-  rules: ToolApprovalRule[],
-  tools: AgentPresetResourceToolRead[]
-): ToolApprovalRule[] {
-  const names = new Set(tools.flatMap((tool) => tool.rule_names))
-  return rules.filter((rule) => !names.has(rule.tool))
-}
-
-/** Drops rules of a detached skill's resource tools nothing else still generates. */
-export function dropDetachedSkillRules(
-  rules: ToolApprovalRule[],
-  detached: AgentPresetSkillResourceBindingRead[],
-  attached: AgentPresetSkillResourceBindingRead[],
-  bindings: ResourceBindingFormValue[],
-  savedBindings: AgentPresetResourceBindingRead[]
-): ToolApprovalRule[] {
-  const generated = new Set(
-    [
-      ...attached.flatMap((binding) => binding.tools),
-      ...savedBindings.flatMap((saved) => {
-        const bound = bindings.find(
-          (binding) =>
-            binding.kind === saved.kind &&
-            binding.resourceId === saved.resource_id
-        )
-        return bound
-          ? saved.tools.filter(
-              (tool) => tool.access === "read" || bound.access === "write"
-            )
-          : []
-      }),
-    ].map((tool) => tool.name)
-  )
-  return dropToolRules(
-    rules,
-    detached
-      .flatMap((binding) => binding.tools)
-      .filter((tool) => !generated.has(tool.name))
-  )
-}
-
 /** Expandable rail row whose drop-down lists the resource's tools. */
 function ResourceRow({
   kind,
@@ -291,34 +249,6 @@ export function AgentPresetResourcesPanel({
   const boundIds = new Set(value.map((binding) => binding.resourceId))
   const viaSkill = groupSkillBindings(skillBindings)
 
-  /** Tools of a saved binding that `access` drops, minus ones a skill still gives. */
-  function orphanedTools(
-    binding: ResourceBindingFormValue,
-    access: ResourceAccess | null
-  ): AgentPresetResourceToolRead[] {
-    const saved = findSaved(binding)
-    const fromSkills = new Set(
-      viaSkill
-        .get(skillKey(binding.kind, binding.resourceId))
-        ?.tools.map((tool) => tool.name)
-    )
-    return (saved?.tools ?? []).filter(
-      (tool) =>
-        !fromSkills.has(tool.name) &&
-        (access === null || (access === "read" && tool.access === "write"))
-    )
-  }
-
-  function dropOrphanedRules(
-    binding: ResourceBindingFormValue,
-    access: ResourceAccess | null
-  ) {
-    const orphaned = orphanedTools(binding, access)
-    if (orphaned.length === 0) return
-    const next = dropToolRules(toolApprovals, orphaned)
-    if (next.length !== toolApprovals.length) onToolApprovalsChange(next)
-  }
-
   function setAccess(
     binding: ResourceBindingFormValue,
     access: ResourceAccess
@@ -330,14 +260,12 @@ export function AgentPresetResourcesPanel({
           : candidate
       )
     )
-    dropOrphanedRules(binding, access)
   }
 
   function remove(binding: ResourceBindingFormValue) {
     onChange(
       value.filter((candidate) => candidate.resourceId !== binding.resourceId)
     )
-    dropOrphanedRules(binding, null)
   }
 
   function findSaved(

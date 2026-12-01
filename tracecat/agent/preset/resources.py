@@ -22,7 +22,7 @@ from tracecat.agent.resources.kinds import (
     resolve_skill_resources,
     resource_tool_count,
 )
-from tracecat.agent.resources.names import resource_tool_names
+from tracecat.agent.resources.names import resource_tool_key, resource_tool_names
 from tracecat.agent.resources.policy import (
     check_can_bind,
     newly_granted,
@@ -201,57 +201,65 @@ class PresetResourceBindingService(BaseWorkspaceService):
         skills: Sequence[AgentPresetSkillBindingRead],
         tool_approvals: dict[str, bool] | None,
     ) -> BoundResourceReads:
-        """Read a version's bindings and its skills' resources.
-
-        Deleting a resource or detaching a skill leaves its rules stored until
-        the next save, so reads drop them.
-        """
-        bindings = await self.reads(await self.for_version(version_id), tool_approvals)
-        skill_bindings = await self.skill_reads(skills, tool_approvals)
-        merged = merge_resource_bindings(bindings, skill_bindings)
-        if tool_approvals and (stale := stale_resource_rules(tool_approvals, merged)):
-            tool_approvals = {
-                name: rule for name, rule in tool_approvals.items() if name not in stale
-            }
-        return BoundResourceReads(
-            bindings=bindings,
-            skill_bindings=skill_bindings,
-            tool_approvals=tool_approvals,
-            tool_count=resource_tool_count(merged),
-        )
-
-    async def skill_reads(
-        self,
-        skills: Sequence[AgentPresetSkillBindingRead],
-        tool_approvals: Mapping[str, bool] | None,
-    ) -> list[AgentPresetSkillResourceBindingRead]:
-        """Resolved resources each skill declares, in skill order."""
-        declared, _ = await self._resolve_skill_references(
+        """Read a version's bindings and its skills' resources, in skill order."""
+        direct = await self.for_version(version_id)
+        by_version = await self._skill_bindings_by_version(
             [skill.skill_version_id for skill in skills]
         )
-        by_version: dict[uuid.UUID, list[ResourceBinding]] = {}
-        for version_id, binding in declared:
-            by_version.setdefault(version_id, []).append(binding)
-        per_skill = {
-            version_id: merge_resource_bindings(bindings)
-            for version_id, bindings in by_version.items()
-        }
-        unique = list(dict.fromkeys(b for bs in per_skill.values() for b in bs))
+        from_skills = [b for bs in by_version.values() for b in bs]
         reads = {
             (read.kind, read.resource_id, read.access): read
-            for read in await self.reads(unique, tool_approvals)
+            for read in await self.reads(
+                list(dict.fromkeys([*direct, *from_skills])), tool_approvals
+            )
         }
-        return [
+        bindings = [
+            read
+            for binding in direct
+            if (read := reads.get((binding.kind, binding.resource_id, binding.access)))
+            is not None
+        ]
+        skill_bindings = [
             AgentPresetSkillResourceBindingRead(
                 **read.model_dump(),
                 skill_id=skill.skill_id,
                 skill_name=skill.skill_name,
             )
             for skill in skills
-            for binding in per_skill.get(skill.skill_version_id, [])
+            for binding in by_version.get(skill.skill_version_id, [])
             if (read := reads.get((binding.kind, binding.resource_id, binding.access)))
             is not None
         ]
+        merged = merge_resource_bindings(bindings, skill_bindings)
+        return BoundResourceReads(
+            bindings=bindings,
+            skill_bindings=skill_bindings,
+            tool_approvals=(
+                None
+                if tool_approvals is None
+                else await self.without_stale_rules(tool_approvals, merged)
+            ),
+            tool_count=resource_tool_count(merged),
+        )
+
+    async def without_stale_rules(
+        self,
+        approvals: Mapping[str, bool],
+        bindings: Sequence[ResourceBinding],
+        skill_version_ids: Sequence[uuid.UUID] = (),
+    ) -> dict[str, bool]:
+        """``approvals`` minus resource tool rules for tools that ``bindings``
+        and the skills' resources do not generate.
+
+        Saves drop them so a rule cannot revive when its tool comes back;
+        reads drop them because they stay stored until the next save.
+        """
+        if not any(resource_tool_key(name) for name in approvals):
+            return dict(approvals)
+        if skill_version_ids:
+            bindings = [*bindings, *await self.skill_bindings(skill_version_ids)]
+        stale = stale_resource_rules(approvals, bindings)
+        return {name: rule for name, rule in approvals.items() if name not in stale}
 
     async def skill_bindings(
         self, skill_version_ids: Sequence[uuid.UUID]
@@ -259,6 +267,19 @@ class PresetResourceBindingService(BaseWorkspaceService):
         """Resolve skill-declared resources to bindings; missing ones are omitted."""
         declared, _ = await self._resolve_skill_references(skill_version_ids)
         return merge_resource_bindings([binding for _, binding in declared])
+
+    async def _skill_bindings_by_version(
+        self, skill_version_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[ResourceBinding]]:
+        """Each skill version's resolved resources, merged per version."""
+        declared, _ = await self._resolve_skill_references(skill_version_ids)
+        by_version: dict[uuid.UUID, list[ResourceBinding]] = {}
+        for version_id, binding in declared:
+            by_version.setdefault(version_id, []).append(binding)
+        return {
+            version_id: merge_resource_bindings(bindings)
+            for version_id, bindings in by_version.items()
+        }
 
     async def _resolve_skill_references(
         self, skill_version_ids: Sequence[uuid.UUID]
@@ -281,17 +302,14 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 SkillVersion.resources.is_not(None),
             )
         )
-        bindings: list[tuple[uuid.UUID, ResourceBinding]] = []
-        unresolved: list[tuple[uuid.UUID, ResourceKind, str]] = []
-        for version_id, resources in rows.tuples():
-            declared, missing = await resolve_skill_resources(
-                self.session,
-                self.workspace_id,
-                SkillResources.model_validate(resources or {}),
-            )
-            bindings.extend((version_id, binding) for binding in declared)
-            unresolved.extend((version_id, kind, key) for kind, key in missing)
-        return bindings, unresolved
+        return await resolve_skill_resources(
+            self.session,
+            self.workspace_id,
+            {
+                version_id: SkillResources.model_validate(resources or {})
+                for version_id, resources in rows.tuples()
+            },
+        )
 
     async def effective(
         self,

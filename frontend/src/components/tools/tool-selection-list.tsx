@@ -27,6 +27,7 @@ import {
   buildToolIndex,
   getBlockedActions,
   getToolApproval,
+  otherApprovalRules,
   removeTools,
   setToolApproval,
   type ToolEntry,
@@ -34,7 +35,6 @@ import {
   type ToolIndex,
   type ToolSelectionValue,
 } from "@/lib/agent-preset-tools"
-import { parseResourceToolName } from "@/lib/resource-tool-names"
 import { cn } from "@/lib/utils"
 
 const COUNT_BADGE =
@@ -274,12 +274,9 @@ export const ToolSelectionList = memo(function ToolSelectionList({
   const unavailable = ready
     ? actions.filter((key) => !index.byKey.has(key) && !unknownKeys.has(key))
     : []
-  const otherRules = rules.filter(
-    (rule) =>
-      rule.allow &&
-      !selected.has(rule.tool) &&
-      !skillKeys.has(rule.tool) &&
-      !parseResourceToolName(rule.tool)
+  const otherRules = otherApprovalRules(
+    rules,
+    new Set([...selected, ...skillKeys])
   )
   const search = query.trim().toLowerCase()
 

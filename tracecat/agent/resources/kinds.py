@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,34 +46,57 @@ async def load_resources(
     return loaded
 
 
-async def resolve_skill_resources(
+async def resolve_skill_resources[OwnerT: Hashable](
     session: AsyncSession,
     workspace_id: WorkspaceID,
-    resources: SkillResources,
-) -> tuple[list[ResourceBinding], list[tuple[ResourceKind, str]]]:
-    """Resolve a skill's declared resources, one query per declared kind.
+    resources: Mapping[OwnerT, SkillResources],
+) -> tuple[
+    list[tuple[OwnerT, ResourceBinding]], list[tuple[OwnerT, ResourceKind, str]]
+]:
+    """Resolve each owner's declared resources, one query per kind across owners.
 
     Returns:
-        Bindings in declaration order, unmerged, and (kind, reference key)
-        for each reference naming no resource in the workspace.
+        (owner, binding) pairs, unmerged, in kind then declaration order for
+        each owner, and (owner, kind, reference key) for each reference naming
+        no resource in the workspace.
     """
-    bindings: list[ResourceBinding] = []
-    unresolved: list[tuple[ResourceKind, str]] = []
+    bindings: list[tuple[OwnerT, ResourceBinding]] = []
+    unresolved: list[tuple[OwnerT, ResourceKind, str]] = []
     for kind, spec in RESOURCE_KINDS.items():
-        if not (references := spec.skill_references(resources)):
+        references = {
+            owner: declared
+            for owner, declared in (
+                (owner, spec.skill_references(owner_resources))
+                for owner, owner_resources in resources.items()
+            )
+            if declared
+        }
+        if not references:
             continue
         ids = await spec.resolve_skill_references(
-            session, workspace_id, {reference.key for reference in references}
+            session,
+            workspace_id,
+            {
+                reference.key
+                for declared in references.values()
+                for reference in declared
+            },
         )
-        for reference in references:
-            if (resource_id := ids.get(reference.key)) is None:
-                unresolved.append((kind, reference.key))
-            else:
-                bindings.append(
-                    ResourceBinding(
-                        kind=kind, resource_id=resource_id, access=reference.access
+        for owner, declared in references.items():
+            for reference in declared:
+                if (resource_id := ids.get(reference.key)) is None:
+                    unresolved.append((owner, kind, reference.key))
+                else:
+                    bindings.append(
+                        (
+                            owner,
+                            ResourceBinding(
+                                kind=kind,
+                                resource_id=resource_id,
+                                access=reference.access,
+                            ),
+                        )
                     )
-                )
     return bindings, unresolved
 
 

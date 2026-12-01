@@ -20,3 +20,8 @@ export function parseResourceToolName(
   const [, kind, slug, operation] = match
   return { kind, slug, operation }
 }
+
+/** Whether a tool name is a generated resource tool's. */
+export function isResourceToolName(name: string): boolean {
+  return RESOURCE_TOOL_NAME.test(name)
+}

@@ -104,35 +104,3 @@ export function useLiveToolPolicy({
       policy?.resource_tool_count ?? saved?.resource_tool_count ?? 0,
   }
 }
-
-/** Label and detail of the configured output type. */
-export function describeOutput(
-  kind: AgentPresetFormValues["outputTypeKind"],
-  dataType: string | undefined,
-  json: string | undefined
-): { label: string; meta: string; invalid: boolean } {
-  if (kind === "data-type") {
-    return { label: "Structured", meta: dataType ?? "", invalid: false }
-  }
-  if (kind !== "json") {
-    return { label: "Text", meta: "", invalid: false }
-  }
-  try {
-    const parsed = JSON.parse(json ?? "")
-    const properties =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? parsed.properties
-        : undefined
-    if (!properties || typeof properties !== "object") {
-      return { label: "JSON schema", meta: "", invalid: false }
-    }
-    const count = Object.keys(properties).length
-    return {
-      label: "JSON schema",
-      meta: `${count} ${count === 1 ? "field" : "fields"}`,
-      invalid: false,
-    }
-  } catch {
-    return { label: "JSON schema", meta: "invalid", invalid: true }
-  }
-}

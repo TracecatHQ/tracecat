@@ -6,7 +6,11 @@ from collections.abc import Collection, Iterable, Mapping
 
 from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.resources.kinds import RESOURCE_KINDS, granted_operation
-from tracecat.agent.resources.names import resource_id_hash, resource_tool_key
+from tracecat.agent.resources.names import (
+    ResourceToolKey,
+    resource_id_hash,
+    resource_tool_key,
+)
 from tracecat.agent.resources.types import (
     ResourceBinding,
     ResourceToolGrant,
@@ -95,11 +99,21 @@ def resource_tool_approvals(
 def stale_resource_rules(
     approvals: Mapping[str, bool], bindings: Collection[ResourceBinding]
 ) -> set[str]:
-    """Resource tool rules whose resource no bound table or case matches."""
-    bound = {(b.kind, resource_id_hash(b.resource_id)) for b in bindings}
+    """Resource tool rules for tools the merged bindings do not generate.
+
+    Matched per operation, so a write-to-read downgrade drops write tool rules.
+    """
+    generated = {
+        ResourceToolKey(
+            kind=binding.kind,
+            id_hash=resource_id_hash(binding.resource_id),
+            operation=operation.name,
+        )
+        for binding in merge_resource_bindings(list(bindings))
+        for operation in RESOURCE_KINDS[binding.kind].operations_for(binding.access)
+    }
     return {
         name
         for name in approvals
-        if (key := resource_tool_key(name)) is not None
-        and (key.kind, key.id_hash) not in bound
+        if (key := resource_tool_key(name)) is not None and key not in generated
     }

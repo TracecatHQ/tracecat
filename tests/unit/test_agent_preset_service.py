@@ -12,7 +12,7 @@ import orjson
 import pytest
 import sqlalchemy as sa
 from dotenv import dotenv_values
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.database import TEST_DB_CONFIG
@@ -4385,7 +4385,7 @@ async def test_preset_list_reads_include_head_skill_ids(
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("operation", ["create", "preview", "runtime", "update"])
+@pytest.mark.parametrize("operation", ["create", "runtime", "update"])
 async def test_effective_skill_tool_limit_is_checked_before_execution(
     operation: str,
     configure_minio_for_skills: None,
@@ -4422,12 +4422,6 @@ async def test_effective_skill_tool_limit_is_checked_before_execution(
             case "create":
                 agent_preset_create_params.name = "Over limit"
                 await agent_preset_service.create_preset(agent_preset_create_params)
-            case "preview":
-                await agent_preset_service.preview_tool_policy(
-                    AgentPresetToolPolicyPreview(
-                        actions=["core.http_request"], skill_ids=[skill.id]
-                    )
-                )
             case "runtime":
                 await agent_preset_service._version_to_agent_config(version)
             case "update":
@@ -4974,6 +4968,139 @@ async def test_unbinding_a_resource_prunes_its_approval_rules(
         assets_tool.name: True,
         "core.http_request": True,
     }
+
+
+@pytest.mark.anyio
+async def test_downgrading_a_binding_prunes_its_write_tool_rules(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    write = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=alerts.id, access=ResourceAccess.WRITE
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(update={"resource_bindings": [write]})
+    )
+    [binding] = (await service.build_preset_read(preset)).resource_bindings
+    tools = {tool.operation: tool.name for tool in binding.tools}
+    rules = {tools["search_rows"]: True, tools["insert_row"]: True}
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+
+    # The builder resends every rule with the downgrade.
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(
+            resource_bindings=[
+                write.model_copy(update={"access": ResourceAccess.READ})
+            ],
+            tool_approvals=rules,
+        ),
+    )
+    assert preset.tool_approvals == {tools["search_rows"]: True}
+
+    # A write tool rule still stored is hidden on read.
+    preset.tool_approvals = rules
+    await session.flush()
+    await session.refresh(preset)
+    read = await service.build_preset_read(preset)
+    assert read.tool_approvals == {tools["search_rows"]: True}
+
+
+@pytest.mark.anyio
+async def test_detaching_a_skill_keeps_rules_for_resources_bound_directly(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(
+        session, svc_admin_role, "asset-skill", ["alerts", "assets"]
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=alerts.id,
+                        access=ResourceAccess.READ,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    read = await service.build_preset_read(preset)
+    [alerts_tool, *_] = read.resource_bindings[0].tools
+    [assets_tool, *_] = next(
+        b.tools for b in read.skill_resource_bindings if b.name == "assets"
+    )
+    rules = {alerts_tool.name: True, assets_tool.name: True}
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(skills=[], tool_approvals=rules)
+    )
+
+    # Only the skill's own table loses its rules.
+    assert preset.tool_approvals == {alerts_tool.name: True}
+    read = await service.build_preset_read(preset)
+    assert read.tool_approvals == {alerts_tool.name: True}
+
+
+@pytest.mark.anyio
+async def test_skill_resource_queries_do_not_grow_with_skill_count(
+    session: AsyncSession, svc_admin_role: Role
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skills = [
+        await _resource_skill(session, svc_admin_role, f"skill-{i}", [table])
+        for i, table in enumerate(["alerts", "assets", "alerts"])
+    ]
+    version_ids = [
+        version_id
+        for version_id in await session.scalars(
+            select(Skill.current_version_id).where(
+                Skill.id.in_([skill.id for skill in skills])
+            )
+        )
+        if version_id is not None
+    ]
+    resources = AgentPresetService(session=session, role=svc_admin_role).resources
+
+    async def count_queries(skill_version_ids: list[uuid.UUID]) -> int:
+        queries: list[str] = []
+
+        def capture(
+            conn: object,
+            cursor: object,
+            statement: str,
+            parameters: object,
+            context: object,
+            executemany: bool,
+        ) -> None:
+            queries.append(statement)
+
+        bind = session.get_bind()
+        event.listen(bind, "before_cursor_execute", capture)
+        try:
+            await resources.skill_bindings(skill_version_ids)
+        finally:
+            event.remove(bind, "before_cursor_execute", capture)
+        return len(queries)
+
+    assert await count_queries(version_ids[:1]) == await count_queries(version_ids)
+    assert len(await resources.skill_bindings(version_ids)) == 2
 
 
 @pytest.mark.anyio
@@ -5578,3 +5705,32 @@ async def test_tool_policy_preview_counts_direct_and_skill_resource_tools(
 
     # Four tools for write on alerts, two for the skill's read on assets.
     assert preview.resource_tool_count == 6
+
+
+@pytest.mark.anyio
+async def test_tool_policy_preview_reports_counts_over_the_tool_limit(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    skill = await _resource_skill(session, svc_admin_role, "alert-skill", ["alerts"])
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    monkeypatch.setattr(config, "TRACECAT__AGENT_MAX_TOOLS", 1)
+
+    # The picker shows the over-limit warning; saving enforces the limit.
+    preview = await service.preview_tool_policy(
+        AgentPresetToolPolicyPreview(
+            skill_ids=[skill.id],
+            resource_bindings=[
+                ResourceBinding(
+                    kind=ResourceKind.TABLE,
+                    resource_id=alerts.id,
+                    access=ResourceAccess.WRITE,
+                )
+            ],
+        )
+    )
+
+    assert preview.max_tools == 1
+    assert preview.resource_tool_count == 4
