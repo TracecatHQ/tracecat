@@ -69,7 +69,15 @@ OUTBOX_TARGET_COLUMNS = (
 
 @dataclass(frozen=True, slots=True)
 class HandlerContext:
-    """Shared session and caller state passed from services to trigger handlers."""
+    """Shared session and caller state passed from services to trigger handlers.
+
+    All three fields (``session``, ``role``, ``workspace_id``) must come from
+    the same authorized service instance (``TriggersService`` or
+    ``TriggerRunsService``) after it has enforced the caller's scopes and
+    entitlements. Handlers perform no scope or entitlement checks of their own
+    and trust this context to scope queries and delegate to downstream
+    services.
+    """
 
     session: AsyncSession
     role: Role
@@ -92,7 +100,17 @@ class RunsQueryFilter:
 
 
 class TriggerHandler(Protocol):
-    """Per-kind contract for trigger metadata, CRUD, runs and outbox matching."""
+    """Per-kind contract for trigger metadata, CRUD, runs and outbox matching.
+
+    Authorization contract: handlers perform no scope or entitlement checks of
+    their own. Every caller must authorize first (for example
+    ``TriggersService._check_kind_readable`` / ``_check_kind_entitled`` or
+    ``TriggerRunsService``) and pass a ``HandlerContext`` whose ``session``,
+    ``role`` and ``workspace_id`` come from that same authorized service. In
+    particular, ``read_configs`` returns secret-bearing settings (such as a
+    webhook's URL and API key preview), so any new caller that skips those
+    checks would leak them.
+    """
 
     @property
     def kind(self) -> TriggerKind: ...
