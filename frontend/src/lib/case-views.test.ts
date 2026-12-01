@@ -397,6 +397,24 @@ describe("mergeViewQuery", () => {
     ).toEqual({ and: [viewTree, barTree] })
   })
 
+  it("appends the filter bar's tag exclusion to a view's AND", () => {
+    const first = { field: "priority", op: "eq" as const, value: "high" }
+    const second = { field: "payload.source", op: "eq" as const, value: "edr" }
+    const barTree = {
+      not: { field: "tags", op: "in" as const, value: ["noisy-alert"] },
+    }
+    const saved = { and: [first, second, barTree] }
+
+    const { filters, extraQuery } = viewToFilters(
+      makeView({ query: { filters: saved } })
+    )
+
+    expect(extraQuery).toEqual({ filters: { and: [first, second] } })
+    expect(
+      mergeViewQuery(extraQuery, filtersToViewQuery(filters)).filters
+    ).toEqual(saved)
+  })
+
   it("keeps a view's custom window when the filter bar sets no date", () => {
     expect(mergeViewQuery(custom, { tags: ["phishing"] })).toEqual({
       created_within: { amount: 14, unit: "day" },

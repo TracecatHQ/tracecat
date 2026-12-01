@@ -450,8 +450,13 @@ export function mergeViewQuery(
 ): CaseViewQuery {
   const merged: CaseViewQuery = { ...extraQuery, ...barQuery }
   // A view's own filter tree and the filter bar's tag exclusion both apply.
+  // Appending to a view's AND keeps the tree as deep as the view saved it.
   if (extraQuery.filters && barQuery.filters) {
-    merged.filters = { and: [extraQuery.filters, barQuery.filters] }
+    const viewBranches =
+      "and" in extraQuery.filters
+        ? extraQuery.filters.and
+        : [extraQuery.filters]
+    merged.filters = { and: [...viewBranches, barQuery.filters] }
   }
   const groups: (keyof CaseViewQuery)[][] = [
     ["created_within", "start_time", "end_time"],
