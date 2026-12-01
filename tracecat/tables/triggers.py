@@ -53,6 +53,8 @@ SKIPPED_EVENT = "table_trigger.skipped"
 # prefix, so these never collide with the written row's columns.
 _OLD_ID = "__tc_old_id"
 _OLD = "__tc_old_"
+_OLD_ROW = "__tc_old_row"
+_OLD_SRC = "__tc_old_src"
 _INSERTED = "__tc_inserted"
 _WRITTEN = "__tc_written"
 _OLD_ROWS = "__tc_old_rows"
@@ -294,7 +296,7 @@ def queue_trigger_events(
         write: The insert, update or upsert, returning the visible columns.
         plan: The triggers to evaluate.
         output: Which columns the statement returns, as ``write`` did.
-        old_rows: For updates and upserts, a select of ``id`` and ``compared``
+        old_rows: For updates and upserts, a select of the visible columns
             over the rows the write may change, read after they are locked.
             None means every written row is an insert.
         compared: The columns the write sets; an update fires only when one
@@ -302,15 +304,17 @@ def queue_trigger_events(
         upsert: ``write`` is an ``INSERT ... ON CONFLICT``. Each row is an
             insert or an update by its ``xmax``, which is exact even when
             another writer inserted the key after this statement's snapshot.
-            Such an update has no old row to compare, so it counts as changed:
-            a real change is never missed, at the cost of at most one extra
-            event when both writers wrote the same values.
+            Such an update has no old row to compare, so it counts as changed
+            with ``previous`` set to ``null``: a real change is never missed,
+            at the cost of at most one extra event when both writers wrote the
+            same values.
 
     Returns:
         ``WITH written AS (write), old_rows AS (...), queued AS (INSERT INTO
         event_outbox SELECT ... FROM written WHERE <filter> UNION ALL ...)
-        SELECT <output> FROM written``. Postgres runs the outbox insert
-        whether or not the result is read.
+        SELECT <output> FROM written``. Each queued payload is
+        ``{"operation": "insert"|"update", "row": {...}, "previous": {...}|null}``.
+        Postgres runs the outbox insert whether or not the result is read.
     """
     if upsert:
         # A row the statement inserted has xmax 0; one it updated, its own xid.
@@ -325,16 +329,24 @@ def queue_trigger_events(
         else (sa.true() if old_rows is None else sa.false())
     )
     changed: ColumnElement[bool] = sa.true()
-    payload: ColumnElement[Any] = sa.func.to_jsonb(written.table_valued())
+    row_payload: ColumnElement[Any] = sa.func.to_jsonb(written.table_valued())
     if upsert:
-        payload = payload.op("-")(sa.literal(_INSERTED, sa.Text))
+        row_payload = row_payload.op("-")(sa.literal(_INSERTED, sa.Text))
+    operation = sa.case(
+        (inserted, sa.literal(TableTriggerOperation.INSERT.value, sa.Text)),
+        else_=sa.literal(TableTriggerOperation.UPDATE.value, sa.Text),
+    )
+    previous_payload: ColumnElement[Any] = sa.null()
     if old_rows is not None:
         # Prefixed names, so the filters' unqualified columns can only mean
-        # the written row.
-        old_src = old_rows.subquery()
+        # the written row. The whole old row rides along as one record and
+        # becomes JSON only for rows that pass a filter; a row with no old
+        # row (inserted, or written concurrently) gets null.
+        old_src = old_rows.subquery(_OLD_SRC)
         old = sa.select(
             old_src.c.id.label(_OLD_ID),
             *(old_src.c[name].label(f"{_OLD}{i}") for i, name in enumerate(compared)),
+            old_src.table_valued().label(_OLD_ROW),
         ).cte(_OLD_ROWS)
         changed = sa.or_(
             inserted,
@@ -345,7 +357,17 @@ def queue_trigger_events(
                 for i, name in enumerate(compared)
             ),
         )
+        previous_payload = sa.func.to_jsonb(old.c[_OLD_ROW])
         source = written.outerjoin(old, old.c[_OLD_ID] == written.c.id)
+
+    payload: ColumnElement[Any] = sa.func.jsonb_build_object(
+        "operation",
+        operation,
+        "row",
+        row_payload,
+        "previous",
+        previous_payload,
+    )
 
     # The payload is built only for rows that pass the filter. Each event gets
     # its own key: run IDs are per binding, and a binding has one trigger.
