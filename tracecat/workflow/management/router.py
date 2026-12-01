@@ -1106,7 +1106,9 @@ async def generate_webhook_api_key(
             status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found"
         )
     # A new key lets requests through again, to every target of the webhook.
-    # An offline webhook takes no requests; turning it on checks again.
+    # An offline webhook takes no requests; turning it on checks again. Read
+    # under the row lock a turn-on takes, so a concurrent one is seen.
+    await session.refresh(webhook, with_for_update=True)
     if webhook.status == "online":
         await webhook_service.check_can_run_other_targets(session, role, webhook)
     now = datetime.now(UTC)
