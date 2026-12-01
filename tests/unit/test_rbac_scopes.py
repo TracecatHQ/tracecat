@@ -250,8 +250,9 @@ class TestSystemRoleScopes:
         assert "org:scim:manage" in ORG_ADMIN_SCOPES
         assert "org:scim:manage" not in ORG_MEMBER_SCOPES | ADMIN_SCOPES
 
-    def test_viewer_includes_inbox_read(self):
-        assert "inbox:read" in VIEWER_SCOPES
+    def test_viewer_reads_sessions_without_inbox_scope(self):
+        assert "agent:read" in VIEWER_SCOPES
+        assert "inbox:read" not in VIEWER_SCOPES
 
     def test_viewer_scopes_are_read_only(self):
         # Submitting a form is intake, not editing: viewers may do it.

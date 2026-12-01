@@ -154,6 +154,11 @@ jest.mock("@/hooks/use-entitlements", () => ({
   }),
 }))
 
+jest.mock("@/hooks/use-saved-views", () => ({
+  SAVED_VIEW_PARAM: "view",
+  useSavedViews: () => ({ pinned: [] }),
+}))
+
 jest.mock("@/hooks/use-case-views", () => ({
   // Like the real hook, return nothing when disabled.
   useCaseViews: (_workspaceId: string, enabled: boolean) => ({

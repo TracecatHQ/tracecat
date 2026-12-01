@@ -1,12 +1,12 @@
 ---
 title: "Human-in-the-loop"
-description: "`tool_approvals` and the agent inbox to review tool calls before they run."
+description: "`tool_approvals` and the Sessions page to review tool calls before they run."
 ---
 
 <Badge icon="github" color="gray" size="lg" shape="pill">Open source</Badge>
 
 Require approval for tools that change data, contact users, or reach external systems.
-The agent pauses before it calls an approval-gated tool, and a reviewer approves, edits, or denies the call from the agent inbox.
+The agent pauses before it calls an approval-gated tool, and a reviewer approves, edits, or denies the call from the `Sessions` page.
 
 ## Require approval for tools
 
@@ -27,7 +27,7 @@ For example, set `core.cases.update_case` to `Ask` on a `case-triage` preset, th
       Summarize the latest evidence for case ${{ TRIGGER.case_id }} and update the case.
 ```
 
-The agent pauses before it calls `core.cases.update_case` and waits for a decision in the inbox.
+The agent pauses before it calls `core.cases.update_case` and waits for a decision on the `Sessions` page.
 
 A pause for a tool approval does not count toward the agent timeout.
 The workflow-level `timeout` still bounds the whole run, including approval waits.
@@ -37,7 +37,7 @@ The workflow-level `timeout` still bounds the whole run, including approval wait
 Each tool in a preset's `Tools` tab has a toggle:
 
 - `Auto`: The agent calls the tool without asking.
-- `Ask`: The agent pauses before the call and waits for a decision in the inbox.
+- `Ask`: The agent pauses before the call and waits for a decision on the `Sessions` page.
 
 Click the toggle to switch a tool, then click `Publish version` in the top right.
 To change a whole group, right-click it and choose `Require approval for all` or `Run all automatically`.
@@ -48,13 +48,14 @@ A group with tools on `Ask` shows a badge such as `1 need approval`.
 Tools from attached skills appear under `From skills` with the same toggle.
 An MCP integration row shows the same badge for tools that require approval on the integration.
 
-## Review tool calls in the inbox
+## Review tool calls in sessions
 
-Open `Inbox` from the workspace navigation.
-Runs waiting on a decision appear under `Review required`, and the sidebar badge shows how many are pending.
-Your workspace role needs `inbox:read` to open the inbox, and `agent:execute` to submit a decision or reply to a run.
+Open `Sessions` from the workspace navigation.
+Sessions waiting on a decision show the `Approval required` status, and the sidebar badge shows how many are pending.
+Select the built-in `Approval required` view to list only those sessions, and pin it to keep it in the sidebar.
+Your workspace role needs `agent:read` to open `Sessions`, and `agent:execute` to submit a decision or reply to a run.
 
-1. Select a run to open its session and the pending tool call.
+1. Select a session to open its session and the pending tool call.
 2. Choose `Approve`, `Edit + approve` to change the tool arguments, or `Deny` with an optional reason.
 3. Click `Submit`.
 
@@ -63,12 +64,13 @@ A denied call does not run, and the agent stops instead of retrying the tool.
 
 ## Availability
 
-Tool approvals and the agent inbox are open source.
+Tool approvals, the `Sessions` page with its filters, sorting, and columns, and the built-in `Approval required` view are open source.
 
 <Badge icon="lock" color="blue" size="lg" shape="pill">Enterprise Edition</Badge>
 
 Enterprise adds:
 
+- Saved views on the `Sessions` and `Runs` pages, which keep a set of filters, a sort order, and columns under a name, stay personal or shared with the workspace, and pin to the sidebar.
 - Chatting with agents and approving tool calls from Slack through [agent channels](/cheatsheets/connection-guides/connect-to-slack-channels).
 - The `Agent sessions` tab on a case, which lists every agent session for that case and opens each transcript in place.
 

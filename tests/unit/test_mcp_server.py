@@ -44,6 +44,10 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
+from tracecat.agent.session.view_schemas import (
+    AgentSessionViewQuery,
+    AgentSessionViewRead,
+)
 from tracecat.agent.skill.schemas import (
     SkillDownloadPreparedFile,
     SkillDownloadPreparedResponse,
@@ -100,6 +104,7 @@ from tracecat.validation.schemas import (
     ValidationResult,
     ValidationResultType,
 )
+from tracecat.views.schemas import ViewVisibility
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
     TriggerType,
@@ -112,6 +117,10 @@ from tracecat.workflow.executions.shaping import (
     MAX_EVENT_RESULT_CHARS,
     select_execution_events,
     window_result_text,
+)
+from tracecat.workflow.executions.view_schemas import (
+    WorkflowRunViewQuery,
+    WorkflowRunViewRead,
 )
 from tracecat.workflow.management import layout as layout_module
 from tracecat.workflow.management.schemas import ExternalWorkflowDefinition
@@ -11654,3 +11663,242 @@ async def test_case_trigger_tools_need_the_route_scopes(
     saved = await _saved_case_trigger(session, workflow_id)
     assert saved.status == "online"
     assert saved.event_types == ["case_closed"]
+
+
+def _saved_view_tool_env(
+    monkeypatch: pytest.MonkeyPatch,
+    service_name: str,
+    service: SimpleNamespace,
+    scopes: frozenset[str],
+) -> uuid.UUID:
+    """Route the session or run view tools to a stub service for a user role."""
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+
+    async def resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        service_name,
+        SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
+    )
+    return workspace_id
+
+
+@pytest.mark.anyio
+async def test_search_agent_sessions_forwards_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = CursorPaginatedResponse(
+        items=[], next_cursor=None, prev_cursor=None, has_more=False
+    )
+    list_items = AsyncMock(return_value=page)
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentSessionSearchService",
+        SimpleNamespace(),
+        frozenset({"agent:read"}),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentSessionSearchService",
+        lambda session, role: SimpleNamespace(list_items=list_items),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(SimpleNamespace()),
+    )
+
+    result = await _tool(mcp_server.search_agent_sessions)(
+        workspace_id=workspace_id,
+        status=["approval_required", "error"],
+        search="  triage ",
+        order_by="updated_at",
+    )
+
+    assert result == page
+    kwargs = list_items.await_args_list[0].kwargs
+    assert kwargs["statuses"] == {"approval_required", "error"}
+    assert kwargs["search"] == "triage"
+    assert kwargs["order_by"] == "updated_at"
+    assert kwargs["case_id"] is None
+
+
+@pytest.mark.anyio
+async def test_search_agent_sessions_requires_agent_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentSessionSearchService",
+        SimpleNamespace(),
+        frozenset({"workflow:read"}),
+    )
+
+    with pytest.raises(ToolError, match="agent:read"):
+        await _tool(mcp_server.search_agent_sessions)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+async def test_list_agent_session_views_keeps_builtins_without_entitlement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builtin = AgentSessionViewRead.__value__(
+        id="approval_required",
+        kind="builtin",
+        name="Approval required",
+        visibility=ViewVisibility.WORKSPACE,
+        query=AgentSessionViewQuery(),
+        can_edit=False,
+    )
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "BuiltinAgentSessionViewsService",
+        SimpleNamespace(list_builtins=AsyncMock(return_value=[builtin])),
+        frozenset({"agent:read"}),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentSessionViewsService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(
+                    list_views=AsyncMock(
+                        side_effect=EntitlementRequired("custom_views")
+                    )
+                )
+            )
+        ),
+    )
+
+    result = await _tool(mcp_server.list_agent_session_views)(workspace_id=workspace_id)
+
+    assert result.builtins == [builtin]
+    assert result.saved.items == []
+
+
+@pytest.mark.anyio
+async def test_create_and_update_agent_session_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = AgentSessionViewRead.__value__(
+        id=str(uuid.uuid4()),
+        kind="custom",
+        name="Failed workflows",
+        visibility=ViewVisibility.PERSONAL,
+        query=AgentSessionViewQuery(),
+        can_edit=True,
+    )
+    create_view = AsyncMock(return_value=saved)
+    update_view = AsyncMock(return_value=saved)
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentSessionViewsService",
+        SimpleNamespace(create_view=create_view, update_view=update_view),
+        frozenset({"agent:read"}),
+    )
+
+    await _tool(mcp_server.create_agent_session_view)(
+        workspace_id=workspace_id,
+        name="Failed workflows",
+        query={"status": ["error"], "entity_type": "workflow"},
+        order_by="updated_at",
+        sort="desc",
+    )
+    (params,) = create_view.await_args_list[0].args
+    assert params.query.status == ["error"]
+    assert (params.order_by, params.sort) == ("updated_at", "desc")
+
+    view_id = uuid.uuid4()
+    await _tool(mcp_server.update_agent_session_view)(
+        workspace_id=workspace_id,
+        view_id=view_id,
+        changes={"visibility": "workspace"},
+    )
+    updated_id, changes = update_view.await_args_list[0].args
+    assert updated_id == view_id
+    assert changes.model_fields_set == {"visibility"}
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_agent_session_view)(
+            workspace_id=workspace_id, name="Bad", query={"unknown": 1}
+        )
+
+
+@pytest.mark.anyio
+async def test_workflow_run_view_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = WorkflowRunViewRead.__value__(
+        id=str(uuid.uuid4()),
+        kind="custom",
+        name="Failed runs",
+        visibility=ViewVisibility.PERSONAL,
+        query=WorkflowRunViewQuery(),
+        can_edit=True,
+    )
+    page = CursorPaginatedResponse(
+        items=[saved], next_cursor=None, prev_cursor=None, has_more=False
+    )
+    service = SimpleNamespace(
+        list_views=AsyncMock(return_value=page),
+        create_view=AsyncMock(return_value=saved),
+        update_view=AsyncMock(return_value=saved),
+    )
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "WorkflowRunViewsService",
+        service,
+        frozenset({"workflow:read"}),
+    )
+
+    assert (
+        await _tool(mcp_server.list_workflow_run_views)(
+            workspace_id=workspace_id, pinned=True
+        )
+        == page
+    )
+    assert service.list_views.await_args_list[0].kwargs == {"pinned_only": True}
+
+    await _tool(mcp_server.create_workflow_run_view)(
+        workspace_id=workspace_id,
+        name="Failed runs",
+        query={"status": ["FAILED"], "trigger": ["webhook"]},
+        order_by="start_time",
+    )
+    (params,) = service.create_view.await_args_list[0].args
+    assert params.query.status == ["FAILED"]
+    assert params.order_by == "start_time"
+
+    await _tool(mcp_server.update_workflow_run_view)(
+        workspace_id=workspace_id,
+        view_id=uuid.uuid4(),
+        changes={"name": "Broken runs"},
+    )
+    _, changes = service.update_view.await_args_list[0].args
+    assert changes.model_fields_set == {"name"}
+
+
+@pytest.mark.anyio
+async def test_workflow_run_view_tools_report_missing_entitlement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "WorkflowRunViewsService",
+        SimpleNamespace(
+            list_views=AsyncMock(side_effect=EntitlementRequired("custom_views"))
+        ),
+        frozenset({"workflow:read"}),
+    )
+
+    with pytest.raises(ToolError, match="custom views entitlement"):
+        await _tool(mcp_server.list_workflow_run_views)(workspace_id=workspace_id)

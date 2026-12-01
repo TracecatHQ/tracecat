@@ -56,6 +56,7 @@ from slugify import slugify
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_ee.agent.session_views.service import AgentSessionViewsService
 from tracecat_ee.cases.views.schemas import (
     CaseViewCreate,
     CaseViewListRead,
@@ -65,6 +66,8 @@ from tracecat_ee.cases.views.schemas import (
     CaseViewUpdate,
 )
 from tracecat_ee.cases.views.service import CaseViewsService
+from tracecat_ee.views.schemas import ViewCreate, ViewUpdate
+from tracecat_ee.workflow_run_views.service import WorkflowRunViewsService
 
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
@@ -99,9 +102,20 @@ from tracecat.agent.preset.schemas import (
 )
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.service import AgentManagementService
+from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
 from tracecat.agent.session.schemas import AgentSessionCreate
+from tracecat.agent.session.search import AgentSessionSearchService
+from tracecat.agent.session.search_schemas import AgentSessionSearchItem
 from tracecat.agent.session.service import AgentSessionService
-from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.session.types import (
+    AgentSessionEntity,
+    AgentSessionStatusGroup,
+)
+from tracecat.agent.session.view_schemas import (
+    AgentSessionViewOrder,
+    AgentSessionViewQuery,
+    AgentSessionViewRead,
+)
 from tracecat.agent.skill.folders.service import SkillFolderService
 from tracecat.agent.skill.schemas import (
     SkillCreate,
@@ -323,6 +337,7 @@ from tracecat.tables.schemas import (
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagRead, TagUpdate
 from tracecat.tags.service import TagsService
+from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
@@ -360,6 +375,7 @@ from tracecat.validation.schemas import (
 from tracecat.validation.service import validate_dsl
 from tracecat.variables.schemas import VariableCreate, VariableUpdate
 from tracecat.variables.service import VariablesService
+from tracecat.views.schemas import ViewSort, ViewVisibility
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookMethod, WebhookRead, WebhookUpdate
 from tracecat.workflow.case_triggers.schemas import (
@@ -386,6 +402,11 @@ from tracecat.workflow.executions.shaping import (
     select_execution_events,
     strip_event_results,
     window_result_text,
+)
+from tracecat.workflow.executions.view_schemas import (
+    WorkflowRunViewOrder,
+    WorkflowRunViewQuery,
+    WorkflowRunViewRead,
 )
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.draft import (
@@ -8217,6 +8238,377 @@ async def unpin_case_view(workspace_id: uuid.UUID, view_id: str) -> MCPMessageRe
         return MCPMessageResponse(message=f"Unpinned case view {view_id}")
     except Exception as e:
         raise _case_view_tool_error(e, "unpin case view") from e
+
+
+# ---------------------------------------------------------------------------
+# Agent sessions, and saved views of sessions and workflow runs
+# ---------------------------------------------------------------------------
+
+
+class AgentSessionViewListRead(BaseModel):
+    """Built-in session views, and one page of saved views, kept apart."""
+
+    builtins: list[AgentSessionViewRead]
+    saved: CursorPaginatedResponse[AgentSessionViewRead]
+
+
+def _saved_view_tool_error(exc: Exception, action: str) -> ToolError:
+    """Turn a session or run view error into the message an agent sees."""
+    match exc:
+        case ToolError():
+            return exc
+        case ScopeDeniedError():
+            return ToolError(
+                f"Missing required scope: {', '.join(exc.required_scopes)}"
+            )
+        case EntitlementRequired():
+            return ToolError(
+                "Saved session and run views need the custom views entitlement "
+                "on this organization's plan"
+            )
+        case (
+            TracecatNotFoundError()
+            | TracecatAuthorizationError()
+            | TracecatValidationError()
+            | ValueError()
+        ):
+            # Pydantic's ValidationError is a ValueError: a bad view or query.
+            return ToolError(str(exc))
+    logger.error(f"Failed to {action}", error=str(exc))
+    # Keep internal details in the log, not in the agent-facing message.
+    return ToolError(f"Failed to {action}")
+
+
+def _view_page_params(limit: int, cursor: str | None) -> PageParams:
+    return PageParams(
+        limit=_normalize_limit(
+            limit,
+            default=config.TRACECAT__LIMIT_DEFAULT,
+            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+        ),
+        cursor=cursor,
+    )
+
+
+@mcp.tool()
+async def search_agent_sessions(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+    search: str | None = None,
+    status: list[AgentSessionStatusGroup] | None = None,
+    entity_type: AgentSessionEntity | None = None,
+    created_by: uuid.UUID | None = None,
+    agent_preset_id: uuid.UUID | None = None,
+    created_after: datetime | None = None,
+    created_before: datetime | None = None,
+    updated_after: datetime | None = None,
+    updated_before: datetime | None = None,
+    case_id: uuid.UUID | None = None,
+    order_by: Literal["created_at", "updated_at"] | None = None,
+    sort: Literal["asc", "desc"] | None = None,
+) -> CursorPaginatedResponse[AgentSessionSearchItem]:
+    """Search the agent sessions shown on the Sessions page.
+
+    Args:
+        workspace_id: The workspace ID.
+        limit: Maximum items per page.
+        cursor: Cursor for pagination.
+        search: Case-insensitive text to find in session titles.
+        status: Only sessions in one of these statuses: approval_required
+            (waiting on a human approval), running, error, completed.
+        entity_type: Only sessions of this type, such as workflow, case,
+            copilot (workspace chat), external_channel, or agent_preset.
+        created_by: Only sessions created by this user ID.
+        agent_preset_id: Only sessions that run this agent preset.
+        created_after: Only sessions created at or after this time.
+        created_before: Only sessions created at or before this time.
+        updated_after: Only sessions updated at or after this time.
+        updated_before: Only sessions updated at or before this time.
+        case_id: Only sessions of this case. Needs the case add-ons
+            entitlement.
+        order_by: created_at or updated_at. Defaults to created_at.
+        sort: asc or desc. Defaults to desc.
+
+    Returns a paginated list of sessions, each with its ``status_group``.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with get_async_session_context_manager() as session:
+            if case_id is not None:
+                await check_entitlement(session, role, Entitlement.CASE_ADDONS)
+            return await AgentSessionSearchService(session, role).list_items(
+                limit=_normalize_limit(
+                    limit,
+                    default=config.TRACECAT__LIMIT_DEFAULT,
+                    max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                ),
+                cursor=cursor,
+                reverse=False,
+                order_by=order_by,
+                sort=sort,
+                search=(search.strip() or None) if search else None,
+                case_id=case_id,
+                statuses=set(status) if status else None,
+                entity_type=entity_type,
+                created_by=created_by,
+                agent_preset_id=agent_preset_id,
+                created_after=created_after,
+                updated_after=updated_after,
+                created_before=created_before,
+                updated_before=updated_before,
+            )
+    except ScopeDeniedError as e:
+        raise ToolError(
+            f"Missing required scope: {', '.join(e.required_scopes)}"
+        ) from e
+    except EntitlementRequired as e:
+        raise ToolError(
+            "Filtering sessions by case needs the case add-ons entitlement"
+        ) from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to search agent sessions", error=str(e))
+        raise ToolError("Failed to search agent sessions") from None
+
+
+@mcp.tool()
+async def list_agent_session_views(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+    pinned: bool = False,
+) -> AgentSessionViewListRead:
+    """List views of the Sessions page you can see.
+
+    The read-only built-in view, approval_required, is defined by Tracecat,
+    needs no entitlement, and comes back in ``builtins``. Saved views are
+    personal (only you) or shared with the workspace and come back one page at
+    a time in ``saved``; they need the custom views entitlement, and ``saved``
+    is empty without it. Pass a view's ``query`` fields to
+    search_agent_sessions to run it.
+
+    Args:
+        workspace_id: The workspace ID.
+        limit: Maximum saved views per page.
+        cursor: Cursor for the next page of saved views.
+        pinned: Only saved views you pinned to your sidebar, in pin order.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with BuiltinAgentSessionViewsService.with_session(role=role) as svc:
+            builtins = await svc.list_builtins()
+        if pinned:
+            builtins = [view for view in builtins if view.pinned]
+        try:
+            async with AgentSessionViewsService.with_session(role=role) as svc:
+                saved = await svc.list_views(
+                    _view_page_params(limit, cursor), pinned_only=pinned
+                )
+        except EntitlementRequired:
+            saved = CursorPaginatedResponse[AgentSessionViewRead](
+                items=[], next_cursor=None, prev_cursor=None, has_more=False
+            )
+        return AgentSessionViewListRead(builtins=builtins, saved=saved)
+    except Exception as e:
+        raise _saved_view_tool_error(e, "list agent session views") from e
+
+
+@mcp.tool()
+async def create_agent_session_view(
+    workspace_id: uuid.UUID,
+    name: str,
+    query: dict[str, Any] | None = None,
+    visibility: ViewVisibility = ViewVisibility.PERSONAL,
+    order_by: AgentSessionViewOrder | None = None,
+    sort: ViewSort | None = None,
+    columns: list[str] | None = None,
+) -> AgentSessionViewRead:
+    """Save a filtered Sessions list as a named view.
+
+    Needs the custom views entitlement.
+
+    Args:
+        workspace_id: The workspace ID.
+        name: The view's name.
+        query: The filters, such as {"status": ["error"], "entity_type":
+            "workflow", "updated": {"preset": "1w"}}. Fields: search, status,
+            entity_type, created_by (a user ID or "me"), agent_preset_id, and
+            updated / created time windows ({"preset": "1d"|"3d"|"1w"|"1m"} or
+            {"start": ..., "end": ...}). Omit to match every session.
+        visibility: "personal" (only you) or "workspace" (everyone in the
+            workspace). Sharing with the workspace requires agent:update.
+        order_by: "updated_at" or "created_at".
+        sort: "asc" or "desc".
+        columns: Column IDs the Sessions page shows for this view.
+
+    Returns the saved view, including its ``id``.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        params = ViewCreate[
+            AgentSessionViewQuery, AgentSessionViewOrder
+        ].model_validate(
+            {
+                "name": name,
+                "visibility": visibility,
+                "query": query or {},
+                "order_by": order_by,
+                "sort": sort,
+                "columns": columns,
+            }
+        )
+        async with AgentSessionViewsService.with_session(role=role) as svc:
+            return await svc.create_view(params)
+    except Exception as e:
+        raise _saved_view_tool_error(e, "create agent session view") from e
+
+
+@mcp.tool()
+async def update_agent_session_view(
+    workspace_id: uuid.UUID,
+    view_id: uuid.UUID,
+    changes: dict[str, Any],
+) -> AgentSessionViewRead:
+    """Change, share, or unshare a saved session view you can edit.
+
+    Needs the custom views entitlement. Built-in views cannot be changed.
+
+    Args:
+        workspace_id: The workspace ID.
+        view_id: The saved view's ID.
+        changes: Only the fields to change: name, visibility ("personal" or
+            "workspace"), query, order_by, sort, and columns. query replaces
+            the whole saved query. Sharing with the workspace requires
+            agent:update.
+
+    Returns the updated view.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        params = ViewUpdate[
+            AgentSessionViewQuery, AgentSessionViewOrder
+        ].model_validate(changes)
+        async with AgentSessionViewsService.with_session(role=role) as svc:
+            return await svc.update_view(view_id, params)
+    except Exception as e:
+        raise _saved_view_tool_error(e, "update agent session view") from e
+
+
+@mcp.tool()
+async def list_workflow_run_views(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+    pinned: bool = False,
+) -> CursorPaginatedResponse[WorkflowRunViewRead]:
+    """List saved views of the Runs page you can see.
+
+    Saved views are personal (only you) or shared with the workspace. Needs
+    the custom views entitlement. There are no built-in run views.
+
+    Args:
+        workspace_id: The workspace ID.
+        limit: Maximum views per page.
+        cursor: Cursor for the next page.
+        pinned: Only views you pinned to your sidebar, in pin order.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+        async with WorkflowRunViewsService.with_session(role=role) as svc:
+            return await svc.list_views(
+                _view_page_params(limit, cursor), pinned_only=pinned
+            )
+    except Exception as e:
+        raise _saved_view_tool_error(e, "list workflow run views") from e
+
+
+@mcp.tool()
+async def create_workflow_run_view(
+    workspace_id: uuid.UUID,
+    name: str,
+    query: dict[str, Any] | None = None,
+    visibility: ViewVisibility = ViewVisibility.PERSONAL,
+    order_by: WorkflowRunViewOrder | None = None,
+    sort: ViewSort | None = None,
+    columns: list[str] | None = None,
+) -> WorkflowRunViewRead:
+    """Save a filtered Runs list as a named view.
+
+    Needs the custom views entitlement.
+
+    Args:
+        workspace_id: The workspace ID.
+        name: The view's name.
+        query: The filters, such as {"status": ["FAILED", "TIMED_OUT"],
+            "trigger": ["webhook"]}. Fields: search, relation ("all", "root",
+            "child"), status, status_mode ("include" or "exclude"), trigger,
+            user_id (a user ID or "me"), start_time / close_time windows
+            ({"start": ..., "end": ...}), duration_gte_seconds, and
+            duration_lte_seconds. Omit to match every run.
+        visibility: "personal" (only you) or "workspace" (everyone in the
+            workspace). Sharing with the workspace requires workflow:update.
+        order_by: "start_time" or "close_time".
+        sort: "asc" or "desc".
+        columns: Column IDs the Runs page shows for this view.
+
+    Returns the saved view, including its ``id``.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+        params = ViewCreate[WorkflowRunViewQuery, WorkflowRunViewOrder].model_validate(
+            {
+                "name": name,
+                "visibility": visibility,
+                "query": query or {},
+                "order_by": order_by,
+                "sort": sort,
+                "columns": columns,
+            }
+        )
+        async with WorkflowRunViewsService.with_session(role=role) as svc:
+            return await svc.create_view(params)
+    except Exception as e:
+        raise _saved_view_tool_error(e, "create workflow run view") from e
+
+
+@mcp.tool()
+async def update_workflow_run_view(
+    workspace_id: uuid.UUID,
+    view_id: uuid.UUID,
+    changes: dict[str, Any],
+) -> WorkflowRunViewRead:
+    """Change, share, or unshare a saved run view you can edit.
+
+    Needs the custom views entitlement.
+
+    Args:
+        workspace_id: The workspace ID.
+        view_id: The saved view's ID.
+        changes: Only the fields to change: name, visibility ("personal" or
+            "workspace"), query, order_by, sort, and columns. query replaces
+            the whole saved query. Sharing with the workspace requires
+            workflow:update.
+
+    Returns the updated view.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:read")
+        params = ViewUpdate[WorkflowRunViewQuery, WorkflowRunViewOrder].model_validate(
+            changes
+        )
+        async with WorkflowRunViewsService.with_session(role=role) as svc:
+            return await svc.update_view(view_id, params)
+    except Exception as e:
+        raise _saved_view_tool_error(e, "update workflow run view") from e
 
 
 @mcp.tool()

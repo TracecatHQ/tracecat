@@ -300,6 +300,21 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 - `update_case_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a view you can edit
 - `pin_case_view(workspace_id, view_id, position=None)` and `unpin_case_view(workspace_id, view_id)` change your own sidebar. Saved and built-in views can both be pinned, and share one pin order
 
+### Agent sessions and saved views
+
+- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`; `case_id` needs the case add-ons entitlement
+
+Saved session and run views are an enterprise feature and need the custom views entitlement. The built-in `approval_required` session view needs no entitlement.
+
+- `list_agent_session_views(workspace_id, limit=..., cursor=None, pinned=False)` lists the built-in session views separately from a page of saved views; `saved` is empty without the entitlement
+- `create_agent_session_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a filtered Sessions list as a view
+- `update_agent_session_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a session view you can edit
+- `list_workflow_run_views(workspace_id, limit=..., cursor=None, pinned=False)` lists saved views of the Runs page
+- `create_workflow_run_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a filtered Runs list as a view
+- `update_workflow_run_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a run view you can edit
+
+There are no tools that delete session or run views.
+
 Notes:
 
 - Personal views are visible only to their owner. Sharing a view with the workspace requires `case:update`.

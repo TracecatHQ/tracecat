@@ -391,6 +391,46 @@
   Remove a case view from your own sidebar.
 </ResponseField>
 
+<ResponseField name="search_agent_sessions" type="tool">
+  Search the agent sessions shown on the Sessions page.
+</ResponseField>
+
+<ResponseField name="list_agent_session_views" type="tool">
+  List views of the Sessions page you can see.
+
+  The read-only built-in view, approval_required, is defined by Tracecat, needs no entitlement, and comes back in ``builtins``. Saved views are personal (only you) or shared with the workspace and come back one page at a time in ``saved``; they need the custom views entitlement, and ``saved`` is empty without it. Pass a view's ``query`` fields to search_agent_sessions to run it.
+</ResponseField>
+
+<ResponseField name="create_agent_session_view" type="tool">
+  Save a filtered Sessions list as a named view.
+
+  Needs the custom views entitlement.
+</ResponseField>
+
+<ResponseField name="update_agent_session_view" type="tool">
+  Change, share, or unshare a saved session view you can edit.
+
+  Needs the custom views entitlement. Built-in views cannot be changed.
+</ResponseField>
+
+<ResponseField name="list_workflow_run_views" type="tool">
+  List saved views of the Runs page you can see.
+
+  Saved views are personal (only you) or shared with the workspace. Needs the custom views entitlement. There are no built-in run views.
+</ResponseField>
+
+<ResponseField name="create_workflow_run_view" type="tool">
+  Save a filtered Runs list as a named view.
+
+  Needs the custom views entitlement.
+</ResponseField>
+
+<ResponseField name="update_workflow_run_view" type="tool">
+  Change, share, or unshare a saved run view you can edit.
+
+  Needs the custom views entitlement.
+</ResponseField>
+
 <ResponseField name="get_case" type="tool">
   Get a specific case with full details including fields, tags, and description.
 </ResponseField>
