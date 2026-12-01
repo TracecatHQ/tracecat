@@ -326,16 +326,26 @@ export function draftFromFilter(
   return { match, conditions }
 }
 
+const DATE_TIME = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/
+
+/**
+ * A stored date-time in a form the browser reads as the API does. The API
+ * takes `T`, `t` or a space between date and time, and reads a value without
+ * an offset as UTC; the browser would read it as local time. Anything else
+ * comes back as it is.
+ */
+export function asUtcTimestamp(value: string): string {
+  const match = DATE_TIME.exec(value)
+  return match ? `${match[1]}T${match[2]}Z` : value
+}
+
 /**
  * A `datetime-local` input's value for a stored timestamp, in local time to
  * the second.
  * Text that isn't a timestamp comes back as it is.
  */
 export function toLocalDateTime(value: string): string {
-  // The API reads a timestamp without an offset as UTC; the browser would
-  // read it as local time.
-  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-  const date = new Date(value.includes("T") && !hasOffset ? `${value}Z` : value)
+  const date = new Date(asUtcTimestamp(value))
   if (value === "" || Number.isNaN(date.getTime())) {
     return value
   }

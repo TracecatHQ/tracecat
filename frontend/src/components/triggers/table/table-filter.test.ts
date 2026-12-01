@@ -1,5 +1,6 @@
 import type { Filter_Input, TableColumnRead } from "@/client"
 import {
+  asUtcTimestamp,
   describeFilter,
   draftFromFilter,
   type FilterDraft,
@@ -9,7 +10,6 @@ import {
   hasInexactNumber,
   localizeDraft,
   opsFor,
-  toLocalDateTime,
   validateDraft,
 } from "@/components/triggers/table/table-filter"
 
@@ -213,19 +213,26 @@ describe("table trigger filters", () => {
   })
 
   it("reads a stored timestamp without an offset as UTC, as the API does", () => {
-    // In UTC the two readings agree, so check from a zone where they don't.
-    const zone = process.env.TZ
-    process.env.TZ = "America/New_York"
-    try {
-      expect(toLocalDateTime("2026-11-30T12:00:00")).toBe("2026-11-30T07:00:00")
-      expect(toLocalDateTime("2026-11-30T12:00:00Z")).toBe(
-        "2026-11-30T07:00:00"
-      )
-      expect(toLocalDateTime("2026-11-30T12:00:00+00:00")).toBe(
-        "2026-11-30T07:00:00"
-      )
-    } finally {
-      process.env.TZ = zone
+    // Checked on the text the browser parses, so the test machine's zone
+    // doesn't matter.
+    for (const value of [
+      "2026-11-30T12:00:00",
+      "2026-11-30t12:00:00",
+      "2026-11-30 12:00:00",
+    ]) {
+      expect(asUtcTimestamp(value)).toBe("2026-11-30T12:00:00Z")
+    }
+    expect(asUtcTimestamp("2026-11-30 12:00")).toBe("2026-11-30T12:00Z")
+    expect(asUtcTimestamp("2026-11-30T12:00:00.123456")).toBe(
+      "2026-11-30T12:00:00.123456Z"
+    )
+    for (const value of [
+      "2026-11-30T12:00:00Z",
+      "2026-11-30T12:00:00+05:30",
+      "2026-11-30",
+      "soon",
+    ]) {
+      expect(asUtcTimestamp(value)).toBe(value)
     }
   })
 
