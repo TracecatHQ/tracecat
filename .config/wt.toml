@@ -5,3 +5,24 @@
 # Post-Create: Install dependencies after worktree creation
 [pre-start]
 deps = "UV_LINK_MODE=symlink uv sync --group admin & pnpm -C frontend i & wait"
+
+# Post-Remove: Tear down worktree-scoped Docker Compose stacks, volumes, and local images
+[post-remove]
+docker-cleanup = '''
+wid=$(printf '%s' '{{ branch }}' | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g; s/--*/-/g; s/^-//; s/-$//')
+[ -n "$wid" ] && [ "$wid" != "main" ] || exit 0
+if command -v docker >/dev/null 2>&1; then
+  docker compose ls --all -q 2>/dev/null | grep -E "^tracecat-${wid}-[0-9]+$" | while IFS= read -r proj; do
+    docker compose -p "$proj" down --volumes --remove-orphans || true
+  done
+  vols=$(docker volume ls -q 2>/dev/null | grep -E "^tracecat-${wid}-[0-9]+_" || true)
+  [ -n "$vols" ] && docker volume rm $vols || true
+  imgs=$(docker images --filter "reference=tracecat-${wid}-*" --format '{% raw %}{{.Repository}}:{{.Tag}}{% endraw %}' 2>/dev/null | grep -E "^tracecat-${wid}-[0-9]+-" | sort -u || true)
+  [ -n "$imgs" ] && docker rmi $imgs || true
+fi
+if command -v portless >/dev/null 2>&1; then
+  portless list 2>/dev/null | sed -nE 's|.*https?://([^/:]+)\.localhost.*|\1|p' | grep -E "^((c[0-9]+|docs)\.)?${wid}\.tracecat$" | while IFS= read -r alias; do
+    portless alias --remove "$alias" >/dev/null 2>&1 || true
+  done
+fi
+'''
