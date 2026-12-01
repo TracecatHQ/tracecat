@@ -22,6 +22,7 @@ import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
   CaseFieldReadMinimal,
+  CaseListLayout,
   CasePriority,
   CaseSeverity,
   CaseStatus,
@@ -271,6 +272,8 @@ interface CasesHeaderProps {
   durationDefinitions?: CaseDurationDefinitionRead[]
   visibleColumnIds?: string[]
   onToggleColumn?: (columnId: string) => void
+  layout?: CaseListLayout
+  onLayoutChange?: (layout: CaseListLayout) => void
   dropdownFilters: Record<string, DropdownFilterState>
   onDropdownFilterChange: (ref: string, values: string[]) => void
   onDropdownModeChange: (ref: string, mode: FilterMode) => void
@@ -353,6 +356,8 @@ export function CasesHeader({
   durationDefinitions,
   visibleColumnIds,
   onToggleColumn,
+  layout,
+  onLayoutChange,
   dropdownFilters,
   onDropdownFilterChange,
   onDropdownModeChange,
@@ -631,7 +636,8 @@ export function CasesHeader({
             />
           )}
           {((onToggleColumn && visibleColumnIds) ||
-            onIncludeSubCasesChange) && (
+            onIncludeSubCasesChange ||
+            onLayoutChange) && (
             <CaseColumnPicker
               dropdownDefinitions={dropdownDefinitions}
               fieldDefinitions={fieldDefinitions}
@@ -641,6 +647,8 @@ export function CasesHeader({
               includesSubCases={includesSubCases}
               hierarchyDisabled={Boolean(appliedSearchQuery)}
               onIncludeSubCasesChange={onIncludeSubCasesChange}
+              layout={layout}
+              onLayoutChange={onLayoutChange}
             />
           )}
         </div>

@@ -75,6 +75,7 @@ from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.storage.object import CollectionObject, InlineObject, StoredObject
 from tracecat.temporal.codec import decode_payloads
+from tracecat.triggers.chain import TriggerChain
 from tracecat.workflow.actions.schemas import ActionControlFlow
 from tracecat.workflow.executions.enums import (
     ExecutionType,
@@ -965,6 +966,13 @@ class DSLRunArgs(BaseModel):
         description=(
             "Results reused from a previous run, keyed by action ref. "
             "Matching root-scope actions use these instead of executing."
+        ),
+    )
+    trigger_chain: TriggerChain = Field(
+        default_factory=list,
+        description=(
+            "The triggers that led to this run, oldest first. Read only for a "
+            "run without a parent; a child run takes its parent's chain."
         ),
     )
 

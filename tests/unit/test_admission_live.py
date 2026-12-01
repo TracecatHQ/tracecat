@@ -9,8 +9,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import HistogramDataPoint, InMemoryMetricReader
 
 from tracecat.admission import live
+from tracecat.admission import metrics as admission_metrics
 from tracecat.admission.live import CapacityBusyError, holding, run_with_capacity_wait
 from tracecat.admission.types import (
     UNKNOWN_COUNT,
@@ -247,3 +250,48 @@ async def test_overloaded_executor_gives_up_with_a_sane_message(
     assert "-1" not in str(error)
     # The live budget is kept: it retried until the wait ran out.
     assert run.await_count >= 2
+
+
+@pytest.fixture
+def reader(monkeypatch: pytest.MonkeyPatch) -> InMemoryMetricReader:
+    reader = InMemoryMetricReader()
+    meter = MeterProvider(metric_readers=[reader]).get_meter("test")
+    monkeypatch.setattr(
+        admission_metrics, "_instruments", admission_metrics._Instruments.create(meter)
+    )
+    return reader
+
+
+def _wait_points(reader: InMemoryMetricReader) -> dict[str, HistogramDataPoint]:
+    data = reader.get_metrics_data()
+    assert data is not None
+    points: dict[str, HistogramDataPoint] = {}
+    for resource_metrics in data.resource_metrics:
+        for scope in resource_metrics.scope_metrics:
+            for metric in scope.metrics:
+                if metric.name != "admission.wait_seconds":
+                    continue
+                for point in metric.data.data_points:
+                    assert isinstance(point, HistogramDataPoint)
+                    attributes = dict(point.attributes or {})
+                    assert attributes["resource"] == RESOURCE.value
+                    points[str(attributes["outcome"])] = point
+    return points
+
+
+@pytest.mark.anyio
+async def test_wait_time_is_recorded_by_outcome(
+    setup: Harness, reader: InMemoryMetricReader
+) -> None:
+    setup(limit=1, counts=[1, 0])
+    assert await _wait(AsyncMock(return_value="ok")) == "ok"
+    setup(limit=1, counts=[1])
+    with pytest.raises(CapacityBusyError):
+        await _wait(AsyncMock(return_value="never"), wait_seconds=0.03)
+
+    points = _wait_points(reader)
+    assert set(points) == {"admitted", "gave_up"}
+    assert points["admitted"].count == 1
+    assert points["admitted"].sum > 0
+    assert points["gave_up"].count == 1
+    assert points["gave_up"].sum >= 0.03

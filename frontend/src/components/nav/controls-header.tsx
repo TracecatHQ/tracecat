@@ -65,7 +65,6 @@ import {
 } from "@/components/cases/case-categories"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
 import { CreateCaseDialog } from "@/components/cases/case-create-dialog"
-import { CaseDurationMetrics } from "@/components/cases/case-duration-metrics"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
 import { useCaseSelection } from "@/components/cases/case-selection-context"
 import { CasePickerDialog } from "@/components/cases/case-sub-cases"
@@ -75,6 +74,7 @@ import {
   CasesViewMode,
   CasesViewToggle,
 } from "@/components/cases/cases-view-toggle"
+import { RetitleBrokenChatsButton } from "@/components/chat/retitle-broken-chats-button"
 import { AddWorkflowTag } from "@/components/dashboard/add-workflow-tag"
 import { CreateWorkflowButton } from "@/components/dashboard/create-workflow-button"
 import {
@@ -87,7 +87,11 @@ import { CreateFormDialog } from "@/components/forms/forms-dashboard"
 import { CreateCustomProviderDialog } from "@/components/integrations/create-custom-provider-dialog"
 import { Spinner } from "@/components/loading/spinner"
 import { ManagedResourceStatus } from "@/components/managed/managed-resource-status"
-import { FolderPathBreadcrumb } from "@/components/nav/folder-path-breadcrumb"
+import {
+  FolderPathBreadcrumb,
+  normalizeFolderPath,
+} from "@/components/nav/folder-path-breadcrumb"
+import { CreateResponseActionButton } from "@/components/response-actions/create-response-action-dialog"
 import { CreateSkillButton } from "@/components/skills/create-skill-button"
 import { SkillLibrarySkillActions } from "@/components/skills/skill-library-skill-view"
 import {
@@ -182,6 +186,13 @@ import {
   useAgentPreset,
   useAgentTagCatalog,
 } from "@/hooks/use-agent-presets"
+import { VIEW_PARAM } from "@/hooks/use-case-view-state"
+import { useCaseView } from "@/hooks/use-case-views"
+import {
+  formatCaseDocumentTitle,
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormDetail, useUpdateForm } from "@/hooks/use-forms"
 import { useFormsAccess } from "@/hooks/use-forms-access"
@@ -194,8 +205,6 @@ import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import { getFormErrorDetail } from "@/lib/forms/errors"
 import {
   useCaseDropdownDefinitions,
-  useCaseDurationDefinitions,
-  useCaseDurations,
   useCaseFields,
   useCaseTagCatalog,
   useGetCase,
@@ -207,6 +216,17 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 interface PageConfig {
   title: string | ReactNode
   actions?: ReactNode
+  /**
+   * Browser tab title. Defaults to `title` when it is a string; pages whose
+   * header title is a component set the tab title from that component.
+   */
+  documentTitle?: string
+}
+
+/** Tab title for a folder view: the section, then the open folder. */
+function folderDocumentTitle(rootLabel: string, path: string | null) {
+  const segments = normalizeFolderPath(path).split("/").filter(Boolean)
+  return formatDocumentTitle(rootLabel, segments.at(-1))
 }
 
 interface ControlsHeaderProps {
@@ -260,6 +280,7 @@ function WorkflowsBreadcrumb({
   workspaceId: string
   path: string | null
 }) {
+  useDocumentTitle(folderDocumentTitle("Workflows", path))
   return (
     <FolderPathBreadcrumb
       rootLabel="Workflows"
@@ -345,6 +366,20 @@ function TablesActions() {
         onOpenChange={(open) => setActiveDialog(open ? "folder" : null)}
         parentPath={currentFolderPath}
       />
+    </>
+  )
+}
+
+function ResponseActionsHeaderActions() {
+  const canManage = useScopeCheck("workflow:update") === true
+  return (
+    <>
+      <WorkspaceResourceSyncActions
+        label="response actions"
+        branchSlug="response-actions"
+        resources={["response_action"]}
+      />
+      {canManage ? <CreateResponseActionButton /> : null}
     </>
   )
 }
@@ -561,6 +596,7 @@ function SkillsBreadcrumb({
   skillId: string
 }) {
   const { skill } = useSkill(workspaceId, skillId)
+  useDocumentTitle(formatDocumentTitle("Skills", skill?.name))
 
   return (
     <Breadcrumb>
@@ -618,6 +654,13 @@ function SkillLibraryProviderBreadcrumb({
   const showProviderCrumb =
     providerSlug !== undefined &&
     (!skillSlug || (provider?.skills.length ?? 0) > 1)
+  let libraryPage = "Library"
+  if (skillSlug) {
+    libraryPage = skillSlug
+  } else if (providerSlug !== undefined) {
+    libraryPage = provider?.name ?? providerSlug
+  }
+  useDocumentTitle(formatDocumentTitle("Skills", libraryPage))
 
   return (
     <Breadcrumb>
@@ -705,6 +748,9 @@ function AgentFoldersBreadcrumb({
 }) {
   const { hasEntitlement } = useEntitlements()
   const organizationEnabled = hasEntitlement("agent_addons")
+  useDocumentTitle(
+    folderDocumentTitle("Agents", organizationEnabled ? path : "/")
+  )
   return (
     <FolderPathBreadcrumb
       rootLabel="Agents"
@@ -723,6 +769,9 @@ function SkillsFoldersBreadcrumb({
 }) {
   const { hasEntitlement } = useEntitlements()
   const organizationEnabled = hasEntitlement("agent_addons")
+  useDocumentTitle(
+    folderDocumentTitle("Skills", organizationEnabled ? path : "/")
+  )
   return (
     <FolderPathBreadcrumb
       rootLabel="Skills"
@@ -2079,6 +2128,7 @@ function CaseBreadcrumb({
   workspaceId: string
 }) {
   const { caseData } = useGetCase({ caseId, workspaceId })
+  useDocumentTitle(caseData ? formatCaseDocumentTitle(caseData) : "Cases")
 
   return (
     <Breadcrumb>
@@ -2159,41 +2209,6 @@ function CaseTimestamp({
   )
 }
 
-function CaseStatusControl({
-  caseId,
-  workspaceId,
-}: {
-  caseId: string
-  workspaceId: string
-}) {
-  const { hasEntitlement } = useEntitlements()
-  const caseAddonsEnabled = hasEntitlement("case_addons")
-  const { caseDurations, caseDurationsIsLoading } = useCaseDurations({
-    caseId,
-    workspaceId,
-    enabled: caseAddonsEnabled,
-  })
-  const { caseDurationDefinitions, caseDurationDefinitionsIsLoading } =
-    useCaseDurationDefinitions(workspaceId, caseAddonsEnabled)
-
-  return (
-    <div className="flex min-w-0 items-center">
-      {caseAddonsEnabled ? (
-        <div className="no-scrollbar max-w-[min(48vw,36rem)] overflow-x-auto">
-          <CaseDurationMetrics
-            durations={caseDurations}
-            definitions={caseDurationDefinitions}
-            isLoading={
-              caseDurationsIsLoading || caseDurationDefinitionsIsLoading
-            }
-            variant="inline"
-          />
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 function CaseDetailActions({
   caseId,
   workspaceId,
@@ -2203,17 +2218,14 @@ function CaseDetailActions({
 }) {
   const { caseData } = useGetCase({ caseId, workspaceId })
 
+  if (!caseData) return null
+
   return (
-    <>
-      <CaseStatusControl caseId={caseId} workspaceId={workspaceId} />
-      {caseData ? (
-        <CaseVersionHistory
-          workspaceId={workspaceId}
-          caseId={caseId}
-          caseLabel={caseData.short_id}
-        />
-      ) : null}
-    </>
+    <CaseVersionHistory
+      workspaceId={workspaceId}
+      caseId={caseId}
+      caseLabel={caseData.short_id}
+    />
   )
 }
 
@@ -2275,6 +2287,12 @@ function FormBreadcrumb({
       workspaceId,
       formId,
     })
+  useDocumentTitle(
+    formatDocumentTitle(
+      "Forms",
+      enabled && form ? form.config.title || form.workflow_title : null
+    )
+  )
 
   if (!enabled) {
     return (
@@ -2380,6 +2398,9 @@ function TriggerBreadcrumb({
   const { data: trigger } = useTrigger(workspaceId, triggerId, {
     enabled: canLoad,
   })
+  useDocumentTitle(
+    formatDocumentTitle("Triggers", canLoad ? trigger?.name : null)
+  )
 
   if (!canLoad) {
     return <h1 className="text-sm font-semibold">Triggers</h1>
@@ -2415,6 +2436,7 @@ function TableBreadcrumb({
   workspaceId: string
 }) {
   const { table } = useGetTable({ tableId, workspaceId })
+  useDocumentTitle(formatDocumentTitle("Tables", table?.name))
 
   return (
     <Breadcrumb>
@@ -2481,6 +2503,7 @@ function AgentPresetBreadcrumb({
     organizationEnabled && preset?.folder_id
       ? folders?.find((folder) => folder.id === preset.folder_id)?.path
       : null
+  useDocumentTitle(formatDocumentTitle("Agents", preset?.name))
 
   return (
     <FolderPathBreadcrumb
@@ -2503,6 +2526,27 @@ function AgentPresetBreadcrumb({
       currentPageFallback={<Skeleton className="h-4 w-32" />}
     />
   )
+}
+
+const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
+  "/cases/custom-fields": "Custom fields",
+  "/cases/dropdowns": "Dropdowns",
+  "/cases/closure-requirements": "Closure requirements",
+  "/cases/durations": "Durations",
+  "/cases/tags": "Tags",
+}
+
+/** Tab title for the cases list: the open case view, if any. */
+function CasesListDocumentTitle({ workspaceId }: { workspaceId: string }) {
+  const searchParams = useSearchParams()
+  const { hasEntitlement } = useEntitlements()
+  const viewsEnabled = hasEntitlement("case_addons")
+  const viewId = viewsEnabled ? (searchParams?.get(VIEW_PARAM) ?? null) : null
+  const { data: view } = useCaseView(workspaceId, viewId)
+  useDocumentTitle(
+    formatDocumentTitle("Cases", view?.id === viewId ? view?.name : null)
+  )
+  return null
 }
 
 function getPageConfig(
@@ -2551,6 +2595,7 @@ function getPageConfig(
     if (pagePath === "/agents/tags") {
       return {
         title: "Agents",
+        documentTitle: formatDocumentTitle("Agents", "Tags"),
         actions: <AgentsActions />,
       }
     }
@@ -2608,15 +2653,11 @@ function getPageConfig(
   }
 
   if (pagePath.startsWith("/cases")) {
-    if (
-      pagePath === "/cases/custom-fields" ||
-      pagePath === "/cases/dropdowns" ||
-      pagePath === "/cases/closure-requirements" ||
-      pagePath === "/cases/durations" ||
-      pagePath === "/cases/tags"
-    ) {
+    const caseSettingsPage = CASE_SETTINGS_PAGE_TITLES[pagePath]
+    if (caseSettingsPage) {
       return {
         title: "Cases",
+        documentTitle: formatDocumentTitle("Cases", caseSettingsPage),
         actions: <CasesActions />,
       }
     }
@@ -2668,6 +2709,10 @@ function getPageConfig(
 
     return {
       title: "Tables",
+      documentTitle: folderDocumentTitle(
+        "Tables",
+        searchParams?.get("path") ?? null
+      ),
       actions: <TablesActions />,
     }
   }
@@ -2685,6 +2730,13 @@ function getPageConfig(
     }
   }
 
+  if (pagePath.startsWith("/response-actions")) {
+    return {
+      title: "Response actions",
+      actions: <ResponseActionsHeaderActions />,
+    }
+  }
+
   if (pagePath.startsWith("/skills")) {
     if (pagePath === "/skills/library") {
       return {
@@ -2696,6 +2748,7 @@ function getPageConfig(
     if (pagePath === "/skills/tags") {
       return {
         title: "Skills",
+        documentTitle: formatDocumentTitle("Skills", "Tags"),
         actions: <SkillsActions />,
       }
     }
@@ -2763,6 +2816,7 @@ function getPageConfig(
   if (pagePath.startsWith("/credentials")) {
     return {
       title: "Credentials",
+      documentTitle: formatDocumentTitle("Workspace", "Credentials"),
       actions: <CredentialsActions />,
     }
   }
@@ -2777,6 +2831,7 @@ function getPageConfig(
   if (pagePath.startsWith("/service-accounts")) {
     return {
       title: "Service accounts",
+      documentTitle: formatDocumentTitle("Workspace", "Service accounts"),
       actions: <ServiceAccountsActions />,
     }
   }
@@ -2784,6 +2839,7 @@ function getPageConfig(
   if (pagePath.startsWith("/mcp")) {
     return {
       title: "MCP access",
+      documentTitle: formatDocumentTitle("Workspace", "MCP access"),
       actions: <McpAccessActions />,
     }
   }
@@ -2809,6 +2865,7 @@ function getPageConfig(
   if (pagePath === "/tunnels") {
     return {
       title: "Tunnels",
+      documentTitle: formatDocumentTitle("Workspace", "Tunnels"),
       actions: <CreateTunnelButton />,
     }
   }
@@ -2823,13 +2880,21 @@ function getPageConfig(
   if (pagePath === "/members") {
     return {
       title: "Members",
+      documentTitle: formatDocumentTitle("Workspace", "Members"),
       actions: <MembersActions />,
     }
   }
 
-  if (pagePath.startsWith("/inbox")) {
+  if (pagePath.startsWith("/chat")) {
     return {
-      title: "Inbox",
+      title: "Chat",
+      actions: <RetitleBrokenChatsButton />,
+    }
+  }
+
+  if (pagePath.startsWith("/sessions")) {
+    return {
+      title: "Sessions",
     }
   }
 
@@ -2852,6 +2917,12 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
   const pageConfig = pathname
     ? getPageConfig(pathname, workspaceId, searchParams ?? null)
     : null
+  let documentTitle = pageConfig?.documentTitle ?? null
+  if (!documentTitle && typeof pageConfig?.title === "string") {
+    documentTitle = pageConfig.title
+  }
+  // The cases list names its open view in the tab instead.
+  useDocumentTitle(isCasesListPage ? null : documentTitle)
 
   useEffect(() => {
     if (!onToggleChat) {
@@ -2951,7 +3022,15 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
         ) : (
           titleContent
         )}
-        {isCasesListPage && <CaseViewHeaderSlot />}
+        {(pagePath === "/sessions" || pagePath === "/runs") && (
+          <CaseViewHeaderSlot />
+        )}
+        {isCasesListPage && (
+          <>
+            <CaseViewHeaderSlot />
+            <CasesListDocumentTitle workspaceId={workspaceId} />
+          </>
+        )}
       </div>
 
       {/* Middle section: bulk selection actions */}

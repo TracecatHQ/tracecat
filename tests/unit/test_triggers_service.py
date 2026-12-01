@@ -6,6 +6,7 @@ import uuid
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -20,8 +21,7 @@ from tracecat.db.models import (
 )
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.pagination import PageParams
-from tracecat.triggers import service as trigger_service
+from tracecat.pagination import PageParams, PaginationError
 from tracecat.triggers.enums import (
     EventSourceKind,
     SubscriptionStatus,
@@ -31,6 +31,7 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.handlers import base as handlers_base
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsSourceConfig,
@@ -41,6 +42,8 @@ from tracecat.triggers.schemas import (
     TriggerBindingCreate,
     TriggerBindingUpdate,
     TriggerCreate,
+    TriggerOrderBy,
+    TriggerSortDirection,
     TriggerUpdate,
     WorkflowBindingTarget,
 )
@@ -575,6 +578,179 @@ async def test_list_triggers_filters_and_returns_bindings_in_one_page(
     assert len(by_kind.items) == 3
 
 
+async def test_list_triggers_filters_by_status_and_name(
+    service: TriggersService,
+) -> None:
+    nightly = await _trigger(service)
+    literal = await _trigger(service)
+    other = await _trigger(service)
+    await service.update_trigger(nightly, TriggerUpdate(name="Nightly Uploads"))
+    await service.update_trigger(literal, TriggerUpdate(name="Audit 100%_drops"))
+    await service.update_trigger(other, TriggerUpdate(name="Reports"))
+    await service.update_trigger(nightly, TriggerUpdate(status=TriggerStatus.ONLINE))
+
+    online = await service.list_triggers(PageParams(), status=TriggerStatus.ONLINE)
+    assert [t.id for t in online.items] == [nightly]
+    offline = await service.list_triggers(PageParams(), status=TriggerStatus.OFFLINE)
+    assert [t.id for t in offline.items] == [other, literal]
+
+    by_name = await service.list_triggers(PageParams(), search="nightly up")
+    assert [t.id for t in by_name.items] == [nightly]
+    # LIKE wildcards in the search are matched literally.
+    assert [
+        t.id for t in (await service.list_triggers(PageParams(), search="%_")).items
+    ] == [literal]
+    assert (await service.list_triggers(PageParams(), search="_x")).items == []
+    combined = await service.list_triggers(
+        PageParams(), status=TriggerStatus.ONLINE, search="reports"
+    )
+    assert combined.items == []
+    # Counts are the workspace's, whatever the filters.
+    assert [(c.kind, c.count) for c in combined.counts] == [
+        (TriggerKind.OBJECT_STORAGE, 3)
+    ]
+
+
+async def _sort_fixture(
+    service: TriggersService, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, uuid.UUID]:
+    """Five triggers, created in this order, with these names, kinds, statuses.
+
+    The kind is relabeled in the table and settings are read as the first
+    trigger's: only the order is under test, and creating each kind for real
+    needs its workflow, schedule and webhook.
+    """
+    rows = [
+        ("bravo", TriggerKind.SCHEDULE, TriggerStatus.ONLINE),
+        ("Alpha", TriggerKind.WEBHOOK, TriggerStatus.OFFLINE),
+        ("charlie", TriggerKind.OBJECT_STORAGE, TriggerStatus.ONLINE),
+        ("alpha", TriggerKind.CASE_TRIGGER, TriggerStatus.OFFLINE),
+        ("Delta", TriggerKind.SCHEDULE, TriggerStatus.OFFLINE),
+    ]
+    ids: dict[str, uuid.UUID] = {}
+    for name, kind, status in rows:
+        trigger_id = await _trigger(service)
+        await service.update_trigger(trigger_id, TriggerUpdate(name=name))
+        if status is TriggerStatus.ONLINE:
+            await service.update_trigger(trigger_id, TriggerUpdate(status=status))
+        await session.execute(
+            sql_update(Trigger).where(Trigger.id == trigger_id).values(kind=kind.value)
+        )
+        ids[name] = trigger_id
+    await session.commit()
+    config = (await service.get_trigger(ids["charlie"])).config
+
+    async def _read_configs(
+        triggers: list[Trigger],
+    ) -> dict[uuid.UUID, ObjectStorageTriggerConfigRead]:
+        return {trigger.id: _os(config) for trigger in triggers}
+
+    monkeypatch.setattr(service, "_read_configs", _read_configs)
+    return ids
+
+
+@pytest.mark.parametrize(
+    ("order_by", "sort", "expected"),
+    [
+        ("created_at", None, ["Delta", "alpha", "charlie", "Alpha", "bravo"]),
+        ("created_at", "desc", ["Delta", "alpha", "charlie", "Alpha", "bravo"]),
+        ("created_at", "asc", ["bravo", "Alpha", "charlie", "alpha", "Delta"]),
+        # Any case; equal names keep newest first in both directions.
+        ("name", None, ["alpha", "Alpha", "bravo", "charlie", "Delta"]),
+        ("name", "asc", ["alpha", "Alpha", "bravo", "charlie", "Delta"]),
+        ("name", "desc", ["Delta", "charlie", "bravo", "alpha", "Alpha"]),
+        ("kind", "asc", ["alpha", "charlie", "Delta", "bravo", "Alpha"]),
+        ("kind", "desc", ["Alpha", "Delta", "bravo", "charlie", "alpha"]),
+        ("status", "asc", ["Delta", "alpha", "Alpha", "charlie", "bravo"]),
+        ("status", "desc", ["charlie", "bravo", "Delta", "alpha", "Alpha"]),
+    ],
+)
+async def test_list_triggers_sorts_by_each_field_with_newest_first_ties(
+    service: TriggersService,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    order_by: TriggerOrderBy,
+    sort: TriggerSortDirection | None,
+    expected: list[str],
+) -> None:
+    ids = await _sort_fixture(service, session, monkeypatch)
+    names = {trigger_id: name for name, trigger_id in ids.items()}
+
+    whole = await service.list_triggers(PageParams(), order_by=order_by, sort=sort)
+    assert [names[t.id] for t in whole.items] == expected
+
+    # Page by page, the same order without gaps or repeats.
+    paged: list[str] = []
+    cursor: str | None = None
+    while True:
+        page = await service.list_triggers(
+            PageParams(limit=2, cursor=cursor), order_by=order_by, sort=sort
+        )
+        paged.extend(names[t.id] for t in page.items)
+        if not page.has_more:
+            break
+        cursor = page.next_cursor
+    assert paged == expected
+
+
+@pytest.mark.parametrize(
+    ("order_by", "sort"),
+    [("name", "asc"), ("name", "desc"), ("kind", "asc"), ("status", "desc")],
+)
+async def test_list_triggers_pages_a_sort_with_filters_on(
+    service: TriggersService,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    order_by: TriggerOrderBy,
+    sort: TriggerSortDirection,
+) -> None:
+    ids = await _sort_fixture(service, session, monkeypatch)
+    names = {trigger_id: name for name, trigger_id in ids.items()}
+    offline = TriggerStatus.OFFLINE
+
+    whole = await service.list_triggers(
+        PageParams(), order_by=order_by, sort=sort, status=offline, search="a"
+    )
+    first = await service.list_triggers(
+        PageParams(limit=2), order_by=order_by, sort=sort, status=offline, search="a"
+    )
+    second = await service.list_triggers(
+        PageParams(limit=2, cursor=first.next_cursor),
+        order_by=order_by,
+        sort=sort,
+        status=offline,
+        search="a",
+    )
+
+    assert sorted(names[t.id] for t in whole.items) == ["Alpha", "Delta", "alpha"]
+    assert [t.id for t in first.items + second.items] == [t.id for t in whole.items]
+    assert first.has_more and not second.has_more
+
+
+@pytest.mark.parametrize(
+    ("order_by", "sort"),
+    [("created_at", "asc"), ("name", "asc"), ("name", "desc"), ("kind", "asc")],
+)
+async def test_list_triggers_refuses_a_cursor_from_another_sort(
+    service: TriggersService,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    order_by: TriggerOrderBy,
+    sort: TriggerSortDirection,
+) -> None:
+    await _sort_fixture(service, session, monkeypatch)
+    newest = await service.list_triggers(PageParams(limit=2))
+    by_status = await service.list_triggers(
+        PageParams(limit=2), order_by="status", sort="asc"
+    )
+
+    for cursor in (newest.next_cursor, by_status.next_cursor):
+        with pytest.raises(PaginationError):
+            await service.list_triggers(
+                PageParams(limit=2, cursor=cursor), order_by=order_by, sort=sort
+            )
+
+
 async def test_rows_of_a_kind_this_version_does_not_know_are_skipped(
     service: TriggersService,
     session: AsyncSession,
@@ -829,13 +1005,14 @@ async def test_gated_writes_take_the_workspace_config_lock(
     trigger_id = await _trigger(service)
     source_id = _os((await service.get_trigger(trigger_id)).config).source_id
     keys: list[int] = []
-    real_lock = trigger_service.pg_advisory_xact_lock
+    # TriggersService._lock_config takes it through the shared helper.
+    real_lock = handlers_base.pg_advisory_xact_lock
 
     async def recording_lock(session: AsyncSession, key: int) -> None:
         keys.append(key)
         await real_lock(session, key)
 
-    monkeypatch.setattr(trigger_service, "pg_advisory_xact_lock", recording_lock)
+    monkeypatch.setattr(handlers_base, "pg_advisory_xact_lock", recording_lock)
 
     binding = await service.create_binding(
         trigger_id,
@@ -853,6 +1030,7 @@ async def test_gated_writes_take_the_workspace_config_lock(
     await service.update_event_source(
         source_id, EventSourceUpdate(status=TriggerStatus.ONLINE)
     )
+    await service.delete_binding(trigger_id, binding.id)
 
-    assert len(keys) == 4
+    assert len(keys) == 5
     assert len(set(keys)) == 1

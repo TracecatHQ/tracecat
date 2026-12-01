@@ -3,7 +3,7 @@
 Event sources feed object storage triggers only, so the whole router needs
 that kind's entitlement. The trigger routes are open to every plan; the
 service checks each trigger kind's own entitlement
-(``ENTITLEMENT_BY_TRIGGER_KIND``).
+(``TriggerHandler.entitlement``).
 """
 
 from sqlalchemy.ext.asyncio import AsyncSession

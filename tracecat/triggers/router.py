@@ -16,8 +16,9 @@ from tracecat.db.dependencies import AsyncDBSession
 from tracecat.identifiers.workflow import OptionalAnyWorkflowIDQuery
 from tracecat.pagination import CursorPaginatedResponse, PageParams, PaginationError
 from tracecat.triggers.dependencies import require_event_sources_enabled
-from tracecat.triggers.enums import TriggerKind
+from tracecat.triggers.enums import TriggerKind, TriggerStatus
 from tracecat.triggers.schemas import (
+    TRIGGER_SEARCH_MAX_LENGTH,
     EventSourceCreate,
     EventSourceRead,
     EventSourceUpdate,
@@ -26,7 +27,9 @@ from tracecat.triggers.schemas import (
     TriggerBindingUpdate,
     TriggerCreate,
     TriggerListResponse,
+    TriggerOrderBy,
     TriggerRead,
+    TriggerSortDirection,
     TriggerUpdate,
 )
 from tracecat.triggers.service import TriggersService, read_event_source
@@ -119,12 +122,28 @@ async def list_triggers(
     kind: TriggerKind | None = Query(default=None),
     source_id: uuid.UUID | None = Query(default=None),
     agent_preset_id: uuid.UUID | None = Query(default=None),
+    status: TriggerStatus | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=TRIGGER_SEARCH_MAX_LENGTH),
+    order_by: TriggerOrderBy = Query(
+        default="created_at",
+        description="Field to sort by: created_at (default), name, kind or status",
+    ),
+    sort: TriggerSortDirection | None = Query(
+        default=None,
+        description="asc or desc. Default: desc for created_at, asc otherwise",
+    ),
 ) -> TriggerListResponse:
     """List triggers newest first, each with its config and bindings.
 
+    ``order_by`` and ``sort`` sort by another field; ties keep newest first.
+    A cursor only continues the order it came from (400 otherwise).
+
     ``workflow_id`` or ``agent_preset_id`` keeps the triggers bound to that
-    target. ``locked`` counts the matching triggers left out because the plan
-    lacks their kind's feature.
+    target. ``status`` keeps online or offline triggers, and ``search`` those
+    whose name contains it. ``locked`` counts the triggers left out because
+    the plan lacks their kind's feature; it follows every filter but
+    ``status`` and ``search``. ``counts`` holds the workspace's listable
+    triggers per kind, ignoring every filter.
     """
     service = TriggersService(session, role)
     return await _paged(
@@ -134,6 +153,10 @@ async def list_triggers(
             source_id=source_id,
             workflow_id=workflow_id,
             agent_preset_id=agent_preset_id,
+            status=status,
+            search=search,
+            order_by=order_by,
+            sort=sort,
         )
     )
 

@@ -34,6 +34,8 @@ from tracecat.db.models import (
     EventOutbox,
     EventSource,
     ObjectStorageTrigger,
+    Table,
+    TableTrigger,
     Trigger,
     TriggerBinding,
     Workflow,
@@ -42,24 +44,32 @@ from tracecat.db.models import (
 )
 from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import AgentProviderCredentialsNotFoundError
+from tracecat.tiers.enums import Entitlement
 from tracecat.triggers import dispatch
 from tracecat.triggers import dispatcher as dispatcher_module
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH
 from tracecat.triggers.dispatch import (
-    AGENT_EVENT_NOTICE,
     LEASE_EXPIRED_ERROR,
     MAX_ATTEMPTS,
-    TRIGGER_EVENT_TAG,
     TriggerOutboxDispatcher,
-    build_agent_message,
     claim_rows,
     pick_ready_rows,
     read_backlog,
     retry_delay,
+)
+from tracecat.triggers.dispatch_types import Backlog
+from tracecat.triggers.dispatcher import (
+    dispatch_trigger_events,
+    wait_for_trigger_events,
+)
+from tracecat.triggers.start import (
+    AGENT_EVENT_NOTICE,
+    AGENT_TABLE_ROW_NOTICE,
+    TRIGGER_EVENT_TAG,
+    build_agent_message,
     trigger_exec_id,
     trigger_run_uuid,
 )
-from tracecat.triggers.dispatch_types import Backlog
-from tracecat.triggers.dispatcher import wait_for_trigger_events
 from tracecat.triggers.types import build_occurrence_key
 from tracecat.workflow.executions.enums import TriggerType
 
@@ -101,14 +111,20 @@ def _event(key: str) -> dict[str, Any]:
     }
 
 
-@dataclass
-class Fixture:
-    """One source with one trigger, and whatever bindings a test adds."""
+@dataclass(kw_only=True)
+class Bound:
+    """One trigger, and whatever bindings a test adds."""
 
     workspace_id: uuid.UUID
-    source: EventSource
     trigger: Trigger
     bindings: list[TriggerBinding] = field(default_factory=list)
+
+
+@dataclass(kw_only=True)
+class Fixture(Bound):
+    """One source with one trigger, and whatever bindings a test adds."""
+
+    source: EventSource
 
 
 async def _source_and_trigger(
@@ -143,7 +159,7 @@ async def _source_and_trigger(
 
 
 async def _bind_workflow(
-    session: AsyncSession, fx: Fixture, *, published: bool = True
+    session: AsyncSession, fx: Bound, *, published: bool = True
 ) -> TriggerBinding:
     workflow = Workflow(
         workspace_id=fx.workspace_id,
@@ -174,7 +190,7 @@ async def _bind_workflow(
     return binding
 
 
-async def _bind_agent(session: AsyncSession, fx: Fixture) -> TriggerBinding:
+async def _bind_agent(session: AsyncSession, fx: Bound) -> TriggerBinding:
     preset = AgentPreset(
         workspace_id=fx.workspace_id,
         name="Triage",
@@ -525,7 +541,11 @@ async def test_starts_every_target_with_fixed_ids_then_deletes_the_row(
     assert wf_call.kwargs["trigger_type"] is TriggerType.OBJECT_STORAGE
     # Links the run to its trigger (TracecatTriggerId).
     assert wf_call.kwargs["trigger_id"] == fx.trigger.id
+    # An outside event has an empty chain; the run's chain is its trigger.
+    assert row.chain == []
+    assert wf_call.kwargs["trigger_chain"] == [fx.trigger.id]
     (session_call,) = starts.create_session.await_args_list
+    assert session_call.kwargs["trigger_chain"] == [fx.trigger.id]
     create = session_call.args[0]
     assert create.id == trigger_run_uuid(agent_binding.id, row.occurrence_key)
     assert create.entity_type is AgentSessionEntity.AGENT_PRESET
@@ -540,6 +560,46 @@ async def test_starts_every_target_with_fixed_ids_then_deletes_the_row(
     assert agent_call.kwargs["text"] == build_agent_message(
         "Summarize the new file.", row.payload
     )
+
+
+async def test_targets_start_with_the_event_chain_plus_their_trigger(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    earlier = [uuid.uuid4(), uuid.uuid4()]
+    row = await _enqueue(outbox, fx, chain=earlier)
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert result.delivered == 1
+    assert await _row(outbox, row.id) is None
+    expected = [*earlier, fx.trigger.id]
+    (wf_call,) = starts.workflow.await_args_list
+    assert wf_call.kwargs["trigger_chain"] == expected
+    (session_call,) = starts.create_session.await_args_list
+    assert session_call.kwargs["trigger_chain"] == expected
+
+
+async def test_a_full_chain_cannot_grow_so_its_targets_are_dropped(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """The size bound on every carried chain. No writer queues such a row yet."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    full = [uuid.uuid4() for _ in range(TRIGGER_CHAIN_MAX_LENGTH)]
+    row = await _enqueue(outbox, fx, chain=full)
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.delivered, result.retrying) == (1, 0)
+    assert await _row(outbox, row.id) is None
+    starts.workflow.assert_not_awaited()
+    starts.create_session.assert_not_awaited()
 
 
 async def test_an_already_started_run_counts_as_started(
@@ -915,6 +975,217 @@ async def test_a_release_by_a_newer_attempt_still_fences_the_stale_batch(
     assert kept.attempts == 1
 
 
+# ----- Dispatching while rows are ready -----
+
+
+async def _quiet_workspace(session: AsyncSession, like: Workspace) -> Fixture:
+    workspace = Workspace(name="quiet", organization_id=like.organization_id)
+    session.add(workspace)
+    await session.flush()
+    quiet = await _source_and_trigger(session, workspace.id)
+    await _bind_workflow(session, quiet)
+    return quiet
+
+
+def _started_keys(starts: Starts) -> list[str]:
+    return [c.kwargs["payload"]["key"] for c in starts.workflow.await_args_list]
+
+
+async def _ready_rows(session: AsyncSession) -> int:
+    count = await session.scalar(
+        select(func.count())
+        .select_from(EventOutbox)
+        .where(EventOutbox.next_attempt_at <= func.now())
+    )
+    return count or 0
+
+
+async def test_one_activity_dispatches_batches_until_no_row_is_ready(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    for i in range(250):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+    batches: list[int] = []
+    dispatch_batch = TriggerOutboxDispatcher.dispatch_batch
+
+    async def count_batches(self: TriggerOutboxDispatcher) -> Any:
+        result = await dispatch_batch(self)
+        batches.append(result.picked)
+        return result
+
+    monkeypatch.setattr(TriggerOutboxDispatcher, "dispatch_batch", count_batches)
+    heartbeats: list[tuple[Any, ...]] = []
+    env = ActivityEnvironment()
+    env.on_heartbeat = lambda *details: heartbeats.append(details)
+
+    claimed = await env.run(dispatch_trigger_events)
+
+    assert claimed == 250
+    # Three full or partial batches, then one pick that finds nothing.
+    assert batches == [100, 100, 50, 0]
+    assert sorted(_started_keys(starts)) == sorted(f"in/{i}" for i in range(250))
+    assert await outbox.scalar(select(func.count()).select_from(EventOutbox)) == 0
+    # One heartbeat before each batch and one before each start.
+    assert len(heartbeats) == len(batches) + 250
+
+
+async def test_the_alert_inputs_stay_current_while_a_backlog_drains(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The oldest ready row's wait is recorded between batches, not only when idle."""
+    monkeypatch.setattr(dispatcher_module, "_POLL_INTERVAL_SECONDS", 0.0)
+    recorded: list[Backlog] = []
+    monkeypatch.setattr(dispatcher_module, "record_backlog", recorded.append)
+
+    @contextlib.asynccontextmanager
+    async def _session() -> AsyncIterator[AsyncSession]:
+        yield outbox
+
+    monkeypatch.setattr(
+        dispatcher_module, "get_async_session_bypass_rls_context_manager", _session
+    )
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    for i in range(250):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 250
+
+    # One sample after each batch that picked rows, before the budget check;
+    # the empty fourth pick ends the activity without one.
+    assert [b.has_ready_rows for b in recorded] == [True, True, False]
+
+
+async def test_the_activity_returns_after_its_time_budget(
+    outbox: AsyncSession,
+    svc_workspace: Workspace,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The batch in hand finishes; the next activity takes the rest."""
+    monkeypatch.setattr(dispatcher_module, "_DISPATCH_BUDGET_SECONDS", 0.0)
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    for i in range(150):
+        await _enqueue(outbox, fx, f"in/{i}")
+    await outbox.commit()
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 100
+    assert starts.workflow.await_count == 100
+    assert await _ready_rows(outbox) == 50
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 50
+    assert await _ready_rows(outbox) == 0
+
+
+async def test_rows_retrying_later_end_the_activity(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """A failed row waits out its backoff outside the activity, not inside it."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    row = await _enqueue(outbox, fx)
+    await outbox.commit()
+    starts.workflow.side_effect = RuntimeError("Temporal unavailable")
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 1
+
+    assert starts.workflow.await_count == 1
+    kept = await _row(outbox, row.id)
+    assert kept is not None and kept.attempts == 1
+
+
+async def test_a_quiet_workspace_is_not_starved_by_a_backlog(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """Rows a quiet workspace queues mid-backlog start in the very next batch."""
+    busy = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, busy)
+    for i in range(300):
+        await _enqueue(outbox, busy, f"busy/{i}")
+    quiet = await _quiet_workspace(outbox, svc_workspace)
+    for i in range(2):
+        await _enqueue(outbox, quiet, f"quiet/{i}")
+    await outbox.commit()
+
+    async def quiet_row_arrives_mid_batch(**_: Any) -> None:
+        if starts.workflow.await_count == 1:
+            await _enqueue(outbox, quiet, "quiet/late")
+            await outbox.commit()
+
+    starts.workflow.side_effect = quiet_row_arrives_mid_batch
+
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 303
+
+    keys = _started_keys(starts)
+    assert {"quiet/0", "quiet/1"} <= set(keys[:100])
+    # The second batch's pick gives the quiet workspace the first or second
+    # turn, ahead of the 200 busy rows still waiting.
+    assert keys.index("quiet/late") in range(100, 102)
+
+
+async def test_a_worker_lost_mid_batch_redelivers_only_that_batch(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """Finished batches stay finished; the batch in hand starts again by its run IDs."""
+    fx = await _source_and_trigger(outbox, svc_workspace.id)
+    binding = await _bind_workflow(outbox, fx)
+    rows = [await _enqueue(outbox, fx, f"in/{i}") for i in range(250)]
+    await outbox.commit()
+    assert binding.workflow_id is not None
+    workflow_id = binding.workflow_id
+    expected = {
+        trigger_exec_id(binding.id, r.occurrence_key, workflow_id) for r in rows
+    }
+    second_batch_started = asyncio.Event()
+
+    async def worker_dies_in_the_second_batch(**_: Any) -> None:
+        if starts.workflow.await_count > 100:
+            second_batch_started.set()
+            await asyncio.Event().wait()
+
+    starts.workflow.side_effect = worker_dies_in_the_second_batch
+    env = ActivityEnvironment()
+    activity_run = asyncio.create_task(env.run(dispatch_trigger_events))
+    await asyncio.wait_for(second_batch_started.wait(), timeout=10)
+    env.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await activity_run
+
+    # The first batch was delivered; the second is leased; the rest is ready.
+    remaining = list(await outbox.scalars(select(EventOutbox)))
+    assert len(remaining) == 150
+    leased = [r for r in remaining if r.attempts == 1]
+    assert len(leased) == 100
+    assert await _ready_rows(outbox) == 50
+    in_flight = starts.workflow_exec_ids()[100:]
+    assert 1 <= len(in_flight) <= dispatch.MAX_CONCURRENT_STARTS
+
+    # The leases run out; the next activity redelivers what was in hand.
+    for row in leased:
+        await _expire_lease(outbox, row.id)
+    starts.workflow.side_effect = None
+    assert await ActivityEnvironment().run(dispatch_trigger_events) == 150
+
+    started = starts.workflow_exec_ids()
+    assert set(started) == expected
+    # Only the starts in flight when the worker died repeat, with the same IDs,
+    # which Temporal rejects as already started.
+    assert {i for i in started if started.count(i) > 1} == set(in_flight)
+    assert len(started) == len(expected) + len(in_flight)
+    assert await outbox.scalar(select(func.count()).select_from(EventOutbox)) == 0
+
+
 # ----- Two dispatchers -----
 
 
@@ -989,3 +1260,259 @@ async def test_two_dispatchers_at_once_start_each_run_once(
             )
             await session.execute(delete(Workflow).where(Workflow.id == workflow_id))
             await session.commit()
+
+
+# ----- Table triggers -----
+
+
+async def _table_trigger(
+    session: AsyncSession, workspace_id: uuid.UUID, *, status: str = "online"
+) -> Bound:
+    """A table with one ``table`` trigger on it. The fixture has no source."""
+    table = Table(workspace_id=workspace_id, name=f"alerts_{uuid.uuid4().hex[:8]}")
+    trigger = Trigger(
+        workspace_id=workspace_id, kind="table", name="New alerts", status=status
+    )
+    session.add_all([table, trigger])
+    await session.flush()
+    session.add(
+        TableTrigger(
+            trigger_id=trigger.id,
+            workspace_id=workspace_id,
+            table_id=table.id,
+            operations=["insert"],
+        )
+    )
+    await session.flush()
+    return Bound(workspace_id=workspace_id, trigger=trigger)
+
+
+_TABLE_ROW_ID = str(uuid.uuid4())
+_TABLE_ROW = {
+    "operation": "update",
+    "row": {"id": _TABLE_ROW_ID, "severity": "high", "status": "closed"},
+    "previous": {"id": _TABLE_ROW_ID, "severity": "high", "status": "open"},
+}
+
+
+async def _enqueue_table_row(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    trigger_id: uuid.UUID,
+    *,
+    occurrence_key: str | None = None,
+    payload: dict[str, Any] | None = None,
+) -> EventOutbox:
+    """A table event as the table write path queues it: no source, one
+    row per matched trigger, carrying the operation, row and previous values."""
+    row = EventOutbox(
+        workspace_id=workspace_id,
+        kind="table",
+        source_id=None,
+        trigger_id=trigger_id,
+        occurrence_key=occurrence_key or secrets.token_hex(32),
+        payload=payload or _TABLE_ROW,
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+async def test_a_table_row_starts_the_bindings_of_its_trigger(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    fx = await _table_trigger(outbox, svc_workspace.id)
+    wf_binding = await _bind_workflow(outbox, fx)
+    agent_binding = await _bind_agent(outbox, fx)
+    row = await _enqueue_table_row(outbox, svc_workspace.id, fx.trigger.id)
+    # A row written by a run another trigger started carries that chain.
+    earlier = uuid.uuid4()
+    row.chain = [earlier]
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.claimed, result.delivered, result.retrying) == (1, 1, 0)
+    assert await _row(outbox, row.id) is None
+    assert wf_binding.workflow_id is not None
+    (wf_call,) = starts.workflow.await_args_list
+    assert wf_call.kwargs["wf_exec_id"] == trigger_exec_id(
+        wf_binding.id, row.occurrence_key, wf_binding.workflow_id
+    )
+    assert wf_call.kwargs["payload"] == row.payload
+    assert wf_call.kwargs["trigger_type"] is TriggerType.TABLE
+    assert wf_call.kwargs["trigger_id"] == fx.trigger.id
+    assert wf_call.kwargs["trigger_chain"] == [earlier, fx.trigger.id]
+    (session_call,) = starts.create_session.await_args_list
+    assert session_call.kwargs["trigger_chain"] == [earlier, fx.trigger.id]
+    assert session_call.args[0].id == trigger_run_uuid(
+        agent_binding.id, row.occurrence_key
+    )
+    (agent_call,) = starts.agent.await_args_list
+    assert agent_call.kwargs["text"] == build_agent_message(
+        "Summarize the new file.", row.payload, AGENT_TABLE_ROW_NOTICE
+    )
+    assert AGENT_EVENT_NOTICE not in agent_call.kwargs["text"]
+
+    # Nothing is left to start a second time.
+    again = await TriggerOutboxDispatcher().dispatch_batch()
+    assert again.claimed == 0
+    assert len(starts.workflow.await_args_list) == 1
+
+
+async def test_a_pre_deploy_flat_table_outbox_row_delivers_as_stored(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """Rows queued in the old flat shape before deploy still dispatch cleanly."""
+    fx = await _table_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    legacy = {"id": str(uuid.uuid4()), "severity": "high", "title": "legacy"}
+    row = await _enqueue_table_row(
+        outbox, svc_workspace.id, fx.trigger.id, payload=legacy
+    )
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.claimed, result.delivered, result.retrying) == (1, 1, 0)
+    assert await _row(outbox, row.id) is None
+    (wf_call,) = starts.workflow.await_args_list
+    assert wf_call.kwargs["payload"] == legacy
+    (agent_call,) = starts.agent.await_args_list
+    assert agent_call.kwargs["text"] == build_agent_message(
+        "Summarize the new file.", legacy, AGENT_TABLE_ROW_NOTICE
+    )
+
+
+async def test_a_change_matching_two_triggers_starts_each_once(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """One change that matches two triggers is two rows, one per trigger, with
+    the change's occurrence key. Each starts only its own trigger's targets;
+    a third trigger on the same table that the write did not match starts
+    nothing, since filters are not checked again."""
+    first = await _table_trigger(outbox, svc_workspace.id)
+    second = await _table_trigger(outbox, svc_workspace.id)
+    unmatched = await _table_trigger(outbox, svc_workspace.id)
+    first_binding = await _bind_workflow(outbox, first)
+    second_binding = await _bind_workflow(outbox, second)
+    await _bind_workflow(outbox, unmatched)
+    change = secrets.token_hex(32)
+    await _enqueue_table_row(
+        outbox, svc_workspace.id, first.trigger.id, occurrence_key=change
+    )
+    await _enqueue_table_row(
+        outbox, svc_workspace.id, second.trigger.id, occurrence_key=change
+    )
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert result.delivered == 2
+    assert first_binding.workflow_id is not None
+    assert second_binding.workflow_id is not None
+    assert sorted(starts.workflow_exec_ids()) == sorted(
+        [
+            trigger_exec_id(first_binding.id, change, first_binding.workflow_id),
+            trigger_exec_id(second_binding.id, change, second_binding.workflow_id),
+        ]
+    )
+    assert {c.kwargs["trigger_id"] for c in starts.workflow.await_args_list} == {
+        first.trigger.id,
+        second.trigger.id,
+    }
+
+
+async def test_a_repeated_table_row_reuses_its_run_id(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """A change written twice for one trigger (or redelivered) derives the same
+    run ID, so Temporal starts it once and the repeat counts as delivered."""
+    fx = await _table_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    change = secrets.token_hex(32)
+    await _enqueue_table_row(
+        outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
+    )
+    await _enqueue_table_row(
+        outbox, svc_workspace.id, fx.trigger.id, occurrence_key=change
+    )
+    await outbox.commit()
+    starts.workflow.side_effect = [None, WorkflowAlreadyStartedError("id", "type")]
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert result.delivered == 2
+    first, second = starts.workflow_exec_ids()
+    assert first == second
+
+
+@pytest.mark.parametrize("change", ["trigger_offline", "binding_offline", "deleted"])
+async def test_a_table_row_whose_trigger_is_off_or_gone_starts_nothing(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts, change: str
+) -> None:
+    fx = await _table_trigger(outbox, svc_workspace.id)
+    binding = await _bind_workflow(outbox, fx)
+    row = await _enqueue_table_row(outbox, svc_workspace.id, fx.trigger.id)
+    match change:
+        case "trigger_offline":
+            fx.trigger.status = "offline"
+        case "binding_offline":
+            binding.status = "offline"
+        case "deleted":
+            # Between queue and dispatch: settings, bindings and the trigger's
+            # queued rows go with it.
+            await outbox.execute(delete(Trigger).where(Trigger.id == fx.trigger.id))
+    await outbox.commit()
+
+    await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert await _row(outbox, row.id) is None
+    starts.workflow.assert_not_awaited()
+
+
+async def test_a_table_row_for_another_kind_of_trigger_starts_nothing(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """The key keeps a row's trigger in its workspace; a row that names a
+    trigger of another kind there matches nothing."""
+    object_storage = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, object_storage)
+    row = await _enqueue_table_row(outbox, svc_workspace.id, object_storage.trigger.id)
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert result.delivered == 1
+    assert await _row(outbox, row.id) is None
+    starts.workflow.assert_not_awaited()
+
+
+async def test_each_kind_needs_its_own_entitlement(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """An org with object storage triggers but not table triggers: the table
+    row is dropped, the object row in the same batch starts."""
+    table_fx = await _table_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, table_fx)
+    table_row = await _enqueue_table_row(outbox, svc_workspace.id, table_fx.trigger.id)
+    object_fx = await _source_and_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, object_fx)
+    object_row = await _enqueue(outbox, object_fx)
+    await outbox.commit()
+
+    async def _entitled(
+        _session: AsyncSession, _org: uuid.UUID, entitlement: Entitlement
+    ) -> bool:
+        return entitlement is Entitlement.OBJECT_TRIGGERS
+
+    with patch.object(dispatch, "is_org_entitled", _entitled):
+        result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert result.delivered == 2
+    assert await _row(outbox, table_row.id) is None
+    assert await _row(outbox, object_row.id) is None
+    (call,) = starts.workflow.await_args_list
+    assert call.kwargs["trigger_id"] == object_fx.trigger.id
+    assert call.kwargs["trigger_type"] is TriggerType.OBJECT_STORAGE

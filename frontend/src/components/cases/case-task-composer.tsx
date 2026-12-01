@@ -17,7 +17,7 @@ import {
 } from "react"
 import type {
   CaseTaskRead,
-  WorkflowReadMinimal,
+  ResponseActionRead,
   WorkspaceMember,
 } from "@/client"
 import { PRIORITIES } from "@/components/cases/case-categories"
@@ -94,7 +94,7 @@ export interface CaseTaskComposerProps {
   task: CaseTaskRead | null
   caseId: string
   workspaceId: string
-  workflows: readonly WorkflowReadMinimal[]
+  responseActions: readonly ResponseActionRead[]
   members: readonly WorkspaceMember[]
   /** Leaves the composer: Cancel, Escape, and (when editing) a saved edit. */
   onClose: () => void
@@ -121,7 +121,7 @@ export function CaseTaskComposer({
   task,
   caseId,
   workspaceId,
-  workflows,
+  responseActions,
   members,
   onClose,
 }: CaseTaskComposerProps) {
@@ -150,7 +150,7 @@ export function CaseTaskComposer({
   const status = form.watch("status")
   const priority = form.watch("priority")
   const assigneeId = form.watch("assignee_id")
-  const workflowId = form.watch("workflow_id")
+  const responseActionId = form.watch("response_action_id")
 
   // Grow the description to fit its content, with a one-line floor: the
   // composer stands in for a 36px row, so it opens at the row's height and
@@ -192,8 +192,8 @@ export function CaseTaskComposer({
   // Same substitution the read row makes: an unset priority shows the generic
   // signal glyph, not "unknown"'s question mark.
   const PriorityIcon = showPriority ? priorityDefinition.icon : SignalHigh
-  const selectedWorkflow = workflowId
-    ? workflows.find((workflow) => workflow.id === workflowId)
+  const selectedWorkflow = responseActionId
+    ? responseActions.find((item) => item.id === responseActionId)
     : undefined
 
   function handleFormKeyDown(event: ReactKeyboardEvent<HTMLFormElement>) {
@@ -332,9 +332,9 @@ export function CaseTaskComposer({
               visible while unset because this is the surface where a workflow
               gets attached. */}
           <CaseTaskWorkflowPicker
-            workflows={workflows}
-            value={workflowId}
-            onSelect={(value) => form.setValue("workflow_id", value)}
+            responseActions={responseActions}
+            value={responseActionId}
+            onSelect={(value) => form.setValue("response_action_id", value)}
           >
             <button
               type="button"
@@ -352,7 +352,7 @@ export function CaseTaskComposer({
             >
               <Workflow className="size-3.5 shrink-0" />
               <span className="min-w-0 truncate">
-                {selectedWorkflow ? selectedWorkflow.title : "Workflow"}
+                {selectedWorkflow ? selectedWorkflow.title : "Action"}
               </span>
             </button>
           </CaseTaskWorkflowPicker>

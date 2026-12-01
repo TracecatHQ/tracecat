@@ -76,6 +76,7 @@ from tracecat.storage.object import (
     retrieve_stored_object,
 )
 from tracecat.temporal.fairness import org_priority
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH, TriggerChainTooLongError
 from tracecat.workflow.executions.common import (
     HISTORY_TO_WF_EVENT_TYPE,
     build_query,
@@ -1660,6 +1661,7 @@ class WorkflowExecutionsService:
         memo: dict[str, Any] | None = None,
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
         """Create a new workflow execution.
 
@@ -1671,6 +1673,8 @@ class WorkflowExecutionsService:
             correlation_id: Optional `TracecatCorrelationId` search attribute value.
             trigger_id: The trigger row that started the run, set as
                   ``TracecatTriggerId`` once the namespace has it.
+            trigger_chain: The run's trigger chain (``tracecat.triggers.chain``);
+                  empty when no trigger led to the run.
         """
         wf_exec_id = generate_exec_id(wf_id)
         coro = self._start_workflow(
@@ -1685,6 +1689,7 @@ class WorkflowExecutionsService:
             execution_type=ExecutionType.PUBLISHED,
             correlation_id=correlation_id,
             trigger_id=trigger_id,
+            trigger_chain=trigger_chain,
         )
         task = asyncio.ensure_future(coro)
         task.add_done_callback(self._handle_background_task_exception)
@@ -1709,11 +1714,16 @@ class WorkflowExecutionsService:
         fixed_action_results: dict[str, FixedActionResult] | None = None,
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
+        execution_timeout: datetime.timedelta | None = None,
     ) -> WorkflowExecutionCreateResponse:
         """Create a workflow execution and wait until Temporal acknowledges start.
 
         ``trigger_id`` is the trigger row that started the run, set as
-        ``TracecatTriggerId`` once the namespace has it.
+        ``TracecatTriggerId`` once the namespace has it. ``trigger_chain`` is
+        the run's trigger chain (``tracecat.triggers.chain``), the firing
+        trigger last; empty when no trigger led to the run.
+        ``execution_timeout`` overrides the workflow's own timeout setting.
         """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
@@ -1731,6 +1741,8 @@ class WorkflowExecutionsService:
             fixed_action_results=fixed_action_results,
             correlation_id=correlation_id,
             trigger_id=trigger_id,
+            trigger_chain=trigger_chain,
+            execution_timeout=execution_timeout,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -1848,8 +1860,12 @@ class WorkflowExecutionsService:
         time_anchor: datetime.datetime | None = None,
         registry_lock: RegistryLock | None = None,
         fixed_action_results: dict[str, FixedActionResult] | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
-        """Create a draft workflow execution and wait until Temporal acknowledges start."""
+        """Create a draft workflow execution and wait until Temporal acknowledges start.
+
+        ``trigger_chain`` is the run's trigger chain (``tracecat.triggers.chain``).
+        """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
 
@@ -1863,6 +1879,7 @@ class WorkflowExecutionsService:
             time_anchor=time_anchor,
             registry_lock=registry_lock,
             fixed_action_results=fixed_action_results,
+            trigger_chain=trigger_chain,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -2152,20 +2169,36 @@ class WorkflowExecutionsService:
         fixed_action_results: dict[str, FixedActionResult] | None = None,
         correlation_id: str | None = None,
         trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
+        execution_timeout: datetime.timedelta | None = None,
         **kwargs: Any,
     ) -> None:
-        """Start a DSL workflow run, paced by the org's start rate."""
+        """Start a DSL workflow run, paced by the org's start rate.
+
+        ``execution_timeout``, when given, replaces the timeout the workspace
+        settings and the workflow's own setting resolve to; a zero timedelta
+        means no execution timeout, as a schedule's zero timeout does.
+        """
         if self.role is None:
             raise ValueError("Role is required to dispatch a workflow")
+        # Refuse before reserving a start slot or storing the inputs.
+        if len(trigger_chain) > TRIGGER_CHAIN_MAX_LENGTH:
+            raise TriggerChainTooLongError(
+                f"A trigger chain holds at most {TRIGGER_CHAIN_MAX_LENGTH} triggers"
+            )
         if rpc_timeout := config.TEMPORAL__CLIENT_RPC_TIMEOUT:
             kwargs["rpc_timeout"] = datetime.timedelta(seconds=float(rpc_timeout))
         if task_timeout := config.TEMPORAL__TASK_TIMEOUT:
             kwargs.setdefault(
                 "task_timeout", datetime.timedelta(seconds=float(task_timeout))
             )
-        if execution_timeout := await self._resolve_execution_timeout(
-            seconds=dsl.config.timeout
-        ):
+        if execution_timeout is not None and execution_timeout < datetime.timedelta(0):
+            raise ValueError("An execution timeout can't be negative")
+        if execution_timeout is None:
+            execution_timeout = await self._resolve_execution_timeout(
+                seconds=dsl.config.timeout
+            )
+        if execution_timeout:
             kwargs["execution_timeout"] = execution_timeout
         start_slot = await self._reserve_start()
 
@@ -2250,6 +2283,7 @@ class WorkflowExecutionsService:
                         time_anchor=time_anchor,
                         registry_lock=registry_lock,
                         fixed_action_results=fixed_action_results or {},
+                        trigger_chain=list(trigger_chain),
                     ),
                     id=wf_exec_id,
                     task_queue=config.TEMPORAL__CLUSTER_QUEUE,

@@ -1,11 +1,12 @@
 "use client"
 
 import { useSearchParams } from "next/navigation"
-import { useEffect, useMemo } from "react"
+import { useMemo } from "react"
 import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
   CaseFieldReadMinimal,
+  CaseListLayout,
   CaseTagRead,
   WorkspaceMember,
 } from "@/client"
@@ -22,16 +23,18 @@ import { CasesLayout } from "@/components/cases/cases-layout"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { Button } from "@/components/ui/button"
 import { useCaseColumnVisibility } from "@/hooks/use-case-column-visibility"
+import { usePersonalCaseListLayout } from "@/hooks/use-case-list-layout"
 import {
   type ActiveCaseView,
   useActiveCaseView,
   useCaseViewControls,
   useViewColumns,
+  useViewLayout,
   VIEW_PARAM,
 } from "@/hooks/use-case-view-state"
 import { useCases } from "@/hooks/use-cases"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
   useCaseDropdownDefinitions,
   useCaseDurationDefinitions,
@@ -109,17 +112,16 @@ export default function CasesPage() {
     visibleColumnIds: personalColumnIds,
     toggleColumn: togglePersonalColumn,
   } = useCaseColumnVisibility(workspaceId, knownColumnIds)
+  const { workspace } = useWorkspaceDetails()
+  const personalLayout = usePersonalCaseListLayout(
+    workspaceId,
+    workspace?.settings?.default_case_layout
+  )
   // Case views are an enterprise feature (case add-ons).
   const viewsEnabled = caseAddonsEnabled
   const activeView = useActiveCaseView(workspaceId, viewsEnabled)
   const searchParams = useSearchParams()
   const hasViewParam = Boolean(searchParams?.get(VIEW_PARAM))
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      document.title = "Cases"
-    }
-  }, [])
 
   // A ?view= link waits for its view before mounting the list, so the list
   // starts from the view's filters and never shows another search first.
@@ -167,6 +169,8 @@ export default function CasesPage() {
       knownColumnIds={knownColumnIds}
       personalColumnIds={personalColumnIds}
       togglePersonalColumn={togglePersonalColumn}
+      personalLayout={personalLayout.layout}
+      setPersonalLayout={personalLayout.setLayout}
     />
   )
 }
@@ -185,6 +189,8 @@ interface CasesPageBodyProps {
   knownColumnIds: Set<string> | undefined
   personalColumnIds: string[]
   togglePersonalColumn: (columnId: string) => void
+  personalLayout: CaseListLayout
+  setPersonalLayout: (layout: CaseListLayout) => void
 }
 
 /** The case list for one view, or for the user's own filters. */
@@ -201,6 +207,8 @@ function CasesPageBody({
   knownColumnIds,
   personalColumnIds,
   togglePersonalColumn,
+  personalLayout,
+  setPersonalLayout,
 }: CasesPageBodyProps) {
   const viewColumns = useViewColumns({
     view: activeView.view,
@@ -209,6 +217,11 @@ function CasesPageBody({
     knownColumnIds,
   })
   const { visibleColumnIds } = viewColumns
+  const viewLayout = useViewLayout({
+    view: activeView.view,
+    personalLayout,
+    setPersonalLayout,
+  })
 
   const selectedFieldIds = useMemo(() => {
     const validFieldIds = new Set(
@@ -243,6 +256,8 @@ function CasesPageBody({
     cases: casesResult,
     viewColumns,
     personalColumns: personalColumnIds,
+    viewLayout,
+    personalLayout,
   })
   const viewEditor = useCaseViewEditor()
   const {
@@ -362,6 +377,8 @@ function CasesPageBody({
         }
         visibleColumnIds={visibleColumnIds}
         onToggleColumn={viewColumns.toggleColumn}
+        layout={viewLayout.effectiveLayout}
+        onLayoutChange={viewLayout.setLayout}
         onDropdownFilterChange={setDropdownFilter}
         onDropdownModeChange={setDropdownMode}
         onDropdownSortDirectionChange={setDropdownSortDirection}

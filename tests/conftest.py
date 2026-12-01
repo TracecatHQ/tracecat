@@ -134,6 +134,7 @@ TRIGGER_SYNC_MIGRATIONS = (
     _MIGRATIONS / "61ebd010e726_link_schedules_to_triggers.py",
     _MIGRATIONS / "fa8c621ea06a_link_webhooks_to_triggers.py",
     _MIGRATIONS / "9620041994d1_link_case_triggers_to_triggers.py",
+    _MIGRATIONS / "9ee742b54399_add_table_triggers.py",
 )
 
 
@@ -141,7 +142,7 @@ def _install_trigger_sync(conn: Any) -> None:
     """Install the production triggers that keep trigger rows in step.
 
     One per trigger kind with its own settings table (schedules, webhooks,
-    case triggers).
+    case triggers, table triggers).
     The SQL comes from the migrations that define them, as for the MCP token
     revoker below.
     """

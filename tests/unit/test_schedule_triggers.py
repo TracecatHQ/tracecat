@@ -36,6 +36,7 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.handlers import ENTITLEMENT_BY_TRIGGER_KIND
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsSourceConfig,
@@ -51,7 +52,6 @@ from tracecat.triggers.schemas import (
     WorkflowBindingTarget,
 )
 from tracecat.triggers.service import TriggersService
-from tracecat.triggers.types import ENTITLEMENT_BY_TRIGGER_KIND
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.schedules import bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleUpdate
@@ -805,6 +805,7 @@ def test_every_kind_names_its_entitlement() -> None:
         TriggerKind.SCHEDULE: None,
         TriggerKind.WEBHOOK: None,
         TriggerKind.CASE_TRIGGER: Entitlement.CASE_ADDONS,
+        TriggerKind.TABLE: Entitlement.TABLE_TRIGGERS,
     }
 
 
@@ -872,7 +873,12 @@ async def test_reads_hide_object_storage_triggers_without_the_plan(
     uploads_id = uploads.id
     await triggers.create_trigger(TriggerCreate(name="s", config=_config(workflow)))
 
-    assert (await triggers.list_triggers(PageParams(limit=10))).locked == []
+    full = await triggers.list_triggers(PageParams(limit=10))
+    assert full.locked == []
+    assert [(c.kind, c.count) for c in full.counts] == [
+        (TriggerKind.OBJECT_STORAGE, 1),
+        (TriggerKind.SCHEDULE, 1),
+    ]
 
     entitled = False
 
@@ -891,6 +897,16 @@ async def test_reads_hide_object_storage_triggers_without_the_plan(
         PageParams(limit=10), kind=TriggerKind.SCHEDULE
     )
     assert schedules_only.locked == []
+    # Kind counts ignore the filters and leave out the kind the plan hides.
+    assert [(c.kind, c.count) for c in page.counts] == [(TriggerKind.SCHEDULE, 1)]
+    assert schedules_only.counts == page.counts
+    # Name and status never reach the locked count, so it can't be used to
+    # guess a hidden trigger's name or state.
+    searched = await triggers.list_triggers(
+        PageParams(limit=10), search="no such name", status=TriggerStatus.ONLINE
+    )
+    assert searched.items == []
+    assert searched.locked == page.locked
     with pytest.raises(EntitlementRequired):
         await triggers.get_trigger(uploads_id)
 

@@ -2521,7 +2521,7 @@ export function useWorkflowTags(
         title: "Created tag",
         description: (
           <div className="flex items-center space-x-2">
-            <CircleCheck className="size-4 fill-emerald-500 stroke-white" />
+            <CircleCheck className="size-4 text-green-600" />
             <span>Tag created successfully.</span>
           </div>
         ),
@@ -2664,7 +2664,7 @@ export function useCaseTagCatalog(
         title: "Created case tag",
         description: (
           <div className="flex items-center space-x-2">
-            <CircleCheck className="size-4 fill-emerald-500 stroke-white" />
+            <CircleCheck className="size-4 text-green-600" />
             <span>Case tag created successfully.</span>
           </div>
         ),

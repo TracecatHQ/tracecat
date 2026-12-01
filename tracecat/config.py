@@ -1690,6 +1690,15 @@ Set it on the API and the background worker: the API stops writing outbox
 rows, and the background worker's dispatcher leaves queued rows in place.
 """
 
+TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT = max(
+    1, int(os.environ.get("TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT") or 10)
+)
+"""Longest trigger chain a table row write still fires triggers for. Defaults to 10.
+
+A write made by a run whose chain already holds this many triggers queues
+nothing. Values above the chain's maximum length (10) act as 10.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )
@@ -1698,46 +1707,6 @@ TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
 Each row in flight holds up to two database connections on the background
 worker, so the dispatcher uses at most twice this many.
 """
-
-TRACECAT__CASE_TRIGGERS_STREAM_KEY = os.environ.get(
-    "TRACECAT__CASE_TRIGGERS_STREAM_KEY", "case-events"
-)
-"""Redis stream key for case events."""
-
-TRACECAT__CASE_TRIGGERS_GROUP = os.environ.get(
-    "TRACECAT__CASE_TRIGGERS_GROUP", "case-triggers"
-)
-"""Redis consumer group for case trigger processing."""
-
-TRACECAT__CASE_TRIGGERS_BLOCK_MS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_BLOCK_MS") or 2000
-)
-"""XREADGROUP block timeout in milliseconds."""
-
-TRACECAT__CASE_TRIGGERS_BATCH = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_BATCH") or 100
-)
-"""Maximum number of events to read per batch."""
-
-TRACECAT__CASE_TRIGGERS_CLAIM_IDLE_MS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_CLAIM_IDLE_MS") or 300000
-)
-"""Idle time before claiming pending messages (milliseconds)."""
-
-TRACECAT__CASE_TRIGGERS_MAXLEN = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_MAXLEN") or 30000
-)
-"""Approximate max length for the case events stream."""
-
-TRACECAT__CASE_TRIGGERS_DEDUP_TTL_SECONDS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_DEDUP_TTL_SECONDS") or 21600
-)
-"""TTL for case trigger dedup keys in seconds."""
-
-TRACECAT__CASE_TRIGGERS_LOCK_TTL_SECONDS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_LOCK_TTL_SECONDS") or 300
-)
-"""TTL for case trigger lock keys in seconds."""
 
 TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE = max(
     1, int(os.environ.get("TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE") or 6000)
@@ -1854,6 +1823,9 @@ TRACECAT__ALLOWED_ATTACHMENT_MIME_TYPES = {
 """The allowed MIME types for case attachment files."""
 
 # === Build metadata === #
+TRACECAT__BUILD_VERSION = os.environ.get("TRACECAT__BUILD_VERSION") or None
+"""Tracecat release tag or build version stamped at image build time."""
+
 TRACECAT__BUILD_COMMIT = os.environ.get("TRACECAT__BUILD_COMMIT") or None
 """Tracecat source commit the image was built from, set as an image build arg."""
 

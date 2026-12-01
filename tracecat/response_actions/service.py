@@ -1,0 +1,433 @@
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from tracecat.authz.controls import require_scope
+from tracecat.db.models import CaseTask, ResponseAction, Workflow
+from tracecat.dsl.common import DSLEntrypoint, DSLInput
+from tracecat.dsl.schemas import ActionStatement
+from tracecat.exceptions import (
+    RegistryLockInvalidDataError,
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
+from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowUUID
+from tracecat.pagination import Page, PageParams, paginate
+from tracecat.registry.actions.service import RegistryActionsService
+from tracecat.registry.actions.types import IndexEntry
+from tracecat.registry.lock.service import RegistryLockService
+from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.enums import (
+    ResponseActionErrorCode,
+    ResponseActionKind,
+    ResponseActionSortBy,
+)
+from tracecat.response_actions.schemas import (
+    LUCIDE_ICON_PREFIX,
+    ResponseActionCreate,
+    ResponseActionRead,
+    ResponseActionUpdate,
+)
+from tracecat.response_actions.types import ResponseActionRunTarget
+from tracecat.service import BaseWorkspaceService
+from tracecat.workflow.management.definitions import WorkflowDefinitionsService
+
+ACTION_RUN_REF = "run"
+
+
+def _name_expr() -> sa.ColumnElement[str]:
+    return sa.func.lower(
+        sa.func.coalesce(
+            ResponseAction.title, Workflow.title, ResponseAction.action_name, ""
+        ),
+        type_=sa.String(),
+    )
+
+
+class ResponseActionsService(BaseWorkspaceService):
+    """Workflows and registry actions that case tasks and comment commands may run."""
+
+    service_name = "response_actions"
+
+    @require_scope("case:read")
+    async def list_response_actions(
+        self,
+        *,
+        page: PageParams,
+        search: str | None = None,
+        kind: ResponseActionKind | None = None,
+        sort_by: ResponseActionSortBy = ResponseActionSortBy.NAME,
+        descending: bool = False,
+    ) -> Page[ResponseActionRead]:
+        """List the workspace's response actions, one page at a time."""
+        statement = (
+            select(ResponseAction)
+            .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
+            .where(ResponseAction.workspace_id == self.workspace_id)
+        )
+        if kind is not None:
+            statement = statement.where(ResponseAction.kind == kind.value)
+        if search and (term := search.strip()):
+            pattern = f"%{term}%"
+            statement = statement.where(
+                sa.or_(
+                    Workflow.title.ilike(pattern, escape="\\"),
+                    Workflow.alias.ilike(pattern, escape="\\"),
+                    ResponseAction.title.ilike(pattern, escape="\\"),
+                    ResponseAction.action_name.ilike(pattern, escape="\\"),
+                )
+            )
+        match sort_by:
+            case ResponseActionSortBy.NAME:
+                key = _name_expr()
+                sort_key = key.desc() if descending else key.asc()
+            case ResponseActionSortBy.CREATED_AT:
+                column = ResponseAction.created_at
+                sort_key = column.desc() if descending else column.asc()
+            case ResponseActionSortBy.UPDATED_AT:
+                column = ResponseAction.updated_at
+                sort_key = column.desc() if descending else column.asc()
+        rows = await paginate(
+            self.session,
+            statement,
+            page=page,
+            order_by=(sort_key, ResponseAction.id.asc()),
+        )
+        return Page(
+            items=await self.to_read(rows.items),
+            next_cursor=rows.next_cursor,
+            prev_cursor=rows.prev_cursor,
+        )
+
+    async def to_read(
+        self, response_actions: list[ResponseAction]
+    ) -> list[ResponseActionRead]:
+        """Build read models, loading registry metadata and task counts in bulk."""
+        if not response_actions:
+            return []
+        entries = await self._index_entries(
+            {
+                response_action.action_name
+                for response_action in response_actions
+                if response_action.action_name is not None
+            }
+        )
+        counts_result = await self.session.execute(
+            select(CaseTask.response_action_id, sa.func.count())
+            .where(
+                CaseTask.workspace_id == self.workspace_id,
+                CaseTask.response_action_id.in_([ta.id for ta in response_actions]),
+            )
+            .group_by(CaseTask.response_action_id)
+        )
+        counts = dict(counts_result.tuples().all())
+
+        items: list[ResponseActionRead] = []
+        for response_action in response_actions:
+            common = {
+                "id": response_action.id,
+                "kind": ResponseActionKind(response_action.kind),
+                "args": response_action.args,
+                "icon": response_action.icon,
+                "icon_color": response_action.icon_color,
+                "task_count": counts.get(response_action.id, 0),
+                "created_at": response_action.created_at,
+                "updated_at": response_action.updated_at,
+            }
+            if (workflow := response_action.workflow) is not None:
+                items.append(
+                    ResponseActionRead(
+                        **common,
+                        title=response_action.title or workflow.title,
+                        description=response_action.description
+                        or workflow.description
+                        or None,
+                        workflow_id=WorkflowUUID.new(workflow.id).short(),
+                        workflow_alias=workflow.alias,
+                        workflow_published=workflow.version is not None,
+                    )
+                )
+                continue
+            action_name = response_action.action_name or ""
+            entry = entries.get(action_name)
+            items.append(
+                ResponseActionRead(
+                    **common,
+                    title=response_action.title
+                    or (entry.default_title if entry else None)
+                    or action_name,
+                    description=response_action.description
+                    or ((entry.description or None) if entry else None),
+                    action_name=action_name,
+                    action_type=entry.action_type if entry else None,
+                    action_group=entry.display_group if entry else None,
+                    available=entry is not None,
+                )
+            )
+        return items
+
+    async def _index_entries(self, action_names: set[str]) -> dict[str, IndexEntry]:
+        """Registry index entries for these actions, keyed by action name."""
+        if not action_names:
+            return {}
+        indexed = await RegistryActionsService(
+            self.session, role=self.role
+        ).list_actions_from_index(
+            include_marked=True, include_keys=action_names, include_locked=True
+        )
+        return {f"{entry.namespace}.{entry.name}": entry for entry, _ in indexed}
+
+    async def get_response_action(
+        self, response_action_id: uuid.UUID
+    ) -> ResponseAction:
+        response_action = await self.session.scalar(
+            select(ResponseAction).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.id == response_action_id,
+            )
+        )
+        if response_action is None:
+            raise TracecatNotFoundError(
+                f"Response action {response_action_id} not found"
+            )
+        return response_action
+
+    async def require_for_workflow(self, workflow_id: AnyWorkflowID) -> ResponseAction:
+        """Return the response action for a workflow, or reject the workflow."""
+        response_action = await self.session.scalar(
+            select(ResponseAction).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.workflow_id == WorkflowUUID.new(workflow_id),
+            )
+        )
+        if response_action is None:
+            raise TracecatValidationError(
+                "Workflow is not a response action. Add it under Response actions first.",
+                detail={"code": ResponseActionErrorCode.NOT_A_RESPONSE_ACTION.value},
+            )
+        return response_action
+
+    @require_scope("workflow:update")
+    async def create_response_action(
+        self, params: ResponseActionCreate
+    ) -> ResponseAction:
+        """Add a workflow or registry action to the workspace's response actions."""
+        values: dict[str, Any] = {
+            "id": uuid.uuid4(),
+            "workspace_id": self.workspace_id,
+            "title": params.title,
+            "description": params.description or None,
+        }
+        if params.workflow_id is not None:
+            workflow_id = WorkflowUUID.new(params.workflow_id)
+            exists = await self.session.scalar(
+                select(Workflow.id).where(
+                    Workflow.workspace_id == self.workspace_id,
+                    Workflow.id == workflow_id,
+                )
+            )
+            if exists is None:
+                raise TracecatNotFoundError("Workflow not found")
+            values |= {
+                "kind": ResponseActionKind.WORKFLOW.value,
+                "workflow_id": workflow_id,
+                "icon": params.icon,
+                "icon_color": params.icon_color,
+                "args": params.args,
+            }
+        else:
+            assert params.action_name is not None
+            await self._resolve_lock(params.action_name)
+            entry = (await self._index_entries({params.action_name})).get(
+                params.action_name
+            )
+            values |= {
+                "kind": ResponseActionKind.ACTION.value,
+                "action_name": params.action_name,
+                "title": params.title or (entry.default_title if entry else None),
+                "args": params.args,
+            }
+        created_id = await self.session.scalar(
+            pg_insert(ResponseAction)
+            .values(**values)
+            .on_conflict_do_nothing()
+            .returning(ResponseAction.id)
+        )
+        if created_id is None:
+            raise TracecatConflictError(
+                "Already a response action",
+                detail={"code": ResponseActionErrorCode.ALREADY_EXISTS.value},
+            )
+        await self.session.commit()
+        return await self.get_response_action(created_id)
+
+    @require_scope("workflow:update")
+    async def update_response_action(
+        self, response_action_id: uuid.UUID, params: ResponseActionUpdate
+    ) -> ResponseAction:
+        """Update the fields set on ``params``; the others keep their value.
+
+        The custom icon applies to workflows. A color is kept only with a
+        lucide icon.
+        """
+        response_action = await self.get_response_action(response_action_id)
+        is_action = response_action.kind == ResponseActionKind.ACTION.value
+        fields = params.model_fields_set
+        # A value equal to the workflow's own is not an override, so the
+        # response action keeps following the workflow when it is renamed
+        workflow = response_action.workflow
+        if "title" in fields:
+            title = params.title
+            if workflow is not None and title == workflow.title:
+                title = None
+            response_action.title = title or await self._default_title(response_action)
+        if "description" in fields:
+            description = params.description or None
+            if workflow is not None and description == (workflow.description or None):
+                description = None
+            response_action.description = description
+        if "args" in fields:
+            response_action.args = params.args
+        if "icon" in fields:
+            if is_action and params.icon is not None:
+                raise TracecatValidationError("A custom icon applies to workflows only")
+            response_action.icon = params.icon
+        if "icon_color" in fields:
+            response_action.icon_color = params.icon_color
+        if not (response_action.icon or "").startswith(LUCIDE_ICON_PREFIX):
+            if "icon_color" in fields and params.icon_color is not None:
+                raise TracecatValidationError("icon_color applies to lucide icons only")
+            response_action.icon_color = None
+        await self.session.commit()
+        await self.session.refresh(response_action)
+        return response_action
+
+    async def _default_title(self, response_action: ResponseAction) -> str | None:
+        """Title stored when no custom one is set: an action's registry title."""
+        if (action_name := response_action.action_name) is None:
+            return None
+        entry = (await self._index_entries({action_name})).get(action_name)
+        return entry.default_title if entry else None
+
+    @require_scope("workflow:update")
+    async def delete_response_action(self, response_action_id: uuid.UUID) -> None:
+        """Remove a response action that no case task uses."""
+        response_action = await self.get_response_action(response_action_id)
+        # Wait out any task that is being linked right now, so the usage check
+        # below sees it instead of the delete nulling the new link
+        await self.session.execute(
+            select(ResponseAction.id)
+            .where(ResponseAction.id == response_action.id)
+            .with_for_update()
+        )
+        task_ids = (
+            await self.session.scalars(
+                select(CaseTask.id)
+                .where(
+                    CaseTask.workspace_id == self.workspace_id,
+                    # A task written by an app version from before task
+                    # actions links its workflow through workflow_id only
+                    sa.or_(
+                        CaseTask.response_action_id == response_action.id,
+                        sa.and_(
+                            sa.literal(response_action.workflow_id is not None),
+                            CaseTask.workflow_id == response_action.workflow_id,
+                        ),
+                    ),
+                )
+                .limit(20)
+            )
+        ).all()
+        if task_ids:
+            raise TracecatConflictError(
+                "Response action is used by case tasks",
+                detail={
+                    "code": ResponseActionErrorCode.IN_USE.value,
+                    "referenced_by": [str(task_id) for task_id in task_ids],
+                },
+            )
+        await self.session.delete(response_action)
+        await self.session.commit()
+
+    async def workflow_trigger_defaults(self, workflow_id: uuid.UUID) -> dict[str, Any]:
+        """Saved ``args`` of a workflow's response action: the base of its trigger payload."""
+        args = await self.session.scalar(
+            select(ResponseAction.args).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.workflow_id == workflow_id,
+            )
+        )
+        return dict(args or {})
+
+    async def _resolve_lock(self, action_name: str) -> RegistryLock:
+        try:
+            return await RegistryLockService(
+                self.session, role=self.role
+            ).resolve_lock_with_bindings({action_name})
+        except RegistryLockInvalidDataError as e:
+            raise TracecatValidationError(
+                f"Action {action_name!r} is not available in this workspace"
+            ) from e
+
+    async def build_run_target(
+        self, response_action: ResponseAction
+    ) -> ResponseActionRunTarget:
+        """Resolve what to start for a run of this response action.
+
+        A workflow runs its published definition. An action runs as a one-step
+        workflow whose ID is the response action's ID, so its runs list and
+        correlate the way workflow runs do. The action's arguments are the
+        response action's saved ``args``, which read the run's inputs from
+        ``TRIGGER``.
+        """
+        if response_action.kind == ResponseActionKind.WORKFLOW.value:
+            if response_action.workflow_id is None:
+                raise TracecatValidationError("Response action has no workflow")
+            wf_id = WorkflowUUID.new(response_action.workflow_id)
+            defn = await WorkflowDefinitionsService(
+                self.session, role=self.role
+            ).get_definition_by_workflow_id(
+                wf_id, load_relationships=False, load_workflow=True
+            )
+            if defn is None or not defn.content:
+                raise TracecatValidationError("Workflow is not published")
+            workflow = defn.workflow
+            return ResponseActionRunTarget(
+                wf_id=wf_id,
+                dsl=DSLInput.model_validate(defn.content),
+                registry_lock=(
+                    RegistryLock.model_validate(defn.registry_lock)
+                    if defn.registry_lock
+                    else None
+                ),
+                title=workflow.title if workflow else defn.content.get("title", ""),
+                alias=workflow.alias if workflow else None,
+            )
+
+        action_name = response_action.action_name
+        if action_name is None:
+            raise TracecatValidationError("Response action has no action")
+        registry_lock = await self._resolve_lock(action_name)
+        args = dict(response_action.args or {})
+        dsl = DSLInput(
+            title=action_name,
+            description=f"Response action run of {action_name}",
+            entrypoint=DSLEntrypoint(ref=ACTION_RUN_REF),
+            actions=[
+                ActionStatement(ref=ACTION_RUN_REF, action=action_name, args=args)
+            ],
+            returns=f"${{{{ ACTIONS.{ACTION_RUN_REF}.result }}}}",
+        )
+        return ResponseActionRunTarget(
+            wf_id=WorkflowUUID.new(response_action.id),
+            dsl=dsl,
+            registry_lock=registry_lock,
+            title=action_name,
+            alias=None,
+        )

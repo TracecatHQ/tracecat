@@ -1,4 +1,7 @@
-import { render, screen, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime"
+import type { NextRouter } from "next/router"
 import type { ReactNode } from "react"
 import {
   type FormReadMinimal,
@@ -36,8 +39,11 @@ jest.mock("@/hooks/use-entitlements", () => ({
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
+let searchParams = new URLSearchParams()
 jest.mock("next/navigation", () => ({
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/workspaces/workspace-1/triggers",
+  useSearchParams: () => searchParams,
 }))
 jest.mock("@/components/ui/use-toast", () => ({ toast: jest.fn() }))
 jest.mock("@/lib/hooks", () => ({
@@ -115,6 +121,7 @@ function renderWithClient(ui: ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  searchParams = new URLSearchParams()
   entitlements = new Set(["forms"])
   entitlementsFailed = false
   scopes = {
@@ -181,6 +188,100 @@ describe("Forms in the Triggers tab", () => {
     expect(formsListForms).not.toHaveBeenCalled()
   })
 
+  it("gives forms a tab, filtered in the browser", async () => {
+    const user = userEvent.setup()
+    searchParams = new URLSearchParams("kind=form")
+    const offline = {
+      ...FORM,
+      id: "form-2",
+      title: "Access request",
+      status: "offline" as const,
+    }
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE],
+      has_more: false,
+      counts: [{ kind: "schedule", count: 1 }],
+    })
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM, offline], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByRole("tab", { name: /Form/ })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(
+      screen.getByRole("link", { name: /Report phishing/ })
+    ).toBeInTheDocument()
+    // Forms only: the schedule is on its own tab and on All.
+    expect(screen.queryByRole("link", { name: /Nightly report/ })).toBeNull()
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Search triggers" }),
+      "access"
+    )
+    expect(
+      await screen.findByRole("link", { name: /Access request/ })
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: /Report phishing/ })).toBeNull()
+    )
+    await user.click(screen.getByRole("button", { name: "Status" }))
+    await user.click(await screen.findByText("Online"))
+    expect(
+      await screen.findByText("No triggers match these filters.")
+    ).toBeInTheDocument()
+  })
+
+  it("says no forms match on the Form tab, whatever the trigger list holds", async () => {
+    const user = userEvent.setup()
+    searchParams = new URLSearchParams("kind=form")
+    // More trigger pages, and a failed one: neither belongs to the Form tab.
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE],
+      has_more: true,
+      next_cursor: "next",
+      counts: [{ kind: "schedule", count: 60 }],
+    })
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    await user.type(
+      await screen.findByRole("textbox", { name: "Search triggers" }),
+      "no such form"
+    )
+    expect(
+      await screen.findByText("No triggers match these filters.")
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull()
+  })
+
+  it("keeps a Form deep link when forms fail to load, and shows the error", async () => {
+    searchParams = new URLSearchParams("kind=form")
+    jest.mocked(triggersListTriggers).mockResolvedValue({
+      items: [SCHEDULE],
+      has_more: false,
+      counts: [{ kind: "schedule", count: 1 }],
+    })
+    jest
+      .mocked(formsListForms)
+      .mockRejectedValue(Object.assign(new Error("Down"), { status: 500 }))
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    expect(await screen.findByText("Couldn't load forms.")).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Form" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    )
+    expect(screen.queryByRole("link", { name: /Nightly report/ })).toBeNull()
+  })
+
   it("lists a form below a case trigger", async () => {
     jest
       .mocked(triggersListTriggers)
@@ -209,6 +310,100 @@ describe("Forms in the Triggers tab", () => {
     const row = await screen.findByRole("link", { name: /Report phishing/ })
     expect(within(row).queryByRole("button")).not.toBeInTheDocument()
     expect(within(row).queryByRole("switch")).not.toBeInTheDocument()
+  })
+
+  it("marks each form row read-only with a lock, not a banner", async () => {
+    const user = userEvent.setup()
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    expect(
+      within(row).getByRole("img", { name: "Read-only" })
+    ).toBeInTheDocument()
+    // The note describes the row once, rather than repeating in its name.
+    expect(row).toHaveAccessibleDescription(
+      "Managed on the Forms page. An online form starts its workflow on each submission."
+    )
+    expect(row).not.toHaveAccessibleName(/Managed on the Forms page/)
+    expect(screen.queryByText(/Forms are managed on the Forms page/)).toBeNull()
+    expect(screen.queryByRole("tooltip")).toBeNull()
+
+    // Keyboard focus on the row shows the note, with no extra tab stop.
+    while (document.activeElement !== row) {
+      await user.tab()
+    }
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Managed on the Forms page. An online form starts its workflow on each submission."
+    )
+    await user.tab()
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+  })
+
+  it("shows one note when focus moves to a row while another lock is hovered", async () => {
+    const user = userEvent.setup()
+    const other = { ...FORM, id: "form-2", title: "Access request" }
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM, other], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    const otherRow = screen.getByRole("link", { name: /Access request/ })
+    const otherLock = within(otherRow).getByRole("img", { name: "Read-only" })
+    await user.hover(otherLock)
+    await screen.findByRole("tooltip", {}, { timeout: 2000 })
+
+    while (document.activeElement !== row) {
+      await user.tab()
+    }
+    // The focused row's note is the one open; the hovered one closed.
+    const lock = within(row).getByRole("img", { name: "Read-only" })
+    await waitFor(() => {
+      expect(screen.getAllByRole("tooltip")).toHaveLength(1)
+      expect(lock).toHaveAttribute(
+        "aria-describedby",
+        screen.getByRole("tooltip").id
+      )
+    })
+    expect(otherLock).not.toHaveAttribute("aria-describedby")
+  })
+
+  it("doesn't open the form when the note is clicked", async () => {
+    const user = userEvent.setup()
+    const push = jest.fn()
+    // next/link routes through the pages router context.
+    const router = {
+      push,
+      replace: jest.fn(),
+      prefetch: jest.fn(() => Promise.resolve()),
+      isLocaleDomain: false,
+    } as unknown as NextRouter
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(
+      <RouterContext.Provider value={router}>
+        <WorkspaceTriggers />
+      </RouterContext.Provider>
+    )
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    await user.hover(within(row).getByRole("img", { name: "Read-only" }))
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: 2000 })
+    await user.click(tooltip.parentElement as HTMLElement)
+    expect(push).not.toHaveBeenCalled()
+
+    await user.click(within(row).getByText("Form submissions"))
+    expect(push).toHaveBeenCalledWith(
+      "/workspaces/workspace-1/forms/form-1",
+      expect.anything()
+    )
   })
 
   it("lists forms when the workspace has no triggers", async () => {
@@ -388,6 +583,49 @@ describe("Forms in the Triggers tab", () => {
       screen.getByRole("link", { name: /Nightly report/ })
     ).toBeInTheDocument()
   })
+})
+
+describe("Forms under a sort", () => {
+  const forms = [
+    { ...FORM, id: "form-1", title: "bravo", status: "online" as const },
+    { ...FORM, id: "form-2", title: "Alpha", status: "offline" as const },
+    { ...FORM, id: "form-3", title: "charlie", status: "offline" as const },
+  ]
+
+  async function formTitles(): Promise<string[]> {
+    await screen.findByRole("link", { name: /bravo/ })
+    return screen
+      .getAllByRole("link")
+      .map((link) => link.textContent ?? "")
+      .flatMap((text) => forms.filter((f) => text.startsWith(f.title)))
+      .map((form) => form.title)
+  }
+
+  beforeEach(() => {
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: forms, has_more: false })
+  })
+
+  it.each([
+    ["", ["bravo", "Alpha", "charlie"]],
+    ["order_by=name&sort=asc", ["Alpha", "bravo", "charlie"]],
+    ["order_by=name&sort=desc", ["charlie", "bravo", "Alpha"]],
+    ["order_by=status&sort=asc", ["Alpha", "charlie", "bravo"]],
+    ["order_by=status&sort=desc", ["bravo", "Alpha", "charlie"]],
+    ["order_by=kind&sort=desc", ["bravo", "Alpha", "charlie"]],
+  ])(
+    "sorts forms among themselves after the triggers (%s)",
+    async (query, titles) => {
+      searchParams = new URLSearchParams(query)
+
+      renderWithClient(<WorkspaceTriggers />)
+
+      expect(await formTitles()).toEqual(titles)
+      const links = screen.getAllByRole("link")
+      expect(links[0]).toHaveTextContent("Nightly report")
+    }
+  )
 })
 
 describe("CreateTriggerDialog kind picker", () => {

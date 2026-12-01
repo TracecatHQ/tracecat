@@ -23,7 +23,10 @@ class Entitlement(StrEnum):
     AGENT_RUNTIME_WORKFLOWS = "agent_runtime_workflows"
     AGENT_CHANNELS_PREVIEW = "agent_channels_preview"
     OBJECT_TRIGGERS = "object_triggers"
+    TRIGGER_TARGETS = "trigger_targets"
+    TABLE_TRIGGERS = "table_triggers"
     CUSTOM_BRANDING = "custom_branding"
+    CUSTOM_VIEWS = "custom_views"
 
 
 class ConcurrencyLimitName(StrEnum):

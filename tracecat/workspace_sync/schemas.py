@@ -12,6 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
 from tracecat.dsl.common import DSLInput
+from tracecat.response_actions.schemas import (
+    LUCIDE_ICON_PREFIX,
+    ResponseActionIcon,
+    ResponseActionIconColor,
+)
 from tracecat.secrets.enums import SecretSource, SecretType, is_external_source
 from tracecat.secrets.schemas import (
     AWS_SECRET_ID_PATTERN,
@@ -46,6 +51,7 @@ CASE_DROPDOWN_ROOT = "case_dropdowns"
 CASE_DURATION_ROOT = "case_durations"
 VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
+RESPONSE_ACTION_ROOT = "response_actions"
 WORKFLOW_DEFINITION_FILENAME = "definition.yml"
 
 
@@ -93,6 +99,10 @@ class WorkspaceManifestResources(BaseModel):
     secret_metadata: str = Field(
         default=f"{SECRET_METADATA_ROOT}/",
         description="Repository-relative root directory for secret metadata files.",
+    )
+    response_actions: str = Field(
+        default=f"{RESPONSE_ACTION_ROOT}/",
+        description="Repository-relative root directory for response action files.",
     )
 
 
@@ -592,6 +602,88 @@ class CaseDurationResourceSpec(BaseModel):
     )
 
 
+class ResponseActionResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for a response action.
+
+    Exactly one of ``action``, ``workflow_alias`` or ``workflow_id`` names what
+    the response action runs. Field names follow registry templates: ``title``
+    and ``description`` for display, ``action`` and ``args`` for the target.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["response_action"] = Field(
+        default="response_action", description="Resource type discriminator."
+    )
+    id: str = Field(
+        description=(
+            "Stable UUID. It identifies the response action; its title and path do not."
+        ),
+    )
+    title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Display title. Defaults to the workflow's or action's own.",
+    )
+    description: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Optional description. Defaults to the workflow's or action's own.",
+    )
+    action: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Registry action to run, e.g. `tools.slack.post_message`.",
+    )
+    workflow_alias: str | None = Field(
+        default=None, min_length=1, description="Alias of the workflow to run."
+    )
+    workflow_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Git source id of the workflow to run, for one with no alias.",
+    )
+    args: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Inputs the response action runs with: an action's arguments, or "
+            "the base of a workflow's trigger payload."
+        ),
+    )
+    icon: ResponseActionIcon | None = Field(
+        default=None,
+        description="Custom icon of a workflow: `lucide:<name>` or `logo:<key>`.",
+    )
+    icon_color: ResponseActionIconColor | None = Field(
+        default=None, description="Hex color of a lucide icon."
+    )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
+
+    @model_validator(mode="after")
+    def validate_target(self) -> ResponseActionResourceSpec:
+        """Require exactly one target and keep the icon to workflows."""
+        targets = [self.action, self.workflow_alias, self.workflow_id]
+        if sum(target is not None for target in targets) != 1:
+            raise ValueError("Set exactly one of action, workflow_alias or workflow_id")
+        if self.action is not None and self.icon is not None:
+            raise ValueError("icon applies to workflows only")
+        if self.icon_color is not None and not (
+            self.icon and self.icon.startswith(LUCIDE_ICON_PREFIX)
+        ):
+            raise ValueError("icon_color applies to lucide icons only")
+        return self
+
+
 class CaseFieldResourceSpec(BaseModel):
     """Canonical Git-owned desired state for a custom case field."""
 
@@ -773,6 +865,7 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.CASE_DURATION, "case_durations", "Case duration"),
     (SyncResourceType.VARIABLE, "variables", "Variable"),
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
+    (SyncResourceType.RESPONSE_ACTION, "response_actions", "Response action"),
 )
 
 
@@ -813,6 +906,9 @@ class WorkspaceSpec(BaseModel):
     )
     secret_metadata: dict[str, SecretMetadataResourceSpec] = Field(
         default_factory=dict, description="Secret metadata specs keyed by source id."
+    )
+    response_actions: dict[str, ResponseActionResourceSpec] = Field(
+        default_factory=dict, description="Response action specs keyed by source id."
     )
 
     @model_validator(mode="after")

@@ -113,6 +113,7 @@ class TriggerType(StrEnum):
     CASE = "case"
     FORM = "form"
     OBJECT_STORAGE = "object_storage"
+    TABLE = "table"
 
     def to_temporal_search_attr_pair(self) -> SearchAttributePair[str]:
         return TemporalSearchAttr.TRIGGER_TYPE.create_pair(self.value)

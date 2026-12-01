@@ -8,6 +8,7 @@ from tracecat.agent.session.title_generator import (
     TITLE_MAX_CHARS,
     TITLE_MAX_WORDS,
     generate_session_title,
+    is_broken_session_title,
     sanitize_session_title,
 )
 
@@ -88,3 +89,45 @@ async def test_generate_session_title_returns_none_for_empty_sanitized_output() 
             )
             is None
         )
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        None,
+        "",
+        "   ",
+        "Chat",
+        "Chat 1",
+        "Chat 42",
+        "chat 99",
+        "New Chat",
+        "new chat",
+        "New Chat - Monday",
+        "New Chat: Alert",
+        "Slack thread",
+        "As",
+        "Hi",
+        "Test",
+        "A B",
+        "Investigation",
+        "Phishing",
+    ],
+)
+def test_is_broken_session_title_matches_broken_titles(title: str | None) -> None:
+    assert is_broken_session_title(title) is True
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Phishing triage",
+        "AWS GuardDuty alert",
+        "Investigate failed logins",
+        "Chat summary report",
+        "New Chat feature",
+        "SIEM log parser",
+    ],
+)
+def test_is_broken_session_title_keeps_meaningful_titles(title: str) -> None:
+    assert is_broken_session_title(title) is False

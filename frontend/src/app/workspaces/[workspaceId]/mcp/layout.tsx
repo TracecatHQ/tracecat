@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "MCP access | Workspace",
+  title: "Workspace › MCP access",
 }
 
 export default function WorkspaceMcpAccessLayout({

@@ -4,10 +4,16 @@ import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { format } from "date-fns"
 import {
+  BoxesIcon,
+  CaseSensitiveIcon,
   ChevronRight,
   Clock3,
+  FolderTreeIcon,
   GitCommitHorizontal,
   HistoryIcon,
+  LayoutTemplateIcon,
+  ShapesIcon,
+  SquareFunctionIcon,
 } from "lucide-react"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type {
@@ -23,6 +29,11 @@ import {
   type CatalogHeaderSelectFilter,
 } from "@/components/catalog/catalog-header"
 import { getIcon } from "@/components/icons"
+import {
+  type ListSortDirection,
+  type ListSortFieldOption,
+  ListSortSelect,
+} from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import {
   LockedFeatureChip,
@@ -66,7 +77,7 @@ import { cn, copyToClipboard } from "@/lib/utils"
 
 type ActionTypeFilter = RegistryActionReadMinimal["type"] | "all"
 type ActionSortField = "name" | "action" | "namespace"
-type ActionSortDirection = "asc" | "desc"
+type ActionSortDirection = ListSortDirection
 type TracecatVersionState =
   | { status: "ready"; version: string }
   | { status: "loading" }
@@ -75,6 +86,11 @@ type TracecatVersionState =
   | { status: "error" }
 
 const PLATFORM_VERSION_FETCH_LIMIT = 200
+const ACTION_SORT_OPTIONS: Array<ListSortFieldOption<ActionSortField>> = [
+  { value: "name", label: "Name", icon: CaseSensitiveIcon },
+  { value: "action", label: "Action name", icon: SquareFunctionIcon },
+  { value: "namespace", label: "Namespace", icon: FolderTreeIcon },
+]
 type InventoryRow =
   | { kind: "group"; group: RegistryActionGroup; isExpanded: boolean }
   | { kind: "action"; action: RegistryActionReadMinimal }
@@ -529,7 +545,10 @@ export function WorkspaceActionsInventory() {
       onValueChange: setNamespaceFilter,
       placeholder: "Namespace",
       allValue: "all",
-      options: [{ value: "all", label: "All namespaces" }, ...namespaceOptions],
+      options: [
+        { value: "all", label: "All namespaces", icon: FolderTreeIcon },
+        ...namespaceOptions,
+      ],
       widthClassName: "w-[180px]",
     },
     {
@@ -539,14 +558,16 @@ export function WorkspaceActionsInventory() {
       placeholder: "Type",
       allValue: "all",
       options: [
-        { value: "all", label: "All types" },
+        { value: "all", label: "All types", icon: ShapesIcon },
         {
           value: "template",
           label: actionTypeToLabel.template.label,
+          icon: LayoutTemplateIcon,
         },
         {
           value: "udf",
           label: actionTypeToLabel.udf.label,
+          icon: SquareFunctionIcon,
         },
       ],
       widthClassName: "w-[190px]",
@@ -557,31 +578,11 @@ export function WorkspaceActionsInventory() {
       onValueChange: setOriginFilter,
       placeholder: "Origin",
       allValue: "all",
-      options: [{ value: "all", label: "All origins" }, ...originOptions],
+      options: [
+        { value: "all", label: "All origins", icon: BoxesIcon },
+        ...originOptions,
+      ],
       widthClassName: "w-[170px]",
-    },
-    {
-      key: "sort-field",
-      value: sortField,
-      onValueChange: (value) => setSortField(value as ActionSortField),
-      placeholder: "Sort by",
-      options: [
-        { value: "name", label: "Sort by Name" },
-        { value: "action", label: "Sort by Action name" },
-        { value: "namespace", label: "Sort by Namespace" },
-      ],
-      widthClassName: "w-[180px]",
-    },
-    {
-      key: "sort-direction",
-      value: sortDirection,
-      onValueChange: (value) => setSortDirection(value as ActionSortDirection),
-      placeholder: "Order",
-      options: [
-        { value: "asc", label: "A to Z" },
-        { value: "desc", label: "Z to A" },
-      ],
-      widthClassName: "w-[120px]",
     },
   ]
 
@@ -622,6 +623,16 @@ export function WorkspaceActionsInventory() {
         selectFilters={selectFilters}
         displayCount={filteredActions.length}
         countLabel="actions"
+        actions={
+          <ListSortSelect
+            value={{ field: sortField, direction: sortDirection }}
+            onChange={(next) => {
+              setSortField(next.field)
+              setSortDirection(next.direction)
+            }}
+            options={ACTION_SORT_OPTIONS}
+          />
+        }
       />
 
       <div

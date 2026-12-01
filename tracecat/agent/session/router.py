@@ -4,11 +4,13 @@ This router consolidates chat and session endpoints into a unified /agent/sessio
 """
 
 import uuid
-from typing import Annotated, Any
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from redis.exceptions import RedisError
+from temporalio.service import RPCError
 from tenacity import RetryError
 from tracecat_ee.workspace_chat.policy import (
     is_workspace_chat_entitled,
@@ -30,12 +32,18 @@ from tracecat.agent.backends.types import (
 )
 from tracecat.agent.channel_notifier import list_channel_destinations
 from tracecat.agent.control.schemas import AgentControlReceipt, AgentControlRequest
+from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.channel_sync import (
     ChannelThreadUnavailable,
     get_channel_sync,
     get_channel_sync_enabled,
     set_channel_sync,
     with_channel_thread,
+)
+from tracecat.agent.session.retitle_workflow import (
+    RetitleBrokenSessionsProgress,
+    get_retitle_job_status,
+    start_retitle_job,
 )
 from tracecat.agent.session.schemas import (
     AgentBackendRead,
@@ -52,10 +60,17 @@ from tracecat.agent.session.schemas import (
     AgentSessionReadVercel,
     AgentSessionReadWithMessages,
     AgentSessionUpdate,
+    RetitleJobRead,
+)
+from tracecat.agent.session.search import AgentSessionSearchService
+from tracecat.agent.session.search_schemas import (
+    AgentSessionPendingCount,
+    AgentSessionSearchItem,
 )
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import (
     AgentSessionEntity,
+    AgentSessionStatusGroup,
     TurnLifecycle,
     is_session_owner,
 )
@@ -87,6 +102,9 @@ from tracecat.exceptions import (
 )
 from tracecat.logger import logger
 from tracecat.observability.otel import set_current_span_attributes
+from tracecat.pagination import CursorPaginatedResponse
+from tracecat.tiers.entitlements import check_entitlement
+from tracecat.tiers.enums import Entitlement
 
 router = APIRouter(prefix="/agent/sessions", tags=["agent-sessions"])
 
@@ -231,6 +249,128 @@ async def list_agent_backends(
     ]
 
 
+def _to_retitle_job_read(
+    progress: RetitleBrokenSessionsProgress,
+) -> RetitleJobRead:
+    return RetitleJobRead(
+        id=progress.id,
+        status=progress.status,
+        total=progress.total,
+        processed=progress.processed,
+        renamed=progress.renamed,
+        skipped=progress.skipped,
+        failed=progress.failed,
+    )
+
+
+@router.get("/retitle-jobs/current")
+@require_scope("workspace:update", "agent:read")
+async def get_current_retitle_job(
+    role: WorkspaceActorRouteRole,
+) -> RetitleJobRead:
+    """Return the active or most recent chat retitle job for the workspace."""
+    if role.workspace_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace context is required.",
+        )
+    try:
+        progress = await get_retitle_job_status(role.workspace_id)
+    except RPCError as exc:
+        logger.warning(
+            "Failed to query current retitle job status",
+            workspace_id=str(role.workspace_id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Background job service is temporarily unavailable.",
+        ) from exc
+    if progress is None:
+        return RetitleJobRead(status="idle")
+    return _to_retitle_job_read(progress)
+
+
+@router.get(
+    "/retitle-jobs/{job_id}",
+    responses={
+        404: {"description": "Retitle job not found in this workspace"},
+        503: {"description": "Background job service is temporarily unavailable"},
+    },
+)
+@require_scope("workspace:update", "agent:read")
+async def get_retitle_job(
+    job_id: uuid.UUID,
+    role: WorkspaceActorRouteRole,
+) -> RetitleJobRead:
+    """Return status and progress for a specific chat retitle job."""
+    if role.workspace_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace context is required.",
+        )
+    try:
+        progress = await get_retitle_job_status(role.workspace_id, job_id=str(job_id))
+    except RPCError as exc:
+        logger.warning(
+            "Failed to query retitle job status",
+            workspace_id=str(role.workspace_id),
+            job_id=str(job_id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Background job service is temporarily unavailable.",
+        ) from exc
+    if progress is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Retitle job not found.",
+        )
+    return _to_retitle_job_read(progress)
+
+
+@router.post(
+    "/retitle-jobs",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        400: {"description": "No default model configured for this organization"},
+        503: {"description": "Background job service is temporarily unavailable"},
+    },
+)
+@require_scope("workspace:update", "agent:execute")
+async def create_retitle_job(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    response: Response,
+) -> RetitleJobRead:
+    """Create (or attach to) a workspace background job that renames broken chat titles."""
+    model_selection = await AgentManagementService(
+        session, role
+    ).get_default_model_selection()
+    if model_selection is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Configure a default model before regenerating chat titles.",
+        )
+
+    try:
+        progress = await start_retitle_job(role)
+    except RPCError as exc:
+        logger.warning(
+            "Failed to create retitle job",
+            workspace_id=str(role.workspace_id),
+            error=str(exc),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Background job service is temporarily unavailable.",
+        ) from exc
+    if progress.id is not None:
+        response.headers["Location"] = f"retitle-jobs/{progress.id}"
+    return _to_retitle_job_read(progress)
+
+
 @router.post(
     "",
     responses={
@@ -360,6 +500,113 @@ async def list_sessions(
         participating=participating,
         limit=limit,
     )
+
+
+@router.get("/pending-count")
+@require_scope("agent:read")
+async def get_pending_session_count(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> AgentSessionPendingCount:
+    """Get the number of sessions waiting on an approval."""
+    svc = AgentSessionSearchService(session, role)
+    return AgentSessionPendingCount(count=await svc.count_pending_items())
+
+
+@router.get("/search")
+@require_scope("agent:read")
+async def search_sessions(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    limit: int = Query(
+        default=config.TRACECAT__LIMIT_DEFAULT,
+        ge=config.TRACECAT__LIMIT_MIN,
+        le=config.TRACECAT__LIMIT_CURSOR_MAX,
+    ),
+    cursor: str | None = Query(default=None),
+    reverse: bool = Query(default=False),
+    order_by: Literal["created_at", "updated_at"] | None = Query(
+        default=None,
+        description="Column to order by. Defaults to created_at.",
+    ),
+    sort: Literal["asc", "desc"] | None = Query(
+        default=None, description="Sort direction. Defaults to desc."
+    ),
+    search: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Case-insensitive search on session title",
+    ),
+    case_id: uuid.UUID | None = Query(
+        default=None,
+        description="Only root sessions associated with this case",
+    ),
+    statuses: set[AgentSessionStatusGroup] | None = Query(
+        default=None,
+        alias="status",
+        description="Only sessions in one of these statuses",
+    ),
+    entity_type: AgentSessionEntity | None = Query(
+        default=None,
+        description="Only sessions of this entity type",
+    ),
+    created_by: uuid.UUID | None = Query(
+        default=None,
+        description="Only sessions created by this user",
+    ),
+    agent_preset_id: uuid.UUID | None = Query(
+        default=None,
+        description="Only sessions that run this agent preset",
+    ),
+    created_after: datetime | None = Query(
+        default=None,
+        description="Only sessions created at or after this time (ISO 8601)",
+    ),
+    updated_after: datetime | None = Query(
+        default=None,
+        description="Only sessions updated at or after this time (ISO 8601)",
+    ),
+    created_before: datetime | None = Query(
+        default=None,
+        description="Only sessions created at or before this time (ISO 8601)",
+    ),
+    updated_before: datetime | None = Query(
+        default=None,
+        description="Only sessions updated at or before this time (ISO 8601)",
+    ),
+) -> CursorPaginatedResponse[AgentSessionSearchItem]:
+    """Search the sessions shown on the Sessions page, with cursor pagination.
+
+    Filtering by case requires the case add-ons entitlement.
+    """
+    if case_id is not None:
+        await check_entitlement(session, role, Entitlement.CASE_ADDONS)
+
+    svc = AgentSessionSearchService(session, role)
+    try:
+        return await svc.list_items(
+            limit=limit,
+            cursor=cursor,
+            reverse=reverse,
+            order_by=order_by,
+            sort=sort,
+            search=(search.strip() or None) if search else None,
+            case_id=case_id,
+            statuses=statuses,
+            entity_type=entity_type,
+            created_by=created_by,
+            agent_preset_id=agent_preset_id,
+            created_after=created_after,
+            updated_after=updated_after,
+            created_before=created_before,
+            updated_before=updated_before,
+        )
+    except ValueError as e:
+        logger.warning("Invalid session search request", error=str(e))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        ) from e
 
 
 @router.get("/{session_id}")

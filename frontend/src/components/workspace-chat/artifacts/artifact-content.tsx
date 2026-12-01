@@ -123,9 +123,7 @@ function normalizeArtifactTab(
 
   switch (artifact.type) {
     case "case":
-      // Shares the switcher's registry so new panel keys pass through, and
-      // resolves retired values (`comments`) still arriving from shared chat
-      // URLs instead of resetting the tab to null.
+      // Shares the switcher's registry so new panel keys pass through.
       return parseCasePanelKey(tab)
     case "agent":
       return AGENT_ARTIFACT_TABS.has(tab) ? tab : null

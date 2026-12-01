@@ -62,7 +62,7 @@ def resolve_oss_default_entitlements(
     feature flags to their corresponding entitlement groups.
 
     Agent presets, skills, MCP catalog connectors, tool approvals, and the agent
-    inbox are open source; ``agent_addons`` only gates agent folders, tags, and
+    Sessions page are open source; ``agent_addons`` only gates agent folders, tags, and
     case agent runs. Agent channels (Slack and Microsoft Teams, including approvals
     from those channels) are closed source and gated by ``agent_channels``; the
     legacy ``agent-channels`` feature flag maps to it. Semantic table search is
@@ -73,6 +73,9 @@ def resolve_oss_default_entitlements(
     installed, since installing a backend is how a deployment opts in. The
     channel bot API also needs ``agent_channels_preview``, off on both paths.
     Object storage triggers are gated by ``object_triggers``, off on both paths.
+    Triggers that start targets other than their own workflow are gated by
+    ``trigger_targets``, off on both paths.
+    Table triggers are gated by ``table_triggers``, off on both paths.
     Custom branding is gated by ``custom_branding``, off on both paths.
 
     Multi-workspace is disabled on both paths. Existing workspaces remain
@@ -98,7 +101,10 @@ def resolve_oss_default_entitlements(
             agent_runtime_workflows=agent_backend_installed,
             agent_channels_preview=False,
             object_triggers=False,
+            trigger_targets=False,
+            table_triggers=False,
             custom_branding=False,
+            custom_views=False,
         )
 
     # Existing install path: map legacy feature flags to entitlement groups.
@@ -143,7 +149,10 @@ def resolve_oss_default_entitlements(
         agent_runtime_workflows=agent_backend_installed,
         agent_channels_preview=False,
         object_triggers=False,
+        trigger_targets=False,
+        table_triggers=False,
         custom_branding=False,
+        custom_views=False,
     )
 
 

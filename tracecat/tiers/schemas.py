@@ -163,11 +163,29 @@ class EffectiveEntitlements(Schema):
         description="Whether object storage events (S3 object created, over"
         " SNS) may start workflows and agents",
     )
+    trigger_targets: bool = Field(
+        default=False,
+        title="Trigger targets",
+        description="Whether a schedule, webhook or case trigger may start"
+        " targets other than its own workflow, and exist without one",
+    )
+    table_triggers: bool = Field(
+        default=False,
+        title="Table triggers",
+        description="Whether inserted and updated table rows may start"
+        " workflows and agents",
+    )
     custom_branding: bool = Field(
         default=False,
         title="Custom branding",
         description="Whether the organization may set its own logo, primary"
         " colors, and sign-in page terms notice",
+    )
+    custom_views: bool = Field(
+        default=False,
+        title="Custom views",
+        description="Whether users may save custom views of workflow runs and"
+        " agent sessions",
     )
 
 

@@ -123,3 +123,25 @@ class GetScheduleActivityInputs(BaseModel):
     role: Role
     schedule_id: ScheduleUUID
     workflow_id: WorkflowID
+
+
+class ScheduleTriggerArgs(BaseModel):
+    """What a schedule's Temporal action passes to ``ScheduleTriggerWorkflow``.
+
+    Only identities: the starter reads the schedule, its trigger and its
+    bindings from the database when it fires, so the action never goes stale.
+    """
+
+    role: Role
+    """The schedule's runner role, as ``DSLRunArgs`` carries it."""
+    schedule_id: ScheduleUUID
+
+
+class StartScheduleTargetsInput(BaseModel):
+    """Input of the ``start_schedule_targets`` activity for one fire."""
+
+    role: Role
+    schedule_id: ScheduleUUID
+    scheduled_at: datetime
+    """The time Temporal scheduled this fire for. Every target's run ID is
+    derived from it, so a retried activity starts nothing twice."""

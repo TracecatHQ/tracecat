@@ -132,12 +132,36 @@ class EntitlementsDict(TypedDict, total=False):
             " SNS) may start workflows and agents",
         ),
     ]
+    trigger_targets: Annotated[
+        bool,
+        Field(
+            title="Trigger targets",
+            description="Whether a schedule, webhook or case trigger may start"
+            " targets other than its own workflow, and exist without one",
+        ),
+    ]
+    table_triggers: Annotated[
+        bool,
+        Field(
+            title="Table triggers",
+            description="Whether inserted and updated table rows may start"
+            " workflows and agents",
+        ),
+    ]
     custom_branding: Annotated[
         bool,
         Field(
             title="Custom branding",
             description="Whether the organization may set its own logo, primary"
             " colors, and sign-in page terms notice",
+        ),
+    ]
+    custom_views: Annotated[
+        bool,
+        Field(
+            title="Custom views",
+            description="Whether users may save custom views of workflow runs and"
+            " agent sessions",
         ),
     ]
 

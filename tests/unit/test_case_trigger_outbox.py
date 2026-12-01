@@ -286,6 +286,7 @@ async def _add_picked_comment(
     picked = await _add_trigger(
         session, role, event_types=["comment_created"], status="offline"
     )
+    assert picked.workflow_id is not None
     exec_id = generate_exec_id(WorkflowUUID.new(picked.workflow_id))
     comment = CaseComment(
         workspace_id=case.workspace_id,
@@ -460,6 +461,7 @@ class TestOutboxDispatch:
         trigger.trigger_id = trigger_row.id
         await session.commit()
         event = await _add_update_event(session, svc_role, test_case)
+        assert trigger.workflow_id is not None
         expected_exec_id = case_trigger_exec_id(event.id, trigger.workflow_id)
 
         start = AsyncMock()
@@ -740,6 +742,7 @@ class TestCommentWorkflowDispatch:
         """
         sibling = await _add_trigger(session, svc_role, event_types=["comment_created"])
         sibling_id = sibling.workflow_id
+        assert sibling_id is not None
         picked = await _add_picked_comment(session, svc_role, test_case)
 
         # The picked workflow starts; the sibling fails and keeps the row.

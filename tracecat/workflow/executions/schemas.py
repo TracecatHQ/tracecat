@@ -180,11 +180,17 @@ class WorkflowExecutionReadMinimal(WorkflowExecutionBase):
 class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
     workflow_id: str | None = Field(
         default=None,
-        description="Short workflow ID parsed from workflow execution ID.",
+        description=(
+            "Short workflow ID parsed from workflow execution ID. Null for a "
+            "run of a response action that runs a registry action."
+        ),
     )
     workflow_title: str | None = Field(
         default=None,
-        description="Workflow title from workspace metadata when available.",
+        description=(
+            "Workflow title from workspace metadata when available, or the "
+            "title of the registry action a response action ran."
+        ),
     )
     workflow_alias: str | None = Field(
         default=None,

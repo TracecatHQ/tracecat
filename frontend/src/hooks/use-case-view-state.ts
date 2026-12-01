@@ -2,7 +2,11 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useMemo, useState } from "react"
-import type { CaseViewDetail, CaseViewVisibility } from "@/client"
+import type {
+  CaseListLayout,
+  CaseViewDetail,
+  CaseViewVisibility,
+} from "@/client"
 import { normalizeVisibleColumnIds } from "@/hooks/use-case-column-visibility"
 import { useCaseView, useCaseViewMutations } from "@/hooks/use-case-views"
 import type { UseCasesResult } from "@/hooks/use-cases"
@@ -129,10 +133,59 @@ export function useViewColumns({
   return { columns, visibleColumnIds, toggleColumn, resetColumns }
 }
 
+/** The case list layout to show, and how to change it. */
+export interface ViewLayout {
+  /** Layout chosen for the open view, or null to use the user's own. */
+  layout: CaseListLayout | null
+  /** The layout to show. */
+  effectiveLayout: CaseListLayout
+  setLayout: (layout: CaseListLayout) => void
+  /** Go back to the view's saved layout. */
+  resetLayout: () => void
+}
+
+/**
+ * Track the layout for the open view, or the user's own without one.
+ *
+ * Like columns, changing the layout of an open view marks it as modified
+ * rather than changing the user's browser setting.
+ */
+export function useViewLayout({
+  view,
+  personalLayout,
+  setPersonalLayout,
+}: {
+  view: CaseViewDetail | null
+  personalLayout: CaseListLayout
+  setPersonalLayout: (layout: CaseListLayout) => void
+}): ViewLayout {
+  const [layout, setViewLayout] = useState<CaseListLayout | null>(
+    view?.layout ?? null
+  )
+  const effectiveLayout = view && layout !== null ? layout : personalLayout
+
+  const setLayout = useCallback(
+    (next: CaseListLayout) => {
+      if (view) {
+        setViewLayout(next)
+      } else {
+        setPersonalLayout(next)
+      }
+    },
+    [view, setPersonalLayout]
+  )
+  const resetLayout = useCallback(
+    () => setViewLayout(view?.layout ?? null),
+    [view]
+  )
+
+  return { layout, effectiveLayout, setLayout, resetLayout }
+}
+
 /** What the cases page needs to show and change the open view. */
 export interface CaseViewControls {
   active: ActiveCaseView
-  /** The open view's filters, sort, or columns differ from its saved ones. */
+  /** The open view's filters, sort, columns, or layout differ from its saved ones. */
   isModified: boolean
   save: () => Promise<void>
   saveAsNew: (name: string, visibility: CaseViewVisibility) => Promise<void>
@@ -149,6 +202,8 @@ export function useCaseViewControls({
   cases,
   viewColumns,
   personalColumns,
+  viewLayout,
+  personalLayout,
 }: {
   workspaceId: string
   active: ActiveCaseView
@@ -158,11 +213,14 @@ export function useCaseViewControls({
   >
   viewColumns: ViewColumns
   personalColumns: string[]
+  viewLayout: ViewLayout
+  personalLayout: CaseListLayout
 }): CaseViewControls {
   const { createView, updateView } = useCaseViewMutations(workspaceId)
   const { view, mapped } = active
   const { replaceFilters } = cases
   const { columns, resetColumns } = viewColumns
+  const { layout, resetLayout } = viewLayout
 
   // Save what the list searched: its query, and the sort for its applied
   // search, not text still being typed.
@@ -182,9 +240,10 @@ export function useCaseViewControls({
       !viewQueriesEqual(currentQuery, mapped.savedQuery) ||
       currentSort.order_by !== mapped.savedSort.order_by ||
       currentSort.sort !== mapped.savedSort.sort ||
-      (columns !== null && !columnsEqual(columns, view.columns))
+      (columns !== null && !columnsEqual(columns, view.columns)) ||
+      (layout !== null && layout !== (view.layout ?? null))
     )
-  }, [view, mapped, currentQuery, currentSort, columns])
+  }, [view, mapped, currentQuery, currentSort, columns, layout])
 
   const save = useCallback(async () => {
     if (!view || !view.can_edit || saveBlockedReason) {
@@ -197,9 +256,18 @@ export function useCaseViewControls({
         order_by: currentSort.order_by,
         sort: currentSort.sort,
         columns: columns ?? view.columns ?? null,
+        layout: layout ?? view.layout ?? null,
       },
     })
-  }, [view, updateView, currentQuery, currentSort, columns, saveBlockedReason])
+  }, [
+    view,
+    updateView,
+    currentQuery,
+    currentSort,
+    columns,
+    layout,
+    saveBlockedReason,
+  ])
 
   const saveAsNew = useCallback(
     async (name: string, visibility: CaseViewVisibility) => {
@@ -213,6 +281,7 @@ export function useCaseViewControls({
         order_by: currentSort.order_by,
         sort: currentSort.sort,
         columns: columns ?? (view ? view.columns : personalColumns) ?? null,
+        layout: layout ?? (view ? view.layout : personalLayout) ?? null,
       })
       active.selectView(created.id)
     },
@@ -221,8 +290,10 @@ export function useCaseViewControls({
       currentQuery,
       currentSort,
       columns,
+      layout,
       view,
       personalColumns,
+      personalLayout,
       active,
       saveBlockedReason,
     ]
@@ -234,7 +305,8 @@ export function useCaseViewControls({
     }
     replaceFilters(mapped.filters)
     resetColumns()
-  }, [mapped, replaceFilters, resetColumns])
+    resetLayout()
+  }, [mapped, replaceFilters, resetColumns, resetLayout])
 
   return {
     active,

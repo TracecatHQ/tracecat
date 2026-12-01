@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, cast
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import (
@@ -29,9 +29,10 @@ from tracecat.audit.logger import (
     audit_log,
 )
 from tracecat.auth.types import Role
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import check_scopes, require_scope
 from tracecat.db.models import Trigger, TriggerBinding, Webhook, Workflow
 from tracecat.exceptions import (
+    EntitlementRequired,
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -42,8 +43,15 @@ from tracecat.managed_resources.guard import (
     ensure_unmanaged,
     hold_for_customer_write,
 )
+from tracecat.tiers.access import is_org_entitled
+from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
-from tracecat.webhooks.schemas import WebhookCreate, WebhookUpdate
+from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
+from tracecat.webhooks.schemas import (
+    WebhookCreate,
+    WebhookTriggerUpdate,
+    WebhookUpdate,
+)
 from tracecat.workspace_sync.enums import SyncResourceType
 
 # The trigger name column is 255 characters; leave room for the suffix.
@@ -196,11 +204,130 @@ async def add_webhook_trigger(
     return trigger.id
 
 
+WAIT_MODE_NEEDS_ONE_TARGET = (
+    "Wait mode needs the webhook's own workflow to be its only target. Remove"
+    " the other targets first."
+)
+
+
+async def _check_wait_mode_change(
+    session: AsyncSession, role: Role, webhook: Webhook, awaitable: bool
+) -> None:
+    """Refuse a wait mode change the webhook's targets or plan do not allow.
+
+    Turning wait mode off lets the webhook start other targets, so it needs
+    ``trigger_targets``. Turning it on needs the own workflow's binding to be
+    the trigger's only one: ``/wait`` answers with that one run. The caller
+    holds the webhook's row lock, which ``TriggersService`` also takes before
+    it adds a target to a webhook (``lock_trigger_webhook``), so the count
+    here and that check cannot race.
+
+    Raises:
+        EntitlementRequired: Turning it off without ``trigger_targets``.
+        TracecatConflictError: Turning it on with more than one binding.
+    """
+    if awaitable == webhook.awaitable:
+        return
+    if not awaitable:
+        if role.organization_id is None or not await is_org_entitled(
+            session, role.organization_id, Entitlement.TRIGGER_TARGETS
+        ):
+            raise EntitlementRequired(Entitlement.TRIGGER_TARGETS.value)
+        return
+    if webhook.trigger_id is None:
+        return
+    bindings = await session.scalar(
+        select(func.count())
+        .select_from(TriggerBinding)
+        .where(
+            TriggerBinding.workspace_id == webhook.workspace_id,
+            TriggerBinding.trigger_id == webhook.trigger_id,
+        )
+    )
+    if bindings is not None and bindings > 1:
+        raise TracecatConflictError(WAIT_MODE_NEEDS_ONE_TARGET)
+
+
+async def authorize_webhook_reach(
+    session: AsyncSession,
+    role: Role,
+    webhook: Webhook,
+    *,
+    lock: bool = True,
+    only_if_online: bool = False,
+) -> None:
+    """The one check for a change that lets requests reach a webhook's targets.
+
+    Every write that can let a request through to a webhook that it would
+    not have reached before, and so start the webhook's other targets, calls
+    this first: turning the webhook on, loosening its methods, allowlist or
+    headers, creating, rotating or deleting its API key, a Git sync that
+    turns it on, and the first publish of its own workflow. The caller needs
+    the right to run each of the webhook's other online targets, as adding
+    or turning on those targets in the Triggers tab needs.
+
+    The webhook's own workflow is left out: the workflow page has always
+    turned it on with ``workflow:update`` alone. A webhook with wait mode on
+    has no other live target, so it is not queried and today's path is
+    unchanged.
+
+    Args:
+        lock: Re-read the webhook row ``FOR UPDATE`` first, the lock a wait
+            mode change and a target add take, so a concurrent change is
+            seen. Off only for a caller that already holds that lock, or that
+            writes no webhook row (a publish; see its comment).
+        only_if_online: Skip an offline webhook, which takes no requests;
+            turning it on checks again.
+
+    Raises:
+        ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
+            for a bound target of that type.
+    """
+    if lock:
+        await session.refresh(webhook, with_for_update=True)
+    if only_if_online and webhook.status != TriggerStatus.ONLINE:
+        return
+    if webhook.awaitable is not False or webhook.trigger_id is None:
+        return
+    target_types = await session.scalars(
+        select(TriggerBinding.target_type)
+        .where(
+            TriggerBinding.workspace_id == webhook.workspace_id,
+            TriggerBinding.trigger_id == webhook.trigger_id,
+            TriggerBinding.status == TriggerStatus.ONLINE.value,
+            or_(
+                TriggerBinding.workflow_id.is_(None),
+                TriggerBinding.workflow_id != webhook.workflow_id,
+            ),
+        )
+        .distinct()
+    )
+    for target_type in target_types:
+        check_scopes(role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)])
+
+
+async def lock_trigger_webhook(
+    session: AsyncSession, workspace_id: uuid.UUID, trigger_id: uuid.UUID
+) -> Webhook | None:
+    """Lock the webhook behind a trigger until commit, read fresh.
+
+    Taken by ``TriggersService`` before it adds a target to a webhook, so a
+    concurrent wait mode change waits for it (see ``_check_wait_mode_change``).
+    """
+    return await session.scalar(
+        select(Webhook)
+        .where(Webhook.workspace_id == workspace_id, Webhook.trigger_id == trigger_id)
+        .with_for_update(of=Webhook)
+        .execution_options(populate_existing=True)
+    )
+
+
 async def _write_webhook(
     session: AsyncSession,
     locked: _LockedWebhook,
     params: WebhookUpdate,
     *,
+    role: Role | None = None,
     trigger_name: str | None = None,
     as_trigger: bool = False,
 ) -> None:
@@ -208,9 +335,26 @@ async def _write_webhook(
 
     A webhook that is online after the update (or ``as_trigger``, a create
     from the Triggers tab) gets a trigger row if it has none. One that has a
-    row gets its status, name and timestamp written with it.
+    row gets its status, name and timestamp written with it. A wait mode
+    change (``WebhookTriggerUpdate.awaitable``) is checked first, with
+    ``role``'s plan.
     """
     webhook = locked.webhook
+    goes_online = (
+        params.status == TriggerStatus.ONLINE and webhook.status != TriggerStatus.ONLINE
+    )
+    # As the Triggers tab: changing which requests an online webhook takes
+    # (methods, allowlist, ...) is a change to what its targets run on.
+    changes_online = webhook.status == TriggerStatus.ONLINE and bool(
+        params.model_fields_set - {"status"}
+    )
+    if role is not None and (goes_online or changes_online):
+        # The caller holds the webhook row lock (``lock_webhook``).
+        await authorize_webhook_reach(session, role, webhook, lock=False)
+    if isinstance(params, WebhookTriggerUpdate) and params.awaitable is not None:
+        if role is None:
+            raise TracecatAuthorizationError("A wait mode change needs a role")
+        await _check_wait_mode_change(session, role, webhook, params.awaitable)
     for key, value in params.model_dump(exclude_unset=True).items():
         # Safety: params have been validated by WebhookUpdate.
         setattr(webhook, key, value)
@@ -248,7 +392,9 @@ async def _guard_write(
 ) -> None:
     # Customers may toggle a managed workflow's webhook on and off; its other
     # settings come from the package. A toggle still takes the ownership lock,
-    # so it cannot land while a rollout carries the old status forward.
+    # so it cannot land while a rollout carries the old status forward. Wait
+    # mode counts as a setting: turning it off lets the package's webhook URL
+    # start other targets, so a managed workflow's webhook keeps it on.
     if params.model_fields_set - {"status"}:
         await ensure_unmanaged(
             session,
@@ -331,7 +477,7 @@ async def update_webhook(
     )
     if title is None or webhook is None:
         raise TracecatNotFoundError("Webhook not found")
-    await _write_webhook(session, _LockedWebhook(title, webhook), params)
+    await _write_webhook(session, _LockedWebhook(title, webhook), params, role=role)
     await session.commit()
     await session.refresh(webhook)
     return webhook
@@ -387,13 +533,14 @@ def _changed(webhook: Webhook, params: WebhookUpdate) -> WebhookUpdate:
         "methods": sorted(webhook.methods or []),
         "allowlisted_cidrs": webhook.allowlisted_cidrs or [],
         "include_headers": bool(webhook.include_headers),
+        "awaitable": webhook.awaitable,
     }
     changed: dict[str, Any] = {}
     for key, value in params.model_dump(exclude_unset=True).items():
         compared = sorted(value) if key == "methods" else value
         if compared != current.get(key):
             changed[key] = value
-    return WebhookUpdate.model_validate(changed)
+    return type(params).model_validate(changed)
 
 
 def _changed_fields(
@@ -472,6 +619,7 @@ async def create_trigger_webhook(
         session,
         _LockedWebhook(title, webhook),
         changes,
+        role=role,
         trigger_name=trigger_name,
         as_trigger=True,
     )
@@ -513,7 +661,7 @@ async def update_trigger_webhook(
     )
     changes = _changed(locked.webhook, params)
     await _guard_write(session, role.workspace_id, workflow_id, changes)
-    await _write_webhook(session, locked, changes, trigger_name=trigger_name)
+    await _write_webhook(session, locked, changes, role=role, trigger_name=trigger_name)
     await session.commit()
     await session.refresh(locked.webhook)
     return locked.webhook

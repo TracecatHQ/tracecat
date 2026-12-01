@@ -40,6 +40,7 @@ export function useHasScopes(): (
     "schedule:read": useScopeCheck("schedule:read"),
     "schedule:update": useScopeCheck("schedule:update"),
     "schedule:delete": useScopeCheck("schedule:delete"),
+    "table:read": useScopeCheck("table:read"),
     "workflow:execute": useScopeCheck("workflow:execute"),
     "workflow:read": useScopeCheck("workflow:read"),
     "workflow:update": useScopeCheck("workflow:update"),

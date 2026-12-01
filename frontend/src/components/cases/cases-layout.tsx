@@ -8,6 +8,7 @@ import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
   CaseFieldReadMinimal,
+  CaseListLayout,
   CasePriority,
   CaseReadMinimal,
   CaseSearchAggregateRead,
@@ -30,6 +31,7 @@ import {
   orderCasesForDisplay,
 } from "@/components/cases/cases-accordion"
 import { CasesHeader, type CasesViewBar } from "@/components/cases/cases-header"
+import { CasesTable } from "@/components/cases/cases-table"
 import { DeleteCaseAlertDialog } from "@/components/cases/delete-case-dialog"
 import type {
   FilterMode,
@@ -93,6 +95,9 @@ interface CasesLayoutProps {
   durationDefinitions?: CaseDurationDefinitionRead[]
   visibleColumnIds?: string[]
   onToggleColumn?: (columnId: string) => void
+  /** "columns" shows one flat table with headers instead of status groups. */
+  layout?: CaseListLayout
+  onLayoutChange?: (layout: CaseListLayout) => void
   onDropdownFilterChange: (ref: string, values: string[]) => void
   onDropdownModeChange: (ref: string, mode: FilterMode) => void
   onDropdownSortDirectionChange: (ref: string, direction: SortDirection) => void
@@ -146,6 +151,8 @@ export function CasesLayout({
   durationDefinitions,
   visibleColumnIds,
   onToggleColumn,
+  layout = "minimal",
+  onLayoutChange,
   onDropdownFilterChange,
   onDropdownModeChange,
   onDropdownSortDirectionChange,
@@ -464,6 +471,8 @@ export function CasesLayout({
     durationDefinitions,
     visibleColumnIds,
     onToggleColumn,
+    layout,
+    onLayoutChange,
     dropdownFilters: filters.dropdownFilters,
     onDropdownFilterChange,
     onDropdownModeChange,
@@ -507,8 +516,17 @@ export function CasesLayout({
       : Math.max(0, totalFilteredCaseEstimate - (exactMatchInFilters ? 1 : 0))
   const displayOrderedCases = [
     ...(exactMatch ? [exactMatch] : []),
-    ...orderCasesForDisplay(filteredCases, hasExplicitSort),
+    ...(layout === "columns"
+      ? filteredCases
+      : orderCasesForDisplay(filteredCases, hasExplicitSort)),
   ]
+
+  const exactMatchLabel = exactMatch ? (
+    <p className="px-4 py-2 text-xs text-muted-foreground">
+      Exact match
+      {exactMatch.is_outside_filters && " · Outside current filters"}
+    </p>
+  ) : null
 
   const handleOpenInSidePanel = useCallback((caseData: CaseReadMinimal) => {
     setSidePanelCaseId(caseData.id)
@@ -568,15 +586,36 @@ export function CasesLayout({
               </Button>
             )}
           </div>
+        ) : layout === "columns" ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <CasesTable
+              cases={filteredCases}
+              exactMatch={exactMatch}
+              exactMatchLabel={exactMatchLabel}
+              selectedId={sidePanelCaseId ?? selectedId}
+              selectedCaseIds={selectedCaseIdsSet}
+              onSelect={handleSelectCase}
+              onCheckChange={handleCheckChange}
+              onDeleteRequest={handleDeleteRequest}
+              onOpenInSidePanel={handleOpenInSidePanel}
+              tags={tags}
+              members={members}
+              dropdownDefinitions={dropdownDefinitions}
+              fieldMetadataById={fieldMetadataById}
+              durationNamesById={durationNamesById}
+              visibleColumnIds={visibleColumnIds}
+              sortBy={filters.sortBy}
+              onSortByChange={onSortByChange}
+              hasNextPage={hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              onLoadMore={onLoadMore}
+            />
+          </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
             {exactMatch && (
               <section aria-label="Exact match" className="shrink-0 border-b">
-                <p className="px-4 py-2 text-xs text-muted-foreground">
-                  Exact match
-                  {exactMatch.is_outside_filters &&
-                    " · Outside current filters"}
-                </p>
+                {exactMatchLabel}
                 <div className="ml-[18px]">
                   <CaseItem
                     caseData={exactMatch}

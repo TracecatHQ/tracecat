@@ -724,6 +724,8 @@ async def test_a_case_trigger_keeps_its_one_workflow_target(
     triggers: TriggersService,
     workflow: SimpleNamespace,
 ) -> None:
+    """Without ``trigger_targets`` no other target can be added, and the own
+    workflow's target can never be changed or removed."""
     other = await _add_workflow(session, svc_workspace.id, "Other")
     preset = AgentPreset(
         workspace_id=svc_workspace.id,
@@ -741,7 +743,7 @@ async def test_a_case_trigger_keeps_its_one_workflow_target(
     created_id = created.id
     [binding] = (await triggers.get_trigger(created_id)).bindings
 
-    refused = [
+    needs_plan = [
         triggers.create_binding(
             created_id,
             TriggerBindingCreate(
@@ -761,6 +763,12 @@ async def test_a_case_trigger_keeps_its_one_workflow_target(
                 )
             ),
         ),
+    ]
+    for call in needs_plan:
+        with pytest.raises(EntitlementRequired) as e:
+            await call
+        assert e.value.entitlement == Entitlement.TRIGGER_TARGETS.value
+    refused = [
         triggers.update_binding(
             created_id,
             binding.id,
@@ -769,7 +777,7 @@ async def test_a_case_trigger_keeps_its_one_workflow_target(
         triggers.delete_binding(created_id, binding.id),
     ]
     for call in refused:
-        with pytest.raises(TriggerError, match="runs its own workflow only"):
+        with pytest.raises(TriggerError, match="always starts its own workflow"):
             await call
 
     _, bindings = await _rows(session, created_id)

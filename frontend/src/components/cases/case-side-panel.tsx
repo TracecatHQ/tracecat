@@ -27,6 +27,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import {
+  formatCaseDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { caseHref } from "@/lib/cases/urls"
 
 /** Load the next page once navigation gets this close to the loaded end. */
@@ -106,6 +110,7 @@ export function CaseSidePanel({
   const nextCase =
     foundIndex >= 0 ? cases[foundIndex + 1] : cases[lastIndexRef.current]
   const currentCase = foundIndex >= 0 ? cases[foundIndex] : undefined
+  useDocumentTitle(currentCase ? formatCaseDocumentTitle(currentCase) : null)
 
   useEffect(() => {
     if (

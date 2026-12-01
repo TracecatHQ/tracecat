@@ -110,12 +110,18 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_trigger_outbox",
     "case_view",
     "case_view_pin",
+    "agent_session_view",
+    "agent_session_view_pin",
+    "workflow_run_view",
+    "workflow_run_view_pin",
     "agent_preset_approver",
     "event_source",
     "trigger",
     "object_storage_trigger",
     "trigger_binding",
     "event_outbox",
+    "table_trigger",
+    "response_action",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (

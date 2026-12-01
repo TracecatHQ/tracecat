@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from ipaddress import ip_address, ip_network
-from typing import Any, Literal, Self
+from typing import Any, Literal, NotRequired, Self, TypedDict
 
 from pydantic import BaseModel, Field, JsonValue, field_validator, model_validator
 
@@ -21,6 +21,35 @@ NDJSON_CONTENT_TYPES = (
     "application/jsonlines",
     "application/jsonl",
 )
+
+
+type WebhookTargetRunStatus = Literal["started", "queued", "dropped"]
+
+
+class WebhookTargetRun(TypedDict):
+    """One target a request to a webhook with wait mode off started.
+
+    ``status``: ``started`` (Temporal or the agent took it), ``queued`` (the
+    start failed or ran out of time; the dispatcher retries it with the same
+    run ID) or ``dropped`` (it can never start, such as an unpublished
+    workflow or a deleted agent preset).
+    """
+
+    target_type: Literal["workflow", "agent"]
+    status: WebhookTargetRunStatus
+    wf_id: NotRequired[str]
+    wf_exec_id: NotRequired[str]
+    session_id: NotRequired[str]
+
+
+class WebhookTargetsResponse(TypedDict):
+    """The answer to a request to a webhook with wait mode off: one entry per
+    started target, for each event (one per batch of 8 NDJSON lines)."""
+
+    message: str
+    runs: list[WebhookTargetRun]
+    payload: NotRequired[Any]
+    trace_id: NotRequired[str]
 
 
 class WebhookWaitFailureDetail(BaseModel):
@@ -61,6 +90,11 @@ class WebhookRead(Schema):
         default_factory=list, description="Methods to allow"
     )
     include_headers: bool = False
+    awaitable: bool = Field(
+        default=True,
+        description="Wait mode. Off: the webhook starts every target of its"
+        " trigger, and /wait and /draft answer 409.",
+    )
     workflow_id: WorkflowID
     url: str
     api_key: WebhookApiKeyRead | None = None
@@ -87,6 +121,14 @@ class WebhookRead(Schema):
         """ORM attribute may be NULL before flush; coerce to False."""
         if v is None:
             return False
+        return v
+
+    @field_validator("awaitable", mode="before")
+    @classmethod
+    def _coerce_none_to_true(cls, v: Any) -> Any:
+        """ORM attribute may be NULL before flush; the column defaults to on."""
+        if v is None:
+            return True
         return v
 
 
@@ -126,6 +168,24 @@ class WebhookUpdate(BaseModel):
         if value is None:
             return None
         return normalize_cidrs(value)
+
+
+class WebhookTriggerUpdate(WebhookUpdate):
+    """A webhook update from the Triggers tab, which can also set wait mode.
+
+    Wait mode is set only there, next to the targets it governs; the
+    workflow page's webhook panel and the workflow actions cannot set it.
+    """
+
+    awaitable: bool | None = None
+
+    @field_validator("awaitable")
+    @classmethod
+    def reject_null_awaitable(cls, value: bool | None) -> bool:
+        # Omit the field to leave it unchanged; the column is NOT NULL.
+        if value is None:
+            raise ValueError("must not be null")
+        return value
 
 
 class WebhookApiKeyRead(BaseModel):

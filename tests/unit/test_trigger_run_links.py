@@ -47,7 +47,11 @@ from tracecat.triggers.enums import (
 )
 from tracecat.triggers.exceptions import TriggerError
 from tracecat.triggers.runs import service as runs_service
-from tracecat.triggers.runs.service import DSL_WORKFLOW_TYPE, TriggerRunsService
+from tracecat.triggers.runs.service import (
+    DSL_WORKFLOW_TYPE,
+    TriggerRunsService,
+    agent_turn_workflow_types,
+)
 from tracecat.triggers.schemas import (
     AwsSnsSourceConfig,
     EventSourceCreate,
@@ -527,6 +531,100 @@ async def test_recent_runs_need_a_run_read_scope(
     assert executions.calls == []
 
 
+@pytest.mark.parametrize(
+    ("filters", "workflow_types", "passed"),
+    [
+        (
+            {"statuses": {"RUNNING", "FAILED"}},
+            {DSL_WORKFLOW_TYPE, "DurableAgentWorkflow"},
+            {"statuses": {"RUNNING", "FAILED"}, "workflow_id": None},
+        ),
+        (
+            {"target_type": TriggerTargetType.WORKFLOW},
+            {DSL_WORKFLOW_TYPE},
+            {"statuses": None, "workflow_id": None},
+        ),
+        (
+            {"target_type": TriggerTargetType.AGENT},
+            {"DurableAgentWorkflow"},
+            {"statuses": None, "workflow_id": None},
+        ),
+        # A workflow's runs are workflow runs only.
+        (
+            {"workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a")},
+            {DSL_WORKFLOW_TYPE},
+            {
+                "statuses": None,
+                "workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
+            },
+        ),
+        (
+            {
+                "statuses": {"COMPLETED"},
+                "target_type": TriggerTargetType.WORKFLOW,
+                "workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
+            },
+            {DSL_WORKFLOW_TYPE},
+            {
+                "statuses": {"COMPLETED"},
+                "workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
+            },
+        ),
+    ],
+)
+async def test_recent_runs_filters_narrow_the_query(
+    session: AsyncSession,
+    svc_role: Role,
+    executions: FakeExecutions,
+    filters: dict[str, Any],
+    workflow_types: set[str],
+    passed: dict[str, Any],
+) -> None:
+    trigger_id = await _object_trigger(TriggersService(session, svc_role))
+
+    await TriggerRunsService(session, svc_role).list_runs(
+        trigger_id, CursorPaginationParams(limit=10), **filters
+    )
+
+    (call,) = executions.calls
+    assert call["trigger_id"] == trigger_id
+    assert call["workflow_types"] == workflow_types
+    assert {key: call[key] for key in passed} == passed
+
+
+@pytest.mark.parametrize(
+    ("run_scope", "filters"),
+    [
+        # A filter for a kind the caller can't read lists nothing; it never
+        # drops the type allowlist.
+        ("agent:read", {"target_type": TriggerTargetType.WORKFLOW}),
+        (
+            "agent:read",
+            {"workflow_id": WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a")},
+        ),
+        ("workflow:read", {"target_type": TriggerTargetType.AGENT}),
+    ],
+)
+async def test_recent_runs_filters_never_widen_what_the_caller_reads(
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    executions: FakeExecutions,
+    run_scope: str,
+    filters: dict[str, Any],
+) -> None:
+    trigger_id = await _object_trigger(TriggersService(session, svc_role))
+    role = _role(svc_workspace, frozenset({"trigger:read", run_scope}))
+
+    page = await TriggerRunsService(session, role).list_runs(
+        trigger_id, CursorPaginationParams(limit=10), **filters
+    )
+
+    assert page.items == []
+    assert page.has_more is False
+    assert executions.calls == []
+
+
 async def test_a_trigger_in_another_workspace_is_not_found(
     session: AsyncSession,
     svc_role: Role,
@@ -638,14 +736,91 @@ async def test_schedule_runs_are_the_runs_temporal_stamped_with_its_id(
 
     (call,) = executions.calls
     assert call["scheduled_by"] == sched.schedule_id
-    assert "trigger_id" not in call
-    assert call["workflow_types"] == {DSL_WORKFLOW_TYPE}
+    # Matched as well, so runs the starter workflow started are listed too,
+    # agent turns included for a caller with agent:read.
+    assert call["trigger_id"] == sched.trigger_id
+    assert call["workflow_types"] == {DSL_WORKFLOW_TYPE} | agent_turn_workflow_types()
     assert call["relation"] is WorkflowExecutionRelationFilter.ROOT
     assert call["pagination"].cursor == "c"
     (run,) = page.items
     assert run.target_type is TriggerTargetType.WORKFLOW
     assert (run.target_name, run.workflow_id) == ("Nightly report", sched.workflow_id)
     assert (page.next_cursor, page.has_more) == ("next", True)
+
+
+async def test_schedule_runs_skip_the_trigger_id_until_the_namespace_has_it(
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    executions: FakeExecutions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
+    monkeypatch.setattr(
+        runs_service, "trigger_id_registered", AsyncMock(return_value=False)
+    )
+
+    await TriggerRunsService(session, svc_role).list_runs(
+        sched.trigger_id, CursorPaginationParams(limit=10)
+    )
+
+    (call,) = executions.calls
+    assert call["scheduled_by"] == sched.schedule_id
+    assert call["trigger_id"] is None
+
+
+async def test_schedule_runs_take_the_status_and_workflow_filters(
+    session: AsyncSession,
+    svc_role: Role,
+    svc_workspace: Workspace,
+    executions: FakeExecutions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sched = await _schedule_trigger(session, svc_role, svc_workspace, monkeypatch)
+    service = TriggerRunsService(session, svc_role)
+    params = CursorPaginationParams(limit=10)
+
+    await service.list_runs(
+        sched.trigger_id,
+        params,
+        statuses={"FAILED"},
+        workflow_id=sched.workflow_id,
+        target_type=TriggerTargetType.WORKFLOW,
+    )
+    (call,) = executions.calls
+    assert call["scheduled_by"] == sched.schedule_id
+    assert call["workflow_types"] == {DSL_WORKFLOW_TYPE}
+    assert (call["statuses"], call["workflow_id"]) == ({"FAILED"}, sched.workflow_id)
+
+    # Agent runs come from agent targets the starter started; the filter
+    # asks for agent turns only.
+    executions.items = []
+    page = await service.list_runs(
+        sched.trigger_id, params, target_type=TriggerTargetType.AGENT
+    )
+    assert page.items == []
+    assert executions.calls[1]["workflow_types"] == agent_turn_workflow_types()
+
+
+def test_build_query_combines_the_schedule_with_the_run_filters() -> None:
+    workspace_id = uuid.uuid4()
+    workflow_id = WorkflowUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a")
+    query = build_query(
+        workspace_id=workspace_id,
+        scheduled_by=ScheduleUUID.new("96b9fcb9-b366-4665-8397-7564d58d1e2a"),
+        workflow_types={DSL_WORKFLOW_TYPE},
+        workflow_id=workflow_id,
+        statuses={"FAILED", "RUNNING"},
+    )
+
+    assert query == (
+        f"TracecatWorkspaceId = '{workspace_id}'"
+        f" AND (WorkflowId STARTS_WITH '{workflow_id.short()}'"
+        f" OR WorkflowId STARTS_WITH '{workflow_id.to_legacy()}')"
+        " AND (ExecutionStatus = 'Failed' OR ExecutionStatus = 'Running')"
+        " AND TemporalScheduledById = 'sch-96b9fcb9b366466583977564d58d1e2a'"
+        " AND (WorkflowType = 'DSLWorkflow')"
+    )
 
 
 @pytest.mark.parametrize(

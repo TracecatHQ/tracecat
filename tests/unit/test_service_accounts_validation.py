@@ -73,7 +73,6 @@ def test_workspace_service_account_assignable_scope_allows_supported_api_key_sco
     [
         "variable:read",
         "variable:update",
-        "inbox:read",
         "workspace:create",
         "workspace:member:update",
         "workspace:service_account:read",

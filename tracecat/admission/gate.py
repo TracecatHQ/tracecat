@@ -11,7 +11,9 @@ When it gets no answer it tells two cases apart:
   Redis connection pool is exhausted. Redis is likely fine; this process is
   slow. The gate doesn't retry: it releases any lease the attempt may hold
   (bounded by ``RELEASE_TIMEOUT_SECONDS``) and raises a deferred
-  ``NotAdmittedError``. The breaker is left alone.
+  ``NotAdmittedError``. An exhausted pool never sent the acquire, so there is
+  nothing to release and the gate adds no call to that pool. The breaker is
+  left alone.
 
 A failed limit lookup never fails open: the gate serves a recently cached
 limit or defers.
@@ -21,18 +23,18 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
+from temporalio import activity
 
 from tracecat import config
 from tracecat.admission.leases import MAX_LEASE_TTL_SECONDS, LeaseStore, Waiter
 from tracecat.admission.limits import LimitUnavailableError, resolve_limit
+from tracecat.admission.metrics import AdmissionOutcome, record_outcome
 from tracecat.admission.types import (
     UNKNOWN_COUNT,
     Admitted,
@@ -270,6 +272,7 @@ def _fail_open(
     reason: str,
     error: BaseException | None = None,
 ) -> None:
+    record_outcome(resource, AdmissionOutcome.FAIL_OPEN, reason=reason)
     logger.warning(
         "concurrency.fail_open",
         org_id=str(org_id),
@@ -324,6 +327,7 @@ async def acquire(
             case _Unlimited():
                 return None
             case Admitted(in_use=in_use, limit=limit):
+                record_outcome(resource, AdmissionOutcome.ADMITTED)
                 logger.debug(
                     "concurrency.admitted",
                     org_id=str(org_id),
@@ -334,6 +338,7 @@ async def acquire(
                 )
                 return lease
             case Busy(in_use=in_use, limit=limit):
+                record_outcome(resource, AdmissionOutcome.BUSY)
                 logger.info(
                     "concurrency.busy",
                     org_id=str(org_id),
@@ -344,8 +349,16 @@ async def acquire(
                 )
                 raise NotAdmittedError(resource=resource, in_use=in_use, limit=limit)
             case Deferred(reason=reason, error=error):
-                if lease_uncertain or reason is NotAdmittedReason.EXECUTOR_OVERLOADED:
+                # Only an exhausted pool defers on a connection error, and it
+                # never sent the acquire: a release would only add to the pool.
+                pool_exhausted = isinstance(error, RedisConnectionError)
+                sent = (
+                    reason is NotAdmittedReason.EXECUTOR_OVERLOADED
+                    and not pool_exhausted
+                )
+                if lease_uncertain or sent:
                     await _release_quietly(org_id, resource, lease_id, units)
+                record_outcome(resource, AdmissionOutcome.DEFERRED, reason=reason.value)
                 logger.warning(
                     "concurrency.deferred",
                     org_id=str(org_id),
@@ -379,33 +392,19 @@ async def acquire(
                 backoff *= 2
 
 
-@asynccontextmanager
-async def admit(
-    *,
-    org_id: OrganizationID,
-    resource: ConcurrencyResource,
-    lease_id: str,
-    units: int,
-    deadline: datetime,
-) -> AsyncGenerator[Lease | None]:
-    """Hold a lease for the body; yields ``None`` when running uncounted.
+def activity_lease_id(info: activity.Info) -> str:
+    """Attempt-specific lease ID for an activity: a retry never reuses a lease."""
+    run_id = info.workflow_run_id or info.workflow_id or "no-workflow"
+    return f"{run_id}:{info.activity_id}:{info.attempt}"
 
-    Raises:
-        NotAdmittedError: The organization is at its limit. Raised before the
-            body runs.
-    """
-    lease = await acquire(
-        org_id=org_id,
-        resource=resource,
-        lease_id=lease_id,
-        units=units,
-        deadline=deadline,
-    )
-    try:
-        yield lease
-    finally:
-        if lease is not None:
-            await lease.release()
+
+def activity_lease_deadline(info: activity.Info, *, fallback: timedelta) -> datetime:
+    """When an activity attempt must end; a lease never outlives it."""
+    if info.start_to_close_timeout is not None:
+        return info.started_time + info.start_to_close_timeout
+    if info.schedule_to_close_timeout is not None:
+        return info.scheduled_time + info.schedule_to_close_timeout
+    return datetime.now(UTC) + fallback
 
 
 def reset_breaker() -> None:

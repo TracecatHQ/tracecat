@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any, Final
 
 from opentelemetry import metrics
@@ -112,24 +112,6 @@ async def _heartbeat_loop(
                 await renew()
     except asyncio.CancelledError:
         pass
-
-
-def _lease_id(info: activity.Info) -> str:
-    """Attempt-specific lease ID: a retried attempt never reuses a lease."""
-    run_id = info.workflow_run_id or info.workflow_id or "no-workflow"
-    return f"{run_id}:{info.activity_id}:{info.attempt}"
-
-
-def _lease_deadline(info: activity.Info) -> datetime:
-    """When this attempt must end; a lease never outlives it."""
-    if info.start_to_close_timeout is not None:
-        return info.started_time + info.start_to_close_timeout
-    if info.schedule_to_close_timeout is not None:
-        return info.scheduled_time + info.schedule_to_close_timeout
-    return datetime.now(UTC) + timedelta(
-        seconds=config.TRACECAT__EXECUTOR_CLIENT_TIMEOUT
-        + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
-    )
 
 
 async def _ack_admission(info: activity.Info) -> None:
@@ -324,17 +306,28 @@ class ExecutorActivities:
                 if input.agent_session_id is None
                 else ConcurrencyResource.TOOL_CALLS
             )
-            # Only action dispatches from a run that handles the wake are queued.
+            units = _for_each_width() if task.for_each else 1
+            # Only single-unit action dispatches from a run that handles the
+            # wake are queued. A wider for_each would be woken by every
+            # one-unit release and bounce; it waits on its backoff timer.
             wake_on_release = (
-                input.wake_on_release and resource is ConcurrencyResource.ACTIONS
+                input.wake_on_release
+                and resource is ConcurrencyResource.ACTIONS
+                and units == 1
             )
             try:
                 lease = await gate.acquire(
                     org_id=role.organization_id,
                     resource=resource,
-                    lease_id=_lease_id(act_info),
-                    units=_for_each_width() if task.for_each else 1,
-                    deadline=_lease_deadline(act_info),
+                    lease_id=gate.activity_lease_id(act_info),
+                    units=units,
+                    deadline=gate.activity_lease_deadline(
+                        act_info,
+                        fallback=timedelta(
+                            seconds=config.TRACECAT__EXECUTOR_CLIENT_TIMEOUT
+                            + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
+                        ),
+                    ),
                     waiter=_waiter(act_info) if wake_on_release else None,
                 )
             except NotAdmittedError as e:

@@ -141,6 +141,7 @@ from tracecat.db.models import (
     CaseDropdownValue,
     CaseFields,
     CaseTask,
+    ResponseAction,
     User,
     Workflow,
     Workspace,
@@ -171,6 +172,8 @@ from tracecat.query.execution import query_execution_context
 from tracecat.query.filters import Filter
 from tracecat.query.lexical_types import SearchMode
 from tracecat.query.resolver import ResolvedAggregationField
+from tracecat.response_actions.service import ResponseActionsService
+from tracecat.response_actions.types import CommentRunTarget
 from tracecat.service import BaseWorkspaceService
 from tracecat.tables.common import (
     coerce_integer_value,
@@ -2269,7 +2272,7 @@ class CaseCommentsService(BaseWorkspaceService):
         parent_id: uuid.UUID | None,
         delete_mode: Literal["soft", "hard"] | None = None,
         author_id: uuid.UUID | None = None,
-        workflow: Workflow | None = None,
+        workflow: CommentRunTarget | None = None,
         wf_exec_id: str | None = None,
         workflow_status: CaseCommentWorkflowStatus | None = None,
     ) -> dict[str, AuditMetadataValue]:
@@ -2309,6 +2312,7 @@ class CaseCommentsService(BaseWorkspaceService):
             workflow_id=workflow_id,
             title=workflow_title,
             alias=getattr(comment, "workflow_alias", None),
+            action_name=getattr(comment, "workflow_action_name", None),
             wf_exec_id=getattr(comment, "workflow_wf_exec_id", None),
             status=CaseCommentWorkflowStatus(workflow_status),
         )
@@ -2322,21 +2326,44 @@ class CaseCommentsService(BaseWorkspaceService):
                 missing_scopes=list(missing),
             )
 
-    async def _get_comment_workflow(self, workflow_id: AnyWorkflowID) -> Workflow:
-        workflow_uuid = WorkflowUUID.new(workflow_id)
-        result = await self.session.execute(
-            select(Workflow).where(
-                Workflow.workspace_id == self.workspace_id,
-                Workflow.id == workflow_uuid,
+    async def _get_comment_run_target(
+        self,
+        *,
+        response_action_id: uuid.UUID | None,
+        workflow_id: AnyWorkflowID | None,
+    ) -> CommentRunTarget:
+        """Resolve the response action a comment command runs; only response actions run."""
+        service = ResponseActionsService(self.session, role=self.role)
+        try:
+            if response_action_id is not None:
+                response_action = await service.get_response_action(response_action_id)
+            else:
+                assert workflow_id is not None
+                response_action = await service.require_for_workflow(workflow_id)
+        except TracecatNotFoundError as e:
+            raise TracecatValidationError("Response action not found") from e
+        if response_action.action_name is not None:
+            return CommentRunTarget(
+                id=response_action.id,
+                title=response_action.title or response_action.action_name,
+                alias=None,
+                action_response_action_id=response_action.id,
+                action_name=response_action.action_name,
             )
-        )
-        if (workflow := result.scalar_one_or_none()) is None:
+        workflow = response_action.workflow
+        if workflow is None:
             raise TracecatValidationError("Workflow not found")
         # Publishing sets the version; the trigger consumer fails the comment
         # when the workflow has no definition, so reject drafts up front.
         if workflow.version is None:
             raise TracecatValidationError("Workflow is not published")
-        return workflow
+        return CommentRunTarget(
+            id=workflow.id,
+            title=workflow.title,
+            alias=workflow.alias,
+            action_response_action_id=None,
+            action_name=None,
+        )
 
     async def _audit_comment_event(
         self,
@@ -2786,13 +2813,16 @@ class CaseCommentsService(BaseWorkspaceService):
             The created comment
         """
         comment_id = uuid.uuid4()
-        workflow: Workflow | None = None
+        workflow: CommentRunTarget | None = None
         workflow_status: CaseCommentWorkflowStatus | None = None
         wf_exec_id: str | None = None
-        if params.workflow_id is not None:
+        if params.workflow_id is not None or params.response_action_id is not None:
             await self._require_replies_entitlement()
             await self._require_workflow_execute_scope()
-            workflow = await self._get_comment_workflow(params.workflow_id)
+            workflow = await self._get_comment_run_target(
+                response_action_id=params.response_action_id,
+                workflow_id=params.workflow_id,
+            )
             workflow_status = CaseCommentWorkflowStatus.RUNNING
             wf_exec_id = generate_exec_id(WorkflowUUID.new(workflow.id))
 
@@ -2825,6 +2855,9 @@ class CaseCommentsService(BaseWorkspaceService):
                 workflow_id=workflow.id if workflow is not None else None,
                 workflow_title=workflow.title if workflow is not None else None,
                 workflow_alias=workflow.alias if workflow is not None else None,
+                workflow_action_name=(
+                    workflow.action_name if workflow is not None else None
+                ),
                 workflow_wf_exec_id=wf_exec_id,
                 workflow_status=workflow_status.value
                 if workflow_status is not None
@@ -2851,6 +2884,7 @@ class CaseCommentsService(BaseWorkspaceService):
             comment_workflow = (
                 CaseCommentWorkflowTrigger(
                     workflow_id=workflow.id,
+                    response_action_id=workflow.action_response_action_id,
                     wf_exec_id=wf_exec_id,
                     comment_id=comment.id,
                     parent_id=comment.parent_id,
@@ -3124,7 +3158,7 @@ class CaseTasksService(BaseWorkspaceService):
 
         if not workflow_id:
             raise TracecatValidationError(
-                "Cannot set default_trigger_values without a workflow_id"
+                "Cannot set default_trigger_values without a response action"
             )
         # Fetch workflow
         stmt = select(Workflow).where(
@@ -3157,6 +3191,30 @@ class CaseTasksService(BaseWorkspaceService):
                 f"Invalid default_trigger_values for workflow '{workflow.title}': {e}"
             ) from e
 
+    async def _resolve_response_action(
+        self,
+        *,
+        response_action_id: uuid.UUID | None,
+        workflow_id: AnyWorkflowID | None,
+    ) -> ResponseAction | None:
+        """Return the response action a task asks for; only response actions attach."""
+        service = ResponseActionsService(self.session, role=self.role)
+        if response_action_id is not None:
+            return await service.get_response_action(response_action_id)
+        if workflow_id is not None:
+            return await service.require_for_workflow(workflow_id)
+        return None
+
+    async def _validate_response_action_values(
+        self, response_action: ResponseAction | None, values: dict[str, Any]
+    ) -> None:
+        """Validate default values; an action's arguments are checked when it runs."""
+        if response_action is not None and response_action.workflow_id is None:
+            return
+        await self._validate_default_trigger_values(
+            response_action.workflow_id if response_action is not None else None, values
+        )
+
     @require_scope("case:create")
     async def create_task(self, case_id: uuid.UUID, params: CaseTaskCreate) -> CaseTask:
         """Create a new task for a case.
@@ -3180,14 +3238,17 @@ class CaseTasksService(BaseWorkspaceService):
         if not case:
             raise TracecatNotFoundError(f"Case {case_id} not found")
 
-        # Convert workflow_id from AnyWorkflowID to UUID
+        response_action = await self._resolve_response_action(
+            response_action_id=params.response_action_id, workflow_id=params.workflow_id
+        )
+        # workflow_id stays written for app versions that predate response actions
         workflow_uuid = (
-            WorkflowUUID.new(params.workflow_id) if params.workflow_id else None
+            response_action.workflow_id if response_action is not None else None
         )
 
         if params.default_trigger_values:
-            await self._validate_default_trigger_values(
-                workflow_uuid, params.default_trigger_values
+            await self._validate_response_action_values(
+                response_action, params.default_trigger_values
             )
 
         task = CaseTask(
@@ -3199,6 +3260,9 @@ class CaseTasksService(BaseWorkspaceService):
             status=params.status,
             assignee_id=params.assignee_id,
             workflow_id=workflow_uuid,
+            response_action_id=response_action.id
+            if response_action is not None
+            else None,
             default_trigger_values=params.default_trigger_values,
         )
         self.session.add(task)
@@ -3310,27 +3374,35 @@ class CaseTasksService(BaseWorkspaceService):
                     ),
                 )
 
-        # Workflow change - handle separately to allow clearing (setting to None)
-        # Check if the field was provided in the update payload using model_fields_set
-        if "workflow_id" in params.model_fields_set:
+        # Response action change - handled separately to allow clearing (setting to None)
+        response_action = task.response_action
+        if (
+            "response_action_id" in params.model_fields_set
+            or "workflow_id" in params.model_fields_set
+        ):
             old_wfid = task.workflow_id
-            new_wfid = None
-            if params.workflow_id is not None:
-                # Convert workflow_id from AnyWorkflowID to UUID
-                new_wfid = WorkflowUUID.new(params.workflow_id)
+            response_action = await self._resolve_response_action(
+                response_action_id=params.response_action_id,
+                workflow_id=params.workflow_id,
+            )
+            new_wfid = (
+                response_action.workflow_id if response_action is not None else None
+            )
 
-            # Validate existing default_trigger_values against new workflow if both exist
-            # Only validate if default_trigger_values is NOT being updated in this request
-            # (if it is, the new values will be validated later)
+            # Validate existing default_trigger_values against the new target
+            # unless this request replaces them (those are validated below)
             if (
-                new_wfid
+                response_action is not None
                 and task.default_trigger_values
                 and "default_trigger_values" not in params.model_fields_set
             ):
-                await self._validate_default_trigger_values(
-                    new_wfid, task.default_trigger_values
+                await self._validate_response_action_values(
+                    response_action, task.default_trigger_values
                 )
 
+            task.response_action_id = (
+                response_action.id if response_action is not None else None
+            )
             if old_wfid != new_wfid:
                 task.workflow_id = new_wfid
                 await events_svc.create_event(
@@ -3339,17 +3411,17 @@ class CaseTasksService(BaseWorkspaceService):
                         task_id=task.id,
                         title=task.title,
                         old=WorkflowUUID.new(old_wfid) if old_wfid else None,
-                        new=new_wfid,
+                        new=WorkflowUUID.new(new_wfid) if new_wfid else None,
                         wf_exec_id=wf_exec_id,
                     ),
                 )
 
-        # default_trigger_values change - validate against current workflow if it exists
+        # default_trigger_values change - validate against the current target
         if "default_trigger_values" in params.model_fields_set:
             new_default_values = set_fields.pop("default_trigger_values", None)
             if new_default_values:
-                await self._validate_default_trigger_values(
-                    task.workflow_id, new_default_values
+                await self._validate_response_action_values(
+                    response_action, new_default_values
                 )
             task.default_trigger_values = new_default_values
 

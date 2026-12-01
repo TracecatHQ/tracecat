@@ -2,9 +2,38 @@
 
 import Link from "next/link"
 import type { TriggerRead } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyableValue } from "@/components/triggers/object-storage/copyable-value"
+import { describeTriggerError } from "@/components/triggers/trigger-errors"
 import type { TriggerKindDetailsProps } from "@/components/triggers/trigger-kind-types"
+import { useHasScopes } from "@/components/triggers/trigger-target-scopes"
+import { Switch } from "@/components/ui/switch"
+import { toast } from "@/components/ui/use-toast"
+import { useEntitlements } from "@/hooks/use-entitlements"
+import { useTriggerMutations } from "@/hooks/use-triggers"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
+
+/**
+ * Why a webhook trigger's targets can't change right now, or `undefined`
+ * when they can. Without `trigger_targets` a webhook runs its own workflow
+ * only; with it, wait mode on still holds it to that one workflow. A webhook
+ * left with wait mode off after the plan lapsed keeps its targets editable,
+ * so the extra ones can be removed and wait mode turned back on.
+ */
+export function webhookFixedTargets(
+  trigger: TriggerRead,
+  hasTriggerTargets: boolean
+): string | undefined {
+  const awaitable =
+    trigger.config.kind !== "webhook" || trigger.config.awaitable
+  if (!hasTriggerTargets && awaitable) {
+    return "A webhook runs the workflow it belongs to. To run another workflow, use that workflow's webhook."
+  }
+  if (awaitable) {
+    return "Wait mode is on, so this webhook runs the workflow it belongs to only. Turn wait mode off below to add workflows and agents."
+  }
+  return undefined
+}
 
 /** "POST" or "GET, POST · 2 allowed IPs", for the list's source column. */
 export function describeWebhook(trigger: TriggerRead): string {
@@ -41,7 +70,10 @@ export function WebhookTriggerDetails({
     return null
   }
   const config = trigger.config
-  const [binding] = trigger.bindings
+  const ownWorkflow = workflowUuidToShortId(config.workflow_id)
+  const binding = trigger.bindings.find(
+    (each) => workflowUuidToShortId(each.target_id) === ownWorkflow
+  )
   const muted = <span className="text-muted-foreground">None</span>
   const workflowHref = `/workspaces/${workspaceId}/workflows/${workflowUuidToShortId(config.workflow_id)}`
   return (
@@ -76,6 +108,7 @@ export function WebhookTriggerDetails({
         <dt className="text-muted-foreground">Webhook ID</dt>
         <dd className="font-mono">{config.webhook_id}</dd>
       </dl>
+      <WebhookWaitMode workspaceId={workspaceId} trigger={trigger} />
       <p className="text-xs text-muted-foreground">
         This is the workflow&apos;s webhook: turning it on or off here and on
         the workflow&apos;s Webhook panel is the same change. Edit its methods,
@@ -85,6 +118,83 @@ export function WebhookTriggerDetails({
         </Link>
         .
       </p>
+    </div>
+  )
+}
+
+/**
+ * The wait mode switch. On: the webhook runs its own workflow only, and its
+ * `/wait` and `/draft` URLs work. Off: it starts every target. Shown only
+ * with `trigger_targets`, or when wait mode is already off.
+ */
+function WebhookWaitMode({ workspaceId, trigger }: TriggerKindDetailsProps) {
+  const { hasEntitlement } = useEntitlements()
+  const canUpdateTriggers = useScopeCheck("trigger:update")
+  const hasScopes = useHasScopes()
+  const { updateTrigger } = useTriggerMutations(workspaceId)
+  if (trigger.config.kind !== "webhook") {
+    return null
+  }
+  const config = trigger.config
+  const entitled = hasEntitlement("trigger_targets")
+  if (!entitled && config.awaitable) {
+    return null
+  }
+  const ownWorkflow = workflowUuidToShortId(config.workflow_id)
+  const others = trigger.bindings.filter(
+    (each) => workflowUuidToShortId(each.target_id) !== ownWorkflow
+  ).length
+  let blockedReason: string | undefined
+  if (canUpdateTriggers !== true || hasScopes(["workflow:update"]) !== true) {
+    blockedReason = "You need permission to update this webhook."
+  } else if (config.awaitable && !entitled) {
+    blockedReason = "Your plan doesn't include starting several targets."
+  } else if (!config.awaitable && others > 0) {
+    blockedReason =
+      "Remove the other targets first: wait mode runs one workflow."
+  }
+
+  async function setAwaitable(awaitable: boolean) {
+    try {
+      await updateTrigger.mutateAsync({
+        triggerId: trigger.id,
+        requestBody: {
+          config: {
+            kind: "webhook",
+            workflow_id: config.workflow_id,
+            awaitable,
+          },
+        },
+      })
+    } catch (error) {
+      toast({
+        title: awaitable
+          ? "Couldn't turn wait mode on"
+          : "Couldn't turn wait mode off",
+        description: describeTriggerError(error),
+        variant: "destructive",
+      })
+    }
+  }
+
+  return (
+    <div className="flex items-start justify-between gap-4 rounded-md border px-4 py-3">
+      <div className="space-y-1">
+        <p className="text-xs font-medium">Wait mode</p>
+        <p className="text-xs text-muted-foreground">
+          {config.awaitable
+            ? "On: each request runs this workflow only, and the /wait and /draft URLs work."
+            : "Off: each request starts every online target. The /wait and /draft URLs answer 409."}
+        </p>
+      </div>
+      <span title={blockedReason}>
+        <Switch
+          aria-label="Wait mode"
+          checked={config.awaitable}
+          disabled={updateTrigger.isPending || blockedReason !== undefined}
+          onCheckedChange={setAwaitable}
+        />
+      </span>
     </div>
   )
 }

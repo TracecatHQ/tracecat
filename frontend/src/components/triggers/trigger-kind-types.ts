@@ -3,6 +3,9 @@ import type { ComponentType } from "react"
 import type { TriggerCreate, TriggerKind, TriggerRead } from "@/client"
 import type { EntitlementKey } from "@/hooks/use-entitlements"
 
+/** The trigger kinds the Triggers tab can create and show: all of them. */
+export type ShownTriggerKind = TriggerKind
+
 /** The config of a new trigger, a union over trigger kinds. */
 export type TriggerConfig = TriggerCreate["config"]
 
@@ -33,13 +36,18 @@ export interface TriggerKindDetailsProps {
  * new entry in `TRIGGER_KINDS` plus its form and details components.
  */
 export interface TriggerKindDefinition {
-  kind: TriggerKind
+  kind: ShownTriggerKind
   label: string
   /** One line for the kind picker. */
   description: string
   icon: LucideIcon
   /** The plan feature the kind needs, or `null` for every plan. */
   entitlement: EntitlementKey | null
+  /**
+   * The create menu leaves the kind out, instead of showing it locked, while
+   * the plan lacks `entitlement`.
+   */
+  hiddenWhenLocked?: boolean
   /**
    * Scopes the kind needs on top of `trigger:create`, `trigger:update` and
    * `trigger:delete`. Only names `useHasScopes` covers.
@@ -56,8 +64,30 @@ export interface TriggerKindDefinition {
    * this instead of the controls to add, switch or remove targets.
    */
   fixedTargets?: string
+  /**
+   * Set when whether the targets are fixed depends on the trigger and the
+   * plan: why they are, or `undefined` when they can change. Overrides
+   * `fixedTargets`.
+   */
+  fixedTargetsFor?: (
+    trigger: TriggerRead,
+    hasTriggerTargets: boolean
+  ) => string | undefined
+  /**
+   * The plan feature that lets the kind take targets beyond its own
+   * workflow. With it, `fixedTargets` no longer applies; only the own
+   * workflow's target stays fixed.
+   */
+  targetsEntitlement?: EntitlementKey
+  /**
+   * With `targetsEntitlement`, the scopes a trigger with no workflow of its
+   * own needs instead of `scopes`: it changes no workflow.
+   */
+  targetsScopes?: { create: string[]; update: string[]; delete: string[] }
   /** Where events come from, for the list's "Source" column. */
   describeSource: (trigger: TriggerRead) => string
+  /** The Source column's heading on the kind's own tab, such as "Runs". */
+  sourceColumn: string
   CreateForm: ComponentType<TriggerKindFormProps>
   Details: ComponentType<TriggerKindDetailsProps>
 }

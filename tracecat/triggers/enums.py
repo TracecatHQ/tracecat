@@ -16,6 +16,14 @@ class TriggerKind(StrEnum):
     SCHEDULE = "schedule"
     WEBHOOK = "webhook"
     CASE_TRIGGER = "case_trigger"
+    TABLE = "table"
+
+
+class TableTriggerOperation(StrEnum):
+    """A row change a ``table`` trigger fires on."""
+
+    INSERT = "insert"
+    UPDATE = "update"
 
 
 class TriggerStatus(StrEnum):
@@ -45,3 +53,11 @@ class TriggerErrorCode(StrEnum):
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
     INVALID = "invalid"
+
+
+class BindingChange(StrEnum):
+    """What a write did to one trigger binding."""
+
+    CREATED = "created"
+    UPDATED = "updated"
+    DELETED = "deleted"

@@ -10,11 +10,10 @@ source name.
 
 To add a source kind: an ``EventSourceKind`` value, a config model and union
 member here, its ingest path in ``tracecat.triggers.types``, and the trigger
-kinds that can read it in ``SOURCE_KINDS_BY_TRIGGER_KIND``. To add a trigger
-kind: a ``TriggerKind`` value, an input and a read model and their union
-members here, a detail table if it has settings, its source kinds in
-``SOURCE_KINDS_BY_TRIGGER_KIND``, and its cases in
-``tracecat.triggers.service`` (writing and reading its detail rows).
+handlers whose ``source_kinds`` include it. To add a trigger kind: a
+``TriggerKind`` value, an input and a read model and their union members here,
+a detail table if it has settings, and a ``TriggerHandler`` module registered
+in ``tracecat.triggers.handlers``.
 """
 
 from __future__ import annotations
@@ -37,10 +36,12 @@ from tracecat.core.schemas import Schema
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowID
 from tracecat.pagination import CursorPaginatedResponse
+from tracecat.query.filters import Filter
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     EventSourceKind,
     SubscriptionStatus,
+    TableTriggerOperation,
     TriggerKind,
     TriggerStatus,
     TriggerTargetType,
@@ -325,6 +326,14 @@ class WebhookTriggerConfig(Schema):
         description="Pass request headers and metadata to the workflow, not"
         " only the body",
     )
+    awaitable: bool = Field(
+        default=True,
+        description="Wait mode. On: the webhook starts its own workflow only,"
+        " and its /wait and /draft URLs work. Off: it starts every online"
+        " target, and /wait and /draft answer 409. Turning it off needs the"
+        " trigger_targets plan feature; turning it on needs the webhook's own"
+        " workflow to be its only target.",
+    )
 
     @field_validator("allowlisted_cidrs")
     @classmethod
@@ -347,6 +356,10 @@ class WebhookTriggerConfigRead(Schema):
         description="Addresses allowed to call the webhook. Empty allows all."
     )
     include_headers: bool
+    awaitable: bool = Field(
+        description="Wait mode: on, the webhook starts its own workflow only"
+        " and /wait works; off, it starts every online target"
+    )
     url: str = Field(description="The webhook URL. It contains the webhook's secret.")
     api_key: WebhookApiKeyRead | None = Field(
         description="The webhook's API key, if it has one (preview only)"
@@ -354,31 +367,38 @@ class WebhookTriggerConfigRead(Schema):
 
 
 class CaseEventTriggerConfig(Schema):
-    """Run a workflow for each case event of the chosen types.
+    """Start the trigger's targets for each case event of the chosen types.
 
-    The settings of the workflow's case trigger
+    With ``workflow_id``, the settings of that workflow's case trigger
     (``/workflows/{id}/case-trigger``), which the trigger shows and edits.
     Every workflow has one case trigger; it becomes a trigger when it is
     turned on, or when it is created as one here (it may stay offline).
-    Deleting the trigger turns the case trigger off and keeps it. Until case triggers start their targets through bindings, the
-    trigger's one target is this workflow and cannot change. Settings left out
-    of a create or update keep the case trigger's saved values. Needs the
-    ``case_addons`` plan feature.
+    Deleting the trigger turns the case trigger off and keeps it. The
+    workflow is always one of its targets.
+
+    Without ``workflow_id``, a case trigger of its own that starts only the
+    targets bound to it; creating one needs the ``trigger_targets`` plan
+    feature. Deleting the trigger deletes it.
+
+    Settings left out of a create or update keep the case trigger's saved
+    values. Needs the ``case_addons`` plan feature.
     """
 
     kind: Literal[TriggerKind.CASE_TRIGGER]
-    workflow_id: AnyWorkflowID = Field(
-        description="The workflow whose case trigger this is. Fixed after create."
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="The workflow whose case trigger this is, or null for a"
+        " case trigger with no workflow of its own. Fixed after create.",
     )
     event_types: list[CaseEventType] = Field(
         default_factory=list,
-        description="Case event types that run the workflow. Must not be empty"
-        " while the trigger is online.",
+        description="Case event types that start the targets. Must not be"
+        " empty while the trigger is online.",
     )
     tag_filters: list[str] = Field(
         default_factory=list,
         description="Case tag refs. When set, only events on cases with one of"
-        " these tags run the workflow. Empty matches every case.",
+        " these tags start the targets. Empty matches every case.",
     )
 
     @field_validator("event_types")
@@ -400,15 +420,57 @@ class CaseEventTriggerConfigRead(Schema):
     """
 
     kind: Literal[TriggerKind.CASE_TRIGGER]
-    workflow_id: WorkflowID = Field(description="The workflow the case trigger runs")
+    workflow_id: WorkflowID | None = Field(
+        description="The workflow whose case trigger this is, or null for a"
+        " case trigger with no workflow of its own"
+    )
     case_trigger_id: uuid.UUID = Field(
         description="The case trigger's ID, which does not change"
     )
     event_types: list[CaseEventType] = Field(
-        description="Case event types that run the workflow"
+        description="Case event types that start the targets"
     )
     tag_filters: list[str] = Field(
         description="Case tag refs that limit which cases match. Empty matches all."
+    )
+
+
+class TableTriggerConfig(Schema):
+    """Fire once for each inserted or updated row of a table that matches.
+
+    Needs the ``table_triggers`` plan feature, and ``table:read``. The table
+    is fixed after create.
+    """
+
+    kind: Literal[TriggerKind.TABLE]
+    table_id: uuid.UUID = Field(description="The table whose rows fire it")
+    operations: list[TableTriggerOperation] = Field(
+        min_length=1,
+        description="The row changes it fires on: `insert`, `update` or both",
+    )
+    filter: Filter | None = Field(
+        default=None,
+        description="Only rows matching this filter fire, checked against the"
+        " row as written. Uses the filter language of table queries, over the"
+        " table's column names and `created_at` or `updated_at`. Null matches"
+        " every row.",
+    )
+
+    @field_validator("operations")
+    @classmethod
+    def _dedupe_operations(
+        cls, value: list[TableTriggerOperation]
+    ) -> list[TableTriggerOperation]:
+        return sorted(set(value))
+
+
+class TableTriggerConfigRead(TableTriggerConfig):
+    table_name: str = Field(description="The table's name")
+    filter_error: str | None = Field(
+        default=None,
+        description="Set when the filter no longer fits the table, for example"
+        " after a column it uses was deleted. The trigger then matches no rows"
+        " until its filter is replaced. A deleted column shows as its ID.",
     )
 
 
@@ -416,14 +478,16 @@ TriggerConfig = Annotated[
     ObjectStorageTriggerConfig
     | ScheduleTriggerConfig
     | WebhookTriggerConfig
-    | CaseEventTriggerConfig,
+    | CaseEventTriggerConfig
+    | TableTriggerConfig,
     Field(discriminator="kind"),
 ]
 TriggerConfigRead = Annotated[
     ObjectStorageTriggerConfigRead
     | ScheduleTriggerConfigRead
     | WebhookTriggerConfigRead
-    | CaseEventTriggerConfigRead,
+    | CaseEventTriggerConfigRead
+    | TableTriggerConfigRead,
     Field(discriminator="kind"),
 ]
 
@@ -481,12 +545,35 @@ class LockedTriggerCount(Schema):
     count: int = Field(description="How many such triggers match the list's filters")
 
 
+TRIGGER_SEARCH_MAX_LENGTH = 255
+"""The longest name search a trigger list takes: a trigger name's own cap."""
+
+# Plain aliases, not ``type`` statements: FastAPI reads them as query types.
+TriggerOrderBy = Literal["created_at", "name", "kind", "status"]
+"""What a trigger list sorts by. ``name`` ignores case; ``kind`` and
+``status`` sort by their stored value."""
+
+TriggerSortDirection = Literal["asc", "desc"]
+
+
+class TriggerKindCount(Schema):
+    """How many triggers of one kind the workspace has that a list can show."""
+
+    kind: TriggerKind
+    count: int
+
+
 class TriggerListResponse(CursorPaginatedResponse[TriggerRead]):
     locked: list[LockedTriggerCount] = Field(
         default_factory=list,
         description="Triggers matching the filters that are not listed because"
         " the plan lacks their kind's feature, counted per kind. They are kept"
         " and come back when the plan has the feature again.",
+    )
+    counts: list[TriggerKindCount] = Field(
+        default_factory=list,
+        description="The workspace's triggers per kind the caller can list,"
+        " ignoring every filter. Kinds with none are left out.",
     )
 
 

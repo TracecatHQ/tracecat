@@ -26,12 +26,13 @@ from tracecat_ee.workspace_chat.policy import (
 
 from tracecat import config as app_config
 from tracecat.admission import gate
-from tracecat.admission.gate import Lease, NotAdmittedError
-from tracecat.admission.live import (
+from tracecat.admission.gate import (
+    Lease,
+    NotAdmittedError,
     activity_lease_deadline,
     activity_lease_id,
-    holding,
 )
+from tracecat.admission.live import holding
 from tracecat.admission.types import ConcurrencyResource, NotAdmitted
 from tracecat.agent.artifacts.working_set import ArtifactWorkingSetInput
 from tracecat.agent.backends.access import can_use_backend

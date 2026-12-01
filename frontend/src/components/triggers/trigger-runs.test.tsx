@@ -1,6 +1,8 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import {
+  type TriggerBindingRead,
   type TriggerRead,
   triggersGetTriggerRunOrigin,
   triggersListTriggerRuns,
@@ -8,8 +10,10 @@ import {
 } from "@/client"
 import {
   StartedByTrigger,
-  TriggerRunsSections,
+  TriggerRunsPanel,
+  TriggerStoppedEventsPanel,
 } from "@/components/triggers/trigger-runs"
+import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 
 jest.mock("@/client", () => ({
@@ -52,7 +56,34 @@ beforeEach(() => {
     .mockResolvedValue({ items: [], has_more: false })
 })
 
-describe("TriggerRunsSections", () => {
+/** The page reads stopped events itself; this stands in for it. */
+function StoppedEvents({ trigger }: { trigger: TriggerRead }) {
+  const events = useTriggerStoppedEvents("workspace-1", trigger.id)
+  return <TriggerStoppedEventsPanel events={events} />
+}
+
+const WORKFLOW_BINDING: TriggerBindingRead = {
+  id: "binding-1",
+  trigger_id: "trigger-1",
+  target_type: "workflow",
+  target_id: "4f1d3b7e-2c4a-4b8e-9f6a-1d2c3b4a5e6f",
+  target_name: "Scan file",
+  instruction: null,
+  status: "online",
+  created_at: "2026-11-27T00:00:00Z",
+  updated_at: "2026-11-27T00:00:00Z",
+}
+
+const AGENT_BINDING: TriggerBindingRead = {
+  ...WORKFLOW_BINDING,
+  id: "binding-2",
+  target_type: "agent",
+  target_id: "preset-1",
+  target_name: "Triage agent",
+  instruction: "Look at it",
+}
+
+describe("TriggerRunsPanel", () => {
   it("links workflow runs to the run page and agent runs to the session", async () => {
     jest.mocked(triggersListTriggerRuns).mockResolvedValue({
       items: [
@@ -79,7 +110,7 @@ describe("TriggerRunsSections", () => {
     })
 
     renderWithClient(
-      <TriggerRunsSections workspaceId="workspace-1" trigger={TRIGGER} />
+      <TriggerRunsPanel workspaceId="workspace-1" trigger={TRIGGER} />
     )
 
     expect(
@@ -93,13 +124,100 @@ describe("TriggerRunsSections", () => {
       "/workspaces/workspace-1/agents/preset-1?tab=live-chat&session=session-1"
     )
     expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled()
-    expect(await screen.findByText("No stopped events.")).toBeInTheDocument()
+    // Runs only: stopped events are their own tab.
+    expect(triggersListTriggerStoppedEvents).not.toHaveBeenCalled()
   })
 
-  it("shows stopped events with their error", async () => {
+  it("explains a missing run read scope", async () => {
+    jest
+      .mocked(triggersListTriggerRuns)
+      .mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }))
+
+    renderWithClient(
+      <TriggerRunsPanel
+        workspaceId="workspace-1"
+        trigger={{ ...TRIGGER, kind: "webhook" }}
+      />
+    )
+
+    expect(
+      await screen.findByText(/You need permission to view workflow runs/)
+    ).toBeInTheDocument()
+  })
+
+  it("filters by status, and by target only when there are several", async () => {
     jest
       .mocked(triggersListTriggerRuns)
       .mockResolvedValue({ items: [], has_more: false })
+
+    const { unmount } = renderWithClient(
+      <TriggerRunsPanel
+        workspaceId="workspace-1"
+        trigger={{ ...TRIGGER, bindings: [WORKFLOW_BINDING] }}
+      />
+    )
+    expect(await screen.findByText(/No runs yet/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Target" })).toBeNull()
+
+    await userEvent.click(screen.getByRole("button", { name: "Status" }))
+    await userEvent.click(await screen.findByText("Failed"))
+    await waitFor(() =>
+      expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: ["FAILED"] })
+      )
+    )
+    expect(
+      await screen.findByText("No runs match these filters.")
+    ).toBeInTheDocument()
+    unmount()
+
+    renderWithClient(
+      <TriggerRunsPanel
+        workspaceId="workspace-1"
+        trigger={{ ...TRIGGER, bindings: [WORKFLOW_BINDING, AGENT_BINDING] }}
+      />
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Target" }))
+    // Each workflow by name, every agent as one entry.
+    expect(await screen.findByText("Scan file")).toBeInTheDocument()
+    expect(screen.queryByText("Triage agent")).toBeNull()
+    await userEvent.click(screen.getByText("Agents"))
+    await waitFor(() =>
+      expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({ targetType: "agent", workflowId: undefined })
+      )
+    )
+    // One target at a time: picking a workflow replaces Agents.
+    await userEvent.click(screen.getByText("Scan file"))
+    await waitFor(() =>
+      expect(triggersListTriggerRuns).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          targetType: undefined,
+          workflowId: "wf_2phKGOsJwY2Mc8rJj98a2r",
+        })
+      )
+    )
+  })
+
+  it("keeps Load more on an empty page that has more after it", async () => {
+    // Child runs are filtered out of a page, so one can come back empty.
+    jest
+      .mocked(triggersListTriggerRuns)
+      .mockResolvedValue({ items: [], has_more: true, next_cursor: "next" })
+
+    renderWithClient(
+      <TriggerRunsPanel workspaceId="workspace-1" trigger={TRIGGER} />
+    )
+
+    expect(
+      await screen.findByRole("button", { name: "Load more" })
+    ).toBeEnabled()
+    expect(screen.queryByText(/No runs yet/)).not.toBeInTheDocument()
+  })
+})
+
+describe("TriggerStoppedEventsPanel", () => {
+  it("shows stopped events with their error", async () => {
     jest.mocked(triggersListTriggerStoppedEvents).mockResolvedValue({
       items: [
         {
@@ -111,83 +229,20 @@ describe("TriggerRunsSections", () => {
       has_more: false,
     })
 
-    renderWithClient(
-      <TriggerRunsSections workspaceId="workspace-1" trigger={TRIGGER} />
-    )
+    renderWithClient(<StoppedEvents trigger={TRIGGER} />)
 
     expect(await screen.findByText(/^Event received/)).toBeInTheDocument()
     expect(screen.getByText("8 attempts")).toBeInTheDocument()
     expect(
       screen.getByText("binding b: RPCError: unavailable")
     ).toBeInTheDocument()
-    expect(screen.getByText(/No runs yet/)).toBeInTheDocument()
   })
 
-  it("explains a missing run read scope and skips stopped events for other kinds", async () => {
-    jest
-      .mocked(triggersListTriggerRuns)
-      .mockRejectedValue(Object.assign(new Error("Forbidden"), { status: 403 }))
+  it("says when there are none", async () => {
+    renderWithClient(<StoppedEvents trigger={TRIGGER} />)
 
-    renderWithClient(
-      <TriggerRunsSections
-        workspaceId="workspace-1"
-        trigger={{ ...TRIGGER, kind: "webhook" }}
-      />
-    )
-
-    expect(
-      await screen.findByText(/You need permission to view workflow runs/)
-    ).toBeInTheDocument()
-    expect(screen.queryByText("Stopped events")).not.toBeInTheDocument()
-    expect(triggersListTriggerStoppedEvents).not.toHaveBeenCalled()
+    expect(await screen.findByText("No stopped events.")).toBeInTheDocument()
   })
-})
-
-it("shows Recent runs for schedules, without stopped events", async () => {
-  jest.mocked(triggersListTriggerRuns).mockResolvedValue({
-    items: [
-      {
-        target_type: "workflow",
-        target_name: "Nightly report",
-        wf_exec_id: "wf_abc/sch-0123-2026-11-28T07:52:00Z",
-        workflow_id: "wf_abc",
-        status: "COMPLETED",
-        start_time: "2026-11-28T07:52:00Z",
-      },
-    ],
-    has_more: false,
-  })
-
-  renderWithClient(
-    <TriggerRunsSections
-      workspaceId="workspace-1"
-      trigger={{ ...TRIGGER, kind: "schedule" }}
-    />
-  )
-
-  expect(
-    await screen.findByRole("link", { name: "Nightly report" })
-  ).toHaveAttribute(
-    "href",
-    "/workspaces/workspace-1/workflows/wf_abc/executions/sch-0123-2026-11-28T07:52:00Z"
-  )
-  expect(screen.getByText("Recent runs")).toBeInTheDocument()
-  expect(screen.queryByText("Stopped events")).not.toBeInTheDocument()
-  expect(triggersListTriggerStoppedEvents).not.toHaveBeenCalled()
-})
-
-it("keeps Load more on an empty page that has more after it", async () => {
-  // Child runs are filtered out of a page, so one can come back empty.
-  jest
-    .mocked(triggersListTriggerRuns)
-    .mockResolvedValue({ items: [], has_more: true, next_cursor: "next" })
-
-  renderWithClient(
-    <TriggerRunsSections workspaceId="workspace-1" trigger={TRIGGER} />
-  )
-
-  expect(await screen.findByRole("button", { name: "Load more" })).toBeEnabled()
-  expect(screen.queryByText(/No runs yet/)).not.toBeInTheDocument()
 })
 
 describe("StartedByTrigger", () => {

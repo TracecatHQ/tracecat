@@ -3,9 +3,12 @@
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useRef, useState } from "react"
-import type { TriggerKind, TriggerRead } from "@/client"
+import type { TriggerRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import type { TriggerConfig } from "@/components/triggers/trigger-kind-types"
+import type {
+  ShownTriggerKind,
+  TriggerConfig,
+} from "@/components/triggers/trigger-kind-types"
 import {
   getTriggerKind,
   TRIGGER_KIND_LIST,
@@ -25,6 +28,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/use-toast"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import { useTriggerMutations } from "@/hooks/use-triggers"
 import {
   type TriggerKindAccess,
@@ -83,7 +87,8 @@ export function CreateTriggerDialog({
   const { createTrigger } = useTriggerMutations(workspaceId)
   const kindAccess = useTriggerKindAccess()
   const hasScopes = useHasScopes()
-  const [kind, setKind] = useState<TriggerKind | null>(null)
+  const { hasEntitlement } = useEntitlements()
+  const [kind, setKind] = useState<ShownTriggerKind | null>(null)
   const [name, setName] = useState("")
   const [submitting, setSubmitting] = useState(false)
   // State lags a fast double submit by a render; the ref doesn't.
@@ -169,7 +174,15 @@ export function CreateTriggerDialog({
             <div className="space-y-2">
               {TRIGGER_KIND_LIST.map((option) => {
                 const access = kindAccess(option.entitlement)
-                const permitted = hasScopes(option.scopes.create) === true
+                if (option.hiddenWhenLocked && access !== "enabled") {
+                  return null
+                }
+                const permitted =
+                  hasScopes(option.scopes.create) === true ||
+                  (option.targetsEntitlement !== undefined &&
+                    option.targetsScopes !== undefined &&
+                    hasEntitlement(option.targetsEntitlement) &&
+                    hasScopes(option.targetsScopes.create) === true)
                 const note =
                   KIND_ACCESS_NOTE[access] ??
                   (permitted ? null : "No permission")

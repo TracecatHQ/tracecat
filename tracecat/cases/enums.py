@@ -188,6 +188,15 @@ class CaseCommentAgentInvocationStatus(StrEnum):
     FAILED = "failed"
 
 
+class CaseListLayout(StrEnum):
+    """How the cases page lays out the case list."""
+
+    MINIMAL = "minimal"
+    """Rows grouped into collapsible status sections."""
+    COLUMNS = "columns"
+    """One flat table with a header for each column."""
+
+
 class CaseViewVisibility(StrEnum):
     """Who can see a saved case view."""
 

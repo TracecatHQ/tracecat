@@ -30,7 +30,7 @@ import {
   type ChannelBotPlatformInstall,
   type ChannelBotProvider,
   type CursorPaginatedResponse_AgentChannelRouteRead_,
-  type InboxChannelThread,
+  type SessionChannelThread,
 } from "@/client"
 import type { SlackPlacement } from "@/components/agents/agent-slack-badges"
 import {
@@ -403,7 +403,7 @@ export function useChannelBotReadsAllowed(): boolean {
  */
 export function useChannelThreadChannel(
   workspaceId: string,
-  channelThread: InboxChannelThread
+  channelThread: SessionChannelThread
 ): ChannelBotChannel | undefined {
   const enabled = useChannelBotReadsAllowed()
   const botId = channelThread.bot_id

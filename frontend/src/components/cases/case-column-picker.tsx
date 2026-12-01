@@ -2,8 +2,10 @@
 
 import {
   ChevronDown,
+  Columns3Icon,
   ListIcon,
   ListTreeIcon,
+  Rows3Icon,
   SlidersHorizontalIcon,
   TextIcon,
   TimerIcon,
@@ -13,6 +15,7 @@ import type {
   CaseDropdownDefinitionRead,
   CaseDurationDefinitionRead,
   CaseFieldReadMinimal,
+  CaseListLayout,
 } from "@/client"
 import { DynamicLucideIcon } from "@/components/dynamic-lucide-icon"
 import {
@@ -21,6 +24,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
+import { type ToggleTabOption, ToggleTabs } from "@/components/ui/toggle-tabs"
 import { cn } from "@/lib/utils"
 
 const MAX_VISIBLE_COLUMNS = 4
@@ -72,7 +76,32 @@ interface CaseColumnPickerProps {
   includesSubCases?: boolean
   hierarchyDisabled?: boolean
   onIncludeSubCasesChange?: (value: boolean) => void
+  layout?: CaseListLayout
+  onLayoutChange?: (layout: CaseListLayout) => void
 }
+
+const LAYOUT_OPTIONS: ToggleTabOption<CaseListLayout>[] = [
+  {
+    value: "minimal",
+    content: (
+      <span className="flex items-center gap-1.5">
+        <Rows3Icon className="size-3.5" />
+        Minimal
+      </span>
+    ),
+    tooltip: "Rows grouped by status",
+  },
+  {
+    value: "columns",
+    content: (
+      <span className="flex items-center gap-1.5">
+        <Columns3Icon className="size-3.5" />
+        Columns
+      </span>
+    ),
+    tooltip: "One table with column headers",
+  },
+]
 
 export function CaseColumnPicker({
   dropdownDefinitions,
@@ -83,6 +112,8 @@ export function CaseColumnPicker({
   includesSubCases = false,
   hierarchyDisabled = false,
   onIncludeSubCasesChange,
+  layout = "minimal",
+  onLayoutChange,
 }: CaseColumnPickerProps) {
   const [open, setOpen] = useState(false)
 
@@ -128,7 +159,11 @@ export function CaseColumnPicker({
   ).length
   const isAtLimit = selectedCount >= MAX_VISIBLE_COLUMNS
 
-  if (columnOptions.length === 0 && !onIncludeSubCasesChange) {
+  if (
+    columnOptions.length === 0 &&
+    !onIncludeSubCasesChange &&
+    !onLayoutChange
+  ) {
     return null
   }
 
@@ -158,6 +193,18 @@ export function CaseColumnPicker({
         align="end"
         sideOffset={4}
       >
+        {onLayoutChange && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium">
+            <span>Layout</span>
+            <ToggleTabs
+              options={LAYOUT_OPTIONS}
+              value={layout}
+              onValueChange={onLayoutChange}
+              size="sm"
+              showTooltips
+            />
+          </div>
+        )}
         {onIncludeSubCasesChange && (
           <label
             className={cn(

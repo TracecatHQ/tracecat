@@ -1,17 +1,20 @@
 """The trigger event dispatcher drains the outbox, retries, and replays cleanly."""
 
 import asyncio
+import time
 import uuid
 from collections.abc import AsyncGenerator
+from datetime import timedelta
 
 import pytest
 from temporalio import activity
 from temporalio.client import WorkflowExecutionStatus
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Replayer, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from tracecat.background.sandbox import new_sandbox_runner
+from tracecat.triggers import dispatcher as dispatcher_module
 from tracecat.triggers.dispatcher import (
     TRIGGER_EVENT_DISPATCHER_ID,
     TriggerEventDispatcher,
@@ -81,3 +84,46 @@ async def test_dispatcher_retries_failed_batches_and_replays(
         workflow_runner=new_sandbox_runner(),
     ).replay_workflow(history, raise_on_replay_failure=False)
     assert result.replay_failure is None
+
+
+@pytest.mark.anyio
+async def test_a_dispatch_that_stops_heartbeating_is_retried(
+    env: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker that dies mid-dispatch stops heartbeating; Temporal retries it."""
+    # Unsandboxed, so the workflow reads the patched timeout.
+    monkeypatch.setattr(dispatcher_module, "_HEARTBEAT_TIMEOUT", timedelta(seconds=2))
+    task_queue = f"trigger-event-dispatcher-{uuid.uuid4()}"
+    attempts: list[tuple[int, float]] = []
+    retried = asyncio.Event()
+    waits: list[None] = []
+
+    @activity.defn(name="wait_for_trigger_events")
+    async def wait_for_rows() -> bool:
+        waits.append(None)
+        return len(waits) == 1
+
+    @activity.defn(name="dispatch_trigger_event_batch")
+    async def dispatch_events() -> int:
+        attempts.append((activity.info().attempt, time.monotonic()))
+        if activity.info().attempt == 1:
+            activity.heartbeat()
+            # The worker is gone: no more heartbeats, no result.
+            await asyncio.Event().wait()
+        retried.set()
+        return 1
+
+    async with Worker(
+        env.client,
+        task_queue=task_queue,
+        workflows=[TriggerEventDispatcher],
+        activities=[wait_for_rows, dispatch_events],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ):
+        await ensure_trigger_event_dispatcher(env.client, task_queue)
+        handle = env.client.get_workflow_handle(TRIGGER_EVENT_DISPATCHER_ID)
+        await asyncio.wait_for(retried.wait(), timeout=30)
+        await handle.terminate(reason="test complete")
+
+    assert [attempt for attempt, _ in attempts] == [1, 2]
+    assert attempts[1][1] - attempts[0][1] >= 2

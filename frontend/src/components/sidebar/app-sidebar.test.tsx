@@ -32,6 +32,13 @@ jest.mock("@/hooks/use-pending-approvals-count", () => ({
 jest.mock("@/hooks/use-case-views", () => ({
   useCaseViews: () => ({ pinned: [] }),
 }))
+let pinnedSessionViews: { id: string; name: string }[] = []
+jest.mock("@/hooks/use-saved-views", () => ({
+  SAVED_VIEW_PARAM: "view",
+  useSavedViews: (resource: string) => ({
+    pinned: resource === "sessions" ? pinnedSessionViews : [],
+  }),
+}))
 jest.mock("@/providers/workspace-id", () => ({
   useWorkspaceId: () => "workspace-1",
 }))
@@ -53,6 +60,7 @@ beforeAll(() => {
 beforeEach(() => {
   scopes = { "workflow:read": true, "trigger:read": true }
   entitlements = []
+  pinnedSessionViews = []
 })
 
 function renderSidebar() {
@@ -85,5 +93,28 @@ describe("AppSidebar Triggers item", () => {
     expect(
       screen.queryByRole("link", { name: "Triggers" })
     ).not.toBeInTheDocument()
+  })
+})
+
+describe("AppSidebar Sessions item", () => {
+  it("links to sessions and lists pinned session views under it", () => {
+    scopes["agent:read"] = true
+    pinnedSessionViews = [
+      { id: "approval_required", name: "Approval required" },
+    ]
+
+    renderSidebar()
+
+    expect(screen.getByRole("link", { name: "Sessions" })).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/sessions"
+    )
+    expect(
+      screen.getByRole("link", { name: "Approval required" })
+    ).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-1/sessions?view=approval_required"
+    )
+    expect(screen.queryByRole("link", { name: "Inbox" })).toBeNull()
   })
 })

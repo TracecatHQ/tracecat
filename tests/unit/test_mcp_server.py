@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import logging
 import re
 import uuid
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -16,9 +17,14 @@ import pytest
 import yaml
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import AuthorizationError, ToolError
+from fastmcp.server.auth import AccessToken
+from fastmcp.server.context import Context
 from fastmcp.server.middleware.middleware import MiddlewareContext
+from fastmcp.server.middleware.rate_limiting import RateLimitError
 from fastmcp.tools import ToolResult
 from mcp import McpError
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -30,6 +36,8 @@ from tracecat_ee.cases.views.service import CaseViewPermissionError
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 import tracecat.mcp.auth as mcp_auth
+from tracecat import __version__ as APP_VERSION
+from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -44,6 +52,10 @@ from tracecat.agent.preset.schemas import (
     AgentPresetChannelToolsRead,
     AgentPresetRead,
 )
+from tracecat.agent.session.view_schemas import (
+    AgentSessionViewQuery,
+    AgentSessionViewRead,
+)
 from tracecat.agent.skill.schemas import (
     SkillDownloadPreparedFile,
     SkillDownloadPreparedResponse,
@@ -57,7 +69,12 @@ from tracecat.agent.skill.schemas import (
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
 from tracecat.auth.types import Role
-from tracecat.cases.enums import CaseFieldReadType, CaseVerdict, CaseViewVisibility
+from tracecat.cases.enums import (
+    CaseFieldReadType,
+    CaseListLayout,
+    CaseVerdict,
+    CaseViewVisibility,
+)
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
@@ -84,7 +101,9 @@ from tracecat.managed_resources.guard import (
 from tracecat.mcp.middleware import (
     MCPErrorHandlingMiddleware,
     MCPLoggingMiddleware,
+    MCPRateLimitingMiddleware,
 )
+from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.service import TablesService
@@ -95,6 +114,7 @@ from tracecat.validation.schemas import (
     ValidationResult,
     ValidationResultType,
 )
+from tracecat.views.schemas import ViewVisibility
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
     TriggerType,
@@ -107,6 +127,10 @@ from tracecat.workflow.executions.shaping import (
     MAX_EVENT_RESULT_CHARS,
     select_execution_events,
     window_result_text,
+)
+from tracecat.workflow.executions.view_schemas import (
+    WorkflowRunViewQuery,
+    WorkflowRunViewRead,
 )
 from tracecat.workflow.management import layout as layout_module
 from tracecat.workflow.management.schemas import ExternalWorkflowDefinition
@@ -228,6 +252,25 @@ def resolved_workflow_editor(monkeypatch: pytest.MonkeyPatch) -> None:
         return workspace_id, role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+
+@pytest.fixture(autouse=True)
+def no_mcp_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests that call the shared ``mcp`` server off its rate limiter.
+
+    The limiter keeps per-process token buckets, so calls from unrelated tests
+    would otherwise drain the same "anonymous" bucket. The limiter has its own
+    tests below.
+    """
+    monkeypatch.setattr(
+        mcp_server.mcp,
+        "middleware",
+        [
+            mw
+            for mw in mcp_server.mcp.middleware
+            if not isinstance(mw, MCPRateLimitingMiddleware)
+        ],
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -4469,6 +4512,7 @@ async def test_create_case_view_validates_and_saves(
         visibility="workspace",
         order_by="created_at",
         sort="asc",
+        layout="columns",
     )
 
     assert result == _TOOL_VIEW
@@ -4477,6 +4521,7 @@ async def test_create_case_view_validates_and_saves(
     assert params.visibility == CaseViewVisibility.WORKSPACE
     assert params.query.tags == ["phishing"]
     assert (params.order_by, params.sort) == ("created_at", "asc")
+    assert params.layout == CaseListLayout.COLUMNS
 
 
 @pytest.mark.anyio
@@ -4516,6 +4561,32 @@ async def test_update_case_view_sends_only_the_changes(
     assert view_id == _TOOL_VIEW.id
     assert isinstance(params, CaseViewUpdate)
     assert params.model_fields_set == {"visibility", "order_by"}
+
+
+@pytest.mark.anyio
+async def test_update_case_view_sets_and_rejects_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    update_view = AsyncMock(return_value=_TOOL_VIEW)
+    workspace_id = _case_view_tool_env(
+        monkeypatch, SimpleNamespace(update_view=update_view)
+    )
+
+    await _tool(mcp_server.update_case_view)(
+        workspace_id=workspace_id,
+        view_id=_TOOL_VIEW.id,
+        changes={"layout": "columns"},
+    )
+    _, params = update_view.await_args_list[0].args
+    assert params.layout == CaseListLayout.COLUMNS
+
+    with pytest.raises(ToolError, match="layout"):
+        await _tool(mcp_server.update_case_view)(
+            workspace_id=workspace_id,
+            view_id=_TOOL_VIEW.id,
+            changes={"layout": "grid"},
+        )
+    assert update_view.await_count == 1
 
 
 @pytest.mark.anyio
@@ -4976,6 +5047,7 @@ async def test_run_case_task(monkeypatch):
         id=task_id,
         case_id=case_id,
         workflow_id=wf_id,
+        response_action=None,
         default_trigger_values={"env": "prod"},
     )
 
@@ -5047,6 +5119,240 @@ async def test_run_case_task(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_run_case_task_runs_registry_action(monkeypatch):
+    """A task attached to a response action that runs a registry action runs it as a one-step workflow."""
+    ws_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+    response_action_id = uuid.uuid4()
+    response_action = SimpleNamespace(
+        id=response_action_id, action_name="core.transform.reshape"
+    )
+    existing_task = SimpleNamespace(
+        id=task_id,
+        case_id=case_id,
+        workflow_id=None,
+        response_action=response_action,
+        default_trigger_values={"value": "default"},
+    )
+
+    async def _resolve(_workspace_id):
+        return ws_id, SimpleNamespace()
+
+    async def _get_task(parsed_task_id):
+        return existing_task
+
+    built: dict[str, Any] = {}
+
+    class _ResponseActions:
+        def __init__(self, session, role):
+            pass
+
+        async def build_run_target(self, target):
+            built["target"] = target
+            return SimpleNamespace(
+                dsl="dsl",
+                wf_id=mcp_server.WorkflowUUID.new(response_action_id),
+                registry_lock=None,
+            )
+
+    started: dict[str, Any] = {}
+    execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
+
+    class _ExecService:
+        async def create_workflow_execution_wait_for_start(self, **kwargs):
+            started.update(kwargs)
+            return {
+                "wf_id": response_action_id,
+                "wf_exec_id": execution_id,
+                "message": "Workflow started",
+            }
+
+    async def _connect(*, role):
+        return _ExecService()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTasksService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(get_task=_get_task, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "ResponseActionsService", _ResponseActions)
+    monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
+    required_scopes: list[str] = []
+    monkeypatch.setattr(
+        mcp_server, "check_scopes", lambda _role, scope: required_scopes.append(scope)
+    )
+
+    result = await _tool(mcp_server.run_case_task)(
+        workspace_id=str(ws_id),
+        case_id=str(case_id),
+        task_id=str(task_id),
+        inputs={"value": "override"},
+    )
+    assert required_scopes == ["workflow:execute"]
+
+    payload = _payload(result)
+    assert payload["execution_id"] == execution_id
+    # Run inputs reach the action through TRIGGER, never as its arguments
+    assert built["target"] is response_action
+    assert started["payload"] == {
+        "value": "override",
+        "case_id": str(case_id),
+        "task_id": str(task_id),
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_create_case_comment_forwards_response_action(monkeypatch):
+    """A comment can run a response action, the way a / command does."""
+    case_id = uuid.uuid4()
+    response_action_id = uuid.uuid4()
+    case = SimpleNamespace(id=case_id)
+    created: dict[str, Any] = {}
+
+    async def _get_case(_case_id):
+        return case
+
+    class _Comments:
+        def __init__(self, session, role):
+            pass
+
+        async def create_comment(self, comment_case, params):
+            created["case"] = comment_case
+            created["params"] = params
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(get_case=_get_case, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "CaseCommentsService", _Comments)
+
+    await _tool(mcp_server.create_case_comment)(
+        workspace_id=str(uuid.uuid4()),
+        case_id=str(case_id),
+        content="",
+        response_action_id=str(response_action_id),
+    )
+
+    assert created["case"] is case
+    assert created["params"].response_action_id == response_action_id
+    assert created["params"].workflow_id is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_response_action_tools_call_service(monkeypatch):
+    """list, create, and update response action tools delegate to the service."""
+    response_action_id = uuid.uuid4()
+    read = mcp_server.ResponseActionRead(
+        id=response_action_id,
+        kind=mcp_server.ResponseActionKind.ACTION,
+        title="Reshape",
+        action_name="core.transform.reshape",
+        args={"value": "x"},
+        task_count=0,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    calls: dict[str, Any] = {}
+
+    class _Service:
+        async def list_response_actions(self, **kwargs):
+            calls["list"] = kwargs
+            return mcp_server.Page(items=[read], next_cursor=None, prev_cursor=None)
+
+        async def create_response_action(self, params):
+            calls["create"] = params
+            return SimpleNamespace(id=response_action_id)
+
+        async def update_response_action(self, parsed_id, params):
+            calls["update"] = (parsed_id, params)
+            return SimpleNamespace(id=response_action_id)
+
+        async def to_read(self, response_actions):
+            return [read]
+
+    monkeypatch.setattr(
+        mcp_server,
+        "ResponseActionsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(_Service())),
+    )
+    workspace_id = str(uuid.uuid4())
+
+    listed = _payload(
+        await _tool(mcp_server.list_response_actions)(
+            workspace_id=workspace_id, search="resh", kind="action", descending=True
+        )
+    )
+    assert listed["items"][0]["action_name"] == "core.transform.reshape"
+    assert calls["list"]["kind"] == mcp_server.ResponseActionKind.ACTION
+    assert calls["list"]["search"] == "resh"
+    assert calls["list"]["descending"] is True
+
+    created = _payload(
+        await _tool(mcp_server.create_response_action)(
+            workspace_id=workspace_id,
+            action_name="core.transform.reshape",
+            args={"value": "x"},
+        )
+    )
+    assert created["id"] == str(response_action_id)
+    assert calls["create"].action_name == "core.transform.reshape"
+
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id=str(response_action_id), args={}
+    )
+    updated_id, update = calls["update"]
+    assert updated_id == response_action_id
+    assert update.model_fields_set == {"args"}
+    assert update.args is None
+
+    # Fields left out are not sent, so saved arguments survive other edits
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        title="Contain host",
+        description="",
+    )
+    _, update = calls["update"]
+    assert update.model_fields_set == {"title", "description"}
+    assert update.title == "Contain host"
+    assert update.description is None
+
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        icon="lucide:shield-check",
+        icon_color="",
+    )
+    _, update = calls["update"]
+    assert update.icon == "lucide:shield-check"
+    assert "icon_color" in update.model_fields_set
+    assert update.icon_color is None
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id=str(response_action_id),
+            icon="not-an-icon",
+        )
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_response_action)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 async def test_run_case_task_wrong_case(monkeypatch):
     """Running a task belonging to a different case should fail."""
@@ -5057,6 +5363,7 @@ async def test_run_case_task_wrong_case(monkeypatch):
         id=task_id,
         case_id=uuid.uuid4(),  # Different case
         workflow_id=uuid.uuid4(),
+        response_action=None,
         default_trigger_values=None,
     )
 
@@ -5361,41 +5668,144 @@ async def test_timeout_middleware_raises_on_slow_calls():
         await mw.on_call_tool(ctx, _call_next)
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("has_context", "claims", "expected"),
-    [
-        pytest.param(
-            True, {"email": "user@example.com"}, "user@example.com", id="email"
-        ),
-        pytest.param(
-            True,
-            {"upstream_claims": {"email": " user@example.com "}},
-            "user@example.com",
-            id="upstream-claims-email",
-        ),
-        pytest.param(
-            True, {"client_id": "tracecat-client"}, "tracecat-client", id="client-id"
-        ),
-        pytest.param(True, None, "anonymous", id="no-token"),
-        pytest.param(False, None, "anonymous", id="no-context"),
-    ],
-)
-async def test_get_mcp_client_id(
-    has_context: bool, claims: dict[str, object] | None, expected: str
-) -> None:
-    from fastmcp.server.context import Context
+@contextlib.contextmanager
+def _signed_in_as(token: AccessToken | None) -> Iterator[None]:
+    """Set the MCP SDK's per-request auth context, as its bearer middleware does."""
+    reset = auth_context_var.set(
+        AuthenticatedUser(token) if token is not None else None
+    )
+    try:
+        yield
+    finally:
+        auth_context_var.reset(reset)
 
-    from tracecat.mcp.middleware import get_mcp_client_id
 
-    token = SimpleNamespace(claims=claims) if claims is not None else None
-    fastmcp_ctx = SimpleNamespace(get_access_token=lambda: token)
-    ctx = MiddlewareContext(
+def _oauth_token(claims: dict[str, Any]) -> AccessToken:
+    return AccessToken(
+        token="oauth-token", client_id="oauth-client", scopes=[], claims=claims
+    )
+
+
+def _rate_limit_context() -> MiddlewareContext[CallToolRequestParams]:
+    """A middleware context with a real FastMCP ``Context``, as in a live request."""
+    return MiddlewareContext(
         message=CallToolRequestParams(name="t", arguments=None),
-        fastmcp_context=cast(Context, fastmcp_ctx) if has_context else None,
+        fastmcp_context=Context(FastMCP("rate-limit-test")),
         method="tools/call",
     )
-    assert get_mcp_client_id(ctx) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        pytest.param(
+            _oauth_token({"email": "user@example.com", "client_id": "claude"}),
+            "user@example.com",
+            id="oauth-email",
+        ),
+        pytest.param(
+            _oauth_token({"upstream_claims": {"email": " user@example.com "}}),
+            "user@example.com",
+            id="oauth-upstream-claims-email",
+        ),
+        pytest.param(
+            _oauth_token({"sub": "user-sub", "client_id": "claude"}),
+            "user-sub",
+            id="oauth-no-email-uses-subject",
+        ),
+        pytest.param(
+            _oauth_token({"client_id": "claude"}), "claude", id="oauth-claims-client-id"
+        ),
+        pytest.param(_oauth_token({}), "oauth-client", id="oauth-token-client-id"),
+        pytest.param(None, "anonymous", id="no-token"),
+    ],
+)
+async def test_get_mcp_client_id(token: AccessToken | None, expected: str) -> None:
+    from tracecat.mcp.middleware import get_mcp_client_id
+
+    with _signed_in_as(token):
+        assert get_mcp_client_id(_rate_limit_context()) == expected
+
+
+@pytest.mark.anyio
+async def test_get_mcp_client_id_keys_a_personal_access_token_by_its_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.mcp.middleware import get_mcp_client_id
+
+    identity = SimpleNamespace(
+        key_id="key123",
+        user_id=uuid.uuid4(),
+        email="pat-user@example.com",
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        expires_at=None,
+    )
+    monkeypatch.setattr(
+        mcp_auth,
+        "verify_mcp_personal_access_token",
+        AsyncMock(return_value=identity),
+    )
+    token = await mcp_auth.MCPPATTokenVerifier().verify_token(f"{MCP_PAT_PREFIX}secret")
+    assert token is not None
+
+    with _signed_in_as(token):
+        assert get_mcp_client_id(_rate_limit_context()) == "pat-user@example.com"
+
+
+@pytest.mark.anyio
+async def test_mcp_rate_limit_throttles_each_principal_on_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tracecat.mcp.middleware as mcp_middleware
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_middleware, "logger", log)
+    limiter = MCPRateLimitingMiddleware(max_requests_per_second=0.001, burst_capacity=2)
+    call_next = AsyncMock(return_value="ok")
+    alice = _oauth_token({"email": "alice@example.com"})
+    bob = _oauth_token({"email": "bob@example.com"})
+
+    with _signed_in_as(alice):
+        for _ in range(2):
+            assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+        with pytest.raises(
+            RateLimitError, match="Rate limit exceeded for client: alice@example.com"
+        ):
+            await limiter.on_request(_rate_limit_context(), call_next)
+    log.warning.assert_called_once_with(
+        "MCP request refused by rate limit",
+        client_id="alice@example.com",
+        method="tools/call",
+    )
+
+    with _signed_in_as(bob):
+        assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+    with _signed_in_as(None):
+        assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+    assert set(limiter.limiters) == {
+        "alice@example.com",
+        "bob@example.com",
+        "anonymous",
+    }
+
+
+def test_mcp_server_runs_the_rate_limiter_before_tracecat_middleware(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Undo the autouse ``no_mcp_rate_limit`` filter to see the real pipeline.
+    monkeypatch.undo()
+    tracecat_middleware = [
+        mw
+        for mw in mcp_server.mcp.middleware
+        if type(mw).__module__.startswith("tracecat.")
+    ]
+    assert isinstance(tracecat_middleware[0], MCPRateLimitingMiddleware)
+    assert (
+        sum(isinstance(mw, MCPRateLimitingMiddleware) for mw in tracecat_middleware)
+        == 1
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -10464,6 +10874,39 @@ async def test_create_trigger_accepts_a_schedule_config(
 
 
 @pytest.mark.anyio
+async def test_create_trigger_accepts_a_case_trigger_with_no_workflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A case trigger config without ``workflow_id`` reaches the service as a
+    case trigger with no workflow of its own; the service checks the plan."""
+    trigger_id, read = uuid.uuid4(), object()
+    create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
+    _patch_triggers(
+        monkeypatch,
+        create_trigger=create_trigger,
+        get_trigger=AsyncMock(return_value=read),
+    )
+    config = mcp_server.TriggerCreate.model_validate(
+        {
+            "name": "x",
+            "config": {"kind": "case_trigger", "event_types": ["case_updated"]},
+        }
+    ).config
+
+    result = await _call_trigger_tool(
+        "create_trigger", name="Case triage", config=config
+    )
+
+    assert result is read
+    [call] = create_trigger.await_args_list
+    params = call.args[0]
+    assert params.config.kind is mcp_server.TriggerKind.CASE_TRIGGER
+    assert params.config.workflow_id is None
+    assert [e.value for e in params.config.event_types] == ["case_updated"]
+    assert "status" not in params.model_fields_set
+
+
+@pytest.mark.anyio
 async def test_trigger_tools_take_the_webhook_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -10505,6 +10948,40 @@ async def test_trigger_tools_take_the_webhook_kind(
     assert params.config.allowlisted_cidrs == ["10.0.0.1/32"]
     [list_call] = list_triggers.await_args_list
     assert list_call.kwargs["kind"] is mcp_server.TriggerKind.WEBHOOK
+
+
+@pytest.mark.anyio
+async def test_update_trigger_sets_webhook_wait_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wait mode travels in the webhook config; the service checks the plan."""
+    trigger_id, read = uuid.uuid4(), object()
+    update_trigger = AsyncMock()
+    _patch_triggers(
+        monkeypatch,
+        update_trigger=update_trigger,
+        get_trigger=AsyncMock(return_value=read),
+    )
+    workflow_id = uuid.uuid4()
+    config = mcp_server.TriggerUpdate.model_validate(
+        {
+            "config": {
+                "kind": "webhook",
+                "workflow_id": str(workflow_id),
+                "awaitable": False,
+            }
+        }
+    ).config
+
+    result = await _call_trigger_tool(
+        "update_trigger", trigger_id=str(trigger_id), config=config
+    )
+
+    assert result is read
+    [call] = update_trigger.await_args_list
+    params = call.args[1]
+    assert params.config.awaitable is False
+    assert params.config.model_fields_set == {"kind", "workflow_id", "awaitable"}
 
 
 @pytest.mark.anyio
@@ -10551,6 +11028,51 @@ async def test_trigger_tools_take_the_case_trigger_kind(
 
 
 @pytest.mark.anyio
+async def test_trigger_tools_take_the_table_kind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trigger_id, read = uuid.uuid4(), object()
+    create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
+    list_triggers = AsyncMock(return_value=TriggerListResponse(items=[]))
+    _patch_triggers(
+        monkeypatch,
+        entitled=False,
+        create_trigger=create_trigger,
+        get_trigger=AsyncMock(return_value=read),
+        list_triggers=list_triggers,
+    )
+    table_id = uuid.uuid4()
+    config = mcp_server.TriggerCreate.model_validate(
+        {
+            "name": "x",
+            "config": {
+                "kind": "table",
+                "table_id": str(table_id),
+                "operations": ["update", "insert"],
+                "filter": {"and": [{"field": "severity", "op": "eq", "value": "high"}]},
+            },
+        }
+    ).config
+
+    result = await _call_trigger_tool("create_trigger", name="High", config=config)
+    await _call_trigger_tool("list_triggers", kind="table")
+
+    assert result is read
+    [call] = create_trigger.await_args_list
+    params = call.args[0]
+    assert params.config.kind is mcp_server.TriggerKind.TABLE
+    assert params.config.table_id == table_id
+    assert [op.value for op in params.config.operations] == ["insert", "update"]
+    [list_call] = list_triggers.await_args_list
+    assert list_call.kwargs["kind"] is mcp_server.TriggerKind.TABLE
+
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    kinds = tools["list_triggers"].parameters["properties"]["kind"]["anyOf"][0]["enum"]
+    assert "table" in kinds
+    assert "table_triggers" in (tools["create_trigger"].description or "")
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("tool_name", list(_TRIGGER_TOOL_ARGUMENTS))
 async def test_trigger_tools_need_their_scope(
     monkeypatch: pytest.MonkeyPatch, tool_name: str
@@ -10579,10 +11101,15 @@ async def test_list_triggers_passes_its_filters_to_the_service(
         source_id=source_id,
         workflow_id=str(workflow_id),
         agent_preset_id=preset_id,
+        status="online",
+        search="uploads",
+        order_by="name",
+        sort="desc",
         limit=5,
     )
 
     assert result.items == []
+    assert result.counts == []
     [call] = list_triggers.await_args_list
     assert call.args[0].limit == 5
     assert call.kwargs == {
@@ -10590,7 +11117,42 @@ async def test_list_triggers_passes_its_filters_to_the_service(
         "source_id": source_id,
         "workflow_id": mcp_server.WorkflowUUID.new(workflow_id),
         "agent_preset_id": preset_id,
+        "status": mcp_server.TriggerStatus.ONLINE,
+        "search": "uploads",
+        "order_by": "name",
+        "sort": "desc",
     }
+
+
+@pytest.mark.anyio
+async def test_list_triggers_sorts_newest_first_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    list_triggers = AsyncMock(return_value=TriggerListResponse(items=[]))
+    _patch_triggers(monkeypatch, list_triggers=list_triggers)
+
+    await _call_trigger_tool("list_triggers")
+
+    [call] = list_triggers.await_args_list
+    assert call.kwargs["order_by"] == "created_at"
+    assert call.kwargs["sort"] is None
+
+
+@pytest.mark.anyio
+async def test_list_triggers_offers_the_route_sort_fields() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    properties = tools["list_triggers"].parameters["properties"]
+
+    assert properties["order_by"]["enum"] == ["created_at", "name", "kind", "status"]
+    assert {"enum": ["asc", "desc"], "type": "string"} in properties["sort"]["anyOf"]
+
+
+@pytest.mark.anyio
+async def test_list_triggers_caps_search_as_the_route_does() -> None:
+    tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
+    search = tools["list_triggers"].parameters["properties"]["search"]
+
+    assert {"type": "string", "maxLength": 255} in search["anyOf"]
 
 
 @pytest.mark.anyio
@@ -10661,6 +11223,54 @@ async def test_trigger_tool_reports_service_errors(
 
 
 @pytest.mark.anyio
+async def test_schedule_targets_use_the_binding_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A schedule's other targets go through the service, refusals included."""
+    from tracecat.triggers.enums import TriggerErrorCode
+    from tracecat.triggers.handlers.schedule import _SCHEDULE_TARGET_FIXED
+
+    trigger_id = uuid.uuid4()
+    target = mcp_server.TriggerBindingCreate.model_validate(
+        {
+            "target": {
+                "type": "agent",
+                "agent_preset_id": str(uuid.uuid4()),
+                "instruction": "Summarize the night",
+            }
+        }
+    ).target
+    binding = SimpleNamespace(id=uuid.uuid4())
+    read = SimpleNamespace(id=binding.id)
+    create_binding = AsyncMock(return_value=binding)
+    _patch_triggers(
+        monkeypatch,
+        create_binding=create_binding,
+        read_binding=AsyncMock(return_value=read),
+    )
+
+    result = await _call_trigger_tool(
+        "create_trigger_binding", trigger_id=str(trigger_id), target=target
+    )
+
+    assert result is read
+    create_binding.assert_awaited_once_with(
+        trigger_id,
+        mcp_server.TriggerBindingCreate(
+            target=target, status=mcp_server.TriggerStatus.ONLINE
+        ),
+    )
+
+    # Without trigger_targets the service keeps today's refusal.
+    locked = mcp_server.TriggerError(TriggerErrorCode.INVALID, _SCHEDULE_TARGET_FIXED)
+    _patch_triggers(monkeypatch, create_binding=AsyncMock(side_effect=locked))
+    with pytest.raises(ToolError, match="runs its schedule's workflow only"):
+        await _call_trigger_tool(
+            "create_trigger_binding", trigger_id=str(trigger_id), target=target
+        )
+
+
+@pytest.mark.anyio
 async def test_trigger_run_tools_read_through_the_runs_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -10698,8 +11308,15 @@ async def test_trigger_run_tools_read_through_the_runs_service(
 
     monkeypatch.setattr(mcp_server, "TriggerRunsService", _runs_service)
 
+    workflow_id = uuid.uuid4()
     page = await _call_trigger_tool(
-        "list_trigger_runs", trigger_id=str(trigger_id), limit=5, cursor="c"
+        "list_trigger_runs",
+        trigger_id=str(trigger_id),
+        status=["RUNNING", "FAILED"],
+        workflow_id=str(workflow_id),
+        target_type="workflow",
+        limit=5,
+        cursor="c",
     )
     stopped = await _call_trigger_tool(
         "list_trigger_stopped_events", trigger_id=str(trigger_id)
@@ -10710,6 +11327,11 @@ async def test_trigger_run_tools_read_through_the_runs_service(
     [call] = runs.list_runs.await_args_list
     assert call.args[0] == trigger_id
     assert (call.args[1].limit, call.args[1].cursor) == (5, "c")
+    assert call.kwargs == {
+        "statuses": {"RUNNING", "FAILED"},
+        "workflow_id": mcp_server.WorkflowUUID.new(workflow_id),
+        "target_type": mcp_server.TriggerTargetType.WORKFLOW,
+    }
     assert stopped.items == []
     assert found is origin
     runs.run_origin.assert_awaited_once_with(wf_exec_id="wf_x/exec_y", session_id=None)
@@ -11524,3 +12146,295 @@ async def test_case_trigger_tools_need_the_route_scopes(
     saved = await _saved_case_trigger(session, workflow_id)
     assert saved.status == "online"
     assert saved.event_types == ["case_closed"]
+
+
+def _saved_view_tool_env(
+    monkeypatch: pytest.MonkeyPatch,
+    service_name: str,
+    service: SimpleNamespace,
+    scopes: frozenset[str],
+) -> uuid.UUID:
+    """Route the session or run view tools to a stub service for a user role."""
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="user",
+        service_id="tracecat-mcp",
+        user_id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=scopes,
+    )
+
+    async def resolve(_workspace_id):
+        return workspace_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        service_name,
+        SimpleNamespace(with_session=lambda role: _AsyncContext(service)),
+    )
+    return workspace_id
+
+
+@pytest.mark.anyio
+async def test_search_agent_sessions_forwards_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = CursorPaginatedResponse(
+        items=[], next_cursor=None, prev_cursor=None, has_more=False
+    )
+    list_items = AsyncMock(return_value=page)
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentSessionSearchService",
+        SimpleNamespace(),
+        frozenset({"agent:read"}),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentSessionSearchService",
+        lambda session, role: SimpleNamespace(list_items=list_items),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "get_async_session_context_manager",
+        lambda: _AsyncContext(SimpleNamespace()),
+    )
+
+    result = await _tool(mcp_server.search_agent_sessions)(
+        workspace_id=workspace_id,
+        status=["approval_required", "error"],
+        search="  triage ",
+        order_by="updated_at",
+    )
+
+    assert result == page
+    kwargs = list_items.await_args_list[0].kwargs
+    assert kwargs["statuses"] == {"approval_required", "error"}
+    assert kwargs["search"] == "triage"
+    assert kwargs["order_by"] == "updated_at"
+    assert kwargs["case_id"] is None
+
+
+@pytest.mark.anyio
+async def test_search_agent_sessions_requires_agent_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentSessionSearchService",
+        SimpleNamespace(),
+        frozenset({"workflow:read"}),
+    )
+
+    with pytest.raises(ToolError, match="agent:read"):
+        await _tool(mcp_server.search_agent_sessions)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+async def test_list_agent_session_views_keeps_builtins_without_entitlement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builtin = AgentSessionViewRead.__value__(
+        id="approval_required",
+        kind="builtin",
+        name="Approval required",
+        visibility=ViewVisibility.WORKSPACE,
+        query=AgentSessionViewQuery(),
+        can_edit=False,
+    )
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "BuiltinAgentSessionViewsService",
+        SimpleNamespace(list_builtins=AsyncMock(return_value=[builtin])),
+        frozenset({"agent:read"}),
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "AgentSessionViewsService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(
+                    list_views=AsyncMock(
+                        side_effect=EntitlementRequired("custom_views")
+                    )
+                )
+            )
+        ),
+    )
+
+    result = await _tool(mcp_server.list_agent_session_views)(workspace_id=workspace_id)
+
+    assert result.builtins == [builtin]
+    assert result.saved.items == []
+
+
+@pytest.mark.anyio
+async def test_create_and_update_agent_session_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = AgentSessionViewRead.__value__(
+        id=str(uuid.uuid4()),
+        kind="custom",
+        name="Failed workflows",
+        visibility=ViewVisibility.PERSONAL,
+        query=AgentSessionViewQuery(),
+        can_edit=True,
+    )
+    create_view = AsyncMock(return_value=saved)
+    update_view = AsyncMock(return_value=saved)
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "AgentSessionViewsService",
+        SimpleNamespace(create_view=create_view, update_view=update_view),
+        frozenset({"agent:read"}),
+    )
+
+    await _tool(mcp_server.create_agent_session_view)(
+        workspace_id=workspace_id,
+        name="Failed workflows",
+        query={"status": ["error"], "entity_type": "workflow"},
+        order_by="updated_at",
+        sort="desc",
+    )
+    (params,) = create_view.await_args_list[0].args
+    assert params.query.status == ["error"]
+    assert (params.order_by, params.sort) == ("updated_at", "desc")
+
+    view_id = uuid.uuid4()
+    await _tool(mcp_server.update_agent_session_view)(
+        workspace_id=workspace_id,
+        view_id=view_id,
+        changes={"visibility": "workspace"},
+    )
+    updated_id, changes = update_view.await_args_list[0].args
+    assert updated_id == view_id
+    assert changes.model_fields_set == {"visibility"}
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_agent_session_view)(
+            workspace_id=workspace_id, name="Bad", query={"unknown": 1}
+        )
+
+
+@pytest.mark.anyio
+async def test_workflow_run_view_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = WorkflowRunViewRead.__value__(
+        id=str(uuid.uuid4()),
+        kind="custom",
+        name="Failed runs",
+        visibility=ViewVisibility.PERSONAL,
+        query=WorkflowRunViewQuery(),
+        can_edit=True,
+    )
+    page = CursorPaginatedResponse(
+        items=[saved], next_cursor=None, prev_cursor=None, has_more=False
+    )
+    service = SimpleNamespace(
+        list_views=AsyncMock(return_value=page),
+        create_view=AsyncMock(return_value=saved),
+        update_view=AsyncMock(return_value=saved),
+    )
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "WorkflowRunViewsService",
+        service,
+        frozenset({"workflow:read"}),
+    )
+
+    assert (
+        await _tool(mcp_server.list_workflow_run_views)(
+            workspace_id=workspace_id, pinned=True
+        )
+        == page
+    )
+    assert service.list_views.await_args_list[0].kwargs == {"pinned_only": True}
+
+    await _tool(mcp_server.create_workflow_run_view)(
+        workspace_id=workspace_id,
+        name="Failed runs",
+        query={"status": ["FAILED"], "trigger": ["webhook"]},
+        order_by="start_time",
+    )
+    (params,) = service.create_view.await_args_list[0].args
+    assert params.query.status == ["FAILED"]
+    assert params.order_by == "start_time"
+
+    await _tool(mcp_server.update_workflow_run_view)(
+        workspace_id=workspace_id,
+        view_id=uuid.uuid4(),
+        changes={"name": "Broken runs"},
+    )
+    _, changes = service.update_view.await_args_list[0].args
+    assert changes.model_fields_set == {"name"}
+
+
+@pytest.mark.anyio
+async def test_workflow_run_view_tools_report_missing_entitlement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = _saved_view_tool_env(
+        monkeypatch,
+        "WorkflowRunViewsService",
+        SimpleNamespace(
+            list_views=AsyncMock(side_effect=EntitlementRequired("custom_views"))
+        ),
+        frozenset({"workflow:read"}),
+    )
+
+    with pytest.raises(ToolError, match="custom views entitlement"):
+        await _tool(mcp_server.list_workflow_run_views)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_returns_build_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    resolve_role = AsyncMock(return_value=MagicMock())
+    monkeypatch.setattr(mcp_server, "resolve_role_for_request", resolve_role)
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__BUILD_VERSION", "1.2.3+20261201171319.6c5c6a0"
+    )
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_COMMIT", "6c5c6a0")
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_TIME", "2026-12-01T12:34:56Z")
+
+    payload = _payload(await _tool(mcp_server.get_platform_version)(workspace_id))
+
+    assert payload == {
+        "version": "1.2.3+20261201171319.6c5c6a0",
+        "commit": "6c5c6a0",
+        "built_at": "2026-12-01T12:34:56Z",
+    }
+    resolve_role.assert_awaited_once_with(workspace_id)
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_falls_back_to_package_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mcp_server, "resolve_role_for_request", AsyncMock(return_value=MagicMock())
+    )
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_VERSION", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_COMMIT", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_TIME", None)
+
+    payload = _payload(await _tool(mcp_server.get_platform_version)(uuid.uuid4()))
+
+    assert payload == {"version": APP_VERSION, "commit": None, "built_at": None}
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_requires_workspace_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        "resolve_role_for_request",
+        AsyncMock(side_effect=ValueError("Workspace access denied")),
+    )
+
+    with pytest.raises(ToolError, match="Workspace access denied"):
+        await _tool(mcp_server.get_platform_version)(uuid.uuid4())

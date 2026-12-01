@@ -11,14 +11,19 @@ from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.identifiers.workflow import WorkflowExecutionID
+from tracecat.identifiers.workflow import (
+    OptionalAnyWorkflowIDQuery,
+    WorkflowExecutionID,
+)
 from tracecat.pagination import CursorPaginationParams, PaginationError
+from tracecat.triggers.enums import TriggerTargetType
 from tracecat.triggers.runs.schemas import (
     TriggerRunOrigin,
     TriggerRunsPage,
     TriggerStoppedEventsPage,
 )
 from tracecat.triggers.runs.service import TriggerRunsService
+from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 
 router = APIRouter(prefix="/triggers", tags=["triggers"])
 
@@ -67,17 +72,27 @@ async def list_trigger_runs(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
     trigger_id: uuid.UUID,
+    workflow_id: OptionalAnyWorkflowIDQuery,
     limit: LimitQuery = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = Query(default=None),
+    status: list[WorkflowExecutionStatusLiteral] | None = Query(default=None),
+    target_type: TriggerTargetType | None = Query(default=None),
 ) -> TriggerRunsPage:
     """The runs the trigger started, open runs first, then by close time.
 
     Workflow runs need ``workflow:read`` and agent runs ``agent:read``.
+    ``status`` (repeatable) keeps runs in any of those states,
+    ``workflow_id`` keeps that workflow's runs, and ``target_type`` keeps
+    workflow runs or agent runs.
     """
     service = TriggerRunsService(session, role)
     try:
         return await service.list_runs(
-            trigger_id, CursorPaginationParams(limit=limit, cursor=cursor)
+            trigger_id,
+            CursorPaginationParams(limit=limit, cursor=cursor),
+            statuses=set(status) if status else None,
+            workflow_id=workflow_id,
+            target_type=target_type,
         )
     except ValueError as e:
         raise _bad_request(e) from e

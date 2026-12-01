@@ -1,8 +1,10 @@
 "use client"
 
+import type { Editor } from "@tiptap/react"
 import type { CaseRead, CaseUpdate } from "@/client"
 import { CaseAgentSessionsPanel } from "@/components/cases/case-agent-sessions-panel"
 import { CaseAttachmentsSection } from "@/components/cases/case-attachments-section"
+import { CommentSection } from "@/components/cases/case-comments-section"
 import { CaseLinkedRowsSection } from "@/components/cases/case-linked-rows-section"
 import { CasePanelDescription } from "@/components/cases/case-panel-description"
 import type { CasePanelKey } from "@/components/cases/case-panels"
@@ -21,6 +23,8 @@ export interface CasePanelContentProps {
   updateCase: (caseData: CaseUpdate) => Promise<unknown>
   /** Embedded (chat artifact) density, forwarded to panels that support it. */
   embedded?: boolean
+  /** Receives the description editor instance (or `null` when it unmounts). */
+  onDescriptionEditorReady?: (editor: Editor | null) => void
 }
 
 /**
@@ -36,6 +40,7 @@ export function CasePanelContent({
   caseData,
   updateCase,
   embedded = false,
+  onDescriptionEditorReady,
 }: CasePanelContentProps) {
   switch (panel) {
     case "description":
@@ -44,8 +49,11 @@ export function CasePanelContent({
           caseData={caseData}
           updateCase={updateCase}
           compact={embedded}
+          onEditorReady={onDescriptionEditorReady}
         />
       )
+    case "comments":
+      return <CommentSection caseId={caseId} workspaceId={workspaceId} />
     case "tasks":
       return (
         <CaseTasksPanel

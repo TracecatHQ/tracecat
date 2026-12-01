@@ -1,15 +1,20 @@
 "use client"
 
 import { format, isValid as isValidDate } from "date-fns"
-import { FlagTriangleRight, Hourglass } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { Check } from "lucide-react"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
 import type { CaseDurationDefinitionRead, CaseDurationRead } from "@/client"
-import { Badge } from "@/components/ui/badge"
+import { CASE_PANEL_GROUP_LABEL_CLASS } from "@/components/cases/case-panel-common"
 import {
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card"
+import {
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+} from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   durationBetween,
@@ -17,7 +22,6 @@ import {
   formatDurationLong,
   parseISODurationSafe,
 } from "@/lib/time"
-import { cn, INSET_SURFACE } from "@/lib/utils"
 
 /**
  * Age past which a pill stops rendering seconds.
@@ -83,28 +87,40 @@ interface CaseDurationMetric {
   description?: string | null
   startedAt: Date
   endedAt: Date | null
-  /** Truncated pill value, e.g. "1d 5h". */
+  /** Truncated value, e.g. "1d 5h". */
   displayValue: string
   /** Unabbreviated hover-card value, e.g. "1 day, 5 hours, 15 minutes". */
   preciseValue: string
   state: "ongoing" | "done"
 }
 
+/**
+ * Running durations first, so the clocks still ticking sit at the top. Ties
+ * keep their incoming order (`Array.prototype.sort` is stable).
+ */
+function compareMetrics(a: CaseDurationMetric, b: CaseDurationMetric): number {
+  return Number(b.state === "ongoing") - Number(a.state === "ongoing")
+}
+
 interface CaseDurationMetricsProps {
   durations?: CaseDurationRead[]
   definitions?: CaseDurationDefinitionRead[]
   isLoading?: boolean
-  variant?: "default" | "inline"
+  className?: string
 }
 
+/**
+ * The "Metrics" group of the case details rail: one entry per case duration,
+ * with live elapsed time for durations that have not ended, listed first.
+ * Renders nothing once loaded if the case has no durations.
+ */
 export function CaseDurationMetrics({
   durations,
   definitions,
   isLoading = false,
-  variant = "default",
+  className,
 }: CaseDurationMetricsProps) {
   const [now, setNow] = useState(() => new Date())
-  const isInline = variant === "inline"
 
   const definitionById = useMemo(() => {
     if (!definitions || !definitions.length)
@@ -122,12 +138,10 @@ export function CaseDurationMetrics({
 
         const endedAt = parseCaseTimestamp(duration.ended_at)
         const definition = definitionById.get(duration.definition_id)
-        const name =
-          definition?.name ??
-          `Duration ${duration.definition_id.slice(0, 8).toUpperCase()}`
+        const name = definition?.name ?? "Duration"
         const description = definition?.description
 
-        // Parse once, render twice: the pill gets the truncated form and the
+        // Parse once, render twice: the row gets the truncated form and the
         // hover card the full one. A completed duration prefers the value the
         // backend computed, falling back to the interval it spans.
         const parts = endedAt
@@ -147,10 +161,11 @@ export function CaseDurationMetrics({
         }
       })
       .filter((item): item is CaseDurationMetric => item !== null)
+      .sort(compareMetrics)
   }, [definitionById, durations, now])
 
   const hasOngoing = metrics.some((metric) => metric.state === "ongoing")
-  // Only tick every second while some pill is actually showing seconds.
+  // Only tick every second while some value is actually showing seconds.
   const showsSeconds = metrics.some(
     (metric) =>
       metric.state === "ongoing" &&
@@ -168,124 +183,130 @@ export function CaseDurationMetrics({
     return () => window.clearInterval(interval)
   }, [hasOngoing, showsSeconds])
 
-  if (isLoading && (!durations || durations.length === 0)) {
-    if (isInline) {
-      return <Skeleton className="h-4 w-24" />
-    }
+  const isInitialLoad = isLoading && (!durations || durations.length === 0)
+  if (!isInitialLoad && metrics.length === 0) return null
 
-    return (
-      <div className="py-1.5 first:pt-0 last:pb-0">
-        <Skeleton className="h-6 w-32" />
+  let content: ReactNode
+  if (isInitialLoad) {
+    content = (
+      <div className="flex flex-col gap-1">
+        <Skeleton className="h-7 w-full" />
+        <Skeleton className="h-7 w-full" />
+      </div>
+    )
+  } else {
+    content = (
+      <div className="flex flex-col gap-1">
+        {metrics.map((metric) => (
+          <MetricHoverCard key={metric.id} metric={metric}>
+            <div
+              tabIndex={0}
+              className="-mx-2 flex h-7 min-w-0 cursor-default items-center gap-2 rounded-sm px-2 outline-none transition-colors hover:bg-muted/70 focus-visible:bg-muted/70"
+            >
+              <span className="min-w-0 truncate text-sm text-muted-foreground">
+                {metric.name}
+              </span>
+              {/* Trailing indicator keeps the dot and check in one column;
+                  pr-6 matches the select triggers' inset, so it ends on the
+                  same edge as the Properties values below. */}
+              <span className="ml-auto flex shrink-0 items-center gap-1.5 pr-6 text-sm tabular-nums text-foreground">
+                {metric.displayValue}
+                <MetricStateIndicator state={metric.state} />
+              </span>
+            </div>
+          </MetricHoverCard>
+        ))}
       </div>
     )
   }
 
-  if (metrics.length === 0) return null
-
-  const metricsList = (
-    <div
-      className={cn(
-        "flex items-center gap-2",
-        isInline ? "flex-nowrap" : "flex-wrap"
-      )}
-    >
-      {metrics.map((metric) => {
-        const IconComponent =
-          metric.state === "ongoing" ? Hourglass : FlagTriangleRight
-
-        return (
-          <HoverCard key={metric.id} openDelay={100} closeDelay={100}>
-            <HoverCardTrigger asChild>
-              <Badge
-                variant="outline"
-                className={cn(
-                  "gap-1.5 whitespace-nowrap px-2 py-1 text-xs font-medium text-foreground",
-                  // The comment and task boxes' surface exactly: same
-                  // `bg-muted/20` fill and the same `border-border/60` edge.
-                  // The fill alone was not enough — `Badge`'s full-opacity
-                  // border read as a harder, darker chip next to them.
-                  INSET_SURFACE,
-                  "border-border/60",
-                  // Inline pills size to their content and never compress, so a
-                  // short name like "TTR" takes only the width it needs. Once
-                  // the row outgrows its slot it scrolls, rather than squeezing
-                  // every pill until the values are clipped out of view.
-                  isInline && "shrink-0"
-                )}
-              >
-                <span className="inline-flex text-muted-foreground">
-                  <IconComponent aria-hidden="true" className="h-3.5 w-3.5" />
-                </span>
-                {/* Long names cut off at 9rem with an ellipsis. */}
-                <span className="min-w-0 max-w-[9rem] truncate">
-                  {metric.name}
-                </span>
-                <span className="shrink-0 whitespace-nowrap font-mono tabular-nums text-muted-foreground">
-                  {metric.displayValue}
-                </span>
-              </Badge>
-            </HoverCardTrigger>
-            <HoverCardContent className="w-80">
-              <div className="flex flex-col gap-3 text-xs">
-                <div>
-                  <p className="text-sm font-semibold text-foreground">
-                    {metric.name}
-                  </p>
-                  {metric.description ? (
-                    <p className="mt-1 text-muted-foreground">
-                      {metric.description}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="space-y-3">
-                  <div>
-                    <p className="font-medium text-muted-foreground">
-                      {metric.state === "ongoing" ? "Elapsed" : "Duration"}
-                    </p>
-                    <p className="mt-1">{metric.preciseValue}</p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-muted-foreground">
-                      Started at
-                    </p>
-                    <p className="mt-1">
-                      {formatLocalDateTime(metric.startedAt)}
-                    </p>
-                    <p className="text-muted-foreground">
-                      {formatUtcDateTime(metric.startedAt)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="font-medium text-muted-foreground">
-                      Ended at
-                    </p>
-                    {metric.endedAt ? (
-                      <>
-                        <p className="mt-1">
-                          {formatLocalDateTime(metric.endedAt)}
-                        </p>
-                        <p className="text-muted-foreground">
-                          {formatUtcDateTime(metric.endedAt)}
-                        </p>
-                      </>
-                    ) : (
-                      <p className="mt-1 text-muted-foreground">
-                        Not triggered
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </HoverCardContent>
-          </HoverCard>
-        )
-      })}
-    </div>
+  return (
+    <SidebarGroup className={className}>
+      <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
+        Metrics
+      </SidebarGroupLabel>
+      <SidebarGroupContent className="px-2">{content}</SidebarGroupContent>
+    </SidebarGroup>
   )
+}
 
-  if (isInline) {
-    return metricsList
+/** Running durations get a dot; ended ones a muted check. */
+function MetricStateIndicator({
+  state,
+}: {
+  state: CaseDurationMetric["state"]
+}) {
+  if (state === "ongoing") {
+    return (
+      <span className="flex size-3 shrink-0 items-center justify-center">
+        <span
+          role="img"
+          aria-label="Running"
+          className="size-1.5 rounded-full bg-muted-foreground"
+        />
+      </span>
+    )
   }
+  return (
+    <Check
+      role="img"
+      aria-label="Ended"
+      className="size-3 shrink-0 text-muted-foreground"
+    />
+  )
+}
 
-  return <div className="py-1.5 first:pt-0 last:pb-0">{metricsList}</div>
+function MetricHoverCard({
+  metric,
+  children,
+}: {
+  metric: CaseDurationMetric
+  children: ReactNode
+}) {
+  return (
+    <HoverCard openDelay={150} closeDelay={100}>
+      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
+      <HoverCardContent side="left" align="start" className="w-80 p-3">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-0.5">
+            <p className="truncate text-sm font-medium text-foreground">
+              {metric.name}
+            </p>
+            {metric.description ? (
+              <p className="text-xs text-muted-foreground">
+                {metric.description}
+              </p>
+            ) : null}
+          </div>
+          <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-2 text-xs">
+            <dt className="text-muted-foreground">
+              {metric.state === "ongoing" ? "Elapsed" : "Duration"}
+            </dt>
+            <dd className="text-foreground">{metric.preciseValue}</dd>
+            <dt className="text-muted-foreground">Started</dt>
+            <dd>
+              <MetricTimestamp date={metric.startedAt} />
+            </dd>
+            <dt className="text-muted-foreground">Ended</dt>
+            <dd>
+              {metric.endedAt ? (
+                <MetricTimestamp date={metric.endedAt} />
+              ) : (
+                <span className="text-muted-foreground">Running</span>
+              )}
+            </dd>
+          </dl>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
+  )
+}
+
+function MetricTimestamp({ date }: { date: Date }) {
+  return (
+    <span className="flex flex-col">
+      <span className="text-foreground">{formatLocalDateTime(date)}</span>
+      <span className="text-muted-foreground">{formatUtcDateTime(date)}</span>
+    </span>
+  )
 }

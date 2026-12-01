@@ -54,6 +54,8 @@ from tracecat.storage.utils import (
     serialize_object,
 )
 from tracecat.temporal.errors import extract_error_classifications
+from tracecat.triggers.handlers.webhook import WebhookEvent
+from tracecat.triggers.handlers.webhook import include_raw_body as _include_raw_body
 from tracecat.webhooks.dependencies import (
     DraftWorkflowDep,
     PayloadDep,
@@ -63,8 +65,13 @@ from tracecat.webhooks.dependencies import (
 )
 from tracecat.webhooks.schemas import (
     NDJSON_CONTENT_TYPES,
+    WebhookTargetsResponse,
     WebhookWaitErrorResponse,
     WebhookWaitFailureDetail,
+)
+from tracecat.webhooks.targets import (
+    WebhookEventsTooLargeError,
+    start_webhook_targets,
 )
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.schemas import (
@@ -114,7 +121,10 @@ class WaitResultUnwrapOverflowResponse(TypedDict):
 
 
 type WebhookResponse = (
-    WorkflowExecutionCreateResponse | OktaVerificationResponse | Response
+    WorkflowExecutionCreateResponse
+    | WebhookTargetsResponse
+    | OktaVerificationResponse
+    | Response
 )
 
 
@@ -382,9 +392,28 @@ def _webhook_trigger_id(request: Request) -> uuid.UUID | None:
     return getattr(request.state, "webhook_trigger_id", None)
 
 
-def _include_raw_body(input_schema: dict[str, Any] | None) -> bool:
-    """Preserve legacy include_headers schemas that forbid unknown fields."""
-    return not input_schema or "raw_body" in input_schema
+def _wait_mode_off(request: Request) -> bool:
+    """Whether the webhook has wait mode off, as ``validate_incoming_webhook`` read it."""
+    # request.state is an untyped namespace; a webhook without the setting
+    # behaves as wait mode on.
+    return getattr(request.state, "webhook_awaitable", True) is False
+
+
+def _require_wait_mode(request: Request, route: str) -> None:
+    """Answer 409 on ``/wait`` or ``/draft`` for a webhook with wait mode off.
+
+    With wait mode off a request can start several workflows and agents, so
+    there is no one run to wait for or to run as a draft.
+    """
+    if _wait_mode_off(request):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"This webhook has wait mode off, so {route} is not available:"
+                " a request can start several workflows and agents. Send the"
+                " request to the webhook URL itself, or turn wait mode on."
+            ),
+        )
 
 
 async def _wrap_with_headers(
@@ -468,6 +497,22 @@ async def _incoming_webhook(
     logger.info("Webhook hit", path=workflow_id, role=ctx_role.get())
     logger.trace("Webhook payload", payload=payload)
 
+    if _wait_mode_off(request) and (trigger_id := _webhook_trigger_id(request)):
+        targets_response = await _start_targets(
+            trigger_id=trigger_id,
+            payload=payload,
+            request=request,
+            content_type=content_type,
+            include_headers=include_headers,
+        )
+        return await _respond(
+            targets_response,
+            echo=echo,
+            empty_echo=empty_echo,
+            vendor=vendor,
+            request=request,
+        )
+
     dsl_input = DSLInput(**defn.content)
     include_raw_body = _include_raw_body(dsl_input.entrypoint.expects)
 
@@ -526,8 +571,96 @@ async def _incoming_webhook(
         wf_exec_id=response["wf_exec_id"],
         response=response,
     )
+    return await _respond(
+        response, echo=echo, empty_echo=empty_echo, vendor=vendor, request=request
+    )
 
-    # Response handling
+
+async def _start_targets(
+    *,
+    trigger_id: uuid.UUID,
+    payload: TriggerInputs | None,
+    request: Request,
+    content_type: str | None,
+    include_headers: bool,
+) -> WebhookTargetsResponse:
+    """Wait mode off: record the request and start every target of the webhook.
+
+    The events carry what today's run input is built from: the body, and with
+    ``include_headers`` the headers (the webhook's own API key left out) and
+    the raw body. An NDJSON body is one event per batch of 8 lines, as today
+    it is one run per batch.
+    """
+    role = ctx_role.get()
+    if role is None or role.workspace_id is None or role.organization_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized webhook request",
+        )
+    mime_type = parse_content_type(content_type)[0] if content_type else ""
+    # NDJSON runs in batches of 8 lines, each run getting its batch as a
+    # list, as on today's path.
+    bodies: list[TriggerInputs | None] = (
+        [list(batch) for batch in batched(payload, 8)]
+        if mime_type in NDJSON_CONTENT_TYPES and isinstance(payload, list)
+        else [payload]
+    )
+    headers: dict[str, str] | None = None
+    raw_body: str | None = None
+    if include_headers:
+        headers = {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower() not in _REDACTED_HEADERS
+        }
+        raw_body = (await request.body()).decode("utf-8")
+    events: list[WebhookEvent] = []
+    for body in bodies:
+        event = WebhookEvent(body=body)
+        if headers is not None and raw_body is not None:
+            event["headers"] = headers
+            event["raw_body"] = raw_body
+        events.append(event)
+    try:
+        response = await start_webhook_targets(
+            workspace_id=role.workspace_id,
+            organization_id=role.organization_id,
+            trigger_id=trigger_id,
+            events=events,
+        )
+    except WebhookEventsTooLargeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=(
+                f"The request is too large for a webhook with wait mode off: {e}."
+                " Send a smaller body or fewer NDJSON lines per request."
+            ),
+        ) from e
+    try:
+        set_current_span_attributes(
+            {
+                "tracecat.organization.id": role.organization_id,
+                "tracecat.workspace.id": role.workspace_id,
+                "tracecat.trigger.type": TriggerType.WEBHOOK,
+                "tracecat.trigger.id": trigger_id,
+            }
+        )
+        if trace_id := current_trace_id():
+            response["trace_id"] = trace_id
+    except Exception:
+        logger.warning("Could not annotate webhook trace")
+    return response
+
+
+async def _respond[R: (WorkflowExecutionCreateResponse, WebhookTargetsResponse)](
+    response: R,
+    *,
+    echo: bool,
+    empty_echo: bool,
+    vendor: str | None,
+    request: Request,
+) -> R | OktaVerificationResponse | Response:
+    """Echo the body and answer a vendor's verification, as for every webhook."""
     if echo:
         if empty_echo:
             return Response(status_code=200)
@@ -594,6 +727,7 @@ async def incoming_webhook_wait(
     The workflow is identified by the `path` parameter, which is equivalent to the workflow id.
     """
     logger.info("Webhook hit", path=workflow_id, role=ctx_role.get())
+    _require_wait_mode(request, "/wait")
     # Do not log the payload here: it may be wrapped with request headers
     # (include_headers), which can contain auth/signature values.
     logger.trace("Webhook payload received")
@@ -672,6 +806,7 @@ async def incoming_webhook_draft(
     Child workflows using aliases will resolve to the latest draft aliases, not committed aliases.
     """
     logger.info("Draft webhook hit", path=workflow_id, role=ctx_role.get())
+    _require_wait_mode(request, "/draft")
     # Do not log the payload here: it may be wrapped with request headers
     # (include_headers), which can contain auth/signature values.
     logger.trace("Draft webhook payload received")

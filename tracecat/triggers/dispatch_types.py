@@ -27,7 +27,9 @@ class ClaimedRow:
 
     id: int
     workspace_id: uuid.UUID
-    source_id: uuid.UUID
+    kind: str
+    """The trigger kind the event is for (``event_outbox.kind``)."""
+    source_id: uuid.UUID | None
     occurrence_key: str
     # The normalized event exactly as ingest stored it (JSONB). It is handed to
     # workflows as their trigger input unchanged, so it stays a plain mapping.
@@ -37,6 +39,9 @@ class ClaimedRow:
     """The ``next_attempt_at`` this claim set. It fences the finish: no later
     claim, release or retry can set the same value again, unlike ``attempts``,
     which a release gives back."""
+    chain: tuple[uuid.UUID, ...] = ()
+    """The triggers that led to the event (``tracecat.triggers.chain``). Each
+    target starts with this chain plus its own trigger."""
 
 
 @dataclass(frozen=True, slots=True)
