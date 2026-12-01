@@ -23,24 +23,6 @@ INGEST_PATH_BY_SOURCE_KIND: dict[EventSourceKind, str] = {
     EventSourceKind.AWS_SNS: "/ingest/sns",
 }
 
-# Which source kinds a trigger kind can read. A trigger kind without a source
-# would have no entry.
-SOURCE_KINDS_BY_TRIGGER_KIND: dict[TriggerKind, frozenset[EventSourceKind]] = {
-    TriggerKind.OBJECT_STORAGE: frozenset({EventSourceKind.AWS_SNS}),
-}
-
-# The plan feature each trigger kind needs, or None for a kind every plan has.
-# Every read and write of a trigger (or its bindings) checks its kind's entry;
-# lists leave out the kinds the plan lacks. Entitlements are flat booleans, so
-# a kind maps to one flag.
-ENTITLEMENT_BY_TRIGGER_KIND: dict[TriggerKind, Entitlement | None] = {
-    TriggerKind.OBJECT_STORAGE: Entitlement.OBJECT_TRIGGERS,
-    TriggerKind.SCHEDULE: None,
-    TriggerKind.WEBHOOK: None,
-    TriggerKind.CASE_TRIGGER: Entitlement.CASE_ADDONS,
-    TriggerKind.TABLE: Entitlement.TABLE_TRIGGERS,
-}
-
 # The kinds whose trigger belongs to one workflow (its own workflow) and
 # starts only that workflow without the ``trigger_targets`` plan feature.
 # With it, such a trigger may start other targets too, and may exist without

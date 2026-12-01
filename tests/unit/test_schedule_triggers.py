@@ -36,6 +36,7 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.handlers import ENTITLEMENT_BY_TRIGGER_KIND
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsSourceConfig,
@@ -51,7 +52,6 @@ from tracecat.triggers.schemas import (
     WorkflowBindingTarget,
 )
 from tracecat.triggers.service import TriggersService
-from tracecat.triggers.types import ENTITLEMENT_BY_TRIGGER_KIND
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.schedules import bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleUpdate
