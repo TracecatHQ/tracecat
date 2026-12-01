@@ -13752,6 +13752,9 @@ async def publish_skill(
         raise ToolError(str(e)) from e
     except TracecatNotFoundError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to publish skill", error_type=type(e).__name__)
         raise ToolError(f"Failed to publish skill: {e}") from None

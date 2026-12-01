@@ -15,6 +15,7 @@ from tracecat_registry.core import cases as core_cases
 from tracecat_registry.core import table as core_table
 
 from tracecat.agent.common.types import MCPToolDefinition
+from tracecat.agent.mcp.utils import canonical_mcp_tool_name
 from tracecat.agent.resources import tools
 from tracecat.agent.resources.enums import (
     ResourceAccess,
@@ -693,8 +694,8 @@ async def test_only_actions_the_invoker_can_execute_are_granted(
 ) -> None:
     table = await _alerts(tables)
 
-    warning = MagicMock()
-    monkeypatch.setattr(tools.logger, "warning", warning)
+    debug = MagicMock()
+    monkeypatch.setattr(tools.logger, "debug", debug)
     build = await build_resource_tools(
         [_table_binding(table, ResourceAccess.WRITE)],
         workspace_id=svc_workspace.id,
@@ -703,7 +704,7 @@ async def test_only_actions_the_invoker_can_execute_are_granted(
 
     assert set(_names(build)) == {"search_rows"}
     assert set(build.definitions) == set(build.grants)
-    dropped = {call.kwargs["action"] for call in warning.call_args_list}
+    dropped = {call.kwargs["action"] for call in debug.call_args_list}
     assert dropped == {
         "core.table.lookup_many",
         "core.table.insert_row",
@@ -735,28 +736,45 @@ def test_non_nullable_json_column_excludes_null() -> None:
     assert "null" not in schema["type"]
 
 
-@pytest.mark.parametrize(
-    ("name", "namespace"),
-    [
-        ("resource.table.alerts_1a2b3c4d.insert_row", ReservedToolNamespace.RESOURCE),
-        (
-            "resource__table__alerts_1a2b3c4d__insert_row",
-            ReservedToolNamespace.RESOURCE,
-        ),
-        (
-            "mcp__tracecat-registry__resource__case__c_1a2b3c4d__get",
-            ReservedToolNamespace.RESOURCE,
-        ),
-        ("mcp.tracecat_registry.internal.tasks.list", ReservedToolNamespace.INTERNAL),
-        ("core.table.insert_row", None),
-        ("mcp__linear__resource", None),
-        ("resource", None),
-    ],
-)
+_ROUTED_SPELLINGS = [
+    ("resource.table.alerts_1a2b3c4d.insert_row", ReservedToolNamespace.RESOURCE),
+    (
+        "resource__table__alerts_1a2b3c4d__insert_row",
+        ReservedToolNamespace.RESOURCE,
+    ),
+    (
+        "mcp__tracecat-registry__resource__case__c_1a2b3c4d__get",
+        ReservedToolNamespace.RESOURCE,
+    ),
+    (
+        "mcp.tracecat-registry.resource.case.c_1a2b3c4d.get",
+        ReservedToolNamespace.RESOURCE,
+    ),
+    ("mcp.tracecat_registry.internal.tasks.list", ReservedToolNamespace.INTERNAL),
+    ("mcp__tracecat_registry__internal__tasks__list", ReservedToolNamespace.INTERNAL),
+    ("internal__builder__update_preset", ReservedToolNamespace.INTERNAL),
+    ("core.table.insert_row", None),
+    ("mcp__tracecat-registry__core__http_request", None),
+    ("mcp__linear__resource", None),
+    ("mcp__linear__resource__table", None),
+    ("resource", None),
+]
+
+
+@pytest.mark.parametrize(("name", "namespace"), _ROUTED_SPELLINGS)
 def test_reserved_namespace_reads_every_routed_spelling(
     name: str, namespace: ReservedToolNamespace | None
 ) -> None:
     assert reserved_tool_namespace(name) is namespace
+
+
+@pytest.mark.parametrize(("name", "namespace"), _ROUTED_SPELLINGS)
+def test_reserved_namespace_agrees_with_authorized_name(
+    name: str, namespace: ReservedToolNamespace | None
+) -> None:
+    head, dot, _ = canonical_mcp_tool_name(name).partition(".")
+    authorized = head if dot and head in set(ReservedToolNamespace) else None
+    assert authorized == namespace
 
 
 @pytest.mark.anyio

@@ -111,7 +111,7 @@ async def build_resource_tools(
             )
         for name, operation in resource_tool_names(binding, resource).items():
             if not has_scope(scopes, f"action:{operation.action}:execute"):
-                logger.warning(
+                logger.debug(
                     "Dropping resource tool the invoker cannot execute",
                     tool_name=name,
                     action=operation.action,

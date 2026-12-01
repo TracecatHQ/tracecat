@@ -339,8 +339,7 @@ class AgentPresetService(BaseWorkspaceService):
 
     @staticmethod
     def _tool_policy_read(
-        policy: EffectivePresetTools,
-        resource_bindings: Sequence[ResourceBinding],
+        policy: EffectivePresetTools, resource_tool_count: int
     ) -> AgentPresetToolPolicyRead:
         return AgentPresetToolPolicyRead(
             actions=list(policy.actions),
@@ -358,7 +357,7 @@ class AgentPresetService(BaseWorkspaceService):
                 PresetToolSourceRead.model_validate(source, from_attributes=True)
                 for source in policy.internet_sources
             ],
-            resource_tool_count=resource_tool_count(resource_bindings),
+            resource_tool_count=resource_tool_count,
         )
 
     async def resolve_tool_policies(
@@ -428,7 +427,7 @@ class AgentPresetService(BaseWorkspaceService):
     @staticmethod
     def _validate_effective_tool_count(
         policy: EffectivePresetTools,
-        resource_bindings: Sequence[ResourceBinding] = (),
+        resource_bindings: Sequence[ResourceBinding],
     ) -> None:
         max_tools = config.TRACECAT__AGENT_MAX_TOOLS
         tool_count = len(policy.actions) + resource_tool_count(resource_bindings)
@@ -468,12 +467,12 @@ class AgentPresetService(BaseWorkspaceService):
             inputs.mcp_integrations, list(metadata.integrations.values())
         )
         policy = await self.tool_policy.resolve(inputs, metadata)
-        self._validate_effective_tool_count(policy)
         resource_bindings = merge_resource_bindings(
             params.resource_bindings,
             await self.resources.skill_bindings(inputs.skill_version_ids),
         )
-        return self._tool_policy_read(policy, resource_bindings)
+        self._validate_effective_tool_count(policy, resource_bindings)
+        return self._tool_policy_read(policy, resource_tool_count(resource_bindings))
 
     async def list_channel_tools(
         self, preset_id: uuid.UUID
@@ -565,12 +564,8 @@ class AgentPresetService(BaseWorkspaceService):
         agents = AgentSubagentsConfig.model_validate(preset.agents)
         skills = await self._list_head_skill_bindings(preset.id)
         # The head always matches its current version's execution fields.
-        resource_bindings = await self.resources.reads(
-            await self.resources.for_version(preset.current_version_id),
-            preset.tool_approvals,
-        )
-        skill_resource_bindings = await self.resources.skill_reads(
-            skills, preset.tool_approvals
+        resources = await self.resources.read_bound_resources(
+            preset.current_version_id, skills, preset.tool_approvals
         )
         return AgentPresetRead(
             id=preset.id,
@@ -589,7 +584,7 @@ class AgentPresetService(BaseWorkspaceService):
             output_type=cast(OutputType | None, preset.output_type),
             actions=preset.actions,
             namespaces=preset.namespaces,
-            tool_approvals=preset.tool_approvals,
+            tool_approvals=resources.tool_approvals,
             tool_tunnels=preset.tool_tunnels,
             mcp_integrations=preset.mcp_integrations,
             library_skills=preset.library_skills,
@@ -598,15 +593,12 @@ class AgentPresetService(BaseWorkspaceService):
             enable_thinking=preset.enable_thinking,
             enable_internet_access=preset.enable_internet_access
             or policy.requires_internet_access,
-            tool_policy=self._tool_policy_read(
-                policy,
-                merge_resource_bindings(resource_bindings, skill_resource_bindings),
-            ),
+            tool_policy=self._tool_policy_read(policy, resources.tool_count),
             created_at=preset.created_at,
             updated_at=preset.updated_at,
             skills=skills,
-            resource_bindings=resource_bindings,
-            skill_resource_bindings=skill_resource_bindings,
+            resource_bindings=resources.bindings,
+            skill_resource_bindings=resources.skill_bindings,
         )
 
     async def build_version_read(
@@ -619,12 +611,8 @@ class AgentPresetService(BaseWorkspaceService):
         )
         agents = AgentSubagentsConfig.model_validate(version.agents)
         skills = await self._list_version_skill_bindings(version.id)
-        resource_bindings = await self.resources.reads(
-            await self.resources.for_version(version.id),
-            version.tool_approvals,
-        )
-        skill_resource_bindings = await self.resources.skill_reads(
-            skills, version.tool_approvals
+        resources = await self.resources.read_bound_resources(
+            version.id, skills, version.tool_approvals
         )
         return AgentPresetVersionRead(
             id=version.id,
@@ -639,7 +627,7 @@ class AgentPresetService(BaseWorkspaceService):
             output_type=cast(OutputType | None, version.output_type),
             actions=version.actions,
             namespaces=version.namespaces,
-            tool_approvals=version.tool_approvals,
+            tool_approvals=resources.tool_approvals,
             tool_tunnels=version.tool_tunnels,
             mcp_integrations=version.mcp_integrations,
             library_skills=version.library_skills,
@@ -648,10 +636,7 @@ class AgentPresetService(BaseWorkspaceService):
             enable_thinking=version.enable_thinking,
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
-            tool_policy=self._tool_policy_read(
-                policy,
-                merge_resource_bindings(resource_bindings, skill_resource_bindings),
-            ),
+            tool_policy=self._tool_policy_read(policy, resources.tool_count),
             capabilities=_agent_preset_capabilities(
                 agents_config=agents,
                 tool_approvals=policy.tool_approvals,
@@ -672,8 +657,8 @@ class AgentPresetService(BaseWorkspaceService):
                     for_update=False,
                 )
             ),
-            resource_bindings=resource_bindings,
-            skill_resource_bindings=skill_resource_bindings,
+            resource_bindings=resources.bindings,
+            skill_resource_bindings=resources.skill_bindings,
         )
 
     @require_scope("agent:create")

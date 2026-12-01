@@ -9,7 +9,6 @@ from pydantic import (
     UUID4,
     BaseModel,
     Field,
-    PrivateAttr,
 )
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -157,16 +156,10 @@ class BuildToolDefsResult(BaseModel):
     Mint these as ``resource_grants``, never as allowed actions.
     """
 
-    _allowed_actions: list[str] | None = PrivateAttr(default=None)
-
     def allowed_actions(self) -> list[str]:
         """Tool names a token may run as actions: everything but resource tools."""
-        if self._allowed_actions is None:
-            grants = self.resource_grants or {}
-            self._allowed_actions = [
-                name for name in self.tool_definitions if name not in grants
-            ]
-        return self._allowed_actions
+        grants = self.resource_grants or {}
+        return [name for name in self.tool_definitions if name not in grants]
 
 
 class BuildAgentToolDefsArgs(BaseModel):

@@ -83,6 +83,39 @@ export function dropToolRules(
   return rules.filter((rule) => !names.has(rule.tool))
 }
 
+/** Drops rules of a detached skill's resource tools nothing else still generates. */
+export function dropDetachedSkillRules(
+  rules: ToolApprovalRule[],
+  detached: AgentPresetSkillResourceBindingRead[],
+  attached: AgentPresetSkillResourceBindingRead[],
+  bindings: ResourceBindingFormValue[],
+  savedBindings: AgentPresetResourceBindingRead[]
+): ToolApprovalRule[] {
+  const generated = new Set(
+    [
+      ...attached.flatMap((binding) => binding.tools),
+      ...savedBindings.flatMap((saved) => {
+        const bound = bindings.find(
+          (binding) =>
+            binding.kind === saved.kind &&
+            binding.resourceId === saved.resource_id
+        )
+        return bound
+          ? saved.tools.filter(
+              (tool) => tool.access === "read" || bound.access === "write"
+            )
+          : []
+      }),
+    ].map((tool) => tool.name)
+  )
+  return dropToolRules(
+    rules,
+    detached
+      .flatMap((binding) => binding.tools)
+      .filter((tool) => !generated.has(tool.name))
+  )
+}
+
 /** Expandable rail row whose drop-down lists the resource's tools. */
 function ResourceRow({
   kind,
@@ -249,7 +282,7 @@ export function AgentPresetResourcesPanel({
   isSaving: boolean
   /** Saved bindings with their generated tools, from the preset read. */
   savedBindings?: AgentPresetResourceBindingRead[]
-  /** Resources the preset's skills declare, from the preset read. */
+  /** Resources the attached skills declare, from the preset read. */
   skillBindings?: AgentPresetSkillResourceBindingRead[]
   toolApprovals: ToolApprovalRule[]
   onToolApprovalsChange: (next: ToolApprovalRule[]) => void
@@ -430,11 +463,6 @@ export function AgentPresetResourcesPanel({
           </section>
         )
       })}
-      {viaSkill.size > 0 ? (
-        <p className="px-2 text-xs text-muted-foreground/70">
-          Remove the skill to drop its resources.
-        </p>
-      ) : null}
     </div>
   )
 }

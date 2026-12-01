@@ -5504,6 +5504,57 @@ async def test_restoring_a_preset_version_needs_scopes_for_its_bindings(
 
 
 @pytest.mark.anyio
+async def test_reads_drop_approval_rules_of_deleted_resources(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    cases = CasesService(session=session, role=svc_admin_role)
+    case = await cases.create_case(
+        CaseCreate(
+            summary="Phishing report",
+            description="Reported by a user",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.CASE,
+                        resource_id=case.id,
+                        access=ResourceAccess.READ,
+                    )
+                ]
+            }
+        )
+    )
+    [binding] = (await service.build_preset_read(preset)).resource_bindings
+    rule = binding.tools[0].name
+    preset = await service.update_preset(
+        preset,
+        AgentPresetUpdate(tool_approvals={rule: True, "core.http_request": True}),
+    )
+
+    await cases.delete_case(case)
+    await session.refresh(preset)
+
+    # Stored until the next save; reads must not show it.
+    assert preset.tool_approvals is not None and rule in preset.tool_approvals
+    preset_read = await service.build_preset_read(preset)
+    assert preset_read.resource_bindings == []
+    assert preset_read.tool_approvals == {"core.http_request": True}
+    version = await service.get_current_version_for_preset(preset)
+    assert version is not None
+    version_read = await service.build_version_read(version)
+    assert version_read.tool_approvals == {"core.http_request": True}
+
+
+@pytest.mark.anyio
 async def test_tool_policy_preview_counts_direct_and_skill_resource_tools(
     session: AsyncSession, svc_admin_role: Role
 ) -> None:

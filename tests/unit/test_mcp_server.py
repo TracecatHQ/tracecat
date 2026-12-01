@@ -7312,6 +7312,34 @@ async def test_move_agent_presets_rejects_missing_destination(
 
 
 @pytest.mark.anyio
+async def test_publish_skill_maps_scope_denied_to_tool_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
+
+    class _SkillService:
+        async def publish_skill(self, _skill_id: uuid.UUID) -> None:
+            raise ScopeDeniedError(
+                required_scopes=["table:update"], missing_scopes=["table:update"]
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.SkillService,
+        "with_session",
+        lambda role: _AsyncContext(_SkillService()),
+    )
+
+    with pytest.raises(ToolError, match=r"^Missing required scope: table:update$"):
+        await _tool(mcp_server.publish_skill)(
+            workspace_id=str(workspace_id), skill_id=str(uuid.uuid4())
+        )
+
+
+@pytest.mark.anyio
 async def test_move_skills_dry_run_resolves_slugs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

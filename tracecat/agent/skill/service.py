@@ -23,7 +23,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from tracecat import config
-from tracecat.agent.resources.policy import check_can_declare
+from tracecat.agent.resources.kinds import resolve_skill_resources
+from tracecat.agent.resources.policy import check_can_bind, newly_granted
 from tracecat.agent.skill.bindings import SkillBindingService
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.frontmatter import (
@@ -1552,13 +1553,14 @@ class SkillService(SkillBindingService):
         manifest_name = validation.name
         await self.validate_publication_names({skill.id: manifest_name})
         if validation.resources is not None:
-            await check_can_declare(
-                self.session,
-                self.role,
-                self.workspace_id,
-                validation.resources,
-                previous=await self._head_resources(skill),
+            # Presets follow skill heads, so new declarations bind for every user.
+            declared, _ = await resolve_skill_resources(
+                self.session, self.workspace_id, validation.resources
             )
+            previous, _ = await resolve_skill_resources(
+                self.session, self.workspace_id, await self._head_resources(skill)
+            )
+            check_can_bind(self.role, newly_granted(declared, previous))
         sorted_file_refs = sorted(file_refs, key=lambda item: item[0])
         manifest_payload = [
             {

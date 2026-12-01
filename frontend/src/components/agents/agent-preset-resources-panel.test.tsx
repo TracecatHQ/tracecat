@@ -6,6 +6,7 @@ import type {
 } from "@/client"
 import {
   AgentPresetResourcesPanel,
+  dropDetachedSkillRules,
   type ToolApprovalRule,
 } from "@/components/agents/agent-preset-resources-panel"
 
@@ -223,9 +224,6 @@ describe("AgentPresetResourcesPanel approvals", () => {
       screen.getByRole("heading", { name: "Tables 2" })
     ).toBeInTheDocument()
     expect(screen.getByText("via skill asset-skill · Read")).toBeInTheDocument()
-    expect(
-      screen.getByText("Remove the skill to drop its resources.")
-    ).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Remove assets" })).toBeNull()
     expect(
       screen.queryByRole("combobox", { name: "Access to assets" })
@@ -257,15 +255,38 @@ describe("AgentPresetResourcesPanel approvals", () => {
     expect(
       screen.getByRole("button", { name: "Remove alerts" })
     ).toBeInTheDocument()
-    expect(
-      screen.getByText("Remove the skill to drop its resources.")
-    ).toBeInTheDocument()
   })
 
-  it("omits the skill help line without skill resources", () => {
-    renderPanel([], jest.fn(), [])
+  it("drops a detached skill's rules unless another source still generates them", () => {
+    const assetsTool = FROM_SKILL[0].tools[0].name
+    const alertsSearch = TOOLS[0].name
+    const rules = [
+      { tool: assetsTool, allow: true },
+      { tool: alertsSearch, allow: true },
+      { tool: "core.http_request", allow: true },
+    ]
+    const detached = [
+      ...FROM_SKILL,
+      { ...FROM_SKILL[0], resource_id: TABLE_ID, tools: [TOOLS[0]] },
+    ]
+    const bound = [
+      {
+        kind: "table" as const,
+        resourceId: TABLE_ID,
+        access: "read" as const,
+        name: "alerts",
+      },
+    ]
+
+    expect(dropDetachedSkillRules(rules, detached, [], bound, SAVED)).toEqual([
+      { tool: alertsSearch, allow: true },
+      { tool: "core.http_request", allow: true },
+    ])
     expect(
-      screen.queryByText("Remove the skill to drop its resources.")
-    ).toBeNull()
+      dropDetachedSkillRules(rules, detached, FROM_SKILL, [], SAVED)
+    ).toEqual([
+      { tool: assetsTool, allow: true },
+      { tool: "core.http_request", allow: true },
+    ])
   })
 })

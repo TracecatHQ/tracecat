@@ -53,7 +53,6 @@ import {
   type LibrarySkillRead,
   type MCPIntegrationRead,
   type RegistryActionReadMinimal,
-  type ResourceBinding,
   type SkillReadMinimal,
 } from "@/client"
 import {
@@ -78,8 +77,13 @@ import {
 } from "@/components/agents/agent-preset-rail-tools"
 import {
   AgentPresetResourcesPanel,
+  dropDetachedSkillRules,
   type ResourceBindingFormValue,
 } from "@/components/agents/agent-preset-resources-panel"
+import {
+  describeOutput,
+  useLiveToolPolicy,
+} from "@/components/agents/agent-preset-tool-policy"
 import { AgentPresetVersionSelect } from "@/components/agents/agent-preset-version-select"
 import { AgentChannelsPanel } from "@/components/agents/external-channels/agent-channels-panel"
 import { useScopeCheck } from "@/components/auth/scope-guard"
@@ -161,7 +165,6 @@ import {
   useAgentPreset,
   useAgentPresetChannelTools,
   useAgentPresets,
-  useAgentPresetToolPolicyPreview,
   useAgentPresetVersion,
   useAgentPresetVersions,
   useCreateAgentPreset,
@@ -2410,6 +2413,28 @@ function AgentPresetRail({
     control: form.control,
     name: "toolApprovals",
   })
+  const skills = useWatch({ control: form.control, name: "skills" })
+  // Saved skill resources, limited to skills still attached in the form.
+  const attachedSkillBindings = (preset?.skill_resource_bindings ?? []).filter(
+    (binding) => skills?.some((skill) => skill.skillId === binding.skill_id)
+  )
+  function removeSkill(index: number) {
+    const detachedId = form.getValues("skills")[index]?.skillId
+    function isDetached(binding: { skill_id: string }): boolean {
+      return binding.skill_id === detachedId
+    }
+    const rules = form.getValues("toolApprovals")
+    const next = dropDetachedSkillRules(
+      rules,
+      attachedSkillBindings.filter(isDetached),
+      attachedSkillBindings.filter((binding) => !isDetached(binding)),
+      form.getValues("resourceBindings"),
+      preset?.resource_bindings ?? []
+    )
+    onRemoveSkillBinding(index)
+    if (next.length !== rules.length)
+      form.setValue("toolApprovals", next, { shouldDirty: true })
+  }
   const { hasEntitlement } = useEntitlements()
   // Approver policy is enterprise; tool approvals themselves stay open.
   const approversEnabled = hasEntitlement("rbac_addons")
@@ -2424,20 +2449,8 @@ function AgentPresetRail({
   const packageSkillIds = readOnly
     ? (getManaged("agent_preset", preset?.id)?.package_skill_ids ?? [])
     : []
-  const savedSkillIds = preset
-    ? (preset.skills ?? []).map((skill) => skill.skill_id)
-    : undefined
   // The root list and the group drill-in share one live policy.
-  const toolPolicy = useLiveToolPolicy({
-    workspaceId,
-    form,
-    savedSkillIds,
-    savedNamespaces: preset?.namespaces,
-    savedSkillActions: preset?.tool_policy?.skill_actions,
-    savedResourceBindings: preset?.resource_bindings,
-    savedResourceToolCount: preset?.tool_policy?.resource_tool_count,
-    maxTools: preset?.tool_policy?.max_tools,
-  })
+  const toolPolicy = useLiveToolPolicy({ workspaceId, form, preset })
   const { groups: channelTools, failedPlugins: failedChannelPlugins } =
     useAgentPresetChannelTools(workspaceId, preset?.id)
   const back = () => onDrillChange(null)
@@ -2554,14 +2567,7 @@ function AgentPresetRail({
                     />
                     <AgentPresetConfigurationPanel
                       workspaceId={workspaceId}
-                      savedSkillIds={savedSkillIds}
-                      maxTools={preset?.tool_policy?.max_tools}
-                      savedSkillActions={preset?.tool_policy?.skill_actions}
-                      savedResourceBindings={preset?.resource_bindings}
-                      savedResourceToolCount={
-                        preset?.tool_policy?.resource_tool_count
-                      }
-                      savedNamespaces={preset?.namespaces}
+                      preset={preset}
                       form={form}
                       isSaving={isSaving}
                       registryActions={registryActions}
@@ -2586,7 +2592,7 @@ function AgentPresetRail({
                     savedBindings={preset?.skills}
                     lockedSkillIds={packageSkillIds}
                     onAddSkillBinding={onAddSkillBinding}
-                    onRemoveSkillBinding={onRemoveSkillBinding}
+                    onRemoveSkillBinding={removeSkill}
                   />
                 </TabsContent>
                 <TabsContent value="subagents" className="mt-0">
@@ -2616,7 +2622,7 @@ function AgentPresetRail({
                       }
                       isSaving={isSaving}
                       savedBindings={preset?.resource_bindings}
-                      skillBindings={preset?.skill_resource_bindings}
+                      skillBindings={attachedSkillBindings}
                       toolApprovals={toolApprovals ?? []}
                       onToolApprovalsChange={(next) =>
                         form.setValue("toolApprovals", next, {
@@ -2942,154 +2948,10 @@ const OUTPUT_PRIMITIVES: Array<{ value: AgentOutputPrimitive; label: string }> =
     { value: "bool", label: "Boolean" },
   ]
 
-function describeOutput(
-  kind: AgentPresetFormValues["outputTypeKind"],
-  dataType: string | undefined,
-  json: string | undefined
-): { label: string; meta: string; invalid: boolean } {
-  if (kind === "data-type") {
-    return { label: "Structured", meta: dataType ?? "", invalid: false }
-  }
-  if (kind !== "json") {
-    return { label: "Text", meta: "", invalid: false }
-  }
-  try {
-    const parsed = JSON.parse(json ?? "")
-    const properties =
-      parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? parsed.properties
-        : undefined
-    if (!properties || typeof properties !== "object") {
-      return { label: "JSON schema", meta: "", invalid: false }
-    }
-    const count = Object.keys(properties).length
-    return {
-      label: "JSON schema",
-      meta: `${count} ${count === 1 ? "field" : "fields"}`,
-      invalid: false,
-    }
-  } catch {
-    return { label: "JSON schema", meta: "invalid", invalid: true }
-  }
-}
-
-/** Order-insensitive identity of a binding list. */
-function resourceBindingKey(bindings: ResourceBinding[]): string {
-  return bindings
-    .map(
-      (binding) => `${binding.kind}:${binding.resource_id}:${binding.access}`
-    )
-    .sort()
-    .join(",")
-}
-
-/**
- * Tool limit and skill-provided tools for the current draft: saved values while
- * skills and namespace filters are unchanged, a server preview otherwise.
- * Resource tools are always counted by the server preview.
- */
-function useLiveToolPolicy({
-  workspaceId,
-  form,
-  savedSkillIds,
-  savedNamespaces,
-  savedSkillActions,
-  savedResourceBindings,
-  savedResourceToolCount,
-  maxTools,
-}: {
-  workspaceId: string
-  form: UseFormReturn<AgentPresetFormValues>
-  savedSkillIds?: string[]
-  savedNamespaces?: string[] | null
-  savedSkillActions?: string[] | null
-  savedResourceBindings?: ResourceBinding[]
-  savedResourceToolCount?: number
-  maxTools?: number | null
-}): {
-  skillActions?: string[] | null
-  maxTools?: number | null
-  resourceToolCount: number
-} {
-  const skills = useWatch({ control: form.control, name: "skills" })
-  const resourceBindings = useWatch({
-    control: form.control,
-    name: "resourceBindings",
-  })
-  const namespaces = useWatch({ control: form.control, name: "namespaces" })
-  const selectedMcpIntegrations = useWatch({
-    control: form.control,
-    name: "mcpIntegrations",
-  })
-  const skillIds = [
-    ...new Set(skills.map((skill) => skill.skillId).filter(Boolean)),
-  ].sort()
-  const savedIds = [...new Set(savedSkillIds?.filter(Boolean))].sort()
-  const skillsChanged =
-    savedSkillIds === undefined ||
-    skillIds.length !== savedIds.length ||
-    skillIds.some((id, index) => id !== savedIds[index])
-  const namespaceFilters = [...new Set(namespaces)].sort()
-  const savedFilters = [...new Set(savedNamespaces)].sort()
-  const namespacesChanged =
-    namespaceFilters.length !== savedFilters.length ||
-    namespaceFilters.some(
-      (namespace, index) => namespace !== savedFilters[index]
-    )
-  const policyChanged = skillsChanged || namespacesChanged
-  const previewEnabled =
-    savedSkillIds === undefined || (policyChanged && skillIds.length > 0)
-  const boundResources = (resourceBindings ?? []).map((binding) => ({
-    kind: binding.kind,
-    resource_id: binding.resourceId,
-    access: binding.access,
-  }))
-  const resourcesChanged =
-    savedSkillIds === undefined ||
-    resourceBindingKey(boundResources) !==
-      resourceBindingKey(savedResourceBindings ?? [])
-  // Direct and skill-declared resources both generate tools.
-  const countsResources = boundResources.length > 0 || skillIds.length > 0
-  const previewCountsResources =
-    countsResources && (resourcesChanged || skillsChanged)
-  const { data: preview, isError: previewFailed } =
-    useAgentPresetToolPolicyPreview(
-      workspaceId,
-      {
-        actions: [],
-        namespaces,
-        mcp_integrations: selectedMcpIntegrations,
-        skill_ids: skillIds,
-        tool_approvals: {},
-        resource_bindings: boundResources,
-      },
-      { enabled: previewEnabled || previewCountsResources }
-    )
-  let skillActions = savedSkillActions
-  if (policyChanged) {
-    skillActions =
-      previewEnabled && !previewFailed ? preview?.skill_actions : undefined
-  }
-  return {
-    skillActions,
-    maxTools:
-      maxTools ??
-      (savedSkillIds === undefined ? preview?.max_tools : undefined),
-    resourceToolCount: !countsResources
-      ? 0
-      : previewCountsResources
-        ? (preview?.resource_tool_count ?? savedResourceToolCount ?? 0)
-        : (savedResourceToolCount ?? 0),
-  }
-}
-
 /** Configure tools, previewing skill-granted tools from the current form. */
 export function AgentPresetConfigurationPanel({
   workspaceId,
-  savedSkillIds,
-  savedNamespaces,
-  savedResourceBindings,
-  savedResourceToolCount,
+  preset,
   form,
   isSaving,
   registryActions,
@@ -3097,17 +2959,12 @@ export function AgentPresetConfigurationPanel({
   mcpLoading,
   toolsLoadError,
   mcpIntegrations,
-  maxTools,
-  savedSkillActions,
   channelTools,
   failedChannelPlugins,
   onOpenGroup,
 }: {
   workspaceId: string
-  savedSkillIds?: string[]
-  savedNamespaces?: string[] | null
-  savedResourceBindings?: ResourceBinding[]
-  savedResourceToolCount?: number
+  preset?: AgentPresetRead | null
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   registryActions?: RegistryActionReadMinimal[]
@@ -3115,22 +2972,11 @@ export function AgentPresetConfigurationPanel({
   mcpLoading: boolean
   toolsLoadError: boolean
   mcpIntegrations: MCPIntegrationRead[]
-  maxTools?: number | null
-  savedSkillActions?: string[] | null
   channelTools?: AgentPresetChannelToolGroup[]
   failedChannelPlugins?: string[]
   onOpenGroup: (groupKey: string, title: string) => void
 }) {
-  const policy = useLiveToolPolicy({
-    workspaceId,
-    form,
-    savedSkillIds,
-    savedNamespaces,
-    savedSkillActions,
-    savedResourceBindings,
-    savedResourceToolCount,
-    maxTools,
-  })
+  const policy = useLiveToolPolicy({ workspaceId, form, preset })
   return (
     <AgentPresetRailTools
       registryActions={registryActions}

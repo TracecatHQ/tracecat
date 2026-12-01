@@ -18,6 +18,7 @@ from tracecat.agent.resources.types import (
     ResourceOperation,
     ResourceToolGrant,
 )
+from tracecat.agent.skill.types import SkillResources
 from tracecat.identifiers import WorkspaceID
 
 RESOURCE_KINDS: Mapping[ResourceKind, ResourceKindSpec] = {
@@ -43,6 +44,37 @@ async def load_resources(
         ).items():
             loaded[(kind, resource_id)] = resource
     return loaded
+
+
+async def resolve_skill_resources(
+    session: AsyncSession,
+    workspace_id: WorkspaceID,
+    resources: SkillResources,
+) -> tuple[list[ResourceBinding], list[tuple[ResourceKind, str]]]:
+    """Resolve a skill's declared resources, one query per declared kind.
+
+    Returns:
+        Bindings in declaration order, unmerged, and (kind, reference key)
+        for each reference naming no resource in the workspace.
+    """
+    bindings: list[ResourceBinding] = []
+    unresolved: list[tuple[ResourceKind, str]] = []
+    for kind, spec in RESOURCE_KINDS.items():
+        if not (references := spec.skill_references(resources)):
+            continue
+        ids = await spec.resolve_skill_references(
+            session, workspace_id, {reference.key for reference in references}
+        )
+        for reference in references:
+            if (resource_id := ids.get(reference.key)) is None:
+                unresolved.append((kind, reference.key))
+            else:
+                bindings.append(
+                    ResourceBinding(
+                        kind=kind, resource_id=resource_id, access=reference.access
+                    )
+                )
+    return bindings, unresolved
 
 
 def granted_operation(grant: ResourceToolGrant) -> ResourceOperation:

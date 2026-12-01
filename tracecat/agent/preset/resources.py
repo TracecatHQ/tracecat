@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import select
 
@@ -15,9 +16,19 @@ from tracecat.agent.preset.schemas import (
 )
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
-from tracecat.agent.resources.kinds import RESOURCE_KINDS, load_resources
+from tracecat.agent.resources.kinds import (
+    RESOURCE_KINDS,
+    load_resources,
+    resolve_skill_resources,
+    resource_tool_count,
+)
 from tracecat.agent.resources.names import resource_tool_names
-from tracecat.agent.resources.policy import check_can_bind, resource_rule_names
+from tracecat.agent.resources.policy import (
+    check_can_bind,
+    newly_granted,
+    resource_rule_names,
+    stale_resource_rules,
+)
 from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.types import SkillResources
 from tracecat.authz.controls import has_scope
@@ -32,6 +43,18 @@ BEDROCK_MAX_RESOURCE_BINDINGS = 8
 Bedrock runs without tool search, so every generated tool definition is sent
 on each request.
 """
+
+
+@dataclass(frozen=True, slots=True)
+class BoundResourceReads:
+    """Resources bound to a preset or version, as clients read them."""
+
+    bindings: list[AgentPresetResourceBindingRead]
+    skill_bindings: list[AgentPresetSkillResourceBindingRead]
+    tool_approvals: dict[str, bool] | None
+    """Stored rules minus resource tool rules for resources no longer bound."""
+    tool_count: int
+    """Resource tools the merged bindings generate."""
 
 
 class PresetResourceBindingService(BaseWorkspaceService):
@@ -61,7 +84,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 "Each table or case can be bound once",
                 detail={"code": "duplicate_resource_bindings"},
             )
-        check_can_bind(self.role, set(bindings).difference(current))
+        check_can_bind(self.role, newly_granted(bindings, current))
         found = await load_resources(self.session, self.workspace_id, keys)
         if missing := sorted(str(key[1]) for key in keys if key not in found):
             raise TracecatValidationError(
@@ -172,6 +195,31 @@ class PresetResourceBindingService(BaseWorkspaceService):
             for binding, operations in tools.items()
         ]
 
+    async def read_bound_resources(
+        self,
+        version_id: uuid.UUID | None,
+        skills: Sequence[AgentPresetSkillBindingRead],
+        tool_approvals: dict[str, bool] | None,
+    ) -> BoundResourceReads:
+        """Read a version's bindings and its skills' resources.
+
+        Deleting a resource or detaching a skill leaves its rules stored until
+        the next save, so reads drop them.
+        """
+        bindings = await self.reads(await self.for_version(version_id), tool_approvals)
+        skill_bindings = await self.skill_reads(skills, tool_approvals)
+        merged = merge_resource_bindings(bindings, skill_bindings)
+        if tool_approvals and (stale := stale_resource_rules(tool_approvals, merged)):
+            tool_approvals = {
+                name: rule for name, rule in tool_approvals.items() if name not in stale
+            }
+        return BoundResourceReads(
+            bindings=bindings,
+            skill_bindings=skill_bindings,
+            tool_approvals=tool_approvals,
+            tool_count=resource_tool_count(merged),
+        )
+
     async def skill_reads(
         self,
         skills: Sequence[AgentPresetSkillBindingRead],
@@ -226,50 +274,23 @@ class PresetResourceBindingService(BaseWorkspaceService):
         """
         if not skill_version_ids:
             return [], []
-        declared = [
-            (version_id, SkillResources.model_validate(resources))
-            for version_id, resources in (
-                await self.session.execute(
-                    select(SkillVersion.id, SkillVersion.resources).where(
-                        SkillVersion.workspace_id == self.workspace_id,
-                        SkillVersion.id.in_(skill_version_ids),
-                        SkillVersion.resources.is_not(None),
-                    )
-                )
-            ).tuples()
-            if resources is not None
-        ]
+        rows = await self.session.execute(
+            select(SkillVersion.id, SkillVersion.resources).where(
+                SkillVersion.workspace_id == self.workspace_id,
+                SkillVersion.id.in_(skill_version_ids),
+                SkillVersion.resources.is_not(None),
+            )
+        )
         bindings: list[tuple[uuid.UUID, ResourceBinding]] = []
         unresolved: list[tuple[uuid.UUID, ResourceKind, str]] = []
-        for kind, spec in RESOURCE_KINDS.items():
-            references = [
-                (version_id, reference)
-                for version_id, resources in declared
-                for reference in spec.skill_references(resources)
-            ]
-            if not references:
-                continue
-            keys = {reference.key for _, reference in references}
-            ids = await spec.resolve_skill_references(
-                self.session, self.workspace_id, keys
+        for version_id, resources in rows.tuples():
+            declared, missing = await resolve_skill_resources(
+                self.session,
+                self.workspace_id,
+                SkillResources.model_validate(resources or {}),
             )
-            bindings.extend(
-                (
-                    version_id,
-                    ResourceBinding(
-                        kind=kind,
-                        resource_id=ids[reference.key],
-                        access=reference.access,
-                    ),
-                )
-                for version_id, reference in references
-                if reference.key in ids
-            )
-            unresolved.extend(
-                (version_id, kind, reference.key)
-                for version_id, reference in references
-                if reference.key not in ids
-            )
+            bindings.extend((version_id, binding) for binding in declared)
+            unresolved.extend((version_id, kind, key) for kind, key in missing)
         return bindings, unresolved
 
     async def effective(
