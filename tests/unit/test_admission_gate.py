@@ -11,11 +11,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import redis.asyncio
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from tracecat import config
 from tracecat.admission import gate, limits
+from tracecat.admission import metrics as admission_metrics
 from tracecat.admission.gate import NotAdmittedError, admit
 from tracecat.admission.leases import LeaseStore
 from tracecat.admission.limits import LimitUnavailableError
@@ -262,8 +265,12 @@ async def test_classifier_tells_overload_from_outage(
             assert await _admit(units=2) is None
             assert store.try_acquire.await_count >= 2
             assert gate._breaker_open_until > 0.0
-    # Either way a lease whose reply was lost is released by attempt ID.
-    store.release.assert_awaited_once_with(ORG_ID, ACTIONS, "run:1:1", units=2)
+    if store.pool_exhausted():
+        # The acquire never left the pool, so nothing is held: no second call.
+        store.release.assert_not_awaited()
+    else:
+        # A lease whose reply was lost is released by attempt ID.
+        store.release.assert_awaited_once_with(ORG_ID, ACTIONS, "run:1:1", units=2)
 
 
 @pytest.mark.anyio
@@ -671,3 +678,122 @@ async def test_clearing_the_cache_cancels_pending_reads(clock: FakeClock) -> Non
             await waiter
     assert read.cancelled()
     assert ORG_ID not in limits._cache
+
+
+@pytest.mark.anyio
+async def test_pool_exhausted_deferral_makes_no_second_redis_call() -> None:
+    store = _pool_full_store(exhausted=True)
+    create = AsyncMock(return_value=store)
+    with (
+        patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
+        patch.object(gate.LeaseStore, "create", new=create),
+        pytest.raises(NotAdmittedError) as exc_info,
+    ):
+        await _admit()
+    assert exc_info.value.reason is NotAdmittedReason.EXECUTOR_OVERLOADED
+    store.try_acquire.assert_awaited_once()
+    create.assert_awaited_once()
+    store.release.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_pool_exhausted_after_a_lost_reply_still_releases() -> None:
+    """An earlier attempt may hold the lease, so the deferral still releases it."""
+    store = _store(Admitted(in_use=1, limit=5))
+    store.try_acquire = AsyncMock(
+        side_effect=[TimeoutError("reply lost"), RedisConnectionError("full")]
+    )
+    store.pool_exhausted = MagicMock(return_value=True)
+    # A responsive loop makes the timeout an outage, so the gate retries.
+    lag_sampler = MagicMock()
+    lag_sampler.max_lag_seconds = MagicMock(return_value=0.0)
+    with (
+        patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
+        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+        patch.object(gate, "loop_lag", new=lag_sampler),
+        pytest.raises(NotAdmittedError) as exc_info,
+    ):
+        await _admit(units=2)
+    assert exc_info.value.reason is NotAdmittedReason.EXECUTOR_OVERLOADED
+    assert store.try_acquire.await_count == 2
+    store.release.assert_awaited_once_with(ORG_ID, ACTIONS, "run:1:1", units=2)
+
+
+@pytest.fixture
+def reader(monkeypatch: pytest.MonkeyPatch) -> InMemoryMetricReader:
+    reader = InMemoryMetricReader()
+    meter = MeterProvider(metric_readers=[reader]).get_meter("test")
+    monkeypatch.setattr(
+        admission_metrics, "_instruments", admission_metrics._Instruments.create(meter)
+    )
+    return reader
+
+
+def _outcome_counts(reader: InMemoryMetricReader) -> dict[tuple[str, ...], int]:
+    data = reader.get_metrics_data()
+    assert data is not None
+    counts: dict[tuple[str, ...], int] = {}
+    for resource_metrics in data.resource_metrics:
+        for scope in resource_metrics.scope_metrics:
+            for metric in scope.metrics:
+                if metric.name != "admission.outcomes":
+                    continue
+                for point in metric.data.data_points:
+                    assert isinstance(point, NumberDataPoint)
+                    attributes = dict(point.attributes or {})
+                    key = tuple(
+                        str(attributes[name])
+                        for name in ("resource", "outcome", "reason")
+                        if name in attributes
+                    )
+                    counts[key] = int(point.value)
+    return counts
+
+
+@pytest.mark.anyio
+async def test_gate_outcomes_are_counted_by_resource_and_reason(
+    reader: InMemoryMetricReader,
+) -> None:
+    lag_sampler = MagicMock()
+    lag_sampler.max_lag_seconds = MagicMock(return_value=1.0)
+    with patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)):
+        with patch.object(
+            gate.LeaseStore,
+            "create",
+            new=AsyncMock(return_value=_store(Admitted(in_use=1, limit=5))),
+        ):
+            await _admit()
+        with (
+            patch.object(
+                gate.LeaseStore,
+                "create",
+                new=AsyncMock(return_value=_store(Busy(in_use=5, limit=5))),
+            ),
+            pytest.raises(NotAdmittedError),
+        ):
+            await _admit()
+        with (
+            patch.object(
+                gate.LeaseStore,
+                "create",
+                new=AsyncMock(return_value=_timeout_store(TimeoutError())),
+            ),
+            patch.object(gate, "loop_lag", new=lag_sampler),
+            pytest.raises(NotAdmittedError),
+        ):
+            await _admit()
+        with patch.object(
+            gate.LeaseStore,
+            "create",
+            new=AsyncMock(side_effect=ConnectionError("redis down")),
+        ):
+            await _admit()
+            await _admit()
+
+    assert _outcome_counts(reader) == {
+        ("actions", "admitted"): 1,
+        ("actions", "busy"): 1,
+        ("actions", "deferred", "executor_overloaded"): 1,
+        ("actions", "fail_open", "store_unavailable"): 1,
+        ("actions", "fail_open", "breaker_open"): 1,
+    }

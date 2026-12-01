@@ -19,6 +19,7 @@ from temporalio import activity
 from tracecat.admission.gate import ATTEMPT_TIMEOUT_SECONDS, Lease
 from tracecat.admission.leases import LeaseStore
 from tracecat.admission.limits import resolve_limit
+from tracecat.admission.metrics import WaitOutcome, record_wait
 from tracecat.admission.types import (
     Busy,
     ConcurrencyResource,
@@ -119,6 +120,7 @@ async def run_with_capacity_wait[T](
             waited_seconds = loop.time() - started_at
             result = await run()
             if not isinstance(result, NotAdmitted):
+                record_wait(resource, WaitOutcome.ADMITTED, waited_seconds)
                 if waited:
                     logger.info(
                         "concurrency.admitted_after_wait",
@@ -132,6 +134,7 @@ async def run_with_capacity_wait[T](
         # ``not > 0`` also gives up on a NaN wait setting instead of spinning.
         if not (remaining := give_up_at - loop.time()) > 0:
             waited_seconds = loop.time() - started_at
+            record_wait(resource, WaitOutcome.GAVE_UP, waited_seconds)
             logger.warning(
                 # Org saturation and deferrals without an answer stay apart.
                 "concurrency.overload"

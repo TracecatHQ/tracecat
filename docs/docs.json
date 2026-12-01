@@ -82,8 +82,7 @@
               "agents/skills",
               "agents/secrets-variables",
               "agents/human-in-the-loop",
-              "agents/timeouts",
-              "agents/ai-slackbot"
+              "agents/timeouts"
             ]
           }
         ]
@@ -480,6 +479,10 @@
     {
       "source": "/manage-platform/slack-app",
       "destination": "/cheatsheets/connection-guides/connect-to-slack-channels"
+    },
+    {
+      "source": "/agents/ai-slackbot",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack-channels#add-tracecat-to-slack"
     },
     {
       "source": "/agents/channels",

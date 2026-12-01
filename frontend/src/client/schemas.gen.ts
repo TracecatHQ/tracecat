@@ -11801,10 +11801,13 @@ export const $CaseEventTriggerConfig = {
           type: "string",
           pattern: "wf-[0-9a-f]{32}",
         },
+        {
+          type: "null",
+        },
       ],
       title: "Workflow Id",
       description:
-        "The workflow whose case trigger this is. Fixed after create.",
+        "The workflow whose case trigger this is, or null for a case trigger with no workflow of its own. Fixed after create.",
     },
     event_types: {
       items: {
@@ -11813,7 +11816,7 @@ export const $CaseEventTriggerConfig = {
       type: "array",
       title: "Event Types",
       description:
-        "Case event types that run the workflow. Must not be empty while the trigger is online.",
+        "Case event types that start the targets. Must not be empty while the trigger is online.",
     },
     tag_filters: {
       items: {
@@ -11822,22 +11825,27 @@ export const $CaseEventTriggerConfig = {
       type: "array",
       title: "Tag Filters",
       description:
-        "Case tag refs. When set, only events on cases with one of these tags run the workflow. Empty matches every case.",
+        "Case tag refs. When set, only events on cases with one of these tags start the targets. Empty matches every case.",
     },
   },
   type: "object",
-  required: ["kind", "workflow_id"],
+  required: ["kind"],
   title: "CaseEventTriggerConfig",
-  description: `Run a workflow for each case event of the chosen types.
+  description: `Start the trigger's targets for each case event of the chosen types.
 
-The settings of the workflow's case trigger
+With \`\`workflow_id\`\`, the settings of that workflow's case trigger
 (\`\`/workflows/{id}/case-trigger\`\`), which the trigger shows and edits.
 Every workflow has one case trigger; it becomes a trigger when it is
 turned on, or when it is created as one here (it may stay offline).
-Deleting the trigger turns the case trigger off and keeps it. Until case triggers start their targets through bindings, the
-trigger's one target is this workflow and cannot change. Settings left out
-of a create or update keep the case trigger's saved values. Needs the
-\`\`case_addons\`\` plan feature.`,
+Deleting the trigger turns the case trigger off and keeps it. The
+workflow is always one of its targets.
+
+Without \`\`workflow_id\`\`, a case trigger of its own that starts only the
+targets bound to it; creating one needs the \`\`trigger_targets\`\` plan
+feature. Deleting the trigger deletes it.
+
+Settings left out of a create or update keep the case trigger's saved
+values. Needs the \`\`case_addons\`\` plan feature.`,
 } as const
 
 export const $CaseEventTriggerConfigRead = {
@@ -11848,9 +11856,17 @@ export const $CaseEventTriggerConfigRead = {
       title: "Kind",
     },
     workflow_id: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Workflow Id",
-      description: "The workflow the case trigger runs",
+      description:
+        "The workflow whose case trigger this is, or null for a case trigger with no workflow of its own",
     },
     case_trigger_id: {
       type: "string",
@@ -11864,7 +11880,7 @@ export const $CaseEventTriggerConfigRead = {
       },
       type: "array",
       title: "Event Types",
-      description: "Case event types that run the workflow",
+      description: "Case event types that start the targets",
     },
     tag_filters: {
       items: {

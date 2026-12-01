@@ -10,8 +10,9 @@ its outcome, after every start for it has been accepted.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
+from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import ColumnElement, and_, exists, func, select, update
@@ -19,6 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    refuse_channel_envelope,
+)
 from tracecat.audit.enums import AuditEventStatus
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -27,6 +32,7 @@ from tracecat.cases.schemas import CaseCommentWorkflowStatus
 from tracecat.cases.triggers.audit import audit_comment_workflow_execution
 from tracecat.cases.triggers.outbox import online_trigger_filter
 from tracecat.cases.triggers.types import (
+    AGENT_CASE_EVENT_NOTICE,
     CaseCommentWorkflowTrigger,
     CaseTriggerPayload,
     CaseTriggerTag,
@@ -39,14 +45,12 @@ from tracecat.db.models import (
     CaseEvent,
     CaseTrigger,
     CaseTriggerOutbox,
+    Trigger,
+    TriggerBinding,
     Workspace,
 )
 from tracecat.dsl.common import DSLInput
-from tracecat.exceptions import (
-    TracecatDSLError,
-    TracecatNotFoundError,
-    TracecatValidationError,
-)
+from tracecat.exceptions import TracecatDSLError
 from tracecat.identifiers.workflow import (
     ExecutionUUID,
     WorkflowExecutionID,
@@ -54,9 +58,19 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.response_actions.service import ResponseActionsService
+from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers import start as trigger_start
+from tracecat.triggers.chain import extend_trigger_chain
+from tracecat.triggers.dispatch_types import (
+    AgentTarget,
+    PublishedWorkflow,
+    StartOutcome,
+    Target,
+    WorkflowTarget,
+)
+from tracecat.triggers.enums import TriggerStatus, TriggerTargetType
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
@@ -85,6 +99,25 @@ def case_trigger_exec_id(
     """The fixed execution ID of the run a case event starts for a workflow."""
     exec_uuid = ExecutionUUID.new(uuid.uuid5(event_id, str(workflow_id)))
     return f"{WorkflowUUID.new(workflow_id).short()}/{exec_uuid.short()}"
+
+
+def _own_workflow_only(trigger: CaseTrigger, targets: Sequence[Target]) -> bool:
+    """Whether a trigger with a workflow of its own has no online target but
+    that workflow.
+
+    No online target at all counts too: the own workflow's target cannot be
+    turned off or removed, so that is a row written outside the service, and
+    today's code starts the own workflow regardless.
+    """
+    if trigger.workflow_id is None:
+        return False
+    match targets:
+        case []:
+            return True
+        case [WorkflowTarget(workflow_id=workflow_id)]:
+            return workflow_id == trigger.workflow_id
+        case _:
+            return False
 
 
 def _ready_to_dispatch() -> ColumnElement[bool]:
@@ -298,6 +331,7 @@ class CaseTriggerOutboxDispatcher:
         self._heartbeat = heartbeat or (lambda: None)
         self._workspace_roles: dict[uuid.UUID, Role] = {}
         self._org_entitled: dict[uuid.UUID, bool] = {}
+        self._org_targets_entitled: dict[uuid.UUID, bool] = {}
 
     async def dispatch_row(self, row_id: int) -> None:
         """Start every run for one outbox row, then delete the row.
@@ -363,7 +397,12 @@ class CaseTriggerOutboxDispatcher:
             if row is None:
                 return
             comment_workflow = _parse_comment_workflow(row)
-            if loaded := await _load_event_and_case(session, row):
+            # A comment posted by work a case trigger started fires no case
+            # triggers (``case_trigger_chain``); only its picked workflow runs.
+            fires_triggers = comment_workflow is None or not (
+                comment_workflow.trigger_chain
+            )
+            if fires_triggers and (loaded := await _load_event_and_case(session, row)):
                 event, case = loaded
                 role = await self._get_service_role(session, row.workspace_id)
                 # Try every start before failing the row, so one run that
@@ -416,14 +455,33 @@ class CaseTriggerOutboxDispatcher:
             )
         ).all()
         filter_tag_refs = _filter_tag_refs(case, event)
-        for trigger in triggers:
+        matched = [
+            trigger
+            for trigger in triggers
+            if not trigger.tag_filters
+            or filter_tag_refs.intersection(trigger.tag_filters)
+        ]
+        bound_targets = await self._bound_targets(session, role=role, triggers=matched)
+        for trigger in matched:
+            if (targets := bound_targets.get(trigger.id)) is not None:
+                await self._start_bound_targets(
+                    session,
+                    role=role,
+                    trigger=trigger,
+                    targets=targets,
+                    case=case,
+                    event=event,
+                    comment_workflow=comment_workflow,
+                    failures=failures,
+                )
+                continue
+            # Today's path: the trigger starts its own workflow. One with no
+            # workflow of its own starts nothing without ``trigger_targets``.
+            if trigger.workflow_id is None:
+                continue
             if (
                 comment_workflow is not None
                 and trigger.workflow_id == comment_workflow.workflow_id
-            ):
-                continue
-            if trigger.tag_filters and not filter_tag_refs.intersection(
-                trigger.tag_filters
             ):
                 continue
             try:
@@ -432,6 +490,240 @@ class CaseTriggerOutboxDispatcher:
                 )
             except Exception as e:
                 failures.append(e)
+
+    async def _bound_targets(
+        self, session: AsyncSession, *, role: Role, triggers: Sequence[CaseTrigger]
+    ) -> dict[uuid.UUID, list[Target]]:
+        """The online targets of each trigger that starts them, by case trigger ID.
+
+        A trigger starts its bound targets when the organization has
+        ``trigger_targets`` and those targets are anything but its own
+        workflow alone. Every other trigger is left out and runs today's code,
+        which starts its own workflow. Without the entitlement nothing more is
+        read, so only own workflows start.
+        """
+        linked = {
+            trigger.trigger_id: trigger
+            for trigger in triggers
+            if trigger.trigger_id is not None
+        }
+        if not linked:
+            return {}
+        if not await self._has_trigger_targets_entitlement(session, role):
+            return {}
+        rows = await session.execute(
+            select(
+                TriggerBinding.trigger_id,
+                TriggerBinding.id,
+                TriggerBinding.target_type,
+                TriggerBinding.workflow_id,
+                TriggerBinding.agent_preset_id,
+                TriggerBinding.instruction,
+                Trigger.name,
+            )
+            .join(
+                Trigger,
+                and_(
+                    Trigger.id == TriggerBinding.trigger_id,
+                    Trigger.workspace_id == TriggerBinding.workspace_id,
+                ),
+            )
+            .where(
+                TriggerBinding.workspace_id == role.workspace_id,
+                TriggerBinding.trigger_id.in_(linked),
+                TriggerBinding.status == TriggerStatus.ONLINE.value,
+            )
+            .order_by(TriggerBinding.trigger_id, TriggerBinding.id)
+        )
+        targets: dict[uuid.UUID, list[Target]] = {
+            trigger_id: [] for trigger_id in linked
+        }
+        for (
+            trigger_id,
+            binding_id,
+            target_type,
+            workflow_id,
+            preset_id,
+            instruction,
+            name,
+        ) in rows.tuples():
+            match TriggerTargetType(target_type):
+                case TriggerTargetType.WORKFLOW if workflow_id is not None:
+                    targets[trigger_id].append(
+                        WorkflowTarget(
+                            binding_id=binding_id,
+                            workflow_id=workflow_id,
+                            trigger_id=trigger_id,
+                        )
+                    )
+                case TriggerTargetType.AGENT if (
+                    preset_id is not None and instruction is not None
+                ):
+                    targets[trigger_id].append(
+                        AgentTarget(
+                            binding_id=binding_id,
+                            agent_preset_id=preset_id,
+                            instruction=instruction,
+                            trigger_name=name,
+                            trigger_id=trigger_id,
+                        )
+                    )
+                case _:
+                    # The table's check constraint rules this out.
+                    continue
+        return {
+            linked[trigger_id].id: trigger_targets
+            for trigger_id, trigger_targets in targets.items()
+            if not _own_workflow_only(linked[trigger_id], trigger_targets)
+        }
+
+    async def _start_bound_targets(
+        self,
+        session: AsyncSession,
+        *,
+        role: Role,
+        trigger: CaseTrigger,
+        targets: Sequence[Target],
+        case: Case,
+        event: CaseEvent,
+        comment_workflow: CaseCommentWorkflowTrigger | None,
+        failures: list[Exception],
+    ) -> None:
+        """Start every bound target of one trigger through the shared start step.
+
+        The occurrence key is the case event ID. The trigger's own workflow
+        keeps today's run ID, so an event retried across a change of targets
+        cannot start it twice. A target that can never start (a workflow with
+        no valid published definition, a deleted preset) is logged and
+        dropped; the others go ahead. A start that may work later is added to
+        ``failures``, which keeps the row for another attempt.
+        """
+        if comment_workflow is not None:
+            # The comment's picked workflow runs once, with the comment's
+            # inputs, as on today's path.
+            targets = [
+                target
+                for target in targets
+                if not isinstance(target, WorkflowTarget)
+                or target.workflow_id != comment_workflow.workflow_id
+            ]
+        if not targets:
+            return
+        published = await trigger_start.published_workflows(
+            session,
+            {t.workflow_id for t in targets if isinstance(t, WorkflowTarget)},
+        )
+        presets = await trigger_start.live_presets(
+            session,
+            {t.agent_preset_id for t in targets if isinstance(t, AgentTarget)},
+        )
+        payload = build_case_trigger_payload(case=case, event=event)
+        occurrence_key = str(event.id)
+        executions: WorkflowExecutionsService | None = None
+        for target in targets:
+            self._heartbeat()
+            log = logger.bind(
+                event_id=str(event.id),
+                binding_id=str(target.binding_id),
+                trigger_id=str(target.trigger_id),
+            )
+            try:
+                outcome: StartOutcome
+                match target:
+                    case WorkflowTarget():
+                        if (workflow := published.get(target.workflow_id)) is None:
+                            log.warning(
+                                "Dropping case-triggered run; the workflow has no"
+                                " valid published definition",
+                                workflow_id=str(target.workflow_id),
+                            )
+                            continue
+                        if executions is None:
+                            executions = await WorkflowExecutionsService.connect(
+                                role=role
+                            )
+                        outcome = await self._start_bound_workflow(
+                            executions,
+                            trigger=trigger,
+                            target=target,
+                            published=workflow,
+                            event=event,
+                            payload=dict(payload),
+                        )
+                    case AgentTarget():
+                        if target.agent_preset_id not in presets:
+                            log.warning(
+                                "Dropping case-triggered agent run; the agent"
+                                " preset was deleted",
+                                agent_preset_id=str(target.agent_preset_id),
+                            )
+                            continue
+                        outcome = await self._start_bound_agent(
+                            role=role,
+                            target=target,
+                            occurrence_key=occurrence_key,
+                            payload=dict(payload),
+                        )
+                log.info("Case trigger target started", outcome=outcome)
+            except trigger_start.RETRYABLE_START_ERRORS as e:
+                failures.append(e)
+            except trigger_start.PERMANENT_START_ERRORS as e:
+                log.error(
+                    "Dropping case trigger target that cannot start",
+                    error_type=type(e).__name__,
+                    error=redact_sensitive_text(str(e)),
+                )
+            except Exception as e:
+                failures.append(e)
+
+    async def _start_bound_workflow(
+        self,
+        executions: WorkflowExecutionsService,
+        *,
+        trigger: CaseTrigger,
+        target: WorkflowTarget,
+        published: PublishedWorkflow,
+        event: CaseEvent,
+        payload: dict[str, Any],
+    ) -> StartOutcome:
+        if target.workflow_id == trigger.workflow_id:
+            wf_exec_id = case_trigger_exec_id(event.id, target.workflow_id)
+        else:
+            wf_exec_id = trigger_start.trigger_exec_id(
+                target.binding_id, str(event.id), target.workflow_id
+            )
+        return await trigger_start.start_workflow_target(
+            executions,
+            target=target,
+            published=published,
+            wf_exec_id=wf_exec_id,
+            payload=payload,
+            trigger_type=TriggerType.CASE,
+            trigger_chain=extend_trigger_chain((), target.trigger_id),
+        )
+
+    async def _start_bound_agent(
+        self,
+        *,
+        role: Role,
+        target: AgentTarget,
+        occurrence_key: str,
+        payload: dict[str, Any],
+    ) -> StartOutcome:
+        message = trigger_start.build_agent_message(
+            target.instruction, payload, AGENT_CASE_EVENT_NOTICE
+        )
+        # The instruction is the workspace's own text; it still must not pass
+        # for a channel message's envelope.
+        refuse_channel_envelope(message)
+        async with AgentSessionService.with_session(role=role) as sessions:
+            return await trigger_start.start_agent_target(
+                sessions,
+                target=target,
+                occurrence_key=occurrence_key,
+                message=message,
+                trigger_chain=extend_trigger_chain((), target.trigger_id),
+            )
 
     async def _get_service_role(
         self, session: AsyncSession, workspace_id: uuid.UUID
@@ -468,6 +760,22 @@ class CaseTriggerOutboxDispatcher:
             self._org_entitled[role.organization_id] = entitled
         return entitled
 
+    async def _has_trigger_targets_entitlement(
+        self, session: AsyncSession, role: Role
+    ) -> bool:
+        """Whether the organization may start targets other than own workflows.
+
+        Cached per organization for the dispatcher's batch.
+        """
+        if role.organization_id is None:
+            return False
+        if (entitled := self._org_targets_entitled.get(role.organization_id)) is None:
+            entitled = await is_org_entitled(
+                session, role.organization_id, Entitlement.TRIGGER_TARGETS
+            )
+            self._org_targets_entitled[role.organization_id] = entitled
+        return entitled
+
     async def _start_trigger_workflow(
         self,
         session: AsyncSession,
@@ -478,6 +786,8 @@ class CaseTriggerOutboxDispatcher:
         event: CaseEvent,
     ) -> None:
         self._heartbeat()
+        if trigger.workflow_id is None:
+            raise ValueError(f"Case trigger {trigger.id} has no workflow of its own")
         wf_id = WorkflowUUID.new(trigger.workflow_id)
         defn = await WorkflowDefinitionsService(
             session, role=role
@@ -536,7 +846,7 @@ class CaseTriggerOutboxDispatcher:
                 event_id=str(event.id),
                 wf_exec_id=wf_exec_id,
                 error_type=type(e).__name__,
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
             )
 
     async def _disable_invalid_trigger(
@@ -624,45 +934,25 @@ class CaseTriggerOutboxDispatcher:
         trigger: CaseCommentWorkflowTrigger,
     ) -> bool:
         """Return whether Temporal accepted the start; raise if it should retry."""
+        defn = await WorkflowDefinitionsService(
+            session, role=role
+        ).get_definition_by_workflow_id(
+            WorkflowUUID.new(trigger.workflow_id), load_relationships=False
+        )
         log = logger.bind(
             workflow_id=str(trigger.workflow_id),
             event_id=str(event.id),
             wf_exec_id=trigger.wf_exec_id,
         )
-        dsl: DSLInput | None = None
-        registry_lock: RegistryLock | None = None
-        if trigger.response_action_id is not None:
-            # A registry action: runs as a one-step workflow
-            response_actions = ResponseActionsService(session, role=role)
-            try:
-                target = await response_actions.build_run_target(
-                    await response_actions.get_response_action(
-                        trigger.response_action_id
-                    )
-                )
-            except (TracecatNotFoundError, TracecatValidationError):
-                log.warning("Comment response action missing or invalid")
-                return False
-            dsl, registry_lock = target.dsl, target.registry_lock
-        else:
-            defn = await WorkflowDefinitionsService(
-                session, role=role
-            ).get_definition_by_workflow_id(
-                WorkflowUUID.new(trigger.workflow_id), load_relationships=False
+        try:
+            dsl = (
+                DSLInput.model_validate(defn.content) if defn and defn.content else None
             )
-            try:
-                dsl = (
-                    DSLInput.model_validate(defn.content)
-                    if defn and defn.content
-                    else None
-                )
-            except (ValidationError, TracecatDSLError):
-                dsl = None
-            if defn is None or dsl is None:
-                log.warning("Comment workflow definition missing or invalid")
-                return False
-            if defn.registry_lock:
-                registry_lock = RegistryLock.model_validate(defn.registry_lock)
+        except (ValidationError, TracecatDSLError):
+            dsl = None
+        if defn is None or dsl is None:
+            log.warning("Comment workflow definition missing or invalid")
+            return False
         try:
             await service.create_workflow_execution_wait_for_start(
                 dsl=dsl,
@@ -672,7 +962,10 @@ class CaseTriggerOutboxDispatcher:
                     case=case, event=event, trigger=trigger
                 ),
                 trigger_type=TriggerType.CASE,
-                registry_lock=registry_lock,
+                registry_lock=RegistryLock.model_validate(defn.registry_lock)
+                if defn.registry_lock
+                else None,
+                trigger_chain=trigger.trigger_chain,
             )
         except WorkflowAlreadyStartedError:
             # The ID may be held by a tombstone from an earlier attempt that
@@ -683,7 +976,7 @@ class CaseTriggerOutboxDispatcher:
             log.error(
                 "Comment workflow cannot start",
                 error_type=type(e).__name__,
-                error=str(e),
+                error=redact_sensitive_text(str(e)),
             )
             return False
         return True

@@ -10721,6 +10721,39 @@ async def test_create_trigger_accepts_a_schedule_config(
 
 
 @pytest.mark.anyio
+async def test_create_trigger_accepts_a_case_trigger_with_no_workflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A case trigger config without ``workflow_id`` reaches the service as a
+    case trigger with no workflow of its own; the service checks the plan."""
+    trigger_id, read = uuid.uuid4(), object()
+    create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
+    _patch_triggers(
+        monkeypatch,
+        create_trigger=create_trigger,
+        get_trigger=AsyncMock(return_value=read),
+    )
+    config = mcp_server.TriggerCreate.model_validate(
+        {
+            "name": "x",
+            "config": {"kind": "case_trigger", "event_types": ["case_updated"]},
+        }
+    ).config
+
+    result = await _call_trigger_tool(
+        "create_trigger", name="Case triage", config=config
+    )
+
+    assert result is read
+    [call] = create_trigger.await_args_list
+    params = call.args[0]
+    assert params.config.kind is mcp_server.TriggerKind.CASE_TRIGGER
+    assert params.config.workflow_id is None
+    assert [e.value for e in params.config.event_types] == ["case_updated"]
+    assert "status" not in params.model_fields_set
+
+
+@pytest.mark.anyio
 async def test_trigger_tools_take_the_webhook_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

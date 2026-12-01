@@ -27,13 +27,12 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
 
 from opentelemetry import metrics
-from sqlalchemy import Select, and_, delete, func, select, text, tuple_, update
+from sqlalchemy import and_, delete, func, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.session.service import (
@@ -42,15 +41,7 @@ from tracecat.agent.session.service import (
 )
 from tracecat.auth.types import Role
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
-from tracecat.db.models import (
-    EventOutbox,
-    EventSource,
-    ObjectStorageTrigger,
-    TableTrigger,
-    Trigger,
-    TriggerBinding,
-    Workspace,
-)
+from tracecat.db.models import EventOutbox, Workspace
 from tracecat.logger import logger
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
@@ -67,10 +58,9 @@ from tracecat.triggers.dispatch_types import (
     Target,
     WorkflowTarget,
 )
-from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.triggers.enums import TriggerKind, TriggerTargetType
+from tracecat.triggers.handlers import TRIGGER_HANDLERS, get_handler
 from tracecat.triggers.start import (
-    AGENT_EVENT_NOTICE,
-    AGENT_TABLE_ROW_NOTICE,
     PERMANENT_START_ERRORS,
     RETRYABLE_START_ERRORS,
     build_agent_message,
@@ -81,20 +71,7 @@ from tracecat.triggers.start import (
     trigger_exec_id,
     trigger_service_role,
 )
-from tracecat.triggers.types import ENTITLEMENT_BY_TRIGGER_KIND
-from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.service import WorkflowExecutionsService
-
-# What the event is, and the trigger type its runs record, per kind that
-# queues events here.
-_AGENT_NOTICE_BY_KIND: dict[str, str] = {
-    TriggerKind.OBJECT_STORAGE.value: AGENT_EVENT_NOTICE,
-    TriggerKind.TABLE.value: AGENT_TABLE_ROW_NOTICE,
-}
-_TRIGGER_TYPE_BY_KIND: dict[str, TriggerType] = {
-    TriggerKind.OBJECT_STORAGE.value: TriggerType.OBJECT_STORAGE,
-    TriggerKind.TABLE.value: TriggerType.TABLE,
-}
 
 BATCH_SIZE = 100
 LEASE = timedelta(seconds=60)
@@ -331,167 +308,37 @@ def record_backlog(backlog: Backlog) -> None:
         _STOPPED_ROWS.set(backlog.stopped_rows)
 
 
-_TARGET_COLUMNS = (
-    EventOutbox.id,
-    TriggerBinding.id,
-    TriggerBinding.target_type,
-    TriggerBinding.workflow_id,
-    TriggerBinding.agent_preset_id,
-    TriggerBinding.instruction,
-    Trigger.name,
-    Trigger.id,
-)
-
-
 async def _matching_targets(
-    session: AsyncSession, row_ids: Sequence[int]
+    session: AsyncSession,
+    row_ids: Sequence[int],
+    *,
+    rows: Sequence[ClaimedRow] | None = None,
 ) -> dict[int, list[Target]]:
     """Each row's online bindings whose trigger matches it, one query per kind.
 
-    For an ``object_storage`` row, a binding matches when its trigger, the
-    trigger's source and the binding are all online, and the object key
-    starts with the trigger's prefix. A row whose payload has no key matches
-    nothing. For a ``table`` row, see ``_table_targets``.
+    Delegates per-kind SQL matching to each registered trigger handler's
+    ``match_outbox_rows``. When ``rows`` is given, only handlers for kinds
+    present in the batch are queried; unknown kinds are skipped.
     """
-    stmt = (
-        select(*_TARGET_COLUMNS)
-        .join(
-            ObjectStorageTrigger,
-            and_(
-                ObjectStorageTrigger.source_id == EventOutbox.source_id,
-                ObjectStorageTrigger.workspace_id == EventOutbox.workspace_id,
-            ),
-        )
-        .join(
-            EventSource,
-            and_(
-                EventSource.id == EventOutbox.source_id,
-                EventSource.workspace_id == EventOutbox.workspace_id,
-            ),
-        )
-        .join(
-            Trigger,
-            and_(
-                Trigger.id == ObjectStorageTrigger.trigger_id,
-                Trigger.workspace_id == EventOutbox.workspace_id,
-            ),
-        )
-        .join(
-            TriggerBinding,
-            and_(
-                TriggerBinding.trigger_id == Trigger.id,
-                TriggerBinding.workspace_id == EventOutbox.workspace_id,
-            ),
-        )
-        .where(
-            EventOutbox.id.in_(row_ids),
-            EventOutbox.kind == TriggerKind.OBJECT_STORAGE.value,
-            Trigger.kind == TriggerKind.OBJECT_STORAGE.value,
-            EventSource.status == TriggerStatus.ONLINE.value,
-            Trigger.status == TriggerStatus.ONLINE.value,
-            TriggerBinding.status == TriggerStatus.ONLINE.value,
-            func.starts_with(
-                EventOutbox.payload["key"].astext, ObjectStorageTrigger.key_prefix
-            ),
-        )
-        .order_by(EventOutbox.id, TriggerBinding.id)
-    )
     targets: dict[int, list[Target]] = {}
-    for statement in (stmt, _table_targets(row_ids)):
-        _add_targets(targets, (await session.execute(statement)).tuples())
-    return targets
-
-
-def _table_targets(row_ids: Sequence[int]) -> Select[Any]:
-    """The bindings a ``table`` row starts: those of the trigger it names.
-
-    The write that queued the row checked the trigger's filter and wrote one
-    row per matching trigger, in ``trigger_id``; the filter is not checked
-    again. The trigger still needs to be a ``table`` trigger with its
-    settings, in the row's workspace, and online with an online binding. A
-    trigger deleted since takes its rows with it (the key cascades).
-    """
-    return (
-        select(*_TARGET_COLUMNS)
-        .join(
-            Trigger,
-            and_(
-                Trigger.id == EventOutbox.trigger_id,
-                Trigger.workspace_id == EventOutbox.workspace_id,
-            ),
-        )
-        .join(
-            TableTrigger,
-            and_(
-                TableTrigger.trigger_id == Trigger.id,
-                TableTrigger.workspace_id == Trigger.workspace_id,
-            ),
-        )
-        .join(
-            TriggerBinding,
-            and_(
-                TriggerBinding.trigger_id == Trigger.id,
-                TriggerBinding.workspace_id == EventOutbox.workspace_id,
-            ),
-        )
-        .where(
-            EventOutbox.id.in_(row_ids),
-            EventOutbox.kind == TriggerKind.TABLE.value,
-            Trigger.kind == TriggerKind.TABLE.value,
-            Trigger.status == TriggerStatus.ONLINE.value,
-            TriggerBinding.status == TriggerStatus.ONLINE.value,
-        )
-        .order_by(EventOutbox.id, TriggerBinding.id)
-    )
-
-
-def _add_targets(
-    targets: dict[int, list[Target]],
-    rows: Iterable[
-        tuple[
-            int,
-            uuid.UUID,
-            str,
-            uuid.UUID | None,
-            uuid.UUID | None,
-            str | None,
-            str,
-            uuid.UUID,
-        ]
-    ],
-) -> None:
-    for (
-        row_id,
-        binding_id,
-        target_type,
-        workflow_id,
-        preset_id,
-        instruction,
-        name,
-        trigger_id,
-    ) in rows:
-        target: Target
-        match TriggerTargetType(target_type):
-            case TriggerTargetType.WORKFLOW if workflow_id is not None:
-                target = WorkflowTarget(
-                    binding_id=binding_id,
-                    workflow_id=workflow_id,
-                    trigger_id=trigger_id,
-                )
-            case TriggerTargetType.AGENT if (
-                preset_id is not None and instruction is not None
-            ):
-                target = AgentTarget(
-                    binding_id=binding_id,
-                    agent_preset_id=preset_id,
-                    instruction=instruction,
-                    trigger_name=name,
-                    trigger_id=trigger_id,
-                )
-            case _:
-                # The table's check constraint rules this out.
+    if rows is not None:
+        ids_by_kind: dict[TriggerKind, list[int]] = {}
+        for row in rows:
+            try:
+                kind = TriggerKind(row.kind)
+            except ValueError:
                 continue
-        targets.setdefault(row_id, []).append(target)
+            ids_by_kind.setdefault(kind, []).append(row.id)
+        for kind, kind_row_ids in ids_by_kind.items():
+            matched = await get_handler(kind).match_outbox_rows(session, kind_row_ids)
+            for row_id, row_targets in matched.items():
+                targets.setdefault(row_id, []).extend(row_targets)
+        return targets
+    for handler in TRIGGER_HANDLERS.values():
+        matched = await handler.match_outbox_rows(session, row_ids)
+        for row_id, row_targets in matched.items():
+            targets.setdefault(row_id, []).extend(row_targets)
+    return targets
 
 
 class TriggerOutboxDispatcher:
@@ -545,7 +392,9 @@ class TriggerOutboxDispatcher:
     ) -> BatchContext:
         """Read everything the batch's starts need, once, then let go of the DB."""
         context = BatchContext(
-            targets=await _matching_targets(session, [row.id for row in rows])
+            targets=await _matching_targets(
+                session, [row.id for row in rows], rows=rows
+            )
         )
         kinds_by_workspace: dict[uuid.UUID, set[str]] = {}
         for row in rows:
@@ -600,7 +449,7 @@ class TriggerOutboxDispatcher:
         self, session: AsyncSession, organization_id: uuid.UUID, kind: str
     ) -> bool:
         """Whether the organization has the plan feature of the row's kind."""
-        if (entitlement := ENTITLEMENT_BY_TRIGGER_KIND[TriggerKind(kind)]) is None:
+        if (entitlement := get_handler(TriggerKind(kind)).entitlement) is None:
             return True
         key = (organization_id, entitlement)
         if (entitled := self._org_entitled.get(key)) is None:
@@ -699,6 +548,7 @@ class TriggerOutboxDispatcher:
                 workflow_id=str(target.workflow_id),
             )
             return "dropped"
+        handler = get_handler(TriggerKind(row.kind))
         return await start_workflow_target(
             context.executions[row.workspace_id],
             target=target,
@@ -707,7 +557,7 @@ class TriggerOutboxDispatcher:
                 target.binding_id, row.occurrence_key, target.workflow_id
             ),
             payload=row.payload,
-            trigger_type=_TRIGGER_TYPE_BY_KIND[row.kind],
+            trigger_type=handler.trigger_type,
             trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
         )
 
@@ -726,8 +576,11 @@ class TriggerOutboxDispatcher:
                 agent_preset_id=str(target.agent_preset_id),
             )
             return "dropped"
+        handler = get_handler(TriggerKind(row.kind))
+        if handler.agent_event_notice is None:
+            raise ValueError(f"Trigger kind {row.kind} has no agent event notice")
         message = build_agent_message(
-            target.instruction, row.payload, _AGENT_NOTICE_BY_KIND[row.kind]
+            target.instruction, row.payload, handler.agent_event_notice
         )
         # The instruction is the workspace's own text; it still must not pass
         # for a channel message's envelope.

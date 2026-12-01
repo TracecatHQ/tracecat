@@ -2034,7 +2034,8 @@ class Webhook(WorkspaceModel):
 
 class CaseTrigger(WorkspaceModel):
     """A workflow's case trigger, and the settings of its ``case_trigger``
-    trigger.
+    trigger. A case trigger made in the Triggers tab with no workflow of its
+    own has no ``workflow_id``; its trigger row is made with it.
 
     The case trigger outbox and dispatcher read this row. ``trigger_id``
     links the ``trigger`` row that shows it in the Triggers tab; a case
@@ -2083,11 +2084,11 @@ class CaseTrigger(WorkspaceModel):
         nullable=False,
         server_default=text("'[]'::jsonb"),
     )
-    workflow_id: Mapped[uuid.UUID] = mapped_column(
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="CASCADE"),
-        # Every row has one today. NULL is reserved for a case trigger with
-        # no workflow of its own; Postgres lets the unique key hold many.
+        # NULL for a case trigger made in the Triggers tab with no workflow of
+        # its own; Postgres lets the unique key hold many.
         nullable=True,
         unique=True,
     )

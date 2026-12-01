@@ -6,9 +6,13 @@ is its expiry in Redis server milliseconds. The count in use is the set size
 after expired members are pruned.
 
 Beside it sits a waiter set: one entry per run blocked at the limit, scored by
-when it joined (Redis microseconds). A refused acquire that names a waiter adds it; a release
-that freed units pops the oldest so the executor can wake that run. The waiter
-set never limits anything: the lease set stays the only limit.
+when it joined (Redis microseconds). A refused acquire that names a waiter adds it; an
+admitted one removes it, so a run that got in on its own timer isn't woken
+later; a release that freed units pops the oldest so the executor can wake that
+run. The waiter set never limits anything: the lease set stays the only limit.
+
+Both keys share a Redis Cluster hash tag (the org and resource), so the
+scripts that touch both run in one slot.
 
 The scripts read the clock with Redis ``TIME``, so client clocks don't matter.
 """
@@ -43,7 +47,8 @@ redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
 
 # KEYS: lease set, waiter set
 # ARGV: lease_id, units, limit, ttl_ms, key_ttl_ms, waiter ('' for none)
-# Returns {admitted (0|1), in_use}. A refusal adds the waiter if it isn't queued.
+# Returns {admitted (0|1), in_use}. A refusal adds the waiter if it isn't queued;
+# an admission removes it.
 _ACQUIRE_SCRIPT = (
     _PRELUDE
     + """
@@ -69,6 +74,9 @@ for i = 0, units - 1 do
     redis.call('ZADD', key, expires, lease_id .. '#' .. i)
 end
 redis.call('PEXPIRE', key, key_ttl)
+if waiter ~= '' then
+    redis.call('ZREM', KEYS[2], waiter)
+end
 return {1, redis.call('ZCARD', key)}
 """
 )
@@ -116,8 +124,11 @@ return redis.call('ZCARD', key)
 
 
 def lease_key(org_id: OrganizationID, resource: ConcurrencyResource) -> str:
-    """Redis key of an organization's lease set for one resource."""
-    return f"concurrency:{org_id}:{resource.value}"
+    """Redis key of an organization's lease set for one resource.
+
+    The braces are a Redis Cluster hash tag shared with ``waiter_key``.
+    """
+    return f"concurrency:{{{org_id}:{resource.value}}}"
 
 
 def waiter_key(org_id: OrganizationID, resource: ConcurrencyResource) -> str:
@@ -204,8 +215,9 @@ class LeaseStore:
             limit: The organization's concurrency limit.
             ttl_seconds: Seconds until the lease expires without renewal,
                 capped at ``MAX_LEASE_TTL_SECONDS``.
-            waiter: The run to queue for a wake if this is refused. A run is
-                queued once; it keeps its place until a release pops it.
+            waiter: The run to queue for a wake if this is refused, or to
+                take off the queue if this is admitted. A run is queued once;
+                it keeps its place until a release pops it or it is admitted.
 
         Returns:
             ``Admitted`` or ``Busy``, each with the count in use.
