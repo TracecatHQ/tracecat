@@ -31,8 +31,8 @@ _DEFAULT_EXTENSION_DIRECTORY = "/usr/local/lib/duckdb/extensions"
 # of a few hundred bytes each.
 _ADDRESS_SPACE_PER_THREAD = 512 * 1024 * 1024
 
-# DuckDB 2.0 starts an async I/O pool (``async_threads``, 32 by default) at
-# connect, alongside the worker pool. Under the sandbox's RLIMIT_NPROC (64 tasks
+# DuckDB 2.0 starts an async I/O pool (``async_threads``, 4 x CPU count by
+# default) at connect, alongside the worker pool. Under the sandbox's RLIMIT_NPROC (64 tasks
 # by default) that leaves no room for the threads httpfs starts, so thread
 # creation fails with "Resource temporarily unavailable". Size both pools from
 # the task cap; the remainder covers httpfs threads and the Python process.
