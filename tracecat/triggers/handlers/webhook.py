@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from html import escape
 from typing import Any, NotRequired, TypedDict
 
 import orjson
@@ -121,13 +122,30 @@ def webhook_workflow_payload(
     return envelope
 
 
+MAX_AGENT_EVENT_BYTES = 512 * 1024
+"""Most bytes of event an agent message carries. The message escapes ``&<>``
+(up to 5x) and must stay under Temporal's 2 MiB input limit."""
+
+
 def webhook_agent_event(event: dict[str, Any]) -> dict[str, Any]:
     """What an agent target is told about a webhook event: the body only.
 
     Never the headers or the raw body, which can carry the sender's
     credentials or signatures.
+
+    Raises:
+        ValueError: The escaped body would pass ``MAX_AGENT_EVENT_BYTES``.
+            The start treats it as permanent: the agent target is dropped,
+            not retried, and the other targets go ahead.
     """
-    return {"body": event.get("body")}
+    agent_event = {"body": event.get("body")}
+    size = len(escape(orjson.dumps(agent_event).decode(), quote=False).encode())
+    if size > MAX_AGENT_EVENT_BYTES:
+        raise ValueError(
+            f"The webhook body is too large for an agent message ({size} bytes"
+            f" escaped, at most {MAX_AGENT_EVENT_BYTES})"
+        )
+    return agent_event
 
 
 class WebhookTriggerHandler(BaseTriggerHandler):

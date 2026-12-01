@@ -844,6 +844,32 @@ async def test_a_body_with_an_escaped_nul_is_queued_and_started(
         assert call.kwargs["payload"] == {"value": "a\x00b"}
 
 
+async def test_an_agent_message_too_large_to_start_is_dropped(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+) -> None:
+    """Escaping can grow a body past Temporal's limit: drop the agent, not retry."""
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+
+    response = await start_webhook_targets(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        trigger_id=setup.trigger_id,
+        events=[WebhookEvent(body={"text": "<" * 200_000})],
+    )
+
+    assert {_target(run): run["status"] for run in response["runs"]} == {
+        _wf(setup.own): "started",
+        _wf(setup.other): "started",
+        "agent": "dropped",
+    }
+    assert starts.agent.await_count == 0
+    assert await _outbox_rows(outbox) == []
+
+
 async def test_a_resent_request_is_a_new_event(
     outbox: AsyncSession,
     triggers: TriggersService,

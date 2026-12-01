@@ -248,7 +248,7 @@ async def _check_wait_mode_change(
         raise TracecatConflictError(WAIT_MODE_NEEDS_ONE_TARGET)
 
 
-async def _check_can_run_other_targets(
+async def check_can_run_other_targets(
     session: AsyncSession, role: Role, webhook: Webhook
 ) -> None:
     """Require the right to run the webhook's other online targets.
@@ -257,13 +257,14 @@ async def _check_can_run_other_targets(
     its online bindings run on new requests, as the same change to its
     trigger in the Triggers tab does (``TriggersService.update_trigger``).
     Its own workflow is left out: the workflow page has always turned it on
-    with ``workflow:update`` alone.
+    with ``workflow:update`` alone. A webhook with wait mode on has no other
+    live target, so it is not queried.
 
     Raises:
         ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
             for a bound target of that type.
     """
-    if webhook.trigger_id is None:
+    if webhook.awaitable is not False or webhook.trigger_id is None:
         return
     target_types = await session.scalars(
         select(TriggerBinding.target_type)
@@ -325,7 +326,7 @@ async def _write_webhook(
         params.model_fields_set - {"status"}
     )
     if role is not None and (goes_online or changes_online):
-        await _check_can_run_other_targets(session, role, webhook)
+        await check_can_run_other_targets(session, role, webhook)
     if isinstance(params, WebhookTriggerUpdate) and params.awaitable is not None:
         if role is None:
             raise TracecatAuthorizationError("A wait mode change needs a role")

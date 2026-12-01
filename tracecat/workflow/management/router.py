@@ -1105,6 +1105,8 @@ async def generate_webhook_api_key(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Webhook not found"
         )
+    # A new key lets requests through again, to every target of the webhook.
+    await webhook_service.check_can_run_other_targets(session, role, webhook)
     now = datetime.now(UTC)
     generated = generate_api_key()
     preview = generated.preview()

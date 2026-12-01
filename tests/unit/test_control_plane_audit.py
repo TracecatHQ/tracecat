@@ -538,7 +538,9 @@ async def _webhook_create(mp: pytest.MonkeyPatch, role: Role):
 async def _webhook_update(mp: pytest.MonkeyPatch, role: Role):
     webhook_id = uuid.uuid4()
     session = _session()
-    webhook = SimpleNamespace(id=webhook_id, status="offline", trigger_id=None)
+    webhook = SimpleNamespace(
+        id=webhook_id, status="offline", trigger_id=None, awaitable=True
+    )
     mp.setattr(webhook_service, "get_webhook", AsyncMock(return_value=webhook))
     # Already a trigger, so the update writes its trigger row in place.
     webhook.trigger_id = uuid.uuid4()
@@ -603,7 +605,11 @@ async def _key(mp: pytest.MonkeyPatch, role: Role, action: str):
     mp.setattr(
         webhook_service,
         "get_webhook",
-        AsyncMock(return_value=SimpleNamespace(id=webhook_id, api_key=existing)),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                id=webhook_id, api_key=existing, awaitable=True, trigger_id=None
+            )
+        ),
     )
     data = {"webhook_id": str(webhook_id)}
     if action in {"create", "rotate"}:
@@ -913,6 +919,7 @@ async def test_failed_webhook_update_audit_preserves_resource_id(
         status="offline",
         trigger_id=uuid.uuid4(),
         workspace_id=role.workspace_id,
+        awaitable=True,
     )
     session = _session()
     session.commit.side_effect = RuntimeError("synthetic commit failure")
