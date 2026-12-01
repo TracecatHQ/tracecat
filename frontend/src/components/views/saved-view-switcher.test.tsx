@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { AgentSessionViewRead } from "@/client"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -96,7 +96,9 @@ describe("saved views without the custom views entitlement", () => {
   it("locks creating and saving views", async () => {
     const viewEditor = renderMenu(controls(false))
 
-    expect(screen.getByRole("button", { name: "New view" })).toBeDisabled()
+    expect(
+      screen.queryByRole("button", { name: "New view" })
+    ).not.toBeInTheDocument()
     const save = screen.getByRole("button", { name: "Save view" })
     expect(save).toBeDisabled()
     expect(save).toHaveAttribute(
@@ -115,6 +117,9 @@ describe("saved views without the custom views entitlement", () => {
     expect(
       screen.getByText("Saved views are an Enterprise feature")
     ).toBeInTheDocument()
+    expect(
+      screen.queryByText("New view from current filters")
+    ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "Pin to sidebar" }))
     expect(pinView).toHaveBeenCalledWith(BUILTIN)
@@ -131,10 +136,11 @@ describe("saved views with the custom views entitlement", () => {
     const user = userEvent.setup()
     const viewEditor = renderMenu(controls(true))
 
-    await user.click(screen.getByRole("button", { name: "New view" }))
     await user.click(screen.getByRole("button", { name: "Save view" }))
+    await user.click(screen.getByRole("button", { name: "Session views" }))
+    await user.click(screen.getByText("New view from current filters"))
 
-    expect(viewEditor.open).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(viewEditor.open).toHaveBeenCalledTimes(2))
     expect(viewEditor.open).toHaveBeenCalledWith({ kind: "create" })
   })
 })

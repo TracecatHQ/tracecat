@@ -103,6 +103,14 @@ export type CaseFilterProperty =
       value: CaseDateFilterValue
       onChange: (value: CaseDateFilterValue) => void
     }
+  | {
+      kind: "custom"
+      key: string
+      label: string
+      icon: ReactNode
+      /** The filter's own editor; call `onDone` to close the menu. */
+      render: (onDone: () => void) => ReactNode
+    }
 
 function OptionIcon({ option }: { option: FilterOption<string> }) {
   if (option.renderIcon) {
@@ -516,6 +524,51 @@ export function CaseDateFilterChip({
   )
 }
 
+/** An applied filter whose value is edited by a custom form. */
+export function CaseCustomFilterChip({
+  label,
+  icon,
+  summary,
+  onRemove,
+  children,
+}: {
+  label: string
+  icon: ReactNode
+  /** The applied value, such as "After 2 days ago". */
+  summary: string
+  onRemove: () => void
+  /** The filter's editor; call `onDone` to close it. */
+  children: (onDone: () => void) => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  return (
+    <FilterChipFrame
+      icon={icon}
+      label={label}
+      operator={null}
+      onRemove={onRemove}
+    >
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={`${label} value`}
+            className={SEGMENT_CLASS}
+          >
+            <span className="truncate">{summary}</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="w-auto max-w-[95vw] p-0 shadow-sm"
+          align="start"
+        >
+          {children(() => setOpen(false))}
+        </PopoverContent>
+      </Popover>
+    </FilterChipFrame>
+  )
+}
+
 /**
  * The "Filter" button: pick a property, then its values.
  *
@@ -570,6 +623,13 @@ export function CaseAddFilterMenu({
           onChange={property.onChange}
           onDone={() => handleOpenChange(false)}
         />
+      </>
+    )
+  } else if (property?.kind === "custom") {
+    body = (
+      <>
+        <BackRow label={property.label} onBack={() => setPropertyKey(null)} />
+        {property.render(() => handleOpenChange(false))}
       </>
     )
   } else {
@@ -655,7 +715,9 @@ export function CaseAddFilterMenu({
       <PopoverContent
         className={cn(
           "p-0 shadow-sm",
-          property?.kind === "date" ? "w-auto" : "w-60"
+          property?.kind === "date" || property?.kind === "custom"
+            ? "w-auto max-w-[95vw]"
+            : "w-60"
         )}
         align="start"
       >

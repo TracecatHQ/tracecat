@@ -44,6 +44,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  CommandSeparator,
 } from "@/components/ui/command"
 import {
   ContextMenu,
@@ -389,33 +390,25 @@ export function SavedViewMenu({
                   {views.shared.map(renderItem)}
                 </CommandGroup>
               )}
+              {!locked && (
+                <>
+                  <CommandSeparator />
+                  <CommandGroup>
+                    <CommandItem
+                      value="new view"
+                      onSelect={() => openEditor({ kind: "create" })}
+                      className="flex items-center gap-2 text-xs"
+                    >
+                      <LayersPlusIcon className="size-3.5 shrink-0" />
+                      New view from current filters
+                    </CommandItem>
+                  </CommandGroup>
+                </>
+              )}
             </CommandList>
           </Command>
         </PopoverContent>
       </Popover>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="flex">
-            <button
-              type="button"
-              aria-label="New view"
-              disabled={locked}
-              onClick={() => editor.open({ kind: "create" })}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-            >
-              {locked ? (
-                <LockIcon className="size-3.5" />
-              ) : (
-                <LayersPlusIcon className="size-3.5" />
-              )}
-            </button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {locked ? LOCKED_REASON : "New view from the current filters"}
-        </TooltipContent>
-      </Tooltip>
 
       {active.isMissing && (
         <AlertTriangleIcon

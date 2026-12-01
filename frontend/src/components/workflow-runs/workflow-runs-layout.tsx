@@ -7,7 +7,6 @@ import {
   CalendarIcon,
   Check,
   CheckCircleIcon,
-  ChevronDown,
   ChevronLeftIcon,
   ChevronRightIcon,
   CirclePauseIcon,
@@ -30,11 +29,14 @@ import type {
   WorkflowRunViewQuery,
   WorkflowRunViewRead,
 } from "@/client"
-import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
 import {
-  type FilterMode,
-  FilterMultiSelect,
-} from "@/components/filters/filter-multi-select"
+  CaseAddFilterMenu,
+  CaseCustomFilterChip,
+  type CaseFilterProperty,
+  CaseMultiFilterChip,
+} from "@/components/cases/case-filter-chips"
+import { CaseViewHeaderPortal } from "@/components/cases/case-view-header-slot"
+import type { FilterMode } from "@/components/filters/filter-multi-select"
 import { ListHeaderSearch } from "@/components/list-header-search"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
@@ -51,11 +53,6 @@ import {
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
 import { Input } from "@/components/ui/input"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
 import {
   Select,
   SelectContent,
@@ -131,6 +128,10 @@ const RELATION_OPTIONS: Array<{
   { value: "root", label: "Root" },
   { value: "child", label: "Child" },
 ]
+const RELATION_FILTER_OPTIONS = RELATION_OPTIONS.filter(
+  (option) => option.value !== "all"
+)
+const FILTER_ICON_CLASS = "size-3.5 text-muted-foreground"
 const LIMIT_OPTIONS = [50, 100, 250, 500]
 
 const STATUS_FILTER_OPTIONS: Array<{
@@ -672,26 +673,19 @@ function TimeFilterDateRangeField({
   )
 }
 
-interface TimeFilterButtonProps {
-  label: string
+interface TimeFilterFormProps {
   value: TimeFilterState
   onChange: (value: TimeFilterState) => void
+  onDone: () => void
 }
 
-function TimeFilterButton({ label, value, onChange }: TimeFilterButtonProps) {
-  const [open, setOpen] = useState(false)
+/** The editor for a run time filter; it applies on Apply, not on each edit. */
+function TimeFilterForm({ value, onChange, onDone }: TimeFilterFormProps) {
   const [draft, setDraft] = useState<TimeFilterState>(() =>
     cloneTimeFilterState(value)
   )
   const [attemptedApply, setAttemptedApply] = useState(false)
 
-  useEffect(() => {
-    if (!open) {
-      setDraft(cloneTimeFilterState(value))
-    }
-  }, [value, open])
-
-  const summaryLabel = formatTimeFilterLabel(value)
   const validationMessage = getTimeFilterValidationMessage(draft)
   const visibleValidationMessage =
     attemptedApply && validationMessage ? validationMessage : null
@@ -700,232 +694,190 @@ function TimeFilterButton({ label, value, onChange }: TimeFilterButtonProps) {
     draft.relativeValue
   )
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen)
-    setAttemptedApply(false)
-    if (nextOpen) {
-      setDraft(cloneTimeFilterState(value))
-    }
-  }
-
   const handleApply = () => {
     if (validationMessage) {
       setAttemptedApply(true)
       return
     }
     onChange(cloneTimeFilterState(draft))
-    setAttemptedApply(false)
-    setOpen(false)
+    onDone()
   }
 
   const handleClear = () => {
     const cleared = createDefaultTimeFilterState()
     onChange(cleared)
-    setDraft(cleared)
-    setAttemptedApply(false)
-    setOpen(false)
+    onDone()
   }
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "flex h-6 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-xs font-medium transition-colors",
-            "hover:bg-muted/50",
-            summaryLabel && "border-primary/50 bg-primary/5"
-          )}
-        >
-          <CalendarIcon className="size-3.5 text-muted-foreground" />
-          <span>{label}</span>
-          {summaryLabel ? (
-            <span className="ml-0.5 max-w-[120px] truncate text-[10px] text-muted-foreground">
-              {summaryLabel}
-            </span>
-          ) : null}
-          <ChevronDown className="size-3 opacity-50" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        className="w-auto max-w-[95vw] p-3"
-        align="start"
-        sideOffset={4}
-      >
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <p className="text-[11px] font-medium text-muted-foreground">
-              Condition
-            </p>
-            <div className="inline-flex w-full rounded-md border border-input p-0.5">
-              {TIME_FILTER_OPERATOR_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className={cn(
-                    "flex-1 rounded px-2 py-1 text-xs transition-colors",
-                    draft.operator === option.value
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                  onClick={() =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      operator: option.value,
-                    }))
-                  }
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {draft.operator === "between" ? (
-            <TimeFilterDateRangeField
-              from={draft.from}
-              to={draft.to}
-              onRangeChange={(range) =>
-                setDraft((previous) => ({
-                  ...previous,
-                  from: range?.from
-                    ? applyDateInput(range.from, previous.from)
-                    : null,
-                  to: range?.to ? applyDateInput(range.to, previous.to) : null,
-                }))
-              }
-              onFromTimeChange={(time) =>
-                setDraft((previous) => ({
-                  ...previous,
-                  from: applyTimeInput(previous.from, time),
-                }))
-              }
-              onToTimeChange={(time) =>
-                setDraft((previous) => ({
-                  ...previous,
-                  to: applyTimeInput(previous.to, time),
-                }))
-              }
-            />
-          ) : (
-            <>
-              <div className="space-y-1">
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  Mode
-                </p>
-                <div className="inline-flex w-full rounded-md border border-input p-0.5">
-                  {(["relative", "absolute"] as TimeFilterMode[]).map(
-                    (mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        className={cn(
-                          "flex-1 rounded px-2 py-1 text-xs capitalize transition-colors",
-                          draft.mode === mode
-                            ? "bg-muted text-foreground"
-                            : "text-muted-foreground hover:text-foreground"
-                        )}
-                        onClick={() =>
-                          setDraft((previous) => ({
-                            ...previous,
-                            mode,
-                          }))
-                        }
-                      >
-                        {mode}
-                      </button>
-                    )
-                  )}
-                </div>
-              </div>
-
-              {draft.mode === "relative" ? (
-                <div className="space-y-2">
-                  <p className="text-xs font-medium">Relative time</p>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      type="number"
-                      min={1}
-                      value={draft.relativeValue}
-                      placeholder="e.g. 24"
-                      onChange={(event) =>
-                        setDraft((previous) => ({
-                          ...previous,
-                          relativeValue: event.target.value,
-                        }))
-                      }
-                      className="h-8 text-xs"
-                    />
-                    <Select
-                      value={draft.relativeUnit}
-                      onValueChange={(nextValue) =>
-                        setDraft((previous) => ({
-                          ...previous,
-                          relativeUnit: nextValue as RelativeTimeUnit,
-                        }))
-                      }
-                    >
-                      <SelectTrigger className="h-8 w-[130px] text-xs">
-                        <SelectValue>{relativeUnitLabel}</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent align="start">
-                        {RELATIVE_TIME_UNIT_OPTIONS.map((unit) => (
-                          <SelectItem key={unit} value={unit}>
-                            {formatRelativeUnitLabel(unit)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-              ) : (
-                <TimeFilterDateTimeField
-                  label="Time"
-                  value={draft.from}
-                  onDateChange={(date) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      from: applyDateInput(date, previous.from),
-                    }))
-                  }
-                  onTimeChange={(time) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      from: applyTimeInput(previous.from, time),
-                    }))
-                  }
-                />
-              )}
-            </>
-          )}
-
-          {visibleValidationMessage ? (
-            <p className="text-[11px] text-destructive">
-              {visibleValidationMessage}
-            </p>
-          ) : null}
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 px-2 text-xs"
-              onClick={handleClear}
-            >
-              Clear
-              <Cross2Icon className="size-3" />
-            </Button>
-            <Button
-              size="sm"
-              className="h-7 px-2 text-xs"
-              onClick={handleApply}
-            >
-              Apply
-            </Button>
+    <div className="p-3">
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium text-muted-foreground">
+            Condition
+          </p>
+          <div className="inline-flex w-full rounded-md border border-input p-0.5">
+            {TIME_FILTER_OPERATOR_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                className={cn(
+                  "flex-1 rounded px-2 py-1 text-xs transition-colors",
+                  draft.operator === option.value
+                    ? "bg-muted text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+                onClick={() =>
+                  setDraft((previous) => ({
+                    ...previous,
+                    operator: option.value,
+                  }))
+                }
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
         </div>
-      </PopoverContent>
-    </Popover>
+
+        {draft.operator === "between" ? (
+          <TimeFilterDateRangeField
+            from={draft.from}
+            to={draft.to}
+            onRangeChange={(range) =>
+              setDraft((previous) => ({
+                ...previous,
+                from: range?.from
+                  ? applyDateInput(range.from, previous.from)
+                  : null,
+                to: range?.to ? applyDateInput(range.to, previous.to) : null,
+              }))
+            }
+            onFromTimeChange={(time) =>
+              setDraft((previous) => ({
+                ...previous,
+                from: applyTimeInput(previous.from, time),
+              }))
+            }
+            onToTimeChange={(time) =>
+              setDraft((previous) => ({
+                ...previous,
+                to: applyTimeInput(previous.to, time),
+              }))
+            }
+          />
+        ) : (
+          <>
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-muted-foreground">
+                Mode
+              </p>
+              <div className="inline-flex w-full rounded-md border border-input p-0.5">
+                {(["relative", "absolute"] as TimeFilterMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={cn(
+                      "flex-1 rounded px-2 py-1 text-xs capitalize transition-colors",
+                      draft.mode === mode
+                        ? "bg-muted text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                    onClick={() =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        mode,
+                      }))
+                    }
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {draft.mode === "relative" ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium">Relative time</p>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    min={1}
+                    value={draft.relativeValue}
+                    placeholder="e.g. 24"
+                    onChange={(event) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        relativeValue: event.target.value,
+                      }))
+                    }
+                    className="h-8 text-xs"
+                  />
+                  <Select
+                    value={draft.relativeUnit}
+                    onValueChange={(nextValue) =>
+                      setDraft((previous) => ({
+                        ...previous,
+                        relativeUnit: nextValue as RelativeTimeUnit,
+                      }))
+                    }
+                  >
+                    <SelectTrigger className="h-8 w-[130px] text-xs">
+                      <SelectValue>{relativeUnitLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="start">
+                      {RELATIVE_TIME_UNIT_OPTIONS.map((unit) => (
+                        <SelectItem key={unit} value={unit}>
+                          {formatRelativeUnitLabel(unit)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            ) : (
+              <TimeFilterDateTimeField
+                label="Time"
+                value={draft.from}
+                onDateChange={(date) =>
+                  setDraft((previous) => ({
+                    ...previous,
+                    from: applyDateInput(date, previous.from),
+                  }))
+                }
+                onTimeChange={(time) =>
+                  setDraft((previous) => ({
+                    ...previous,
+                    from: applyTimeInput(previous.from, time),
+                  }))
+                }
+              />
+            )}
+          </>
+        )}
+
+        {visibleValidationMessage ? (
+          <p className="text-[11px] text-destructive">
+            {visibleValidationMessage}
+          </p>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs"
+            onClick={handleClear}
+          >
+            Clear
+            <Cross2Icon className="size-3" />
+          </Button>
+          <Button size="sm" className="h-7 px-2 text-xs" onClick={handleApply}>
+            Apply
+          </Button>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -963,7 +915,7 @@ function formatDurationRangeLabel(
   return `<= ${formatDurationValue(maxSeconds ?? 0)}`
 }
 
-interface DurationFilterButtonProps {
+interface DurationFilterFormProps {
   minSeconds: number | null
   maxSeconds: number | null
   onChange: (next: {
@@ -972,88 +924,68 @@ interface DurationFilterButtonProps {
   }) => void
 }
 
-function DurationFilterButton({
+/** The editor for the run duration filter. */
+function DurationFilterForm({
   minSeconds,
   maxSeconds,
   onChange,
-}: DurationFilterButtonProps) {
-  const durationLabel = formatDurationRangeLabel(minSeconds, maxSeconds)
+}: DurationFilterFormProps) {
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "flex h-6 items-center gap-1.5 rounded-md border border-input bg-transparent px-2 text-xs font-medium transition-colors",
-            "hover:bg-muted/50",
-            durationLabel && "border-primary/50 bg-primary/5"
-          )}
-        >
-          <Clock3Icon className="size-3.5 text-muted-foreground" />
-          <span>Duration</span>
-          {durationLabel ? (
-            <span className="ml-0.5 max-w-[120px] truncate text-[10px] text-muted-foreground">
-              {durationLabel}
-            </span>
-          ) : null}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="w-[280px] p-3" align="start" sideOffset={4}>
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <p className="text-xs font-medium">Minimum (seconds)</p>
-            <Input
-              type="number"
-              min={0}
-              value={minSeconds ?? ""}
-              onChange={(event) => {
-                const value = event.target.value
-                if (value === "") {
-                  onChange({ minSeconds: null, maxSeconds })
-                  return
-                }
-                const parsed = Number.parseInt(value, 10)
-                onChange({
-                  minSeconds: Number.isNaN(parsed) ? null : Math.max(parsed, 0),
-                  maxSeconds,
-                })
-              }}
-              className="h-8 text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <p className="text-xs font-medium">Maximum (seconds)</p>
-            <Input
-              type="number"
-              min={0}
-              value={maxSeconds ?? ""}
-              onChange={(event) => {
-                const value = event.target.value
-                if (value === "") {
-                  onChange({ minSeconds, maxSeconds: null })
-                  return
-                }
-                const parsed = Number.parseInt(value, 10)
-                onChange({
-                  minSeconds,
-                  maxSeconds: Number.isNaN(parsed) ? null : Math.max(parsed, 0),
-                })
-              }}
-              className="h-8 text-xs"
-            />
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 px-2 text-xs"
-            onClick={() => onChange({ minSeconds: null, maxSeconds: null })}
-          >
-            Clear
-            <Cross2Icon className="size-3" />
-          </Button>
+    <div className="w-[280px] p-3">
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <p className="text-xs font-medium">Minimum (seconds)</p>
+          <Input
+            type="number"
+            min={0}
+            value={minSeconds ?? ""}
+            onChange={(event) => {
+              const value = event.target.value
+              if (value === "") {
+                onChange({ minSeconds: null, maxSeconds })
+                return
+              }
+              const parsed = Number.parseInt(value, 10)
+              onChange({
+                minSeconds: Number.isNaN(parsed) ? null : Math.max(parsed, 0),
+                maxSeconds,
+              })
+            }}
+            className="h-8 text-xs"
+          />
         </div>
-      </PopoverContent>
-    </Popover>
+        <div className="space-y-1">
+          <p className="text-xs font-medium">Maximum (seconds)</p>
+          <Input
+            type="number"
+            min={0}
+            value={maxSeconds ?? ""}
+            onChange={(event) => {
+              const value = event.target.value
+              if (value === "") {
+                onChange({ minSeconds, maxSeconds: null })
+                return
+              }
+              const parsed = Number.parseInt(value, 10)
+              onChange({
+                minSeconds,
+                maxSeconds: Number.isNaN(parsed) ? null : Math.max(parsed, 0),
+              })
+            }}
+            className="h-8 text-xs"
+          />
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 px-2 text-xs"
+          onClick={() => onChange({ minSeconds: null, maxSeconds: null })}
+        >
+          Clear
+          <Cross2Icon className="size-3" />
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -1528,6 +1460,118 @@ function WorkflowRunsList({
     return <AlertNotification message={error.message} />
   }
 
+  const startTimeLabel = formatTimeFilterLabel(startTimeFilter)
+  const closeTimeLabel = formatTimeFilterLabel(closeTimeFilter)
+  const durationLabel = formatDurationRangeLabel(
+    durationMinSeconds,
+    durationMaxSeconds
+  )
+  const hasFilterChips =
+    relation !== "all" ||
+    statusFilter.length > 0 ||
+    triggerFilter.length > 0 ||
+    userFilter.length > 0 ||
+    startTimeLabel !== null ||
+    closeTimeLabel !== null ||
+    durationLabel !== null
+  const noMode = () => {}
+
+  function setRelationFilter(value: string[]) {
+    const next = value.at(-1)
+    setRelation(next === "root" || next === "child" ? next : "all")
+  }
+
+  function setSingleUserFilter(value: string[]) {
+    const next = value.at(-1)
+    setUserFilter(next ? [next] : [])
+  }
+
+  function setDuration(next: {
+    minSeconds: number | null
+    maxSeconds: number | null
+  }) {
+    setDurationMinSeconds(next.minSeconds)
+    setDurationMaxSeconds(next.maxSeconds)
+  }
+
+  const filterProperties: CaseFilterProperty[] = [
+    {
+      kind: "multi",
+      key: "relation",
+      label: "Relation",
+      icon: <SignalIcon className={FILTER_ICON_CLASS} />,
+      options: RELATION_FILTER_OPTIONS,
+      value: relation === "all" ? [] : [relation],
+      onChange: setRelationFilter,
+    },
+    {
+      kind: "multi",
+      key: "status",
+      label: "Status",
+      icon: <SignalIcon className={FILTER_ICON_CLASS} />,
+      options: STATUS_FILTER_OPTIONS,
+      value: statusFilter,
+      onChange: (value) => setStatusFilter(value as RunStatus[]),
+    },
+    {
+      kind: "multi",
+      key: "trigger",
+      label: "Trigger",
+      icon: <WebhookIcon className={FILTER_ICON_CLASS} />,
+      options: TRIGGER_FILTER_OPTIONS,
+      value: triggerFilter,
+      onChange: (value) => setTriggerFilter(value as TriggerType[]),
+    },
+    {
+      kind: "multi",
+      key: "user",
+      label: "User",
+      icon: <UserIcon className={FILTER_ICON_CLASS} />,
+      options: userFilterOptions,
+      value: userFilter,
+      onChange: setSingleUserFilter,
+    },
+    {
+      kind: "custom",
+      key: "start_time",
+      label: "Start time",
+      icon: <CalendarIcon className={FILTER_ICON_CLASS} />,
+      render: (onDone) => (
+        <TimeFilterForm
+          value={startTimeFilter}
+          onChange={setStartTimeFilter}
+          onDone={onDone}
+        />
+      ),
+    },
+    {
+      kind: "custom",
+      key: "end_time",
+      label: "End time",
+      icon: <CalendarIcon className={FILTER_ICON_CLASS} />,
+      render: (onDone) => (
+        <TimeFilterForm
+          value={closeTimeFilter}
+          onChange={setCloseTimeFilter}
+          onDone={onDone}
+        />
+      ),
+    },
+    {
+      kind: "custom",
+      key: "duration",
+      label: "Duration",
+      icon: <Clock3Icon className={FILTER_ICON_CLASS} />,
+      render: () => (
+        <DurationFilterForm
+          minSeconds={durationMinSeconds}
+          maxSeconds={durationMaxSeconds}
+          onChange={setDuration}
+        />
+      ),
+    },
+  ]
+
   return (
     <div className="flex size-full flex-col">
       <div className="shrink-0 border-b">
@@ -1612,7 +1656,7 @@ function WorkflowRunsList({
             <button
               type="button"
               onClick={handleSelectAllVisible}
-              className="flex h-7 w-7 shrink-0 items-center justify-center"
+              className="flex h-6 w-7 shrink-0 items-center justify-center"
               aria-label={allVisibleSelected ? "Deselect all" : "Select all"}
               title={allVisibleSelected ? "Deselect all" : "Select all"}
             >
@@ -1629,77 +1673,117 @@ function WorkflowRunsList({
             </button>
           )}
 
-          <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <fieldset className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             <legend className="sr-only">Run filters</legend>
-            <FilterMultiSelect
-              placeholder="Relation"
-              icon={SignalIcon}
-              value={[relation]}
-              options={RELATION_OPTIONS}
-              onChange={(value) => {
-                const nextRelation = value.at(-1) ?? "all"
-                setRelation(nextRelation)
-              }}
-              mode="include"
-              onModeChange={() => {}}
-              allowExclude={false}
-            />
+            {relation !== "all" && (
+              <CaseMultiFilterChip
+                label="Relation"
+                icon={<SignalIcon className={FILTER_ICON_CLASS} />}
+                noun="relations"
+                options={RELATION_FILTER_OPTIONS}
+                value={[relation]}
+                onChange={setRelationFilter}
+                mode="include"
+                onModeChange={noMode}
+                allowExclude={false}
+              />
+            )}
+            {statusFilter.length > 0 && (
+              <CaseMultiFilterChip
+                label="Status"
+                icon={<SignalIcon className={FILTER_ICON_CLASS} />}
+                noun="statuses"
+                options={STATUS_FILTER_OPTIONS}
+                value={statusFilter}
+                onChange={(value) => setStatusFilter(value as RunStatus[])}
+                mode={statusMode}
+                onModeChange={setStatusMode}
+              />
+            )}
+            {triggerFilter.length > 0 && (
+              <CaseMultiFilterChip
+                label="Trigger"
+                icon={<WebhookIcon className={FILTER_ICON_CLASS} />}
+                noun="triggers"
+                options={TRIGGER_FILTER_OPTIONS}
+                value={triggerFilter}
+                onChange={(value) => setTriggerFilter(value as TriggerType[])}
+                mode="include"
+                onModeChange={noMode}
+                allowExclude={false}
+              />
+            )}
+            {userFilter.length > 0 && (
+              <CaseMultiFilterChip
+                label="User"
+                icon={<UserIcon className={FILTER_ICON_CLASS} />}
+                noun="users"
+                options={userFilterOptions}
+                value={userFilter}
+                onChange={setSingleUserFilter}
+                mode="include"
+                onModeChange={noMode}
+                allowExclude={false}
+              />
+            )}
+            {startTimeLabel && (
+              <CaseCustomFilterChip
+                label="Start time"
+                icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
+                summary={startTimeLabel}
+                onRemove={() =>
+                  setStartTimeFilter(createDefaultTimeFilterState())
+                }
+              >
+                {(onDone) => (
+                  <TimeFilterForm
+                    value={startTimeFilter}
+                    onChange={setStartTimeFilter}
+                    onDone={onDone}
+                  />
+                )}
+              </CaseCustomFilterChip>
+            )}
+            {closeTimeLabel && (
+              <CaseCustomFilterChip
+                label="End time"
+                icon={<CalendarIcon className={FILTER_ICON_CLASS} />}
+                summary={closeTimeLabel}
+                onRemove={() =>
+                  setCloseTimeFilter(createDefaultTimeFilterState())
+                }
+              >
+                {(onDone) => (
+                  <TimeFilterForm
+                    value={closeTimeFilter}
+                    onChange={setCloseTimeFilter}
+                    onDone={onDone}
+                  />
+                )}
+              </CaseCustomFilterChip>
+            )}
+            {durationLabel && (
+              <CaseCustomFilterChip
+                label="Duration"
+                icon={<Clock3Icon className={FILTER_ICON_CLASS} />}
+                summary={durationLabel}
+                onRemove={() =>
+                  setDuration({ minSeconds: null, maxSeconds: null })
+                }
+              >
+                {() => (
+                  <DurationFilterForm
+                    minSeconds={durationMinSeconds}
+                    maxSeconds={durationMaxSeconds}
+                    onChange={setDuration}
+                  />
+                )}
+              </CaseCustomFilterChip>
+            )}
 
-            <FilterMultiSelect
-              placeholder="Status"
-              icon={SignalIcon}
-              value={statusFilter}
-              options={STATUS_FILTER_OPTIONS}
-              onChange={setStatusFilter}
-              mode={statusMode}
-              onModeChange={setStatusMode}
-            />
-
-            <FilterMultiSelect
-              placeholder="Trigger"
-              icon={WebhookIcon}
-              value={triggerFilter}
-              options={TRIGGER_FILTER_OPTIONS}
-              onChange={setTriggerFilter}
-              mode="include"
-              onModeChange={() => {}}
-              allowExclude={false}
-            />
-
-            <FilterMultiSelect
-              placeholder="User"
-              icon={UserIcon}
-              value={userFilter}
-              options={userFilterOptions}
-              onChange={(values) => {
-                const nextUserId = values.at(-1)
-                setUserFilter(nextUserId ? [nextUserId] : [])
-              }}
-              mode="include"
-              onModeChange={() => {}}
-              allowExclude={false}
-              modeLabel="Triggered by"
-            />
-
-            <TimeFilterButton
-              label="Start time"
-              value={startTimeFilter}
-              onChange={setStartTimeFilter}
-            />
-
-            <TimeFilterButton
-              label="End time"
-              value={closeTimeFilter}
-              onChange={setCloseTimeFilter}
-            />
-
-            <DurationFilterButton
-              minSeconds={durationMinSeconds}
-              maxSeconds={durationMaxSeconds}
-              onChange={({ minSeconds, maxSeconds }) => {
-                setDurationMinSeconds(minSeconds)
-                setDurationMaxSeconds(maxSeconds)
-              }}
+            <CaseAddFilterMenu
+              properties={filterProperties}
+              showLabel={!hasFilterChips}
             />
 
             {selectedCount > 0 ? (
