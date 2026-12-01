@@ -114,7 +114,7 @@ def test_build_s3_secret_omits_region_when_unset(
     assert "REGION ?" not in options
 
 
-def test_thread_limit_none_without_address_space_cap(
+def test_thread_limit_none_without_caps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(

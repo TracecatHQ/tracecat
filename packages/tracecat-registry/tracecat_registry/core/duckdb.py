@@ -160,9 +160,9 @@ def _connect() -> duckdb.DuckDBPyConnection:
     instead of autoinstalling over the network when that directory is available.
     Caps the thread pool to the address-space and task limits (see
     ``_thread_limit``) and the async I/O pool to the task limit (see
-    ``_async_thread_limit``). Inside a
-    sandbox, limits memory to the sandbox budget (see ``_memory_limit``) so
-    large queries spill to disk instead of being OOM-killed.
+    ``_async_thread_limit``). Inside a sandbox, limits memory to the sandbox
+    budget (see ``_memory_limit``) so large queries spill to disk instead of
+    being OOM-killed.
     """
     _cap_malloc_arenas()
     config: dict[str, str | bool | int | float | list[str]] = {}
