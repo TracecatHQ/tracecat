@@ -13,6 +13,7 @@ import os
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -583,7 +584,8 @@ async def test_an_upsert_counts_as_the_insert_or_update_it_was(
     assert queued.payload["previous"]["severity"] == "low"
     assert queued.payload["previous"]["key"] == "a"
     assert (
-        queued.payload["previous"]["updated_at"] == unchanged["updated_at"].isoformat()
+        datetime.fromisoformat(queued.payload["previous"]["updated_at"])
+        == unchanged["updated_at"]
     )
     assert set(queued.payload["previous"]) == set(inserted_event.payload["row"])
     assert row["severity"] == "high"

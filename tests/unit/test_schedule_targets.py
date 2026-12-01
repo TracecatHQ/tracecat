@@ -294,7 +294,7 @@ async def _binding_rows(
             TriggerBinding.status,
         )
         .where(TriggerBinding.trigger_id == trigger_id)
-        .order_by(TriggerBinding.created_at)
+        .order_by(TriggerBinding.created_at, TriggerBinding.surrogate_id)
         .execution_options(populate_existing=True)
     )
     return list(rows.tuples().all())
