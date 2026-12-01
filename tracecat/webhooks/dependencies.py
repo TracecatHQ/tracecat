@@ -110,6 +110,9 @@ async def validate_incoming_webhook(
         # The trigger row that lists this webhook, if it has one. Its runs
         # carry it as TracecatTriggerId.
         request.state.webhook_trigger_id = webhook.trigger_id
+        # Wait mode: on, the request runs the webhook's own workflow as
+        # always; off, it starts every target of the trigger.
+        request.state.webhook_awaitable = webhook.awaitable
 
         updated = False
 

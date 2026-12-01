@@ -910,7 +910,9 @@ async def test_publish_workflow_invalid_draft_returns_errors(
     role = _role()
     session = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
     service = WorkflowsManagementService(cast(Any, session), role=role)
-    service.get_workflow = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))  # type: ignore[method-assign]
+    service.get_workflow = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(id=uuid.uuid4(), version=1)
+    )
 
     async def fail_build(_workflow: Any) -> Any:
         raise TracecatValidationError("Workflow has no actions.")
@@ -937,7 +939,9 @@ async def test_publish_workflow_dsl_error_keeps_action_ref(
     role = _role()
     session = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
     service = WorkflowsManagementService(cast(Any, session), role=role)
-    service.get_workflow = AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))  # type: ignore[method-assign]
+    service.get_workflow = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(id=uuid.uuid4(), version=1)
+    )
 
     async def fail_build(_workflow: Any) -> Any:
         raise TracecatDSLError("Invalid expression", ref="build_payload")

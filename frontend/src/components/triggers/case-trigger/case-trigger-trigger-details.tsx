@@ -1,9 +1,20 @@
 "use client"
 
 import Link from "next/link"
-import type { TriggerRead } from "@/client"
+import { type FormEvent, useState } from "react"
+import type { CaseEventType, TriggerRead } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CASE_EVENT_SUGGESTIONS } from "@/components/builder/panel/case-event-suggestions"
+import {
+  CaseEventsField,
+  CaseTagFiltersField,
+} from "@/components/case-triggers/case-trigger-form-fields"
+import { describeTriggerError } from "@/components/triggers/trigger-errors"
+import { TriggerFormError } from "@/components/triggers/trigger-form-fields"
 import type { TriggerKindDetailsProps } from "@/components/triggers/trigger-kind-types"
+import { Button } from "@/components/ui/button"
+import { toast } from "@/components/ui/use-toast"
+import { useTriggerMutations } from "@/hooks/use-triggers"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
 
 const EVENT_LABELS = new Map(
@@ -33,7 +44,8 @@ export function describeCaseTrigger(trigger: TriggerRead): string {
 
 /**
  * The settings of a case trigger trigger: its workflow, case events and tag
- * allowlist. The workflow page's Case triggers panel edits the same row.
+ * allowlist. The workflow page's Case triggers panel edits the same row. A
+ * case trigger with no workflow of its own is edited here instead.
  */
 export function CaseTriggerTriggerDetails({
   workspaceId,
@@ -43,9 +55,24 @@ export function CaseTriggerTriggerDetails({
     return null
   }
   const config = trigger.config
-  const [binding] = trigger.bindings
+  if (config.workflow_id === null) {
+    return (
+      <StandaloneCaseTriggerSettings
+        // Remount on save, so the fields start from the saved settings.
+        key={trigger.updated_at}
+        workspaceId={workspaceId}
+        trigger={trigger}
+      />
+    )
+  }
+  const ownWorkflowId = workflowUuidToShortId(config.workflow_id)
+  const binding = trigger.bindings.find(
+    (b) =>
+      b.target_type === "workflow" &&
+      workflowUuidToShortId(b.target_id) === ownWorkflowId
+  )
   const muted = <span className="text-muted-foreground">None</span>
-  const workflowHref = `/workspaces/${workspaceId}/workflows/${workflowUuidToShortId(config.workflow_id)}`
+  const workflowHref = `/workspaces/${workspaceId}/workflows/${ownWorkflowId}`
   return (
     <div className="space-y-4">
       <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-xs">
@@ -74,5 +101,86 @@ export function CaseTriggerTriggerDetails({
         .
       </p>
     </div>
+  )
+}
+
+/**
+ * The case events and tag allowlist of a case trigger with no workflow of its
+ * own, editable here: no workflow page shows it.
+ */
+function StandaloneCaseTriggerSettings({
+  workspaceId,
+  trigger,
+}: TriggerKindDetailsProps) {
+  const canUpdate = useScopeCheck("trigger:update")
+  const { updateTrigger } = useTriggerMutations(workspaceId)
+  const saved = trigger.config.kind === "case_trigger" ? trigger.config : null
+  const [eventTypes, setEventTypes] = useState<CaseEventType[]>(
+    saved?.event_types ?? []
+  )
+  const [tagFilters, setTagFilters] = useState<string[]>(
+    saved?.tag_filters ?? []
+  )
+  const [formError, setFormError] = useState<string | null>(null)
+  if (saved === null) {
+    return null
+  }
+  const disabled = canUpdate !== true || updateTrigger.isPending
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setFormError(null)
+    if (trigger.status === "online" && eventTypes.length === 0) {
+      setFormError(
+        "This trigger is online, so it needs at least one case event."
+      )
+      return
+    }
+    try {
+      await updateTrigger.mutateAsync({
+        triggerId: trigger.id,
+        requestBody: {
+          config: {
+            kind: "case_trigger",
+            event_types: eventTypes,
+            tag_filters: tagFilters,
+          },
+        },
+      })
+      toast({ title: "Case trigger saved" })
+    } catch (error) {
+      setFormError(describeTriggerError(error))
+    }
+  }
+
+  return (
+    <form className="space-y-4" onSubmit={handleSubmit}>
+      <p className="text-xs text-muted-foreground">
+        This case trigger has no workflow of its own. Each matching case event
+        starts every online target above once.
+      </p>
+      <fieldset disabled={disabled} className="space-y-4">
+        <CaseEventsField
+          value={eventTypes}
+          onChange={setEventTypes}
+          disabled={disabled}
+        />
+        <CaseTagFiltersField
+          value={tagFilters}
+          onChange={setTagFilters}
+          disabled={disabled}
+        />
+      </fieldset>
+      <TriggerFormError message={formError} />
+      <dl className="grid grid-cols-[120px_1fr] gap-x-4 gap-y-2 text-xs">
+        <dt className="text-muted-foreground">Case trigger ID</dt>
+        <dd className="font-mono">{saved.case_trigger_id}</dd>
+      </dl>
+      {canUpdate === true ? (
+        <Button type="submit" size="sm" disabled={disabled}>
+          Save
+        </Button>
+      ) : null}
+    </form>
   )
 }

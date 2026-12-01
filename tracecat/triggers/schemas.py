@@ -326,6 +326,14 @@ class WebhookTriggerConfig(Schema):
         description="Pass request headers and metadata to the workflow, not"
         " only the body",
     )
+    awaitable: bool = Field(
+        default=True,
+        description="Wait mode. On: the webhook starts its own workflow only,"
+        " and its /wait and /draft URLs work. Off: it starts every online"
+        " target, and /wait and /draft answer 409. Turning it off needs the"
+        " trigger_targets plan feature; turning it on needs the webhook's own"
+        " workflow to be its only target.",
+    )
 
     @field_validator("allowlisted_cidrs")
     @classmethod
@@ -348,6 +356,10 @@ class WebhookTriggerConfigRead(Schema):
         description="Addresses allowed to call the webhook. Empty allows all."
     )
     include_headers: bool
+    awaitable: bool = Field(
+        description="Wait mode: on, the webhook starts its own workflow only"
+        " and /wait works; off, it starts every online target"
+    )
     url: str = Field(description="The webhook URL. It contains the webhook's secret.")
     api_key: WebhookApiKeyRead | None = Field(
         description="The webhook's API key, if it has one (preview only)"
@@ -355,31 +367,38 @@ class WebhookTriggerConfigRead(Schema):
 
 
 class CaseEventTriggerConfig(Schema):
-    """Run a workflow for each case event of the chosen types.
+    """Start the trigger's targets for each case event of the chosen types.
 
-    The settings of the workflow's case trigger
+    With ``workflow_id``, the settings of that workflow's case trigger
     (``/workflows/{id}/case-trigger``), which the trigger shows and edits.
     Every workflow has one case trigger; it becomes a trigger when it is
     turned on, or when it is created as one here (it may stay offline).
-    Deleting the trigger turns the case trigger off and keeps it. Until case triggers start their targets through bindings, the
-    trigger's one target is this workflow and cannot change. Settings left out
-    of a create or update keep the case trigger's saved values. Needs the
-    ``case_addons`` plan feature.
+    Deleting the trigger turns the case trigger off and keeps it. The
+    workflow is always one of its targets.
+
+    Without ``workflow_id``, a case trigger of its own that starts only the
+    targets bound to it; creating one needs the ``trigger_targets`` plan
+    feature. Deleting the trigger deletes it.
+
+    Settings left out of a create or update keep the case trigger's saved
+    values. Needs the ``case_addons`` plan feature.
     """
 
     kind: Literal[TriggerKind.CASE_TRIGGER]
-    workflow_id: AnyWorkflowID = Field(
-        description="The workflow whose case trigger this is. Fixed after create."
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="The workflow whose case trigger this is, or null for a"
+        " case trigger with no workflow of its own. Fixed after create.",
     )
     event_types: list[CaseEventType] = Field(
         default_factory=list,
-        description="Case event types that run the workflow. Must not be empty"
-        " while the trigger is online.",
+        description="Case event types that start the targets. Must not be"
+        " empty while the trigger is online.",
     )
     tag_filters: list[str] = Field(
         default_factory=list,
         description="Case tag refs. When set, only events on cases with one of"
-        " these tags run the workflow. Empty matches every case.",
+        " these tags start the targets. Empty matches every case.",
     )
 
     @field_validator("event_types")
@@ -401,12 +420,15 @@ class CaseEventTriggerConfigRead(Schema):
     """
 
     kind: Literal[TriggerKind.CASE_TRIGGER]
-    workflow_id: WorkflowID = Field(description="The workflow the case trigger runs")
+    workflow_id: WorkflowID | None = Field(
+        description="The workflow whose case trigger this is, or null for a"
+        " case trigger with no workflow of its own"
+    )
     case_trigger_id: uuid.UUID = Field(
         description="The case trigger's ID, which does not change"
     )
     event_types: list[CaseEventType] = Field(
-        description="Case event types that run the workflow"
+        description="Case event types that start the targets"
     )
     tag_filters: list[str] = Field(
         description="Case tag refs that limit which cases match. Empty matches all."

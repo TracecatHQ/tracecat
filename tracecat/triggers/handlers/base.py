@@ -14,12 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
+from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import (
     EventOutbox,
     EventSource,
     Trigger,
     TriggerBinding,
 )
+from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.pagination import (
     CursorPaginationParams,
@@ -28,7 +30,12 @@ from tracecat.pagination import (
 )
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers.dispatch_types import AgentTarget, Target, WorkflowTarget
+from tracecat.triggers.dispatch_types import (
+    AgentTarget,
+    PublishedWorkflow,
+    Target,
+    WorkflowTarget,
+)
 from tracecat.triggers.enums import (
     EventSourceKind,
     TriggerErrorCode,
@@ -89,13 +96,30 @@ class RunsQueryFilter:
 
     Most kinds match on the custom ``TracecatTriggerId`` search attribute
     (which may not exist on older namespaces yet). Schedules match on
-    Temporal's built-in ``TemporalScheduledById`` instead and currently start
-    workflow runs only.
+    Temporal's built-in ``TemporalScheduledById``, and also on
+    ``TracecatTriggerId`` when the namespace has it: a schedule with targets
+    other than its own workflow starts its runs through the starter workflow,
+    which links them to the trigger instead.
     """
 
     scheduled_by: ScheduleUUID | None = None
     workflows_only: bool = False
+    """The kind's runs need ``workflow:read`` (a schedule's own runs are
+    workflow runs); agent runs are added for a caller with ``agent:read``."""
     allow_missing_search_attr: bool = True
+
+
+async def lock_trigger_config(session: AsyncSession, workspace_id: uuid.UUID) -> None:
+    """Serialize a workspace's trigger config writes until the transaction ends.
+
+    ``TriggersService`` takes it before every write that checks or changes a
+    trigger's targets; anything that acts on those targets outside it, such as
+    a schedule's action switch after commit, takes it too.
+    """
+    await pg_advisory_xact_lock(
+        session,
+        derive_lock_key_from_parts("tracecat.triggers.config", str(workspace_id)),
+    )
 
 
 class TriggerHandler(Protocol):
@@ -136,10 +160,16 @@ class TriggerHandler(Protocol):
     def read_scope(self) -> str | None: ...
 
     @property
+    def receive_scope(self) -> str | None: ...
+
+    @property
     def source_kinds(self) -> frozenset[EventSourceKind]: ...
 
     @property
     def fixed_target_message(self) -> str | None: ...
+
+    @property
+    def targets_locked_message(self) -> str | None: ...
 
     @property
     def trigger_type(self) -> TriggerType: ...
@@ -178,14 +208,27 @@ class TriggerHandler(Protocol):
         self, session: AsyncSession, row_ids: Sequence[int]
     ) -> dict[int, list[Target]]: ...
 
+    def workflow_payload(
+        self, payload: dict[str, Any], published: PublishedWorkflow
+    ) -> TriggerInputs | None: ...
+
+    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+
 
 class BaseTriggerHandler:
     """Default no-op implementations for optional ``TriggerHandler`` hooks."""
 
     entitlement: Entitlement | None = None
     read_scope: str | None = None
+    # A scope a live binding also needs, on top of ``read_scope``, when the
+    # kind's events carry data its settings do not (case content).
+    receive_scope: str | None = None
     source_kinds: frozenset[EventSourceKind] = frozenset()
     fixed_target_message: str | None = None
+    targets_locked_message: str | None = None
+    """Set when the kind's targets are fixed without ``trigger_targets``: the
+    refusal an organization without it gets for a binding change, as before
+    the kind could start other targets."""
     agent_event_notice: str | None = None
 
     async def delete(self, ctx: HandlerContext, trigger: Trigger) -> None:
@@ -225,6 +268,17 @@ class BaseTriggerHandler:
         """Match outbox rows to online target bindings (empty for non-outbox kinds)."""
         del session, row_ids
         return {}
+
+    def workflow_payload(
+        self, payload: dict[str, Any], published: PublishedWorkflow
+    ) -> TriggerInputs | None:
+        """A workflow target's run input for an outbox row: the payload as stored."""
+        del published
+        return payload
+
+    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """What an agent target's message shows of an outbox row: the payload."""
+        return payload
 
 
 def not_found(what: str) -> TriggerError:

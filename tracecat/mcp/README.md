@@ -204,15 +204,19 @@ conditions remain the ownership controls.
 
 A run a trigger starts carries the trigger's ID in the `TracecatTriggerId`
 search attribute: object storage triggers' workflow and agent runs, and
-webhooks and case triggers that have a trigger row. Schedules need no link:
-Temporal stamps every run a schedule starts with its built-in
+webhooks and case triggers that have a trigger row. A schedule's own runs need
+no link: Temporal stamps every run a schedule's action starts with its built-in
 `TemporalScheduledById`, so a schedule trigger lists all its runs, older ones
-included (workflow runs only, `workflow:read`). `list_trigger_runs` reads those runs (root runs only); workflow runs also
+included (workflow runs only, `workflow:read`, unless it has an agent target).
+A schedule with other targets starts every target, its own workflow included,
+through a starter workflow, and those runs carry `TracecatTriggerId` instead;
+the list reads both. `list_trigger_runs` reads those runs (root runs only); workflow runs also
 need `workflow:read` and agent runs `agent:read`. Its filters only narrow
 that: `status` (a list of run states), `workflow_id` (that workflow's runs, so
 no agent runs) and `target_type` (`workflow` or `agent`). A run doesn't record
 which agent target started it, so agent runs filter as one group. `list_trigger_stopped_events`
-lists an `object_storage` trigger's events that hit the attempt cap, with the
+lists an `object_storage` trigger's events (or a `webhook` trigger's requests,
+with wait mode off) that hit the attempt cap, with the
 redacted error and never the event; it also needs `workflow:read` and `agent:read`. `get_trigger_run_origin` goes the other
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
 trigger.
@@ -231,8 +235,14 @@ schedule made either way shows in both. Creating one needs `schedule:create`,
 it or updating its config or status needs `schedule:update` (which grants
 `schedule:read`) on top of `trigger:update`, and a config replaces every
 schedule setting.
-Its one binding is fixed: `create_trigger_binding` and `update_trigger_binding`
-refuse it.
+It always starts its own workflow, and that binding cannot change. With the
+`trigger_targets` plan feature, `create_trigger_binding` adds other workflows
+and agents; each online target starts once per fire, an agent with the scheduled
+time and the schedule's inputs as data. A workflow edit or Git sync that leaves
+such a schedule's settings unchanged keeps it, with its ID and targets. Without
+the feature its other targets stop (its own workflow keeps running) and start
+again when it is back; `create_trigger_binding` and `update_trigger_binding`
+refuse every change except taking another target offline.
 
 A `webhook` trigger is the webhook `get_webhook` and `update_webhook` show and
 change, so a change made either way shows in both. Every workflow has one
@@ -245,7 +255,22 @@ passed); its URL does not change. That needs `workflow:update` and
 `workflow:execute`. Renaming it or updating its config or status needs
 `workflow:update` on top of `trigger:update`, and a config sets only the
 settings it names. The API key stays
-on the workflow's webhook. Its one binding is fixed, as for schedules.
+on the workflow's webhook.
+
+Its config's `awaitable` is wait mode, on by default and on for every
+existing webhook: the webhook starts its own workflow only, and its `/wait`
+and `/draft` URLs work. Other targets are refused until it is off. Turning it
+off needs the `trigger_targets` plan feature (and is refused for a managed
+workflow's webhook, which keeps it on); then each request starts every
+online binding, workflows and agents alike, `/wait` and `/draft` answer 409,
+and the response lists each target's run (`started`, `queued` for a start
+the dispatcher retries, or `dropped`). A workflow gets the same input as a
+webhook run today; an agent gets the request body only, as data. Turning wait
+mode back on needs the own workflow to be the only binding. Turning a webhook
+on or changing an online webhook's config also needs `workflow:execute` or
+`agent:execute` for its other online targets, as for any trigger. The own
+workflow's binding cannot be changed or removed. Wait mode is set only here,
+not through `update_webhook`, and `get_webhook` shows it.
 
 A `case_trigger` trigger is the case trigger `get_case_trigger` and
 `update_case_trigger` show and change, the same way as a webhook: every
@@ -256,8 +281,23 @@ its on/off status unless `status` is passed. Online needs at least one event
 type and a published workflow. Creating it, and renaming it or updating its
 config or status, need `workflow:update` on top of `trigger:create` or
 `trigger:update` (creating also `workflow:execute`), and the `case_addons`
-feature; they refuse a managed workflow, as `update_case_trigger` does. Its one binding is fixed, as for
-schedules.
+feature; they refuse a managed workflow, as `update_case_trigger` does. Its
+own workflow's binding cannot be changed or removed. With the
+`trigger_targets` plan feature, `create_trigger_binding` adds other workflows
+and agents (also needing `case:read`, since each case event reaches the
+target), and each matching case event starts every online binding once
+(an agent gets the event as data in its first message). Without it, only the
+own workflow starts.
+
+`create_trigger` with a `case_trigger` config that leaves out `workflow_id`
+makes a case trigger with no workflow of its own: it starts only the
+bindings added to it, and its events and tag allowlist are set with
+`create_trigger` and `update_trigger`. It needs `workflow:read`,
+`case_addons` and `trigger_targets`, not `workflow:update`. It goes online
+with at least one event type and `trigger_targets`; there is no workflow to
+publish.
+Changes made by a workflow run or agent that a case trigger started through
+its bindings do not fire case triggers.
 
 ## Workflow tag tools
 

@@ -10506,6 +10506,39 @@ async def test_create_trigger_accepts_a_schedule_config(
 
 
 @pytest.mark.anyio
+async def test_create_trigger_accepts_a_case_trigger_with_no_workflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A case trigger config without ``workflow_id`` reaches the service as a
+    case trigger with no workflow of its own; the service checks the plan."""
+    trigger_id, read = uuid.uuid4(), object()
+    create_trigger = AsyncMock(return_value=SimpleNamespace(id=trigger_id))
+    _patch_triggers(
+        monkeypatch,
+        create_trigger=create_trigger,
+        get_trigger=AsyncMock(return_value=read),
+    )
+    config = mcp_server.TriggerCreate.model_validate(
+        {
+            "name": "x",
+            "config": {"kind": "case_trigger", "event_types": ["case_updated"]},
+        }
+    ).config
+
+    result = await _call_trigger_tool(
+        "create_trigger", name="Case triage", config=config
+    )
+
+    assert result is read
+    [call] = create_trigger.await_args_list
+    params = call.args[0]
+    assert params.config.kind is mcp_server.TriggerKind.CASE_TRIGGER
+    assert params.config.workflow_id is None
+    assert [e.value for e in params.config.event_types] == ["case_updated"]
+    assert "status" not in params.model_fields_set
+
+
+@pytest.mark.anyio
 async def test_trigger_tools_take_the_webhook_kind(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -10547,6 +10580,40 @@ async def test_trigger_tools_take_the_webhook_kind(
     assert params.config.allowlisted_cidrs == ["10.0.0.1/32"]
     [list_call] = list_triggers.await_args_list
     assert list_call.kwargs["kind"] is mcp_server.TriggerKind.WEBHOOK
+
+
+@pytest.mark.anyio
+async def test_update_trigger_sets_webhook_wait_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wait mode travels in the webhook config; the service checks the plan."""
+    trigger_id, read = uuid.uuid4(), object()
+    update_trigger = AsyncMock()
+    _patch_triggers(
+        monkeypatch,
+        update_trigger=update_trigger,
+        get_trigger=AsyncMock(return_value=read),
+    )
+    workflow_id = uuid.uuid4()
+    config = mcp_server.TriggerUpdate.model_validate(
+        {
+            "config": {
+                "kind": "webhook",
+                "workflow_id": str(workflow_id),
+                "awaitable": False,
+            }
+        }
+    ).config
+
+    result = await _call_trigger_tool(
+        "update_trigger", trigger_id=str(trigger_id), config=config
+    )
+
+    assert result is read
+    [call] = update_trigger.await_args_list
+    params = call.args[1]
+    assert params.config.awaitable is False
+    assert params.config.model_fields_set == {"kind", "workflow_id", "awaitable"}
 
 
 @pytest.mark.anyio
@@ -10785,6 +10852,54 @@ async def test_trigger_tool_reports_service_errors(
 
     with pytest.raises(ToolError, match="^Trigger not found$"):
         await _call_trigger_tool("get_trigger")
+
+
+@pytest.mark.anyio
+async def test_schedule_targets_use_the_binding_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A schedule's other targets go through the service, refusals included."""
+    from tracecat.triggers.enums import TriggerErrorCode
+    from tracecat.triggers.handlers.schedule import _SCHEDULE_TARGET_FIXED
+
+    trigger_id = uuid.uuid4()
+    target = mcp_server.TriggerBindingCreate.model_validate(
+        {
+            "target": {
+                "type": "agent",
+                "agent_preset_id": str(uuid.uuid4()),
+                "instruction": "Summarize the night",
+            }
+        }
+    ).target
+    binding = SimpleNamespace(id=uuid.uuid4())
+    read = SimpleNamespace(id=binding.id)
+    create_binding = AsyncMock(return_value=binding)
+    _patch_triggers(
+        monkeypatch,
+        create_binding=create_binding,
+        read_binding=AsyncMock(return_value=read),
+    )
+
+    result = await _call_trigger_tool(
+        "create_trigger_binding", trigger_id=str(trigger_id), target=target
+    )
+
+    assert result is read
+    create_binding.assert_awaited_once_with(
+        trigger_id,
+        mcp_server.TriggerBindingCreate(
+            target=target, status=mcp_server.TriggerStatus.ONLINE
+        ),
+    )
+
+    # Without trigger_targets the service keeps today's refusal.
+    locked = mcp_server.TriggerError(TriggerErrorCode.INVALID, _SCHEDULE_TARGET_FIXED)
+    _patch_triggers(monkeypatch, create_binding=AsyncMock(side_effect=locked))
+    with pytest.raises(ToolError, match="runs its schedule's workflow only"):
+        await _call_trigger_tool(
+            "create_trigger_binding", trigger_id=str(trigger_id), target=target
+        )
 
 
 @pytest.mark.anyio

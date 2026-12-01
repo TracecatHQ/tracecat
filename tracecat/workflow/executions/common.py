@@ -454,12 +454,25 @@ def build_query(
             raise ValueError("Invalid correlation ID")
         query.append(f"{TemporalSearchAttr.CORRELATION_ID.value} = '{correlation_id}'")
 
-    if trigger_id is not None:
-        query.append(f"{TemporalSearchAttr.TRIGGER_ID.value} = '{trigger_id}'")
-
-    if scheduled_by is not None:
-        # The schedule's Temporal ID, as the schedules bridge creates it.
-        query.append(f"{TEMPORAL_SCHEDULED_BY_ID.name} = '{scheduled_by.to_legacy()}'")
+    trigger_clause = (
+        f"{TemporalSearchAttr.TRIGGER_ID.value} = '{trigger_id}'"
+        if trigger_id is not None
+        else None
+    )
+    # The schedule's Temporal ID, as the schedules bridge creates it.
+    scheduled_clause = (
+        f"{TEMPORAL_SCHEDULED_BY_ID.name} = '{scheduled_by.to_legacy()}'"
+        if scheduled_by is not None
+        else None
+    )
+    if trigger_clause and scheduled_clause:
+        # A schedule's runs: started by its action, or by the starter
+        # workflow on its trigger's behalf.
+        query.append(f"({scheduled_clause} OR {trigger_clause})")
+    elif trigger_clause:
+        query.append(trigger_clause)
+    elif scheduled_clause:
+        query.append(scheduled_clause)
 
     if workflow_types:
         if any("'" in t or "\\" in t for t in workflow_types):

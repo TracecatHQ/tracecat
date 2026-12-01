@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tracecat.auth.types import Role
+from tracecat.cases.triggers.types import AGENT_CASE_EVENT_NOTICE
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams
@@ -26,6 +27,7 @@ from tracecat.triggers.handlers import (
     RunsQueryFilter,
     get_handler,
 )
+from tracecat.triggers.handlers.webhook import AGENT_WEBHOOK_NOTICE
 from tracecat.triggers.schemas import (
     CaseEventTriggerConfigRead,
     ObjectStorageTriggerConfigRead,
@@ -70,17 +72,17 @@ def test_handler_static_metadata_matches_each_kind() -> None:
             None,
             "workflow:read",
             frozenset(),
-            True,
+            False,
             TriggerType.WEBHOOK,
-            None,
+            AGENT_WEBHOOK_NOTICE,
         ),
         TriggerKind.CASE_TRIGGER: (
             Entitlement.CASE_ADDONS,
             "workflow:read",
             frozenset(),
-            True,
+            False,
             TriggerType.CASE,
-            None,
+            AGENT_CASE_EVENT_NOTICE,
         ),
         TriggerKind.TABLE: (
             Entitlement.TABLE_TRIGGERS,
@@ -103,7 +105,17 @@ def test_handler_static_metadata_matches_each_kind() -> None:
         assert handler.entitlement is entitlement
         assert handler.read_scope == read_scope
         assert handler.source_kinds == source_kinds
-        assert (handler.fixed_target_message is not None) is has_fixed_target
+        # Fixed always, or fixed until the plan has ``trigger_targets``.
+        fixed = (
+            handler.fixed_target_message is not None
+            or handler.targets_locked_message is not None
+        )
+        assert fixed is has_fixed_target
+        # A schedule's targets are fixed only without the plan feature.
+        locked_only = kind is TriggerKind.SCHEDULE
+        assert (handler.targets_locked_message is not None) is locked_only
+        if locked_only:
+            assert handler.fixed_target_message is None
         assert handler.trigger_type is trigger_type
         assert handler.agent_event_notice == agent_notice
 
@@ -148,6 +160,7 @@ def test_runs_query_filter_specializes_schedules_only() -> None:
             methods=["POST"],
             allowlisted_cidrs=[],
             include_headers=False,
+            awaitable=True,
             url="https://example.test/webhooks/abc",
             api_key=None,
         ),
@@ -185,16 +198,15 @@ async def test_non_outbox_handlers_skip_db_for_outbox_matching() -> None:
     session = AsyncMock()
     for kind in (
         TriggerKind.SCHEDULE,
-        TriggerKind.WEBHOOK,
         TriggerKind.CASE_TRIGGER,
     ):
         assert await get_handler(kind).match_outbox_rows(session, [1, 2, 3]) == {}
-    for kind in (TriggerKind.OBJECT_STORAGE, TriggerKind.TABLE):
+    for kind in (TriggerKind.OBJECT_STORAGE, TriggerKind.TABLE, TriggerKind.WEBHOOK):
         assert await get_handler(kind).match_outbox_rows(session, []) == {}
     session.execute.assert_not_called()
 
 
-async def test_non_object_storage_handlers_return_empty_stopped_events() -> None:
+async def test_handlers_without_an_outbox_return_empty_stopped_events() -> None:
     now = datetime.now(UTC)
     wf_id = WorkflowUUID.new_uuid4()
     session = AsyncMock()
@@ -216,16 +228,6 @@ async def test_non_object_storage_handlers_return_empty_stopped_events() -> None
             workflow_id=wf_id,
             schedule_id=ScheduleUUID.new_uuid4(),
             cron="0 * * * *",
-        ),
-        TriggerKind.WEBHOOK: WebhookTriggerConfigRead(
-            kind=TriggerKind.WEBHOOK,
-            workflow_id=wf_id,
-            webhook_id=uuid.uuid4(),
-            methods=["POST"],
-            allowlisted_cidrs=[],
-            include_headers=False,
-            url="https://example.test/webhooks/abc",
-            api_key=None,
         ),
         TriggerKind.CASE_TRIGGER: CaseEventTriggerConfigRead(
             kind=TriggerKind.CASE_TRIGGER,

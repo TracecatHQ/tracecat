@@ -198,6 +198,7 @@ const WEBHOOK_TRIGGER: TriggerRead = {
     methods: ["POST", "GET"],
     allowlisted_cidrs: ["10.0.0.0/8"],
     include_headers: false,
+    awaitable: true,
     url: WEBHOOK_URL,
     api_key: null,
   },

@@ -16,6 +16,7 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AddTargetDialog } from "@/components/triggers/add-target-dialog"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
+import type { TriggerKindDefinition } from "@/components/triggers/trigger-kind-types"
 import { getTriggerKind } from "@/components/triggers/trigger-kinds"
 import {
   TriggerRunsPanel,
@@ -41,6 +42,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
+import { type EntitlementKey, useEntitlements } from "@/hooks/use-entitlements"
 import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { useTrigger, useTriggerMutations } from "@/hooks/use-triggers"
 import { getErrorStatus } from "@/lib/errors"
@@ -104,23 +106,36 @@ function TriggerDetailBody({
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const isObjectStorage = trigger.kind === "object_storage"
-  const tab = triggerTabFromParam(searchParams?.get("tab"), isObjectStorage)
+  // Events wait in the outbox for object storage and for webhooks (with wait
+  // mode off; stopped ones stay listed after it is turned back on).
+  const hasOutbox = isObjectStorage || trigger.kind === "webhook"
+  const tab = triggerTabFromParam(searchParams?.get("tab"), hasOutbox)
   // A database read, done on load so the tab can show a count.
   const stoppedEvents = useTriggerStoppedEvents(workspaceId, trigger.id, {
-    enabled: isObjectStorage,
+    enabled: hasOutbox,
   })
   let stoppedCount: string | undefined
   if (!stoppedEvents.isLoading && !stoppedEvents.error) {
     stoppedCount = `${stoppedEvents.items.length}${stoppedEvents.hasNextPage ? "+" : ""}`
   }
   const definition = getTriggerKind(trigger)
-  // The kind may need its own scopes too, such as schedule:update.
+  const { hasEntitlement } = useEntitlements()
+  const fixedTargets = fixedTargetsOf(definition, trigger, hasEntitlement)
+  // A trigger's own workflow is always one of its targets.
+  const ownWorkflowId =
+    "workflow_id" in trigger.config && trigger.config.workflow_id
+      ? workflowUuidToShortId(trigger.config.workflow_id)
+      : null
+  // The kind may need its own scopes too, such as schedule:update. A trigger
+  // with no workflow of its own changes no workflow.
+  const kindScopes =
+    trigger.kind === "case_trigger" && ownWorkflowId === null
+      ? definition?.targetsScopes
+      : definition?.scopes
   const canUpdate =
-    canUpdateTriggers === true &&
-    hasScopes(definition?.scopes.update ?? []) === true
+    canUpdateTriggers === true && hasScopes(kindScopes?.update ?? []) === true
   const canDelete =
-    canDeleteTriggers === true &&
-    hasScopes(definition?.scopes.delete ?? []) === true
+    canDeleteTriggers === true && hasScopes(kindScopes?.delete ?? []) === true
   const Icon = definition?.icon ?? ZapIcon
   const canRunTarget = useCanRunTarget()
   // Putting the trigger online makes every online target live, so the API
@@ -227,7 +242,7 @@ function TriggerDetailBody({
         <TabsList className="flex h-auto w-full justify-start gap-5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0">
           <TriggerTab value="overview" label="Overview" />
           <TriggerTab value="runs" label="Runs" />
-          {isObjectStorage ? (
+          {hasOutbox ? (
             <TriggerTab
               value="stopped-events"
               label="Stopped events"
@@ -247,7 +262,10 @@ function TriggerDetailBody({
                   it and the trigger are online.
                 </p>
               </div>
-              {canUpdate === true && !definition?.fixedTargets ? (
+              {canUpdate === true &&
+              !fixedTargets &&
+              (!definition?.targetsEntitlement ||
+                hasEntitlement(definition.targetsEntitlement)) ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -271,15 +289,22 @@ function TriggerDetailBody({
                     workspaceId={workspaceId}
                     trigger={trigger}
                     binding={binding}
-                    fixed={Boolean(definition?.fixedTargets)}
+                    fixed={
+                      // The own workflow's target never changes. A kind that
+                      // can take more targets keeps the others removable even
+                      // without its plan feature (removing never needs it).
+                      (Boolean(fixedTargets) &&
+                        !definition?.targetsEntitlement) ||
+                      (binding.target_type === "workflow" &&
+                        workflowUuidToShortId(binding.target_id) ===
+                          ownWorkflowId)
+                    }
                   />
                 ))}
               </div>
             )}
-            {definition?.fixedTargets ? (
-              <p className="text-xs text-muted-foreground">
-                {definition.fixedTargets}
-              </p>
+            {fixedTargets ? (
+              <p className="text-xs text-muted-foreground">{fixedTargets}</p>
             ) : null}
           </section>
 
@@ -299,9 +324,12 @@ function TriggerDetailBody({
         <TabsContent value="runs" className="mt-0">
           <TriggerRunsPanel workspaceId={workspaceId} trigger={trigger} />
         </TabsContent>
-        {isObjectStorage ? (
+        {hasOutbox ? (
           <TabsContent value="stopped-events" className="mt-0">
-            <TriggerStoppedEventsPanel events={stoppedEvents} />
+            <TriggerStoppedEventsPanel
+              events={stoppedEvents}
+              kind={trigger.kind === "webhook" ? "webhook" : "object_storage"}
+            />
           </TabsContent>
         ) : null}
       </Tabs>
@@ -343,14 +371,39 @@ function TriggerDetailBody({
 type TriggerTab = "overview" | "runs" | "stopped-events"
 
 /** The tab a `tab` search param names; anything else opens Overview. */
+/**
+ * Why a trigger's targets can't change right now, or `undefined` when they
+ * can: the kind's own rule if it has one (`fixedTargetsFor`), else its fixed
+ * message unless the plan feature for more targets is on.
+ */
+function fixedTargetsOf(
+  definition: TriggerKindDefinition | undefined,
+  trigger: TriggerRead,
+  hasEntitlement: (key: EntitlementKey) => boolean
+): string | undefined {
+  if (definition?.fixedTargetsFor) {
+    return definition.fixedTargetsFor(
+      trigger,
+      hasEntitlement(definition.targetsEntitlement ?? "trigger_targets")
+    )
+  }
+  if (
+    definition?.targetsEntitlement &&
+    hasEntitlement(definition.targetsEntitlement)
+  ) {
+    return undefined
+  }
+  return definition?.fixedTargets
+}
+
 function triggerTabFromParam(
   tab: string | null | undefined,
-  isObjectStorage: boolean
+  hasOutbox: boolean
 ): TriggerTab {
   if (tab === "runs") {
     return "runs"
   }
-  if (tab === "stopped-events" && isObjectStorage) {
+  if (tab === "stopped-events" && hasOutbox) {
     return "stopped-events"
   }
   return "overview"
@@ -397,7 +450,7 @@ function TargetRow({
   workspaceId: string
   trigger: TriggerRead
   binding: TriggerBindingRead
-  /** The kind's targets can't change: no switch or remove. */
+  /** This target can't change: no switch or remove. */
   fixed: boolean
 }) {
   const canUpdate = useScopeCheck("trigger:update")

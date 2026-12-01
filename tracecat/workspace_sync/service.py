@@ -68,6 +68,7 @@ from tracecat.sync import (
     SyncPreviewResource,
     first_diff_per_resource,
 )
+from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.store.import_service import (
@@ -1940,6 +1941,11 @@ class WorkspaceSyncService(SyncMappingService):
             with queue.checkpointed():
                 with queue.deferred():
                     async with self.session.begin_nested():
+                        if sync_schedules and self.workspace_id is not None:
+                            # Before any resource row lock (presets, workflows):
+                            # trigger binding writes take it first too, so they
+                            # serialize with a sync that replaces schedules.
+                            await lock_trigger_config(self.session, self.workspace_id)
                         # Reconcile every required slug, including installs removed
                         # after preview, before lock-validating the preset bindings.
                         library_slugs = normalize_library_slugs(
