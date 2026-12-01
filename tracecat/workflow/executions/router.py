@@ -299,7 +299,20 @@ async def _resolve_workflow_ids_by_search_term(
         )
         .limit(5000)
     )
-    rows = (await session.execute(statement)).scalars().all()
+    # Registry-action runs use the response action's ID as their workflow ID.
+    action_statement = (
+        select(ResponseAction.id)
+        .where(ResponseAction.workspace_id == role.workspace_id)
+        .where(ResponseAction.action_name.is_not(None))
+        .where(
+            or_(
+                ResponseAction.title.ilike(like_term),
+                ResponseAction.action_name.ilike(like_term),
+            )
+        )
+        .limit(5000)
+    )
+    rows = (await session.execute(statement.union(action_statement))).scalars().all()
     return [WorkflowUUID.new(workflow_id) for workflow_id in rows]
 
 
