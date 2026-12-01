@@ -5009,6 +5009,7 @@ async def test_run_case_task(monkeypatch):
         id=task_id,
         case_id=case_id,
         workflow_id=wf_id,
+        task_action=None,
         default_trigger_values={"env": "prod"},
     )
 
@@ -5080,6 +5081,158 @@ async def test_run_case_task(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_run_case_task_runs_registry_action(monkeypatch):
+    """A task attached to an action task action runs it as a one-step workflow."""
+    ws_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+    task_action_id = uuid.uuid4()
+    task_action = SimpleNamespace(
+        id=task_action_id, action_name="core.transform.reshape"
+    )
+    existing_task = SimpleNamespace(
+        id=task_id,
+        case_id=case_id,
+        workflow_id=None,
+        task_action=task_action,
+        default_trigger_values={"value": "default"},
+    )
+
+    async def _resolve(_workspace_id):
+        return ws_id, SimpleNamespace()
+
+    async def _get_task(parsed_task_id):
+        return existing_task
+
+    built: dict[str, Any] = {}
+
+    class _TaskActions:
+        def __init__(self, session, role):
+            pass
+
+        async def build_run_target(self, target, *, args):
+            built["args"] = args
+            return SimpleNamespace(
+                dsl="dsl",
+                wf_id=mcp_server.WorkflowUUID.new(task_action_id),
+                registry_lock=None,
+            )
+
+    started: dict[str, Any] = {}
+    execution_id = f"{mcp_server.WorkflowUUID.new(task_action_id).short()}:exec-1"
+
+    class _ExecService:
+        async def create_workflow_execution_wait_for_start(self, **kwargs):
+            started.update(kwargs)
+            return {
+                "wf_id": task_action_id,
+                "wf_exec_id": execution_id,
+                "message": "Workflow started",
+            }
+
+    async def _connect(*, role):
+        return _ExecService()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTasksService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(get_task=_get_task, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "TaskActionsService", _TaskActions)
+    monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
+
+    result = await _tool(mcp_server.run_case_task)(
+        workspace_id=str(ws_id),
+        case_id=str(case_id),
+        task_id=str(task_id),
+        inputs={"value": "override"},
+    )
+
+    payload = _payload(result)
+    assert payload["execution_id"] == execution_id
+    assert built["args"] == {"value": "override"}
+    assert started["payload"] == {
+        "value": "override",
+        "case_id": str(case_id),
+        "task_id": str(task_id),
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_task_action_tools_call_service(monkeypatch):
+    """list, create, and update task action tools delegate to the service."""
+    task_action_id = uuid.uuid4()
+    read = mcp_server.TaskActionRead(
+        id=task_action_id,
+        kind=mcp_server.TaskActionKind.ACTION,
+        title="Reshape",
+        action_name="core.transform.reshape",
+        args={"value": "x"},
+        task_count=0,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    calls: dict[str, Any] = {}
+
+    class _Service:
+        async def list_task_actions(self, **kwargs):
+            calls["list"] = kwargs
+            return mcp_server.Page(items=[read], next_cursor=None, prev_cursor=None)
+
+        async def create_task_action(self, params):
+            calls["create"] = params
+            return SimpleNamespace(id=task_action_id)
+
+        async def update_task_action_args(self, parsed_id, args):
+            calls["update"] = (parsed_id, args)
+            return SimpleNamespace(id=task_action_id)
+
+        async def to_read(self, task_actions):
+            return [read]
+
+    monkeypatch.setattr(
+        mcp_server,
+        "TaskActionsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(_Service())),
+    )
+    workspace_id = str(uuid.uuid4())
+
+    listed = _payload(
+        await _tool(mcp_server.list_task_actions)(
+            workspace_id=workspace_id, search="resh", kind="action", descending=True
+        )
+    )
+    assert listed["items"][0]["action_name"] == "core.transform.reshape"
+    assert calls["list"]["kind"] == mcp_server.TaskActionKind.ACTION
+    assert calls["list"]["search"] == "resh"
+    assert calls["list"]["descending"] is True
+
+    created = _payload(
+        await _tool(mcp_server.create_task_action)(
+            workspace_id=workspace_id,
+            action_name="core.transform.reshape",
+            args={"value": "x"},
+        )
+    )
+    assert created["id"] == str(task_action_id)
+    assert calls["create"].action_name == "core.transform.reshape"
+
+    await _tool(mcp_server.update_task_action)(
+        workspace_id=workspace_id, task_action_id=str(task_action_id), args=None
+    )
+    assert calls["update"] == (task_action_id, None)
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_task_action)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 async def test_run_case_task_wrong_case(monkeypatch):
     """Running a task belonging to a different case should fail."""
@@ -5090,6 +5243,7 @@ async def test_run_case_task_wrong_case(monkeypatch):
         id=task_id,
         case_id=uuid.uuid4(),  # Different case
         workflow_id=uuid.uuid4(),
+        task_action=None,
         default_trigger_values=None,
     )
 

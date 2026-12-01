@@ -54,6 +54,7 @@ from tracecat.db.models import (
     CaseCommentMention,
     CaseEvent,
     CaseTriggerOutbox,
+    TaskAction,
     User,
     Workflow,
 )
@@ -253,6 +254,13 @@ async def workflow(session: AsyncSession, svc_role: Role) -> Workflow:
         workspace_id=svc_role.workspace_id,
     )
     session.add(workflow)
+    await session.flush()
+    # Comment commands may only run workflows that are task actions
+    session.add(
+        TaskAction(
+            workspace_id=svc_role.workspace_id, kind="workflow", workflow_id=workflow.id
+        )
+    )
     await session.commit()
     await session.refresh(workflow)
     return workflow
@@ -270,6 +278,13 @@ async def draft_workflow(session: AsyncSession, svc_role: Role) -> Workflow:
         workspace_id=svc_role.workspace_id,
     )
     session.add(workflow)
+    await session.flush()
+    # Comment commands may only run workflows that are task actions
+    session.add(
+        TaskAction(
+            workspace_id=svc_role.workspace_id, kind="workflow", workflow_id=workflow.id
+        )
+    )
     await session.commit()
     await session.refresh(workflow)
     return workflow

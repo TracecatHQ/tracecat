@@ -1,0 +1,228 @@
+"use client"
+
+import { Plus, WorkflowIcon } from "lucide-react"
+import { useMemo, useState } from "react"
+import type { ApiError, TaskActionCreate } from "@/client"
+import { getIcon } from "@/components/icons"
+import { Button } from "@/components/ui/button"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { toast } from "@/components/ui/use-toast"
+import {
+  useAllTaskActions,
+  useTaskActionMutations,
+} from "@/hooks/use-task-actions"
+import { useRegistryActions, useWorkflowManager } from "@/lib/hooks"
+import { useWorkspaceId } from "@/providers/workspace-id"
+
+type CandidateKind = "workflow" | "action"
+
+/** Cap on rendered rows; the registry holds thousands of actions. */
+const MAX_VISIBLE_CANDIDATES = 50
+
+interface Candidate {
+  key: string
+  title: string
+  subtitle: string | null
+  searchText: string
+  /** Registry action name; unset for workflows. */
+  actionName?: string
+  request: TaskActionCreate
+}
+
+function errorDetail(error: ApiError): string {
+  const body = error.body as { detail?: unknown } | undefined
+  const detail = body?.detail
+  if (typeof detail === "string") return detail
+  if (detail && typeof detail === "object" && "message" in detail) {
+    return String(detail.message)
+  }
+  return error.message
+}
+
+/** Header button that opens the dialog for adding a workflow or action to task actions. */
+export function CreateTaskActionButton() {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7 bg-background"
+        onClick={() => setOpen(true)}
+      >
+        <Plus className="mr-1 h-3.5 w-3.5" />
+        New task action
+      </Button>
+      {open ? <CreateTaskActionDialog open onOpenChange={setOpen} /> : null}
+    </>
+  )
+}
+
+/** Dialog that searches workflows and registry actions and adds one as a task action. */
+export function CreateTaskActionDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const workspaceId = useWorkspaceId()
+  const [kind, setKind] = useState<CandidateKind>("workflow")
+  const [search, setSearch] = useState("")
+  const { workflows } = useWorkflowManager()
+  const { registryActions } = useRegistryActions()
+  const { taskActions } = useAllTaskActions(workspaceId)
+  const { createTaskAction } = useTaskActionMutations(workspaceId)
+
+  const candidates = useMemo<Candidate[]>(() => {
+    if (kind === "workflow") {
+      const added = new Set(taskActions.map((item) => item.workflow_id))
+      return (workflows ?? [])
+        .filter((workflow) => !added.has(workflow.id))
+        .map((workflow) => ({
+          key: workflow.id,
+          title: workflow.title,
+          subtitle: workflow.alias ?? null,
+          searchText: `${workflow.title} ${workflow.alias ?? ""}`.toLowerCase(),
+          request: { workflow_id: workflow.id },
+        }))
+    }
+    const added = new Set(taskActions.map((item) => item.action_name))
+    return (registryActions ?? [])
+      .filter(
+        (action) => !added.has(action.action) && !action.availability?.locked
+      )
+      .map((action) => ({
+        key: action.action,
+        title: action.default_title ?? action.name,
+        subtitle: action.action,
+        searchText:
+          `${action.default_title ?? ""} ${action.action}`.toLowerCase(),
+        actionName: action.action,
+        request: { action_name: action.action },
+      }))
+  }, [kind, registryActions, taskActions, workflows])
+
+  const query = search.trim().toLowerCase()
+  const matches = useMemo(
+    () =>
+      query
+        ? candidates.filter((candidate) => candidate.searchText.includes(query))
+        : candidates,
+    [candidates, query]
+  )
+  const visible = matches.slice(0, MAX_VISIBLE_CANDIDATES)
+
+  function handleSelect(candidate: Candidate) {
+    createTaskAction.mutate(candidate.request, {
+      onSuccess: () => {
+        toast({ title: "Task action added", description: candidate.title })
+        onOpenChange(false)
+      },
+      onError: (error) => {
+        toast({
+          title: "Failed to add task action",
+          description: errorDetail(error),
+          variant: "destructive",
+        })
+      },
+    })
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>New task action</DialogTitle>
+          <DialogDescription>
+            Add a workflow or action that case tasks and comment commands can
+            run.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          <Tabs
+            value={kind}
+            onValueChange={(value) => {
+              setKind(value as CandidateKind)
+              setSearch("")
+            }}
+          >
+            <TabsList className="mb-3 h-8">
+              <TabsTrigger value="workflow" className="text-xs">
+                Workflows
+              </TabsTrigger>
+              <TabsTrigger value="action" className="text-xs">
+                Actions
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Command shouldFilter={false} className="rounded-md border">
+            <CommandInput
+              value={search}
+              onValueChange={setSearch}
+              placeholder={
+                kind === "workflow"
+                  ? "Search workflows..."
+                  : "Search actions..."
+              }
+            />
+            <CommandList className="max-h-none">
+              <CommandEmpty>
+                {kind === "workflow"
+                  ? "No workflows to add."
+                  : "No actions to add."}
+              </CommandEmpty>
+              <CommandGroup>
+                {visible.map((candidate) => (
+                  <CommandItem
+                    key={candidate.key}
+                    value={candidate.key}
+                    disabled={createTaskAction.isPending}
+                    onSelect={() => handleSelect(candidate)}
+                    className="gap-2"
+                  >
+                    {candidate.actionName ? (
+                      getIcon(candidate.actionName, {
+                        className: "size-5 shrink-0 rounded border",
+                      })
+                    ) : (
+                      <WorkflowIcon className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="truncate text-xs">{candidate.title}</span>
+                    {candidate.subtitle ? (
+                      <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
+                        {candidate.subtitle}
+                      </span>
+                    ) : null}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+              {matches.length > visible.length ? (
+                <div className="px-3 py-2 text-xs text-muted-foreground">
+                  Showing {visible.length} of {matches.length}. Search to narrow
+                  the list.
+                </div>
+              ) : null}
+            </CommandList>
+          </Command>
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  )
+}

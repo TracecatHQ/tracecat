@@ -28,8 +28,8 @@ const SIX_FORM_KEYS = [
   "description",
   "priority",
   "status",
+  "task_action_id",
   "title",
-  "workflow_id",
 ]
 
 function makeTask(overrides: Partial<CaseTaskRead> = {}): CaseTaskRead {
@@ -44,6 +44,7 @@ function makeTask(overrides: Partial<CaseTaskRead> = {}): CaseTaskRead {
     status: "in_progress",
     assignee: null,
     workflow_id: "wf-1",
+    task_action_id: "ta-1",
     // Present on the task, and must never reach a mutation payload.
     default_trigger_values: { alert_id: "a-1" },
     ...overrides,
@@ -58,7 +59,7 @@ describe("caseTaskFormDefaults", () => {
       status: "todo",
       priority: "unknown",
       assignee_id: null,
-      workflow_id: null,
+      task_action_id: null,
     })
   })
 })
@@ -71,7 +72,7 @@ describe("caseTaskFormValuesFromTask", () => {
       status: "in_progress",
       priority: "high",
       assignee_id: null,
-      workflow_id: "wf-1",
+      task_action_id: "ta-1",
     })
   })
 
@@ -126,7 +127,7 @@ describe("useCaseTaskForm", () => {
       status: "todo",
       priority: "unknown",
       assignee_id: null,
-      workflow_id: null,
+      task_action_id: null,
     })
     // Sending default_trigger_values — even as null — would erase trigger
     // defaults written by WorkflowTriggerDialog.
@@ -193,7 +194,7 @@ describe("useCaseTaskForm", () => {
       status: "in_progress",
       priority: "high",
       assignee_id: null,
-      workflow_id: "wf-1",
+      task_action_id: "ta-1",
     })
     // The edited task carries default_trigger_values, and it still must not
     // ride along — sending it, even unchanged, is how it gets erased.

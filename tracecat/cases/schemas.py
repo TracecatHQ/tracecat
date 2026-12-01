@@ -514,7 +514,14 @@ CASE_COMMENT_MAX_LENGTH = 25_000
 class CaseCommentCreate(Schema):
     content: str = Field(default=..., max_length=CASE_COMMENT_MAX_LENGTH)
     parent_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to run. It must be a task action.",
+    )
+    task_action_id: uuid.UUID | None = Field(
+        default=None,
+        description="Task action to run. Takes precedence over workflow_id.",
+    )
 
     @field_validator("content")
     @classmethod
@@ -523,8 +530,12 @@ class CaseCommentCreate(Schema):
 
     @model_validator(mode="after")
     def validate_content(self) -> CaseCommentCreate:
-        """Allow an empty body only when the comment runs a workflow."""
-        if not self.content and self.workflow_id is None:
+        """Allow an empty body only when the comment runs a task action."""
+        if (
+            not self.content
+            and self.workflow_id is None
+            and self.task_action_id is None
+        ):
             raise ValueError("Comment content cannot be blank")
         return self
 
@@ -561,6 +572,11 @@ class CaseTaskRead(Schema):
     status: CaseTaskStatus
     assignee: UserRead | None = None
     workflow_id: WorkflowIDShort | None
+    task_action_id: uuid.UUID | None = None
+    action_name: str | None = Field(
+        default=None,
+        description="Registry action the task runs, when its task action is an action.",
+    )
     default_trigger_values: dict[str, Any] | None = None
 
     @field_validator("workflow_id", mode="before")
@@ -578,7 +594,14 @@ class CaseTaskCreate(Schema):
     priority: CasePriority = Field(default=CasePriority.UNKNOWN)
     status: CaseTaskStatus = Field(default=CaseTaskStatus.TODO)
     assignee_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to attach. It must be a task action.",
+    )
+    task_action_id: uuid.UUID | None = Field(
+        default=None,
+        description="Task action to attach. Takes precedence over workflow_id.",
+    )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
 
@@ -588,7 +611,14 @@ class CaseTaskUpdate(Schema):
     priority: CasePriority | None = Field(default=None)
     status: CaseTaskStatus | None = Field(default=None)
     assignee_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to attach. It must be a task action.",
+    )
+    task_action_id: uuid.UUID | None = Field(
+        default=None,
+        description="Task action to attach. Takes precedence over workflow_id.",
+    )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
 

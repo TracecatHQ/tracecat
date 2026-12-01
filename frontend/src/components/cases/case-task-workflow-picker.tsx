@@ -6,7 +6,8 @@ import {
   type ReactNode,
   useState,
 } from "react"
-import type { WorkflowReadMinimal } from "@/client"
+import type { TaskActionRead } from "@/client"
+import { getIcon } from "@/components/icons"
 import {
   Command,
   CommandEmpty,
@@ -25,10 +26,11 @@ import { cn } from "@/lib/utils"
 
 /** Props for {@link CaseTaskWorkflowCommand}. */
 export interface CaseTaskWorkflowCommandProps {
-  workflows: readonly WorkflowReadMinimal[]
-  /** The task's workflow; `null` selects "No workflow". */
+  /** The workspace's task actions: the only things a task may run. */
+  taskActions: readonly TaskActionRead[]
+  /** The task's task action ID; `null` selects "No action". */
   value: string | null
-  onSelect: (workflowId: string | null) => void
+  onSelect: (taskActionId: string | null) => void
   /**
    * Handles Escape inside the palette. Leave unset to let Escape reach the
    * surrounding menu, which closes itself.
@@ -37,13 +39,13 @@ export interface CaseTaskWorkflowCommandProps {
 }
 
 /**
- * The task workflow palette: a search input over "No workflow" and every
- * workspace workflow, with the alias beside the title and a trailing check on
- * the current one. Hosted by {@link CaseTaskWorkflowPicker} in the composer
+ * The task action palette: a search input over "No action" and the
+ * workspace's task actions (workflows and registry actions), with the alias
+ * or action name beside the title and a trailing check on the current one. Hosted by {@link CaseTaskWorkflowPicker} in the composer
  * and inline in the task row's "Set workflow" submenu.
  */
 export function CaseTaskWorkflowCommand({
-  workflows,
+  taskActions,
   value,
   onSelect,
   onEscape,
@@ -62,51 +64,77 @@ export function CaseTaskWorkflowCommand({
     event.stopPropagation()
   }
 
+  const workflowItems = taskActions.filter((item) => item.kind === "workflow")
+  const actionItems = taskActions.filter((item) => item.kind === "action")
+
+  function renderItem(item: TaskActionRead) {
+    const hint =
+      item.kind === "workflow" ? item.workflow_alias : item.action_name
+    return (
+      <WorkflowCommandItem
+        key={item.id}
+        // Title and alias or action name are what the user searches; the ID
+        // keeps identical titles unique for cmdk.
+        value={[item.title, hint, item.id].filter(Boolean).join(" ")}
+        selected={value === item.id}
+        onSelect={() => onSelect(item.id)}
+        icon={
+          item.kind === "workflow" ? (
+            <Workflow className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            getIcon(item.action_name ?? "", {
+              className: "size-4 shrink-0 rounded-sm",
+            })
+          )
+        }
+        label={item.title}
+        alias={hint}
+      />
+    )
+  }
+
   return (
-    <Command aria-label="Set workflow" onKeyDown={handleKeyDown}>
+    <Command aria-label="Set action" onKeyDown={handleKeyDown}>
       <CommandInput
         autoFocus
-        placeholder="Search workflows…"
+        placeholder="Search task actions…"
         className="text-xs"
       />
       <CommandList className="max-h-[min(300px,calc(var(--radix-popper-available-height,100vh)-3rem))]">
         <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
-          No workflows found.
+          No task actions found.
         </CommandEmpty>
         <CommandGroup>
           <WorkflowCommandItem
-            value="No workflow"
+            value="No action"
             selected={value === null}
             onSelect={() => onSelect(null)}
             icon={
               <CircleSlash className="size-3.5 shrink-0 text-muted-foreground/70" />
             }
-            label="No workflow"
+            label="No action"
           />
         </CommandGroup>
-        {workflows.length > 0 && (
+        {workflowItems.length > 0 && (
           <>
             <CommandSeparator />
             <CommandGroup heading="Workflows">
-              {workflows.map((workflow) => (
-                <WorkflowCommandItem
-                  key={workflow.id}
-                  // Title and alias are what the user searches; the ID keeps
-                  // identical titles unique for cmdk.
-                  value={[workflow.title, workflow.alias, workflow.id]
-                    .filter(Boolean)
-                    .join(" ")}
-                  selected={value === workflow.id}
-                  onSelect={() => onSelect(workflow.id)}
-                  icon={
-                    <Workflow className="size-3.5 shrink-0 text-muted-foreground" />
-                  }
-                  label={workflow.title}
-                  alias={workflow.alias}
-                />
-              ))}
+              {workflowItems.map(renderItem)}
             </CommandGroup>
           </>
+        )}
+        {actionItems.length > 0 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Actions">
+              {actionItems.map(renderItem)}
+            </CommandGroup>
+          </>
+        )}
+        {taskActions.length === 0 && (
+          <p className="px-3 pb-3 pt-1 text-[11px] text-muted-foreground">
+            Add workflows or actions under Task actions to run them from a task.
+          </p>
         )}
       </CommandList>
     </Command>
@@ -161,7 +189,7 @@ export interface CaseTaskWorkflowPickerProps
 
 /** {@link CaseTaskWorkflowCommand} in a popover opened by `children`. */
 export function CaseTaskWorkflowPicker({
-  workflows,
+  taskActions,
   value,
   onSelect,
   children,
@@ -177,11 +205,11 @@ export function CaseTaskWorkflowPicker({
         onClick={(e) => e.stopPropagation()}
       >
         <CaseTaskWorkflowCommand
-          workflows={workflows}
+          taskActions={taskActions}
           value={value}
-          onSelect={(workflowId) => {
+          onSelect={(taskActionId) => {
             setOpen(false)
-            onSelect(workflowId)
+            onSelect(taskActionId)
           }}
           onEscape={() => setOpen(false)}
         />

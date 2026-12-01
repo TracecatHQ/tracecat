@@ -461,6 +461,20 @@
   List activity events for a case. Events are system-generated audit entries that track every change to a case — status changes, priority changes, assignee changes, comments, tasks, tags, field changes, etc.
 </ResponseField>
 
+<ResponseField name="list_task_actions" type="tool">
+  List task actions: the workflows and registry actions that case tasks and comment slash commands may run.
+</ResponseField>
+
+<ResponseField name="create_task_action" type="tool">
+  Add a workflow or registry action to the workspace's task actions.
+
+  Only task actions can be attached to case tasks or run from comment slash commands. Provide exactly one of ``workflow_id`` or ``action_name``.
+</ResponseField>
+
+<ResponseField name="update_task_action" type="tool">
+  Replace the default arguments of an action task action.
+</ResponseField>
+
 <ResponseField name="list_case_tags" type="tool">
   List case tag definitions in a workspace.
 

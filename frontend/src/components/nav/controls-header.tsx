@@ -110,6 +110,7 @@ import { TableInsertButton } from "@/components/tables/table-insert-button"
 import { TableSearchBadge } from "@/components/tables/table-search-badge"
 import { TableSearchProvider } from "@/components/tables/table-search-context"
 import { CreateTagDialog } from "@/components/tags/create-tag-dialog"
+import { CreateTaskActionButton } from "@/components/task-actions/create-task-action-dialog"
 import { CreateTriggerButton } from "@/components/triggers/create-trigger-dialog"
 import { CreateTunnelButton } from "@/components/tunnels/workspace-tunnels"
 import { useQueryClient } from "@/lib/query"
@@ -367,6 +368,11 @@ function TablesActions() {
       />
     </>
   )
+}
+
+function TaskActionsHeaderActions() {
+  const canManage = useScopeCheck("workflow:update") === true
+  return canManage ? <CreateTaskActionButton /> : null
 }
 
 function IntegrationsActions() {
@@ -2712,6 +2718,13 @@ function getPageConfig(
   if (pagePath.startsWith("/actions")) {
     return {
       title: "Actions",
+    }
+  }
+
+  if (pagePath.startsWith("/tasks")) {
+    return {
+      title: "Task actions",
+      actions: <TaskActionsHeaderActions />,
     }
   }
 

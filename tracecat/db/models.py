@@ -4184,6 +4184,44 @@ class CaseTriggerOutbox(WorkspaceModel):
     )
 
 
+class TaskAction(WorkspaceModel):
+    """A workflow or registry action that case tasks and comment commands may run."""
+
+    __tablename__ = "task_action"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "workflow_id"),
+        UniqueConstraint("workspace_id", "action_name"),
+        CheckConstraint(
+            "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
+            " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
+            name="kind_target",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    action_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Default arguments for an action; may hold TRIGGER expressions.",
+    )
+
+    workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+
+
 class CaseTask(WorkspaceModel):
     __tablename__ = "case_task"
 
@@ -4223,6 +4261,12 @@ class CaseTask(WorkspaceModel):
         ForeignKey("workflow.id", ondelete="SET NULL"),
         nullable=True,
     )
+    task_action_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("task_action.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     default_trigger_values: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,
@@ -4232,6 +4276,7 @@ class CaseTask(WorkspaceModel):
     case: Mapped[Case] = relationship("Case", back_populates="tasks")
     assignee: Mapped[User | None] = relationship("User", lazy="selectin")
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+    task_action: Mapped[TaskAction | None] = relationship("TaskAction", lazy="selectin")
 
 
 class Interaction(WorkspaceModel):

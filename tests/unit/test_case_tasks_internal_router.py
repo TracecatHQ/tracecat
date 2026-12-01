@@ -64,6 +64,7 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
             id=TASK_ID,
             case_id=CASE_ID,
             workflow_id=WORKFLOW_ID,
+            task_action=None,
             default_trigger_values={"host": "default-host", "reason": "default"},
         )
     )

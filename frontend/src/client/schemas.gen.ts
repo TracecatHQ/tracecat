@@ -9620,6 +9620,20 @@ export const $CaseCommentCreate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to run. It must be a task action.",
+    },
+    task_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Task Action Id",
+      description: "Task action to run. Takes precedence over workflow_id.",
     },
   },
   type: "object",
@@ -14101,6 +14115,20 @@ export const $CaseTaskCreate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to attach. It must be a task action.",
+    },
+    task_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Task Action Id",
+      description: "Task action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -14184,6 +14212,31 @@ export const $CaseTaskRead = {
         },
       ],
       title: "Workflow Id",
+    },
+    task_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Task Action Id",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action the task runs, when its task action is an action.",
     },
     default_trigger_values: {
       anyOf: [
@@ -14294,6 +14347,20 @@ export const $CaseTaskUpdate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to attach. It must be a task action.",
+    },
+    task_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Task Action Id",
+      description: "Task action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -32241,6 +32308,45 @@ export const $Page_SyncOperationRead_ = {
   title: "Page[SyncOperationRead]",
 } as const
 
+export const $Page_TaskActionRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TaskActionRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[TaskActionRead]",
+} as const
+
 export const $Page_TunnelRead_ = {
   properties: {
     items: {
@@ -44393,6 +44499,259 @@ export const $TagUpdate = {
   type: "object",
   title: "TagUpdate",
   description: "Model for updating existing tags with validation.",
+} as const
+
+export const $TaskActionCreate = {
+  properties: {
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action name, for example `tools.slack.post_message`.",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+      description:
+        "Default arguments for an action. Values may be expressions over `TRIGGER`, the inputs the task or comment runs it with.",
+    },
+  },
+  type: "object",
+  title: "TaskActionCreate",
+  description:
+    "Add a workflow or a registry action to the workspace's task actions.",
+} as const
+
+export const $TaskActionKind = {
+  type: "string",
+  enum: ["workflow", "action"],
+  title: "TaskActionKind",
+  description: "What a task action runs.",
+} as const
+
+export const $TaskActionRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    kind: {
+      $ref: "#/components/schemas/TaskActionKind",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    workflow_alias: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Alias",
+    },
+    workflow_published: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Published",
+      description:
+        "Whether the workflow has a published version. Null for actions.",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+    },
+    action_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Type",
+      description: `\`udf\` or \`template\`. Null for workflows.`,
+    },
+    action_group: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Group",
+    },
+    available: {
+      type: "boolean",
+      title: "Available",
+      description: "False when the action is no longer in the registry.",
+      default: true,
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+    },
+    task_count: {
+      type: "integer",
+      title: "Task Count",
+      description: "Case tasks that use it.",
+      default: 0,
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "title", "created_at", "updated_at"],
+  title: "TaskActionRead",
+  description:
+    "A workflow or registry action that case tasks and comment commands may run.",
+} as const
+
+export const $TaskActionRunCreate = {
+  properties: {
+    inputs: {
+      anyOf: [
+        {},
+        {
+          type: "null",
+        },
+      ],
+      title: "Inputs",
+    },
+    case_task_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Task Id",
+      description:
+        "Case task that started this run; the run is listed under it.",
+    },
+  },
+  type: "object",
+  title: "TaskActionRunCreate",
+} as const
+
+export const $TaskActionSortBy = {
+  type: "string",
+  enum: ["name", "created_at", "updated_at"],
+  title: "TaskActionSortBy",
+} as const
+
+export const $TaskActionUpdate = {
+  properties: {
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+    },
+  },
+  type: "object",
+  title: "TaskActionUpdate",
 } as const
 
 export const $TaskAssigneeChangedEventRead = {

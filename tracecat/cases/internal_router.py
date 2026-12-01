@@ -82,7 +82,7 @@ from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.core.schemas import Schema
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.errors import is_data_error
-from tracecat.db.models import Case
+from tracecat.db.models import Case, CaseTask, TaskAction
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.validation import (
     format_input_schema_validation_error,
@@ -101,6 +101,7 @@ from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.query.errors import TracecatQueryOverflowError, TracecatQueryTimeoutError
 from tracecat.query.lexical_types import LexicalSearchError, SearchMode
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.task_actions.service import TaskActionsService
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.chain_context import current_trigger_chain
 from tracecat.validation.schemas import ValidationDetail
@@ -1039,6 +1040,8 @@ async def list_tasks(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            task_action_id=task.task_action_id,
+            action_name=task.task_action.action_name if task.task_action else None,
         )
         for task in tasks
     ]
@@ -1072,12 +1075,16 @@ async def create_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            task_action_id=task.task_action_id,
+            action_name=task.task_action.action_name if task.task_action else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Case not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to create task")
         raise HTTPException(
@@ -1118,12 +1125,16 @@ async def update_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            task_action_id=task.task_action_id,
+            action_name=task.task_action.action_name if task.task_action else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Task not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception(f"Failed to update task: {e}")
         raise HTTPException(
@@ -1175,6 +1186,41 @@ class CaseTaskRunResponse(Schema):
     message: str
 
 
+async def _run_task_action(
+    *,
+    session: AsyncDBSession,
+    role: ExecutorWorkspaceRole,
+    task: CaseTask,
+    task_action: TaskAction,
+    inputs: dict[str, Any] | None,
+) -> CaseTaskRunResponse:
+    """Run a task's registry action as a one-step workflow run."""
+    args: dict[str, Any] = {**(task.default_trigger_values or {}), **(inputs or {})}
+    try:
+        target = await TaskActionsService(session, role=role).build_run_target(
+            task_action, args=args
+        )
+        exec_service = await WorkflowExecutionsService.connect(
+            role=role, session=session
+        )
+        response = await exec_service.create_workflow_execution_wait_for_start(
+            dsl=target.dsl,
+            wf_id=target.wf_id,
+            payload={**args, "case_id": str(task.case_id), "task_id": str(task.id)},
+            registry_lock=target.registry_lock,
+            correlation_id=build_case_task_correlation_id(task.id),
+            trigger_chain=await current_trigger_chain(session, role.workspace_id),
+        )
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    return CaseTaskRunResponse(
+        task_id=task.id,
+        workflow_id=WorkflowUUID.new(response["wf_id"]).short(),
+        workflow_execution_id=response["wf_exec_id"],
+        message=response["message"],
+    )
+
+
 @task_router.post("/{case_id}/tasks/{task_id}/run", status_code=HTTP_201_CREATED)
 @require_scope("case:read", "workflow:execute")
 async def run_task(
@@ -1195,6 +1241,14 @@ async def run_task(
         ) from e
     if task.case_id != case_id:
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
+    if (task_action := task.task_action) is not None and task_action.action_name:
+        return await _run_task_action(
+            session=session,
+            role=role,
+            task=task,
+            task_action=task_action,
+            inputs=params.inputs,
+        )
     if task.workflow_id is None:
         raise HTTPException(
             status_code=HTTP_400_BAD_REQUEST,
@@ -1289,6 +1343,8 @@ async def get_task_by_id(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            task_action_id=task.task_action_id,
+            action_name=task.task_action.action_name if task.task_action else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -1326,12 +1382,16 @@ async def update_task_by_id(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            task_action_id=task.task_action_id,
+            action_name=task.task_action.action_name if task.task_action else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Task not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception(f"Failed to update task: {e}")
         raise HTTPException(

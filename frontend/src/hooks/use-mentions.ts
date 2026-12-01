@@ -275,13 +275,13 @@ export function useMentionSuggestions({
             id: workflow.id,
             kind: "workflow",
             label: workflow.title,
-            hint: workflow.alias || workflow.folderPath || undefined,
+            hint: workflow.alias || undefined,
           })
         )
       if (items.length === 0) {
         return []
       }
-      return [{ section: "workflows", label: "Workflows", items }]
+      return [{ section: "workflows", label: "Task actions", items }]
     }
     const items = (presets ?? [])
       .filter(

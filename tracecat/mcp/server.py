@@ -208,6 +208,7 @@ from tracecat.exceptions import (
     RegistryError,
     ScopeDeniedError,
     TracecatAuthorizationError,
+    TracecatConflictError,
     TracecatCredentialsNotFoundError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -284,7 +285,9 @@ from tracecat.mcp.workflow_graph import build_workflow_graph
 from tracecat.pagination import (
     CursorPaginatedResponse,
     CursorPaginationParams,
+    Page,
     PageParams,
+    PaginationError,
 )
 from tracecat.redis.auth import create_redis_client
 from tracecat.redis.client import resolve_redis_url
@@ -323,6 +326,9 @@ from tracecat.tables.schemas import (
 from tracecat.tables.service import TablesService
 from tracecat.tags.schemas import TagCreate, TagRead, TagUpdate
 from tracecat.tags.service import TagsService
+from tracecat.task_actions.enums import TaskActionKind, TaskActionSortBy
+from tracecat.task_actions.schemas import TaskActionCreate, TaskActionRead
+from tracecat.task_actions.service import TaskActionsService
 from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
@@ -1333,6 +1339,8 @@ class CaseTaskResponse(BaseModel):
     status: str
     assignee: UserRead | None = None
     workflow_id: WorkflowIDShort | None = None
+    task_action_id: uuid.UUID | None = None
+    action_name: str | None = None
     default_trigger_values: dict[str, Any] | None = None
 
 
@@ -3955,6 +3963,8 @@ def _case_task_payload(task: Any) -> CaseTaskResponse:
         status=task.status.value if hasattr(task.status, "value") else str(task.status),
         assignee=assignee,
         workflow_id=workflow_id,
+        task_action_id=task.task_action_id,
+        action_name=task.task_action.action_name if task.task_action else None,
         default_trigger_values=task.default_trigger_values,
     )
 
@@ -8868,6 +8878,7 @@ async def create_case_task(
     assignee_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
     default_trigger_values: dict[str, Any] | None = None,
+    task_action_id: uuid.UUID | None = None,
 ) -> CaseTaskResponse:
     """Create a new task on a case.
 
@@ -8882,9 +8893,14 @@ async def create_case_task(
             Default: todo.
         assignee_id: Optional user UUID to assign the task to.
         workflow_id: Optional workflow ID to associate with the task. Can be
-            a full UUID or short ID.
-        default_trigger_values: Optional default trigger values object for
-            the associated workflow. Only valid when ``workflow_id`` is set.
+            a full UUID or short ID. The workflow must be a task action; see
+            ``list_task_actions`` and ``create_task_action``.
+        default_trigger_values: Optional default inputs for the associated
+            workflow or action. Only valid when ``workflow_id`` or
+            ``task_action_id`` is set.
+        task_action_id: Optional task action ID from ``list_task_actions``.
+            Use this to attach a registry action. Takes precedence over
+            ``workflow_id``.
 
     Returns JSON with the created task details.
     """
@@ -8904,6 +8920,7 @@ async def create_case_task(
             status=CaseTaskStatus(status),
             assignee_id=assignee_id,
             workflow_id=workflow_id,
+            task_action_id=task_action_id,
             default_trigger_values=default_trigger_values,
         )
 
@@ -8935,6 +8952,7 @@ async def update_case_task(
     assignee_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
     default_trigger_values: dict[str, Any] | None = None,
+    task_action_id: uuid.UUID | None = None,
 ) -> CaseTaskResponse:
     """Update a case task. Only provided fields are changed.
 
@@ -8949,8 +8967,11 @@ async def update_case_task(
         status: New task status. Values: todo, in_progress, completed,
             blocked.
         assignee_id: User UUID to assign the task to.
-        workflow_id: Workflow ID to associate with the task.
-        default_trigger_values: Default trigger values object.
+        workflow_id: Workflow ID to associate with the task. The workflow
+            must be a task action; see ``list_task_actions``.
+        default_trigger_values: Default inputs for the workflow or action.
+        task_action_id: Task action ID from ``list_task_actions`` to associate
+            with the task. Takes precedence over ``workflow_id``.
 
     Returns JSON with the updated task details.
     """
@@ -8977,6 +8998,8 @@ async def update_case_task(
             update_kwargs["assignee_id"] = assignee_id
         if workflow_id is not None:
             update_kwargs["workflow_id"] = workflow_id
+        if task_action_id is not None:
+            update_kwargs["task_action_id"] = task_action_id
         if default_trigger_values is not None:
             update_kwargs["default_trigger_values"] = default_trigger_values
 
@@ -9035,10 +9058,30 @@ async def run_case_task(
             task = await svc.get_task(task_id)
             if task.case_id != case_id:
                 raise ToolError("Task not found in the specified case")
+            if (task_action := task.task_action) and task_action.action_name:
+                # A registry action runs as a one-step workflow
+                args = {**(task.default_trigger_values or {}), **(inputs or {})}
+                target = await TaskActionsService(
+                    svc.session, role=role
+                ).build_run_target(task_action, args=args)
+                exec_service = await WorkflowExecutionsService.connect(role=role)
+                response = await exec_service.create_workflow_execution_wait_for_start(
+                    dsl=target.dsl,
+                    wf_id=target.wf_id,
+                    payload={**args, "case_id": str(case_id), "task_id": str(task_id)},
+                    registry_lock=target.registry_lock,
+                    correlation_id=build_case_task_correlation_id(task_id),
+                )
+                return CaseTaskRunStartedResponse(
+                    workflow_id=WorkflowUUID.new(response["wf_id"]),
+                    execution_id=response["wf_exec_id"],
+                    message=response["message"],
+                    task_id=task_id,
+                )
             if not task.workflow_id:
                 raise ToolError(
-                    "Task has no associated workflow. Set a workflow_id on "
-                    "the task first using update_case_task."
+                    "Task has no associated workflow or action. Set a "
+                    "task_action_id on the task first using update_case_task."
                 )
             wf_id = WorkflowUUID.new(task.workflow_id)
 
@@ -9190,6 +9233,142 @@ async def list_case_events(
     except Exception as e:
         logger.error("Failed to list case events", error=str(e))
         raise ToolError(f"Failed to list case events: {e}") from None
+
+
+# ---------------------------------------------------------------------------
+# Task actions
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+async def list_task_actions(
+    workspace_id: uuid.UUID,
+    search: str | None = None,
+    kind: Literal["workflow", "action"] | None = None,
+    sort_by: Literal["name", "created_at", "updated_at"] = "name",
+    descending: bool = False,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> Page[TaskActionRead]:
+    """List task actions: the workflows and registry actions that case tasks
+    and comment slash commands may run.
+
+    Args:
+        workspace_id: The workspace ID.
+        search: Optional text matched against workflow title, workflow alias,
+            and action name.
+        kind: Optional filter, ``workflow`` or ``action``.
+        sort_by: Sort field. Default: name.
+        descending: Sort descending. Default: false.
+        limit: Page size.
+        cursor: Cursor from a previous page.
+
+    Returns a page of task actions with ``id``, ``kind``, ``title``,
+    ``workflow_id`` or ``action_name``, default ``args``, and ``task_count``.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with TaskActionsService.with_session(role=role) as svc:
+            return await svc.list_task_actions(
+                page=PageParams(
+                    limit=_normalize_limit(
+                        limit,
+                        default=config.TRACECAT__LIMIT_DEFAULT,
+                        max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+                    ),
+                    cursor=cursor,
+                ),
+                search=search,
+                kind=TaskActionKind(kind) if kind else None,
+                sort_by=TaskActionSortBy(sort_by),
+                descending=descending,
+            )
+    except ToolError:
+        raise
+    except (ValueError, PaginationError, TracecatValidationError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list task actions", error_type=type(e).__name__)
+        raise ToolError(f"Failed to list task actions: {e}") from None
+
+
+@mcp.tool()
+async def create_task_action(
+    workspace_id: uuid.UUID,
+    workflow_id: MCPWorkflowUUID | None = None,
+    action_name: str | None = None,
+    args: dict[str, Any] | None = None,
+) -> TaskActionRead:
+    """Add a workflow or registry action to the workspace's task actions.
+
+    Only task actions can be attached to case tasks or run from comment
+    slash commands. Provide exactly one of ``workflow_id`` or ``action_name``.
+
+    Args:
+        workspace_id: The workspace ID.
+        workflow_id: Workflow ID (short or full format) to add.
+        action_name: Registry action name to add, such as
+            ``tools.slack.post_message``. UDFs and templates both work.
+        args: Optional default arguments for an action. Values may use
+            ``${{ TRIGGER.<field> }}`` to read the inputs given at run time.
+
+    Returns JSON with the created task action.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        params = TaskActionCreate(
+            workflow_id=WorkflowUUID.new(workflow_id) if workflow_id else None,
+            action_name=action_name,
+            args=args,
+        )
+        async with TaskActionsService.with_session(role=role) as svc:
+            task_action = await svc.create_task_action(params)
+            return (await svc.to_read([task_action]))[0]
+    except ToolError:
+        raise
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to create task action", error_type=type(e).__name__)
+        raise ToolError(f"Failed to create task action: {e}") from None
+
+
+@mcp.tool()
+async def update_task_action(
+    workspace_id: uuid.UUID,
+    task_action_id: uuid.UUID,
+    args: dict[str, Any] | None = None,
+) -> TaskActionRead:
+    """Replace the default arguments of an action task action.
+
+    Args:
+        workspace_id: The workspace ID.
+        task_action_id: Task action ID from ``list_task_actions``.
+        args: New default arguments. Omit to clear them.
+
+    Returns JSON with the updated task action.
+    """
+
+    try:
+        task_action_id = _coerce_uuid_arg(task_action_id, "task_action_id")
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with TaskActionsService.with_session(role=role) as svc:
+            task_action = await svc.update_task_action_args(task_action_id, args)
+            return (await svc.to_read([task_action]))[0]
+    except ToolError:
+        raise
+    except (ValueError, TracecatValidationError, TracecatNotFoundError) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to update task action", error_type=type(e).__name__)
+        raise ToolError(f"Failed to update task action: {e}") from None
 
 
 # ---------------------------------------------------------------------------

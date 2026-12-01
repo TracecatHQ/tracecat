@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Self
+
+from pydantic import Field, field_validator, model_validator
+
+from tracecat.core.schemas import Schema
+from tracecat.dsl.schemas import TriggerInputs
+from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
+from tracecat.task_actions.enums import TaskActionKind
+
+
+class TaskActionRead(Schema):
+    """A workflow or registry action that case tasks and comment commands may run."""
+
+    id: uuid.UUID
+    kind: TaskActionKind
+    title: str
+    description: str | None = None
+    workflow_id: WorkflowIDShort | None = None
+    workflow_alias: str | None = None
+    workflow_published: bool | None = Field(
+        default=None,
+        description="Whether the workflow has a published version. Null for actions.",
+    )
+    action_name: str | None = None
+    action_type: str | None = Field(
+        default=None, description="`udf` or `template`. Null for workflows."
+    )
+    action_group: str | None = None
+    available: bool = Field(
+        default=True,
+        description="False when the action is no longer in the registry.",
+    )
+    args: dict[str, Any] | None = None
+    task_count: int = Field(default=0, description="Case tasks that use it.")
+    created_at: datetime
+    updated_at: datetime
+
+    @field_validator("workflow_id", mode="before")
+    @classmethod
+    def convert_workflow_id(cls, v: AnyWorkflowID | None) -> WorkflowIDShort | None:
+        if v is None:
+            return None
+        return WorkflowUUID.new(v).short()
+
+
+class TaskActionCreate(Schema):
+    """Add a workflow or a registry action to the workspace's task actions."""
+
+    workflow_id: AnyWorkflowID | None = Field(default=None)
+    action_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Registry action name, for example `tools.slack.post_message`.",
+    )
+    args: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Default arguments for an action. Values may be expressions over "
+            "`TRIGGER`, the inputs the task or comment runs it with."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def exactly_one_target(self) -> Self:
+        if (self.workflow_id is None) == (self.action_name is None):
+            raise ValueError("Provide exactly one of workflow_id or action_name")
+        if self.args is not None and self.action_name is None:
+            raise ValueError("args apply to actions only")
+        return self
+
+
+class TaskActionUpdate(Schema):
+    args: dict[str, Any] | None = Field(default=None)
+
+
+class TaskActionRunCreate(Schema):
+    inputs: TriggerInputs | None = Field(default=None)
+    case_task_id: uuid.UUID | None = Field(
+        default=None,
+        description="Case task that started this run; the run is listed under it.",
+    )

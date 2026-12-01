@@ -618,7 +618,8 @@ function CommentComposer({
         await createComment({
           content: nextContent,
           parent_id: parentId,
-          ...(workflowId ? { workflow_id: workflowId } : {}),
+          // The `/` menu lists task actions, so the picked id is a task action
+          ...(workflowId ? { task_action_id: workflowId } : {}),
         })
         form.reset({ content: "" })
         resetMentions()
