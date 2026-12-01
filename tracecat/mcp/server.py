@@ -127,6 +127,7 @@ from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
+from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -238,6 +239,7 @@ from tracecat.mcp.auth import (
     list_workspaces_for_request,
     resolve_org_role_for_request,
     resolve_role_for_request,
+    verify_authenticated_caller_for_request,
 )
 from tracecat.mcp.config import (
     TRACECAT_MCP__FILE_TRANSFER_URL_EXPIRY_SECONDS,
@@ -4122,6 +4124,28 @@ async def list_workspaces(
     except Exception as e:
         logger.error("Failed to list workspaces", error=str(e))
         raise ToolError(f"Failed to list workspaces: {e}") from None
+
+
+@mcp.tool()
+async def get_platform_version() -> AppVersionRead:
+    """Read the running Tracecat platform version and build details.
+
+    Read-only. Returns JSON with `version` (the release tag or build-stamped
+    version, falling back to the package version), `commit` (Git SHA, or null
+    when unavailable), and `built_at` (ISO 8601 build timestamp, or null when
+    unavailable). Requires any valid authenticated session; no additional RBAC
+    scope is needed.
+    """
+    try:
+        await verify_authenticated_caller_for_request()
+        return get_app_version_info()
+    except ToolError:
+        raise
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to get platform version", error=str(e))
+        raise ToolError(f"Failed to get platform version: {e}") from None
 
 
 @mcp.tool()

@@ -6744,10 +6744,34 @@ export const $AppVersionRead = {
       type: "string",
       title: "Version",
     },
+    commit: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Commit",
+    },
+    built_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Built At",
+    },
   },
   type: "object",
   required: ["version"],
   title: "AppVersionRead",
+  description: "Version and build metadata of the running Tracecat deployment.",
 } as const
 
 export const $ApprovalDecision = {

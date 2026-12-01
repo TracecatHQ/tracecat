@@ -17,6 +17,7 @@ from tracecat.auth.credentials import (
     SuperuserStepUpRole,
 )
 from tracecat.auth.dependencies import (
+    AuthenticatedOrgActorRole,
     ExecutorWorkspaceRole,
     OrgActorRole,
     OrganizationServiceAccountRole,
@@ -98,6 +99,7 @@ def _test_client(
         SuperuserRole,
         SuperuserStepUpRole,
         AuthenticatedUserOnly,
+        AuthenticatedOrgActorRole,
         OrgActorRole,
         OrganizationServiceAccountRole,
         OrgUserOnlyRole,

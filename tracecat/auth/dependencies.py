@@ -154,6 +154,18 @@ OrgActorRole = Annotated[
 ]
 """Dependency for a user or service-account role at the organization level."""
 
+AuthenticatedOrgActorRole = Annotated[
+    Role,
+    RoleACL(
+        allow_user=True,
+        allow_service=False,
+        allow_api_key=True,
+        require_workspace="no",
+        unauthenticated_status_code=status.HTTP_401_UNAUTHORIZED,
+    ),
+]
+"""Dependency for an authenticated user or service-account role (returns 401 when unauthenticated)."""
+
 OrganizationServiceAccountRole = Annotated[
     Role,
     RoleACL(

@@ -36,6 +36,8 @@ from tracecat_ee.cases.views.service import CaseViewPermissionError
 from tracecat_registry import RegistryOAuthSecret, RegistrySecret
 
 import tracecat.mcp.auth as mcp_auth
+from tracecat import __version__ as APP_VERSION
+from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
 from tracecat.agent.common.stream_types import (
     StreamEventType,
@@ -11899,3 +11901,128 @@ async def test_case_trigger_tools_need_the_route_scopes(
     saved = await _saved_case_trigger(session, workflow_id)
     assert saved.status == "online"
     assert saved.event_types == ["case_closed"]
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_returns_build_stamped_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        "verify_authenticated_caller_for_request",
+        AsyncMock(return_value=MagicMock()),
+    )
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__BUILD_VERSION", "1.2.3+20261201171319.6c5c6a0"
+    )
+    monkeypatch.setattr(
+        tracecat_config,
+        "TRACECAT__BUILD_COMMIT",
+        "6c5c6a00a1234567890abcdef1234567890abcde",
+    )
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_TIME", "2026-12-01T12:34:56Z")
+
+    result = await _tool(mcp_server.get_platform_version)()
+    payload = _payload(result)
+
+    assert payload == {
+        "version": "1.2.3+20261201171319.6c5c6a0",
+        "commit": "6c5c6a00a1234567890abcdef1234567890abcde",
+        "built_at": "2026-12-01T12:34:56Z",
+    }
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_falls_back_to_package_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        "verify_authenticated_caller_for_request",
+        AsyncMock(return_value=MagicMock()),
+    )
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_VERSION", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_COMMIT", None)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__BUILD_TIME", None)
+
+    result = await _tool(mcp_server.get_platform_version)()
+    payload = _payload(result)
+
+    assert payload == {
+        "version": APP_VERSION,
+        "commit": None,
+        "built_at": None,
+    }
+
+
+@pytest.mark.anyio
+async def test_get_platform_version_requires_authenticated_caller(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        mcp_server,
+        "verify_authenticated_caller_for_request",
+        AsyncMock(side_effect=ValueError("Authentication required")),
+    )
+
+    with pytest.raises(ToolError, match="Authentication required"):
+        await _tool(mcp_server.get_platform_version)()
+
+
+@pytest.mark.anyio
+async def test_verify_authenticated_caller_for_request_enforces_active_user_and_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    other_workspace_id = uuid.uuid4()
+    active_user = SimpleNamespace(
+        id=uuid.uuid4(), email="user@example.com", is_active=True
+    )
+    inactive_user = SimpleNamespace(
+        id=uuid.uuid4(), email="inactive@example.com", is_active=False
+    )
+
+    monkeypatch.setattr(
+        mcp_auth,
+        "get_token_identity",
+        lambda: mcp_auth.MCPTokenIdentity(
+            client_id="mcp-client",
+            email="inactive@example.com",
+        ),
+    )
+    monkeypatch.setattr(
+        mcp_auth,
+        "resolve_user_by_email",
+        AsyncMock(return_value=inactive_user),
+    )
+    with pytest.raises(ValueError, match="inactive"):
+        await mcp_auth.verify_authenticated_caller_for_request()
+
+    monkeypatch.setattr(
+        mcp_auth,
+        "get_token_identity",
+        lambda: mcp_auth.MCPTokenIdentity(
+            client_id="mcp-client",
+            email="user@example.com",
+            workspace_ids=frozenset({workspace_id}),
+        ),
+    )
+    monkeypatch.setattr(
+        mcp_auth,
+        "resolve_user_by_email",
+        AsyncMock(return_value=active_user),
+    )
+    monkeypatch.setattr(
+        mcp_auth,
+        "list_user_workspaces",
+        AsyncMock(return_value=[{"id": str(workspace_id), "name": "Main"}]),
+    )
+    assert await mcp_auth.verify_authenticated_caller_for_request() is active_user
+
+    monkeypatch.setattr(
+        mcp_auth,
+        "list_user_workspaces",
+        AsyncMock(return_value=[{"id": str(other_workspace_id), "name": "Other"}]),
+    )
+    with pytest.raises(ValueError, match="not scoped to any accessible workspace"):
+        await mcp_auth.verify_authenticated_caller_for_request()

@@ -1432,6 +1432,65 @@ async def list_workspaces_for_request() -> list[dict[str, str]]:
     ]
 
 
+async def verify_authenticated_caller_for_request() -> User:
+    """Verify the current MCP caller is an active user with active org or workspace access."""
+    identity = get_token_identity()
+    if identity.email is None:
+        raise ValueError("Token does not contain an email claim")
+
+    user = await resolve_user_by_email(identity.email)
+    if not user.is_active:
+        raise ValueError("User account is inactive")
+
+    if identity.workspace_ids:
+        workspaces = await list_user_workspaces(
+            identity.email,
+            organization_ids=identity.organization_ids or None,
+        )
+        accessible = [
+            workspace
+            for workspace in workspaces
+            if _coerce_uuid(workspace["id"]) in identity.workspace_ids
+        ]
+        if not accessible:
+            raise ValueError("Token is not scoped to any accessible workspace")
+        return user
+
+    async with get_async_session_bypass_rls_context_manager() as session:
+        org_stmt = (
+            select(OrganizationMembership.organization_id)
+            .join(
+                Organization, Organization.id == OrganizationMembership.organization_id
+            )
+            .where(
+                OrganizationMembership.user_id == user.id,
+                Organization.is_active.is_(True),
+            )
+        )
+        org_ids = set((await session.execute(org_stmt)).scalars().all())
+        if identity.organization_ids:
+            org_ids &= identity.organization_ids
+        if org_ids:
+            return user
+
+        ws_stmt = (
+            select(Workspace.organization_id)
+            .join(Membership, Membership.workspace_id == Workspace.id)
+            .join(Organization, Organization.id == Workspace.organization_id)
+            .where(
+                Membership.user_id == user.id,
+                Organization.is_active.is_(True),
+            )
+        )
+        ws_org_ids = set((await session.execute(ws_stmt)).scalars().all())
+        if identity.organization_ids:
+            ws_org_ids &= identity.organization_ids
+        if ws_org_ids:
+            return user
+
+    raise ValueError(f"User {identity.email} has no active organization memberships")
+
+
 def get_email_from_token() -> str:
     """Extract user email from the current MCP access token."""
     identity = get_token_identity()

@@ -100,6 +100,14 @@ Each list replaces the workspace allowlist for case attachments, and an empty
 list restores the system defaults. Call it with no lists to read the current
 and effective values. Writes need the `workspace:update` scope.
 
+## Platform tools
+
+- `get_platform_version()`
+
+Read-only. Returns the running Tracecat deployment's `version`, `commit`, and
+`built_at` (the same payload as `GET /version`). Works for any authenticated
+MCP session without additional RBAC scopes.
+
 ## Organization limit tools
 
 - `get_concurrency_limits(org_id=None)`
