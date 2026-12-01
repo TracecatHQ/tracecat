@@ -109,6 +109,14 @@ from tracecat.tables.schemas import (
     TableUpdate,
 )
 from tracecat.tables.search.service import TableSearchService
+from tracecat.tables.triggers import (
+    TableTriggerPlan,
+    load_table_for_write,
+    lock_rows,
+    plan_table_triggers,
+    queue_trigger_events,
+)
+from tracecat.triggers.enums import TableTriggerOperation
 from tracecat.workspace_sync.enums import SyncResourceType
 
 _RETRYABLE_DB_EXCEPTIONS = (
@@ -382,6 +390,59 @@ class BaseTablesService(BaseWorkspaceService):
         await pg_advisory_xact_lock(
             self.session,
             derive_lock_key_from_parts("tracecat.tables.batch_write", str(table.id)),
+        )
+
+    async def _table_for_write(
+        self, table_id: UUID, *operations: TableTriggerOperation
+    ) -> tuple[Table, TableTriggerPlan | None]:
+        """Read a table for a row write, with the triggers the write may fire.
+
+        The same statements as ``self.search.table``: the table's triggers
+        come back in the table's row. The plan is None, and nothing else is
+        read, when the table has no online trigger for the operations.
+        """
+        table, online = await load_table_for_write(
+            self.session, self.workspace_id, table_id, operations
+        )
+        return table, await plan_table_triggers(self, table, online)
+
+    async def _with_update_events(
+        self,
+        write: sa.Insert | sa.Update,
+        plan: TableTriggerPlan,
+        table: Table,
+        table_obj: sa.TableClause,
+        target: sa.ColumnElement[bool],
+        *,
+        compared: Sequence[str],
+        output: Sequence[str] | None = None,
+    ) -> sa.Select[Any]:
+        """Lock the rows a write may change, then queue its trigger events in it.
+
+        Args:
+            write: An update or upsert returning the table's visible columns.
+            target: The rows it may change.
+            compared: The columns it sets.
+            output: The columns the statement returns; all visible ones if None.
+        """
+        # Same error translation as the write: the lock binds the same values.
+        await _execute_row_write(
+            lock_rows(self.session, table_obj, target),
+            [column.name for column in table.columns],
+        )
+        visible = [column.name for column in self._visible_columns(table)]
+        old_rows = (
+            select(sa.column("id"), *(sa.column(name) for name in compared))
+            .select_from(table_obj)
+            .where(target)
+        )
+        return queue_trigger_events(
+            write,
+            plan,
+            columns=visible,
+            output=visible if output is None else output,
+            old_rows=old_rows,
+            compared=compared,
         )
 
     def _get_schema_name(self, workspace_id: WorkspaceUUID | None = None) -> str:
@@ -1318,13 +1379,19 @@ class BaseTablesService(BaseWorkspaceService):
             DBAPIError: If there's no unique index on the specified conflict keys
         """
         collection = await self.search.for_table(table.id, row_write=True)
-        table = await self.search.table(table.id)
+        upsert = params.upsert
+        operations = (
+            (TableTriggerOperation.INSERT, TableTriggerOperation.UPDATE)
+            if upsert
+            else (TableTriggerOperation.INSERT,)
+        )
+        table, plan = await self._table_for_write(table.id, *operations)
         schema_name = self._get_schema_name()
         conn = await self.session.connection()
 
         row_data = self._normalize_row_inputs(table, params.data, inserting=True)
         col_map = {c.name: c for c in table.columns}
-        upsert = params.upsert
+        visible = [column.name for column in self._visible_columns(table)]
         needs_indexing = True
 
         value_clauses: dict[str, sa.BindParameter] = {}
@@ -1338,12 +1405,15 @@ class BaseTablesService(BaseWorkspaceService):
             )
             cols.append(sa.column(self._sanitize_identifier(col)))
 
+        stmt: sa.Insert | sa.Select[Any]
         if not upsert:
             stmt = (
                 sa.insert(sa.table(sanitized_table_name, *cols, schema=schema_name))
                 .values(**value_clauses)
                 .returning(*self._visible_columns(table))
             )
+            if plan is not None:
+                stmt = queue_trigger_events(stmt, plan, columns=visible, output=visible)
         else:
             # For upsert operations
             table_obj = sa.table(
@@ -1369,19 +1439,36 @@ class BaseTablesService(BaseWorkspaceService):
                 if col not in index  # Don't update the unique columns
             }
 
-            existed = await self.session.scalar(
-                select(sa.column("id"))
-                .select_from(table_obj)
-                .where(*[sa.column(key) == value_clauses[key] for key in index])
-            )
+            target = sa.and_(*[sa.column(key) == value_clauses[key] for key in index])
+            existing = select(sa.column("id")).select_from(table_obj).where(target)
+            # With triggers, this read also locks the row, so the write's own
+            # read of the old row sees the values it replaces.
+            if plan is not None:
+                existing = existing.with_for_update()
+            existed = await self.session.scalar(existing)
             needs_indexing = existed is None or bool(
                 self.search.selected_names(collection, table).intersection(update_dict)
             )
+            compared = list(update_dict)
             if update_dict:
                 update_dict[_UPDATED_AT_COLUMN] = _updated_at_now()
             stmt = pg_stmt.on_conflict_do_update(
                 index_elements=index, set_=update_dict
             ).returning(*self._visible_columns(table))
+            if plan is not None:
+                old_rows = (
+                    select(sa.column("id"), *(sa.column(name) for name in compared))
+                    .select_from(table_obj)
+                    .where(target)
+                )
+                stmt = queue_trigger_events(
+                    stmt,
+                    plan,
+                    columns=visible,
+                    output=visible,
+                    old_rows=old_rows,
+                    compared=compared,
+                )
 
         result = await _execute_row_write(
             conn.execute(stmt), [column.name for column in table.columns]
@@ -1417,7 +1504,9 @@ class BaseTablesService(BaseWorkspaceService):
                 "empty_update", "Row update must include at least one column."
             )
         collection = await self.search.for_table(table.id, row_write=True)
-        table = await self.search.table(table.id)
+        table, plan = await self._table_for_write(
+            table.id, TableTriggerOperation.UPDATE
+        )
         schema_name = self._get_schema_name()
         conn = await self.session.connection()
 
@@ -1433,19 +1522,23 @@ class BaseTablesService(BaseWorkspaceService):
                 value, col_map[column_name].name, SqlType(col_map[column_name].type)
             )
 
-        stmt = (
-            sa.update(
-                sa.table(
-                    sanitized_table_name,
-                    *cols,
-                    sa.column(_UPDATED_AT_COLUMN),
-                    schema=schema_name,
-                )
-            )
-            .where(sa.column("id") == row_id)
+        table_obj = sa.table(
+            sanitized_table_name,
+            *cols,
+            sa.column(_UPDATED_AT_COLUMN),
+            schema=schema_name,
+        )
+        target = sa.column("id") == row_id
+        stmt: sa.Update | sa.Select[Any] = (
+            sa.update(table_obj)
+            .where(target)
             .values(**value_clauses, **{_UPDATED_AT_COLUMN: _updated_at_now()})
             .returning(*self._visible_columns(table))
         )
+        if plan is not None:
+            stmt = await self._with_update_events(
+                stmt, plan, table, table_obj, target, compared=list(normalised_data)
+            )
 
         result = await _execute_row_write(
             conn.execute(stmt), [column.name for column in table.columns]
@@ -1517,7 +1610,9 @@ class BaseTablesService(BaseWorkspaceService):
             Number of rows updated
         """
         collection = await self.search.for_table(table.id, row_write=True)
-        table = await self.search.table(table.id)
+        table, plan = await self._table_for_write(
+            table.id, TableTriggerOperation.UPDATE
+        )
         await self._lock_batch_writes(table)
         schema_name = self._get_schema_name()
         conn = await self.session.connection()
@@ -1533,22 +1628,31 @@ class BaseTablesService(BaseWorkspaceService):
                 value, col_map[column_name].name, SqlType(col_map[column_name].type)
             )
 
+        table_obj = sa.table(
+            sanitized_table_name,
+            *cols,
+            sa.column(_UPDATED_AT_COLUMN),
+            schema=schema_name,
+        )
+        target = sa.column("id").in_(row_ids)
         stmt = (
-            sa.update(
-                sa.table(
-                    sanitized_table_name,
-                    *cols,
-                    sa.column(_UPDATED_AT_COLUMN),
-                    schema=schema_name,
-                )
-            )
-            .where(sa.column("id").in_(row_ids))
+            sa.update(table_obj)
+            .where(target)
             .values(**value_clauses, **{_UPDATED_AT_COLUMN: _updated_at_now()})
         )
+        write: sa.Update | sa.Select[Any] = stmt.returning(sa.column("id"))
+        if plan is not None:
+            write = await self._with_update_events(
+                stmt.returning(*self._visible_columns(table)),
+                plan,
+                table,
+                table_obj,
+                target,
+                compared=list(normalised_data),
+                output=["id"],
+            )
 
-        changed_ids = (
-            (await conn.execute(stmt.returning(sa.column("id")))).scalars().all()
-        )
+        changed_ids = (await conn.execute(write)).scalars().all()
         if self.search.selected_names(collection, table).intersection(normalised_data):
             await self.search.record_rows(collection, changed_ids)
         await self.session.flush()
@@ -2058,7 +2162,12 @@ class BaseTablesService(BaseWorkspaceService):
             raise ValueError(f"Batch size {len(rows)} exceeds maximum of {chunk_size}")
 
         collection = await self.search.for_table(table.id, row_write=True)
-        table = await self.search.table(table.id)
+        operations = (
+            (TableTriggerOperation.INSERT, TableTriggerOperation.UPDATE)
+            if upsert
+            else (TableTriggerOperation.INSERT,)
+        )
+        table, plan = await self._table_for_write(table.id, *operations)
         if upsert:
             await self._lock_batch_writes(table)
         schema_name = self._get_schema_name()
@@ -2099,6 +2208,8 @@ class BaseTablesService(BaseWorkspaceService):
                 cols.append(sa.column(_UPDATED_AT_COLUMN))
             table_obj = sa.table(sanitized_table_name, *cols, schema=schema_name)
 
+            compared: list[str] = []
+            target: sa.ColumnElement[bool] | None = None
             if not upsert:
                 stmt = sa.insert(table_obj).values(group_rows)
             else:
@@ -2135,6 +2246,10 @@ class BaseTablesService(BaseWorkspaceService):
                         column_obj,
                     )
 
+                compared = [column.key for column in update_dict]
+                target = sa.tuple_(*(table_obj.c[key] for key in index)).in_(
+                    [tuple(row[key] for key in index) for row in group_rows]
+                )
                 if update_dict:
                     update_dict[table_obj.c[_UPDATED_AT_COLUMN]] = _updated_at_now()
                     stmt = pg_stmt.on_conflict_do_update(
@@ -2168,8 +2283,26 @@ class BaseTablesService(BaseWorkspaceService):
             else:
                 existing_ids = set()
                 changed_ids = set()
+            write: sa.Insert | sa.Select[Any] = stmt.returning(sa.column("id"))
+            if plan is not None and target is None:
+                write = queue_trigger_events(
+                    stmt.returning(*self._visible_columns(table)),
+                    plan,
+                    columns=[column.name for column in self._visible_columns(table)],
+                    output=["id"],
+                )
+            elif plan is not None and target is not None:
+                write = await self._with_update_events(
+                    stmt.returning(*self._visible_columns(table)),
+                    plan,
+                    table,
+                    table_obj,
+                    target,
+                    compared=compared,
+                    output=["id"],
+                )
             result = await _execute_row_write(
-                conn.execute(stmt.returning(sa.column("id"))),
+                conn.execute(write),
                 [column.name for column in table.columns],
             )
             written = result.scalars().all()
