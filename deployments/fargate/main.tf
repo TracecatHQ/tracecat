@@ -237,6 +237,12 @@ module "ecs" {
   mcp_startup_max_attempts        = var.mcp_startup_max_attempts
   mcp_startup_retry_delay_seconds = var.mcp_startup_retry_delay_seconds
 
+  # Managed SNS event sources
+  managed_sns_enabled                   = var.managed_sns_enabled
+  managed_sns_allowed_regions           = var.managed_sns_allowed_regions
+  managed_sns_topic_prefix              = var.managed_sns_topic_prefix
+  managed_sns_max_sources_per_workspace = var.managed_sns_max_sources_per_workspace
+
   # Sentry configuration
   sentry_dsn = var.sentry_dsn
 }

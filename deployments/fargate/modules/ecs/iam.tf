@@ -211,6 +211,57 @@ resource "aws_iam_policy" "temporal_payload_encryption_keyring_access" {
   })
 }
 
+# Platform-owned SNS topic permissions for managed object storage event sources.
+# Attached to api_worker_task only when var.managed_sns_enabled is true.
+# Every action here supports the SNS `topic` resource type in the AWS Service
+# Authorization Reference and is scoped to this account's managed topic prefix.
+# sns:ConfirmSubscription is included because AuthenticateOnUnsubscribe=true
+# requires an authenticated AWS SigV4 caller. Account-wide list actions
+# (sns:ListTopics, sns:ListSubscriptions) cannot be resource-scoped and are omitted.
+resource "aws_iam_policy" "managed_sns_access" {
+  count       = var.managed_sns_enabled ? 1 : 0
+  name        = "${var.iam_name_prefix}ManagedSNSAccessPolicy"
+  description = "Policy for platform-owned SNS topics used by managed object storage event sources"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "AllowManagedSNSTopicLifecycle"
+        Effect = "Allow"
+        Action = [
+          "sns:ConfirmSubscription",
+          "sns:CreateTopic",
+          "sns:DeleteTopic",
+          "sns:GetTopicAttributes",
+          "sns:ListSubscriptionsByTopic",
+          "sns:SetTopicAttributes",
+          "sns:TagResource",
+          "sns:Unsubscribe",
+        ]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:sns:*:${data.aws_caller_identity.current.account_id}:${var.managed_sns_topic_prefix}*",
+        ]
+      },
+      {
+        Sid    = "AllowManagedSNSHttpsSubscribe"
+        Effect = "Allow"
+        Action = [
+          "sns:Subscribe",
+        ]
+        Resource = [
+          "arn:${data.aws_partition.current.partition}:sns:*:${data.aws_caller_identity.current.account_id}:${var.managed_sns_topic_prefix}*",
+        ]
+        Condition = {
+          StringEquals = {
+            "sns:Protocol" = "https"
+          }
+        }
+      },
+    ]
+  })
+}
+
 resource "aws_iam_policy" "ui_secrets_access" {
   name        = "${var.iam_name_prefix}UISecretsAccessPolicy"
   description = "Policy for accessing Tracecat UI secrets"
@@ -339,6 +390,12 @@ resource "aws_iam_role_policy_attachment" "api_worker_task_redis" {
 resource "aws_iam_role_policy_attachment" "api_worker_task_temporal_payload_encryption_keyring" {
   count      = var.temporal_payload_encryption_keyring_arn != null ? 1 : 0
   policy_arn = aws_iam_policy.temporal_payload_encryption_keyring_access[0].arn
+  role       = aws_iam_role.api_worker_task.name
+}
+
+resource "aws_iam_role_policy_attachment" "api_worker_task_managed_sns" {
+  count      = var.managed_sns_enabled ? 1 : 0
+  policy_arn = aws_iam_policy.managed_sns_access[0].arn
   role       = aws_iam_role.api_worker_task.name
 }
 

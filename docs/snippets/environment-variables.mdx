@@ -169,3 +169,20 @@ These settings control the [tunnel gateways](/self-hosting/kubernetes#tunnels) t
 | `REDIS_AWS_IAM_REPLICATION_GROUP_ID` | | `aws_iam` only. Lowercase replication group ID the token is signed for, for example `my-cache`. Not the endpoint. |
 | `REDIS_AWS_REGION` | `AWS_REGION`, then `AWS_DEFAULT_REGION` | `aws_iam` only. Region of the cache, for example `us-east-1`. |
 | `REDIS_AZURE_CLIENT_ID` | `AZURE_CLIENT_ID` | `azure_entra` only. Client ID (a GUID) of the managed or workload identity that has a Redis access policy assignment. |
+
+### Managed SNS topics (operator setup)
+
+Not yet active: Tracecat parses these variables at startup, and runtime provisioning for platform-owned SNS topics ships in a follow-up release. Leave `TRACECAT__MANAGED_SNS_ENABLED` set to `false` until then.
+
+Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) (`aws_sns`) use none of these settings and need no platform AWS credentials or SNS IAM permissions.
+
+Set these variables on `api`, `background-worker`, and `mcp`. The bundled Docker Compose files forward them with safe defaults.
+
+| Variable | Default | Description |
+| :------- | :------ | :---------- |
+| `TRACECAT__MANAGED_SNS_ENABLED` | `false` | Enables platform-owned SNS topics for managed object storage event sources. |
+| `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` | Empty | Comma-separated AWS region codes where Tracecat may provision topics, for example `us-east-1,eu-west-1`. Empty allows no regions. Enable any opt-in regions in your AWS account before listing them here. |
+| `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` | `tracecat-ingest-` | Prefix for platform-owned SNS topic names. Use 1 to 64 ASCII letters, digits, hyphens, or underscores starting with a letter or digit, and match the topic ARN prefix in your IAM policy. |
+| `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE` | `25` | Positive integer capping how many managed SNS event sources one workspace may hold at once. |
+
+On AWS ECS Fargate, setting `managed_sns_enabled = true` attaches a scoped IAM policy to the `api` and `background-worker` task role. On Docker Compose, you supply AWS credentials to `api` and `background-worker` yourself (for example through an EC2 instance profile or a Compose override providing standard AWS SDK credentials) for an IAM principal allowed to call `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic`, `sns:TagResource`, `sns:ConfirmSubscription`, and `sns:Subscribe` (with `sns:Protocol` restricted to `https`) on `arn:aws:sns:*:<account-id>:<prefix>*`.

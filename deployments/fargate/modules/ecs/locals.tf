@@ -94,12 +94,20 @@ locals {
     TRACECAT__BLOB_STORAGE_BUCKET_AGENT       = aws_s3_bucket.agent.bucket
   }
 
+  tracecat_managed_sns_env = {
+    TRACECAT__MANAGED_SNS_ENABLED                   = var.managed_sns_enabled
+    TRACECAT__MANAGED_SNS_ALLOWED_REGIONS           = join(",", distinct([for r in var.managed_sns_allowed_regions : lower(trimspace(r))]))
+    TRACECAT__MANAGED_SNS_TOPIC_PREFIX              = var.managed_sns_topic_prefix
+    TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE = var.managed_sns_max_sources_per_workspace
+  }
+
   api_env = [
     for k, v in merge(
       local.tracecat_common_env,
       local.tracecat_litellm_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
+      local.tracecat_managed_sns_env,
       local.tracecat_db_configs,
       {
         TRACECAT__ALLOW_ORIGINS                    = local.allow_origins
@@ -161,6 +169,7 @@ locals {
   background_worker_env = [
     for k, v in merge(
       { for item in local.worker_env : item.name => item.value },
+      local.tracecat_managed_sns_env,
       {
         TRACECAT__SERVICE_NAME                         = "background-worker"
         TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES = var.background_worker_max_concurrent_activities
@@ -295,6 +304,7 @@ locals {
       local.tracecat_common_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
+      local.tracecat_managed_sns_env,
       local.tracecat_db_configs,
       {
         TRACECAT__DB_ENDPOINT                     = local.core_db_hostname

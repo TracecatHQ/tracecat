@@ -39,6 +39,17 @@ Workflows reach AWS through the `AWS_ROLE_ARN` key in a protected `aws` or `amaz
 
 Set `executor_deny_same_account_assume_role = false` only for a single-account self-hosted install whose AWS integration roles live in this account. That reopens the hole: every workspace user can then assume any role in this account whose trust policy names the account root or the executor task role and doesn't require a different `ExternalId`, so keep other roles in that account from trusting either. The setting doesn't change cross-account assumption; the target role's trust policy, including its `ExternalId` condition, still decides it.
 
+### Managed SNS topics (operator setup)
+
+Not yet active: this module wires the settings and scoped IAM policy for platform-owned SNS topics ahead of runtime provisioning.
+
+- `managed_sns_enabled` (default `false`): attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to `<iam_name_prefix>APIWorkerTaskRole` only when `true`.
+- `managed_sns_allowed_regions` (default `[]`): AWS region codes passed as `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` (empty allows no regions).
+- `managed_sns_topic_prefix` (default `"tracecat-ingest-"`): topic name prefix used for both `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and the IAM resource ARN `arn:<partition>:sns:*:<account>:<prefix>*`.
+- `managed_sns_max_sources_per_workspace` (default `25`): per-workspace cap passed as `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE`.
+
+The IAM policy grants `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic`, `sns:TagResource`, `sns:ConfirmSubscription`, and `sns:Subscribe` (restricted to `sns:Protocol = https`) on `arn:<partition>:sns:*:<account>:<prefix>*` only, with no wildcard resource statement. Bring-your-own SNS event sources (`aws_sns`) need none of these settings.
+
 ## Default sizing
 
 - `api_cpu=2048`

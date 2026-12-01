@@ -149,6 +149,14 @@ terraform apply
 
 With the Deny off, every workspace user can assume any role in that account whose trust policy names the account root or the executor task role and doesn't require a different `ExternalId`. Keep other roles in that account from trusting either. Cross-account roles are unaffected by this setting; their trust policy, including its `ExternalId` condition, still applies.
 
+## Managed SNS topics (operator setup)
+
+Not yet active: this Terraform configuration wires the environment variables and scoped IAM policy for platform-owned SNS topics, and runtime provisioning ships in a follow-up release.
+
+Leave `managed_sns_enabled` set to `false` (the default) unless you are preparing an operator rollout. Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) need none of these variables.
+
+When `managed_sns_enabled = true`, Terraform attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to the API and worker task role, scoped to `arn:<partition>:sns:*:<account-id>:<managed_sns_topic_prefix>*`, and passes `managed_sns_allowed_regions` (default `[]`), `managed_sns_topic_prefix` (default `"tracecat-ingest-"`), and `managed_sns_max_sources_per_workspace` (default `25`) to `api`, `background-worker`, and `mcp`. See [Managed SNS topics (operator setup)](/self-hosting/environment-variables#managed-sns-topics-operator-setup) for variable details.
+
 ## FAQ
 
 <AccordionGroup>

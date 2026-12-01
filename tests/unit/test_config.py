@@ -799,3 +799,162 @@ def test_background_worker_shared_settings_match_other_services(
         assert value is not None, service
         values.append(value[1])
     assert len(set(values)) == 1, values
+
+
+MANAGED_SNS_COMPOSE_ENV = (
+    "TRACECAT__MANAGED_SNS_ENABLED: ${TRACECAT__MANAGED_SNS_ENABLED:-false}",
+    "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS: ${TRACECAT__MANAGED_SNS_ALLOWED_REGIONS:-}",
+    "TRACECAT__MANAGED_SNS_TOPIC_PREFIX: ${TRACECAT__MANAGED_SNS_TOPIC_PREFIX:-tracecat-ingest-}",
+    "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE: ${TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE:-25}",
+)
+
+
+def test_managed_sns_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = (
+        "TRACECAT__MANAGED_SNS_ENABLED",
+        "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+        "TRACECAT__MANAGED_SNS_TOPIC_PREFIX",
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE",
+    )
+    try:
+        with monkeypatch.context() as env:
+            for name in names:
+                env.delenv(name, raising=False)
+            reloaded = importlib.reload(tracecat_config)
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is False
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == ()
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "tracecat-ingest-"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 25
+
+        with monkeypatch.context() as env:
+            for name in names:
+                env.setenv(name, "   ")
+            reloaded = importlib.reload(tracecat_config)
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is False
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == ()
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "tracecat-ingest-"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 25
+    finally:
+        importlib.reload(tracecat_config)
+
+
+def test_managed_sns_config_parses_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_ENABLED", "true")
+            env.setenv(
+                "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+                " US-EAST-1 , eu-west-1, us-east-1, ",
+            )
+            env.setenv("TRACECAT__MANAGED_SNS_TOPIC_PREFIX", " custom_ingest-1 ")
+            env.setenv("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", " 50 ")
+
+            reloaded = importlib.reload(tracecat_config)
+
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is True
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == (
+                "us-east-1",
+                "eu-west-1",
+            )
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "custom_ingest-1"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 50
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize(
+    "raw_regions",
+    ["*", "us-east", "us_east_1", "us-east-1,invalid", "us-east-1:*"],
+)
+def test_managed_sns_allowed_regions_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_regions: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", raw_regions)
+            with pytest.raises(
+                ValueError, match="TRACECAT__MANAGED_SNS_ALLOWED_REGIONS"
+            ):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize(
+    "raw_prefix",
+    ["*", "tracecat-*", "tracecat:ingest", "-leading", "prefix.fifo", "a" * 65],
+)
+def test_managed_sns_topic_prefix_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_prefix: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_TOPIC_PREFIX", raw_prefix)
+            with pytest.raises(ValueError, match="TRACECAT__MANAGED_SNS_TOPIC_PREFIX"):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize("raw_cap", ["0", "-1", "not-an-int", "1.5"])
+def test_managed_sns_max_sources_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_cap: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", raw_cap)
+            with pytest.raises(
+                ValueError, match="TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE"
+            ):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+def test_managed_sns_settings_are_not_advertised_in_env_example() -> None:
+    source = (REPO_ROOT / ".env.example").read_text()
+    for name in (
+        "TRACECAT__MANAGED_SNS_ENABLED",
+        "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+        "TRACECAT__MANAGED_SNS_TOPIC_PREFIX",
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE",
+    ):
+        assert name not in source
+
+
+def test_managed_sns_env_is_wired_to_deployments() -> None:
+    """API, background worker, and MCP share managed SNS settings across targets."""
+    for path in SANDBOX_POLICY_COMPOSE_ENV_FILES:
+        source = path.read_text()
+        for service in ("api", "background-worker", "mcp"):
+            match = re.search(
+                rf"(?ms)^  {service}:\n(?P<body>.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
+                source,
+            )
+            assert match is not None, f"{path.name}: no {service} service block"
+            for env_line in MANAGED_SNS_COMPOSE_ENV:
+                assert env_line in match.group("body"), (
+                    f"{path.name}: {service}: missing {env_line}"
+                )
+
+    fargate = REPO_ROOT / "deployments/fargate"
+    locals_tf = (fargate / "modules/ecs/locals.tf").read_text()
+    for env_name in (
+        "TRACECAT__MANAGED_SNS_ENABLED",
+        "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+        "TRACECAT__MANAGED_SNS_TOPIC_PREFIX",
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE",
+    ):
+        assert env_name in locals_tf, env_name
+    for tf in ("variables.tf", "main.tf", "modules/ecs/variables.tf"):
+        tf_source = (fargate / tf).read_text()
+        for var_name in (
+            "managed_sns_enabled",
+            "managed_sns_allowed_regions",
+            "managed_sns_topic_prefix",
+            "managed_sns_max_sources_per_workspace",
+        ):
+            assert var_name in tf_source, f"{tf}: {var_name}"
+    iam_tf = (fargate / "modules/ecs/iam.tf").read_text()
+    assert 'resource "aws_iam_policy" "managed_sns_access"' in iam_tf
+    assert "count       = var.managed_sns_enabled ? 1 : 0" in iam_tf

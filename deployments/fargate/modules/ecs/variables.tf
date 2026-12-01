@@ -1154,3 +1154,50 @@ variable "alb_log_bucket_name" {
     error_message = "alb_log_bucket_name must follow S3 bucket naming rules, including reserved prefixes and suffixes."
   }
 }
+
+### Managed SNS event sources
+
+variable "managed_sns_enabled" {
+  description = "Enable platform-owned SNS topics for managed object storage event sources (TRACECAT__MANAGED_SNS_ENABLED). Attaches a scoped SNS IAM policy to the API/worker task role."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "managed_sns_allowed_regions" {
+  description = "AWS regions where Tracecat may provision managed SNS topics (TRACECAT__MANAGED_SNS_ALLOWED_REGIONS). Empty allows no regions."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for region in var.managed_sns_allowed_regions : can(regex("^[a-z]{2}(?:-[a-z]+)+-[0-9]$", lower(trimspace(region))))
+    ])
+    error_message = "Every entry in managed_sns_allowed_regions must be an AWS region code such as us-east-1."
+  }
+}
+
+variable "managed_sns_topic_prefix" {
+  description = "Name prefix for platform-owned SNS topics (TRACECAT__MANAGED_SNS_TOPIC_PREFIX) and the IAM topic ARN pattern."
+  type        = string
+  default     = "tracecat-ingest-"
+  nullable    = false
+
+  validation {
+    condition     = length(var.managed_sns_topic_prefix) >= 1 && length(var.managed_sns_topic_prefix) <= 64 && can(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$", var.managed_sns_topic_prefix))
+    error_message = "managed_sns_topic_prefix must be 1 to 64 ASCII letters, digits, hyphens, or underscores starting with a letter or digit."
+  }
+}
+
+variable "managed_sns_max_sources_per_workspace" {
+  description = "Maximum managed SNS event sources one workspace may hold at once (TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE)."
+  type        = number
+  default     = 25
+  nullable    = false
+
+  validation {
+    condition     = var.managed_sns_max_sources_per_workspace >= 1 && floor(var.managed_sns_max_sources_per_workspace) == var.managed_sns_max_sources_per_workspace
+    error_message = "managed_sns_max_sources_per_workspace must be a positive integer."
+  }
+}
