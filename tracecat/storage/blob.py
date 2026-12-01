@@ -17,8 +17,10 @@ from urllib.parse import quote
 
 import aioboto3
 from aiobotocore.config import AioConfig
+from aiobotocore.session import AioSession
 from boto3.s3.transfer import TransferConfig
 from botocore.exceptions import BotoCoreError, ClientError
+from botocore.loaders import Loader, create_loader
 
 from tracecat import config
 from tracecat.concurrency import run_blocking_rejoin_on_cancel
@@ -157,10 +159,20 @@ _STORAGE_CLIENT_CLOSE_HOOK_LOOPS: weakref.WeakSet[asyncio.AbstractEventLoop] = (
     weakref.WeakSet()
 )
 _STORAGE_CLIENTS_LOCK = threading.RLock()
+# Each per-loop client otherwise parses its own ~10 MiB S3 service model. Share
+# only the loader: credentials hold loop-bound asyncio locks.
+_STORAGE_DATA_LOADER: Loader = create_loader()
+_STORAGE_DATA_LOADER_LOCK = threading.Lock()
 
 
 def _create_storage_client_context() -> AbstractAsyncContextManager[S3Client]:
-    session = aioboto3.Session()
+    botocore_session = AioSession()
+    botocore_session.register_component("data_loader", _STORAGE_DATA_LOADER)
+    with _STORAGE_DATA_LOADER_LOCK:
+        session = aioboto3.Session(botocore_session=botocore_session)
+        # boto3 appends its data path on every Session; keep the shared list bounded.
+        search_paths = _STORAGE_DATA_LOADER.search_paths
+        search_paths[:] = dict.fromkeys(search_paths)
     # Only override TLS verification when it is explicitly disabled. Passing
     # verify=True would bypass botocore's default CA-bundle resolution
     # (AWS_CA_BUNDLE / the ca_bundle config), so leave it as None in the default

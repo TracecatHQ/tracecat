@@ -164,6 +164,8 @@ FROM python:3.12-slim-bookworm AS base
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /uvx /usr/local/bin/
 
 ENV HOST=0.0.0.0 PORT=8000
+# Per-thread glibc arenas retain freed pages; threaded Python gains nothing from them.
+ENV MALLOC_ARENA_MAX=2
 
 # Copy nsjail binary
 COPY --from=nsjail-builder /usr/local/bin/nsjail /usr/local/bin/nsjail
