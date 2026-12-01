@@ -71,12 +71,11 @@ OUTBOX_TARGET_COLUMNS = (
 class HandlerContext:
     """Shared session and caller state passed from services to trigger handlers.
 
-    All three fields (``session``, ``role``, ``workspace_id``) must come from
-    the same authorized service instance (``TriggersService`` or
-    ``TriggerRunsService``) after it has enforced the caller's scopes and
-    entitlements. Handlers perform no scope or entitlement checks of their own
-    and trust this context to scope queries and delegate to downstream
-    services.
+    Used by caller-scoped handler methods (``read_configs``, ``create``,
+    ``update``, ``delete``, ``own_workflow_id``, ``list_stopped_events``). All
+    three fields (``session``, ``role``, ``workspace_id``) must come from the
+    same authorized service (``TriggersService`` or ``TriggerRunsService``)
+    after it has checked trigger scopes and kind entitlements.
     """
 
     session: AsyncSession
@@ -102,14 +101,29 @@ class RunsQueryFilter:
 class TriggerHandler(Protocol):
     """Per-kind contract for trigger metadata, CRUD, runs and outbox matching.
 
-    Authorization contract: handlers perform no scope or entitlement checks of
-    their own. Every caller must authorize first (for example
-    ``TriggersService._check_kind_readable`` / ``_check_kind_entitled`` or
-    ``TriggerRunsService``) and pass a ``HandlerContext`` whose ``session``,
-    ``role`` and ``workspace_id`` come from that same authorized service. In
-    particular, ``read_configs`` returns secret-bearing settings (such as a
-    webhook's URL and API key preview), so any new caller that skips those
-    checks would leak them.
+    Authorization contract:
+
+    - Context-taking methods (``read_configs``, ``create``, ``update``,
+      ``delete``, ``own_workflow_id``, ``list_stopped_events``) rely on the
+      caller (``TriggersService._check_kind_readable`` /
+      ``_check_kind_entitled`` or ``TriggerRunsService``) to enforce
+      ``trigger:*`` scopes, ``read_scope`` and ``entitlement`` first, and to
+      pass a ``HandlerContext`` whose ``session``, ``role`` and
+      ``workspace_id`` come from that same authorized service. ``read_configs``
+      returns secret-bearing settings (such as a webhook's URL and API key
+      preview), so any new caller that skips those checks would leak them.
+    - Operation-specific checks done by handlers themselves: ``create`` on
+      ``schedule``, ``webhook`` and ``case_trigger`` enforces
+      ``workflow:execute`` (via ``check_can_run``), and ``create`` / ``update``
+      / ``delete`` on those three kinds delegate to their underlying services
+      (``WorkflowSchedulesService``, ``tracecat.webhooks.service``,
+      ``CaseTriggersService``), which enforce their own resource scopes and
+      entitlements against ``ctx.role``.
+    - System dispatcher path: ``match_outbox_rows`` takes a raw bypass-RLS
+      ``AsyncSession`` (no ``HandlerContext`` or ``Role``) because it runs as
+      the system dispatcher. It filters on workspace match and ``online``
+      status in SQL, and relies on ``TriggerOutboxDispatcher`` to enforce
+      per-organization kind entitlements before starting any target.
     """
 
     @property
