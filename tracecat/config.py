@@ -1690,6 +1690,15 @@ Set it on the API and the background worker: the API stops writing outbox
 rows, and the background worker's dispatcher leaves queued rows in place.
 """
 
+TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT = max(
+    1, int(os.environ.get("TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT") or 10)
+)
+"""Longest trigger chain a table row write still fires triggers for. Defaults to 10.
+
+A write made by a run whose chain already holds this many triggers queues
+nothing. Values above the chain's maximum length (10) act as 10.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )
