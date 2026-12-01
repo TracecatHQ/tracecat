@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.auth.types import Role
+from tracecat.db.locks import derive_lock_key_from_parts
 from tracecat.db.models import (
     AgentPreset,
     Schedule,
@@ -46,6 +47,7 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.handlers import base as handlers_base
 from tracecat.triggers.handlers import schedule as schedule_handler
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
@@ -940,3 +942,28 @@ def test_the_occurrence_key_is_the_scheduled_time_in_utc() -> None:
         starter.occurrence_key(datetime(2026, 12, 1, 4, 0))
         == "2026-12-01T04:00:00+00:00"
     )
+
+
+async def test_a_schedule_sync_takes_the_trigger_config_lock_first(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Binding writes take it first too, so a sync can't deadlock with one."""
+    keys: list[int] = []
+    real_lock = handlers_base.pg_advisory_xact_lock
+
+    async def _recording(session: AsyncSession, key: int) -> None:
+        keys.append(key)
+        await real_lock(session, key)
+
+    monkeypatch.setattr(handlers_base, "pg_advisory_xact_lock", _recording)
+    importer = WorkflowImportService(session, role=svc_role)
+
+    await importer.import_workflows([], sync_schedules=False)
+    assert keys == []
+    await importer.import_workflows([], sync_schedules=True)
+    assert keys == [
+        derive_lock_key_from_parts("tracecat.triggers.config", str(svc_workspace.id))
+    ]

@@ -264,7 +264,10 @@ async def test_another_target_needs_trigger_targets_to_start(
     entitlements.trigger_targets = True
     binding = await triggers.create_binding(trigger_id, _bind(other))
     binding_id = binding.id
-    assert await _bindings(session, trigger_id) == [*before, (other, "online")]
+    # Bindings made in quick succession can share a created_at.
+    assert sorted(await _bindings(session, trigger_id), key=str) == sorted(
+        [*before, (other, "online")], key=str
+    )
     assert hook_calls == [
         TargetsChange(
             trigger_id=trigger_id,

@@ -26,6 +26,7 @@ from tracecat.registry.lock.service import RegistryLockService
 from tracecat.service import BaseWorkspaceService
 from tracecat.sync import PullDiagnostic, PullResult
 from tracecat.triggers.enums import TriggerStatus
+from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.validation.schemas import ValidationDetailListTA
 from tracecat.webhooks.service import (
     add_webhook_trigger,
@@ -198,6 +199,13 @@ class WorkflowImportService(BaseWorkspaceService):
         sync_schedules: bool,
     ) -> None:
         """Import workflows without committing the active transaction."""
+        if sync_schedules:
+            # Before any workflow row lock. Replacing schedules locks their
+            # trigger rows across several workflows in file order; binding
+            # writes take this lock first too, so the two serialize instead of
+            # locking a schedule's trigger and a bound workflow in opposite
+            # orders.
+            await lock_trigger_config(self.session, self.workspace_id)
         await self._release_changing_workflow_aliases(remote_workflows)
         for remote_workflow in remote_workflows:
             try:
