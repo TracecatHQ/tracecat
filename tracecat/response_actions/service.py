@@ -239,6 +239,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 "workflow_id": workflow_id,
                 "icon": params.icon,
                 "icon_color": params.icon_color,
+                "args": params.args,
             }
         else:
             assert params.action_name is not None
@@ -272,8 +273,8 @@ class ResponseActionsService(BaseWorkspaceService):
     ) -> ResponseAction:
         """Update the fields set on ``params``; the others keep their value.
 
-        ``args`` apply to registry actions, the custom icon to workflows. A
-        color is kept only with a lucide icon.
+        The custom icon applies to workflows. A color is kept only with a
+        lucide icon.
         """
         response_action = await self.get_response_action(response_action_id)
         is_action = response_action.kind == ResponseActionKind.ACTION.value
@@ -292,10 +293,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 description = None
             response_action.description = description
         if "args" in fields:
-            if not is_action and params.args is not None:
-                raise TracecatValidationError("args apply to actions only")
-            if is_action:
-                response_action.args = params.args
+            response_action.args = params.args
         if "icon" in fields:
             if is_action and params.icon is not None:
                 raise TracecatValidationError("A custom icon applies to workflows only")
@@ -356,6 +354,16 @@ class ResponseActionsService(BaseWorkspaceService):
             )
         await self.session.delete(response_action)
         await self.session.commit()
+
+    async def workflow_trigger_defaults(self, workflow_id: uuid.UUID) -> dict[str, Any]:
+        """Saved ``args`` of a workflow's response action: the base of its trigger payload."""
+        args = await self.session.scalar(
+            select(ResponseAction.args).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.workflow_id == workflow_id,
+            )
+        )
+        return dict(args or {})
 
     async def _resolve_lock(self, action_name: str) -> RegistryLock:
         try:

@@ -403,9 +403,9 @@ function ResponseActionRow({
                 Edit icon
               </DropdownMenuItem>
             ) : null}
-            {canManage && !isWorkflow ? (
+            {canManage ? (
               <DropdownMenuItem onSelect={() => onEditInputs(responseAction)}>
-                Edit action inputs
+                Edit inputs
               </DropdownMenuItem>
             ) : null}
             {canManage ? (

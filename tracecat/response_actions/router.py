@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
@@ -146,6 +146,15 @@ async def create_response_action_run(
         correlation_id: str | None = None
         inputs = params.inputs if isinstance(params.inputs, dict) else None
         payload = params.inputs
+        # A workflow's saved args are the base of its trigger payload; an
+        # action's are its arguments and stay out of TRIGGER
+        base: dict[str, Any] = (
+            dict(response_action.args or {})
+            if response_action.kind == ResponseActionKind.WORKFLOW.value
+            else {}
+        )
+        if base and (inputs is not None or params.inputs is None):
+            payload = {**base, **(inputs or {})}
         if params.case_task_id is not None:
             task = await session.scalar(
                 select(CaseTask).where(
@@ -160,6 +169,7 @@ async def create_response_action_run(
             # Same as running the task: its saved values are the base, and the
             # run sees the case and task it belongs to under TRIGGER
             payload = {
+                **base,
                 **(task.default_trigger_values or {}),
                 **(inputs or {}),
                 "case_id": str(task.case_id),

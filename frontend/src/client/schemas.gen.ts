@@ -35481,7 +35481,7 @@ export const $ResponseActionCreate = {
       ],
       title: "Args",
       description:
-        "Default arguments for an action. Values may be expressions over `TRIGGER`, the inputs the task or comment runs it with.",
+        "Inputs the response action runs with. For an action they are its arguments, and values may be expressions over `TRIGGER`, the inputs the task or comment runs it with. For a workflow they are the base of its trigger payload.",
     },
     title: {
       anyOf: [

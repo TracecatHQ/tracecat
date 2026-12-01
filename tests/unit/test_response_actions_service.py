@@ -224,7 +224,7 @@ async def test_action_runs_as_one_step_workflow_with_saved_args(
     assert target.registry_lock is not None
 
 
-async def test_args_cannot_be_set_on_workflow_response_action(
+async def test_workflow_response_action_args_are_its_trigger_defaults(
     service: ResponseActionsService, session: AsyncSession, svc_role: Role
 ) -> None:
     workflow = await _workflow(session, svc_role, "Workflow")
@@ -232,10 +232,11 @@ async def test_args_cannot_be_set_on_workflow_response_action(
         ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
     )
 
-    with pytest.raises(TracecatValidationError):
-        await service.update_response_action(
-            response_action.id, ResponseActionUpdate(args={"a": 1})
-        )
+    updated = await service.update_response_action(
+        response_action.id, ResponseActionUpdate(args={"a": 1})
+    )
+    assert updated.args == {"a": 1}
+    assert await service.workflow_trigger_defaults(workflow.id) == {"a": 1}
     with pytest.raises(TracecatValidationError, match="not published"):
         await service.build_run_target(response_action)
 

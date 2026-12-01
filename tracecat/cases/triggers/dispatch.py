@@ -946,6 +946,7 @@ class CaseTriggerOutboxDispatcher:
         )
         dsl: DSLInput | None = None
         registry_lock: RegistryLock | None = None
+        trigger_defaults: dict[str, Any] = {}
         if trigger.response_action_id is not None:
             # A registry action: runs as a one-step workflow
             response_actions = ResponseActionsService(session, role=role)
@@ -978,14 +979,20 @@ class CaseTriggerOutboxDispatcher:
                 return False
             if defn.registry_lock:
                 registry_lock = RegistryLock.model_validate(defn.registry_lock)
+            trigger_defaults = await ResponseActionsService(
+                session, role=role
+            ).workflow_trigger_defaults(trigger.workflow_id)
         try:
             await service.create_workflow_execution_wait_for_start(
                 dsl=dsl,
                 wf_id=WorkflowUUID.new(trigger.workflow_id),
                 wf_exec_id=trigger.wf_exec_id,
-                payload=build_comment_workflow_payload(
-                    case=case, event=event, trigger=trigger
-                ),
+                payload={
+                    **trigger_defaults,
+                    **build_comment_workflow_payload(
+                        case=case, event=event, trigger=trigger
+                    ),
+                },
                 trigger_type=TriggerType.CASE,
                 registry_lock=registry_lock,
                 trigger_chain=trigger.trigger_chain,

@@ -96,8 +96,10 @@ class ResponseActionCreate(Schema):
     args: dict[str, Any] | None = Field(
         default=None,
         description=(
-            "Default arguments for an action. Values may be expressions over "
-            "`TRIGGER`, the inputs the task or comment runs it with."
+            "Inputs the response action runs with. For an action they are its "
+            "arguments, and values may be expressions over `TRIGGER`, the "
+            "inputs the task or comment runs it with. For a workflow they are "
+            "the base of its trigger payload."
         ),
     )
     title: ResponseActionTitle | None = Field(
@@ -115,8 +117,6 @@ class ResponseActionCreate(Schema):
     def exactly_one_target(self) -> Self:
         if (self.workflow_id is None) == (self.action_name is None):
             raise ValueError("Provide exactly one of workflow_id or action_name")
-        if self.args is not None and self.action_name is None:
-            raise ValueError("args apply to actions only")
         if self.icon is not None and self.workflow_id is None:
             raise ValueError("A custom icon applies to workflows only")
         if self.icon_color is not None and not (self.icon or "").startswith(

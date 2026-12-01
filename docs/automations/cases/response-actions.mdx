@@ -29,24 +29,30 @@ A response action uses the title and description of its workflow or action until
 
 Clear a field to use the workflow's or action's own value again.
 
-## Set action inputs
+## Set inputs
 
-An action runs with the Action inputs you save on the response action.
+A response action runs with the inputs you save on it.
 
-1. Open the row menu of an action and select `Edit action inputs`.
+1. Open the row menu and select `Edit inputs`.
 2. Enter the inputs as YAML.
 3. Select `Save`.
 
-![Edit action inputs dialog](/img/cases/response-action-inputs.png)
+![Edit inputs dialog](/img/cases/response-action-inputs.png)
 
-Use expressions to read where the action runs from.
+| Type | What the inputs are |
+| --- | --- |
+| Action | The arguments the action runs with |
+| Workflow | The base of the trigger payload the workflow starts with |
+
+An action's inputs can use expressions to read where it runs from.
 
 | Expression | Value |
 | --- | --- |
 | `${{ TRIGGER.case_id }}` | The case the action runs from |
 | `${{ TRIGGER.task_id }}` | The task the action runs from |
 
-A workflow takes its inputs when it runs; see [Task triggers](/automations/triggers/task-triggers) for the payload.
+For a workflow, trigger defaults set on a case task and the case, task, and comment fields Tracecat adds replace saved inputs with the same name.
+See [Task triggers](/automations/triggers/task-triggers) for the payload.
 
 ## Set an icon
 

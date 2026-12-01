@@ -19,6 +19,7 @@ import { useResponseActionMutations } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const PLACEHOLDER = "value: ${{ TRIGGER.case_id }}"
+const WORKFLOW_PLACEHOLDER = "severity: high"
 
 /**
  * Parse the editor's YAML into action inputs.
@@ -37,7 +38,7 @@ export function parseResponseActionInputs(
     return null
   }
   if (typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Action inputs must be a mapping of input names to values")
+    throw new Error("Inputs must be a mapping of input names to values")
   }
   return parsed as Record<string, unknown>
 }
@@ -49,7 +50,7 @@ export interface ResponseActionInputsDialogProps {
   onClose: () => void
 }
 
-/** Edit the Action inputs a response action that runs a registry action runs with. */
+/** Edit the inputs a response action runs with: an action's arguments or a workflow's trigger payload. */
 export function ResponseActionInputsDialog({
   responseAction,
   onClose,
@@ -77,14 +78,14 @@ export function ResponseActionInputsDialog({
       {
         onSuccess: () => {
           toast({
-            title: "Action inputs saved",
+            title: "Inputs saved",
             description: responseAction.title,
           })
           onClose()
         },
         onError: (error: ApiError) => {
           toast({
-            title: "Failed to save action inputs",
+            title: "Failed to save inputs",
             description: error.message,
             variant: "destructive",
           })
@@ -102,10 +103,11 @@ export function ResponseActionInputsDialog({
     >
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>Edit action inputs</DialogTitle>
+          <DialogTitle>Edit inputs</DialogTitle>
           <DialogDescription>
-            {responseAction.title} runs with these inputs. Read the case, task,
-            or comment it runs from with TRIGGER expressions.
+            {responseAction.kind === "workflow"
+              ? `${responseAction.title} starts with these inputs as its trigger payload.`
+              : `${responseAction.title} runs with these inputs. Read the case, task, or comment it runs from with TRIGGER expressions.`}
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -114,7 +116,11 @@ export function ResponseActionInputsDialog({
               value={source}
               onChange={setSource}
               language="yaml"
-              placeholder={PLACEHOLDER}
+              placeholder={
+                responseAction.kind === "workflow"
+                  ? WORKFLOW_PLACEHOLDER
+                  : PLACEHOLDER
+              }
               className="[&_.cm-editor]:min-h-[220px]"
             />
             {parseError ? (

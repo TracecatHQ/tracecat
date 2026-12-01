@@ -9130,6 +9130,8 @@ async def run_case_task(
 
         # Build merged inputs: default_trigger_values + caller overrides + context
         merged: dict[str, Any] = {}
+        if task.response_action and task.response_action.args:
+            merged.update(task.response_action.args)
         if task.default_trigger_values:
             merged.update(task.default_trigger_values)
         if inputs:
@@ -9357,8 +9359,10 @@ async def create_response_action(
         workflow_id: Workflow ID (short or full format) to add.
         action_name: Registry action name to add, such as
             ``tools.slack.post_message``. UDFs and templates both work.
-        args: Optional default arguments for an action. Values may use
+        args: Optional inputs the response action runs with. For an action
+            they are its arguments, and values may use
             ``${{ TRIGGER.<field> }}`` to read the inputs given at run time.
+            For a workflow they are the base of its trigger payload.
         icon: Optional custom icon for a workflow: ``lucide:<icon name>`` such
             as ``lucide:shield-check``, or ``logo:<icon key>`` such as
             ``logo:tools.slack``. Actions always use their registry icon.
@@ -9416,7 +9420,8 @@ async def update_response_action(
     Args:
         workspace_id: The workspace ID.
         response_action_id: Response action ID from ``list_response_actions``.
-        args: New default arguments for a registry action. Pass an empty
+        args: New inputs: an action's arguments, or the base of a workflow's
+            trigger payload. Pass an empty
             object to clear them. Omit to keep the current arguments.
         icon: Custom icon for a workflow: ``lucide:<icon name>`` or
             ``logo:<icon key>``. Pass an empty string to remove it. Omit to

@@ -272,8 +272,8 @@ function ResponseActionSection({
 }
 
 /**
- * What the run starts with: the task's trigger defaults for a workflow, the
- * response action's saved arguments for an action.
+ * What the run starts with: the response action's saved arguments for an
+ * action; for a workflow, its saved inputs overlaid with the task's defaults.
  */
 function InputsSection({
   task,
@@ -282,7 +282,7 @@ function InputsSection({
   const inputs =
     responseAction?.kind === "action"
       ? responseAction.args
-      : task.default_trigger_values
+      : { ...(responseAction?.args ?? {}), ...task.default_trigger_values }
   const entries = Object.entries(inputs ?? {})
   if (entries.length === 0) {
     return null
