@@ -134,20 +134,23 @@ class _SharedIOLoop:
 
     def _start_loop_locked(self) -> asyncio.AbstractEventLoop:
         ready = threading.Event()
-        started_loop: list[asyncio.AbstractEventLoop] = []
-        start_error: list[BaseException] = []
+        started_loop: asyncio.AbstractEventLoop | None = None
+        start_error: BaseException | None = None
 
         def _thread_main() -> None:
+            nonlocal started_loop, start_error
             loop: asyncio.AbstractEventLoop | None = None
             try:
+                # Can fail with OSError (e.g. EMFILE/ENFILE) when allocating
+                # selector/self-pipe FDs; capture it so ready.wait() never hangs.
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
-                started_loop.append(loop)
+                started_loop = loop
                 loop.call_soon(ready.set)
                 loop.run_forever()
             except BaseException as exc:
                 if not ready.is_set():
-                    start_error.append(exc)
+                    start_error = exc
                     ready.set()
                 else:
                     logger.warning(
@@ -156,6 +159,15 @@ class _SharedIOLoop:
                     )
             finally:
                 if loop is not None:
+                    # Detach before draining so callers woken by task
+                    # cancellation start a fresh loop instead of submitting to
+                    # this closing one. Skip when startup failed since
+                    # _start_loop_locked still holds _lock while joining.
+                    if start_error is None:
+                        with self._lock:
+                            if self._loop is loop:
+                                self._loop = None
+                                self._thread = None
                     self._drain_and_close_loop(loop)
 
         thread = threading.Thread(
@@ -165,16 +177,13 @@ class _SharedIOLoop:
         )
         thread.start()
         ready.wait()
-        if start_error:
+        if start_error is not None or started_loop is None:
             thread.join(timeout=5.0)
             raise RuntimeError(
                 "Failed to start shared DSL I/O event loop"
-            ) from start_error[0]
-        if not started_loop:
-            thread.join(timeout=5.0)
-            raise RuntimeError("Shared DSL I/O event loop exited before becoming ready")
+            ) from start_error
 
-        self._loop = started_loop[0]
+        self._loop = started_loop
         self._thread = thread
         return self._loop
 
@@ -209,7 +218,7 @@ class _SharedIOLoop:
 
     def submit[T: Any](
         self, coro: Coroutine[Any, Any, T]
-    ) -> tuple[asyncio.AbstractEventLoop, concurrent.futures.Future[T]]:
+    ) -> concurrent.futures.Future[T]:
         with self._lock:
             loop = self._loop
             thread = self._thread
@@ -220,10 +229,15 @@ class _SharedIOLoop:
                 or loop.is_closed()
             ):
                 loop = self._start_loop_locked()
-            # Submit while holding the lock so every queued callback is ordered
-            # strictly before any concurrent shutdown()'s loop.stop().
-            future = asyncio.run_coroutine_threadsafe(coro, loop)
-        return loop, future
+            try:
+                # Submit while holding the lock so every queued callback is
+                # ordered strictly before any concurrent shutdown()'s loop.stop().
+                return asyncio.run_coroutine_threadsafe(coro, loop)
+            except RuntimeError:
+                if not loop.is_closed():
+                    raise
+                loop = self._start_loop_locked()
+                return asyncio.run_coroutine_threadsafe(coro, loop)
 
     def shutdown(self, timeout: float = _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS) -> None:
         with self._lock:
@@ -550,24 +564,29 @@ def run_sync[T: Any](coro: Coroutine[Any, Any, T]) -> T:
         raise RuntimeError("run_sync() cannot be called from a running event loop")
 
     try:
-        loop, future = _shared_io_loop.submit(coro)
+        future = _shared_io_loop.submit(coro)
     except BaseException:
         coro.close()
         raise
 
     try:
-        while True:
-            try:
-                return future.result(timeout=_RUN_SYNC_POLL_INTERVAL_SECONDS)
-            except TimeoutError:
-                if future.done():
-                    return future.result()
-                if loop.is_closed():
-                    if future.done():
-                        return future.result()
-                    raise RuntimeError(
-                        "Shared DSL I/O event loop closed before coroutine completed"
-                    ) from None
+        while not future.done():
+            concurrent.futures.wait((future,), timeout=_RUN_SYNC_POLL_INTERVAL_SECONDS)
+        return future.result()
+    except concurrent.futures.CancelledError as exc:
+        # The shared background loop terminated/drained while this call was in
+        # flight (Temporal activity cancellation injects
+        # temporalio.exceptions.CancelledError directly into this thread).
+        # Raise a retryable classified error so activity_error_boundary keeps
+        # retryability and Temporal can retry on a fresh loop.
+        raise_application_error_from_classification(
+            RuntimeErrorClassification.platform(
+                kind=RuntimeErrorKind.RUNTIME_UNCLASSIFIED,
+                message="Shared DSL I/O event loop stopped before the operation completed",
+                retry_disposition=RetryDisposition.RETRYABLE,
+                cause=exc,
+            )
+        )
     except BaseException:
         future.cancel()
         raise

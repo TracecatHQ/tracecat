@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from tracecat.logger import logger
@@ -22,28 +21,10 @@ from tracecat.storage.object import (
 )
 from tracecat.storage.utils import (
     cached_blob_download,
-    compute_sha256,
+    compute_sha256_async,
     deserialize_object,
     serialize_object,
 )
-
-# Stay below TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES (128 KB default)
-# so every externalized blob offloads GIL-releasing SHA-256 and yields on read.
-_S3_CPU_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
-
-
-def _verify_and_deserialize_blob(
-    content: bytes,
-    expected_sha256: str,
-    key: str,
-) -> Any:
-    actual_sha256 = compute_sha256(content)
-    if actual_sha256 != expected_sha256:
-        raise ValueError(
-            f"Integrity check failed for {key}: "
-            f"expected {expected_sha256}, got {actual_sha256}"
-        )
-    return deserialize_object(content)
 
 
 class S3ObjectStorage(ObjectStorage):
@@ -87,12 +68,8 @@ class S3ObjectStorage(ObjectStorage):
             )
             return InlineObject(data=data)
 
-        # Externalize to S3 (offload GIL-releasing SHA-256 on large payloads so
-        # multi-megabyte hashes do not block the shared background I/O loop).
-        if size_bytes >= _S3_CPU_OFFLOAD_THRESHOLD_BYTES:
-            sha256 = await asyncio.to_thread(compute_sha256, serialized)
-        else:
-            sha256 = compute_sha256(serialized)
+        # Externalize to S3
+        sha256 = await compute_sha256_async(serialized)
         key = content_addressed_key(key, sha256)
 
         await blob.ensure_bucket_exists_once(self.bucket)
@@ -142,13 +119,14 @@ class S3ObjectStorage(ObjectStorage):
                 )
 
                 # Verify integrity (still needed - cache may return stale data on hash collision)
-                # and deserialize; offload large blobs so SHA-256 and multi-blob gathers do
-                # not monopolize the shared background I/O loop.
-                if len(content) >= _S3_CPU_OFFLOAD_THRESHOLD_BYTES:
-                    return await asyncio.to_thread(
-                        _verify_and_deserialize_blob, content, ref.sha256, ref.key
+                actual_sha256 = await compute_sha256_async(content)
+                if actual_sha256 != ref.sha256:
+                    raise ValueError(
+                        f"Integrity check failed for {ref.key}: "
+                        f"expected {ref.sha256}, got {actual_sha256}"
                     )
-                return _verify_and_deserialize_blob(content, ref.sha256, ref.key)
+
+                return deserialize_object(content)
             case CollectionObject() as coll:
                 if coll.index is not None:
                     # Retrieve specific item by index

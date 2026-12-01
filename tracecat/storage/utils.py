@@ -168,6 +168,11 @@ def deserialize_object(content: bytes) -> Any:
     return orjson.loads(content)
 
 
+# Offload GIL-releasing SHA-256 above this size so multi-megabyte hashes do not
+# block a shared event loop. Stays below the 128 KB default externalization threshold.
+_SHA256_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
+
+
 def compute_sha256(content: bytes) -> str:
     """Compute SHA-256 hash of content.
 
@@ -178,6 +183,13 @@ def compute_sha256(content: bytes) -> str:
         Hex-encoded SHA-256 hash
     """
     return hashlib.sha256(content).hexdigest()
+
+
+async def compute_sha256_async(content: bytes) -> str:
+    """Compute SHA-256, offloading large payloads to a worker thread."""
+    if len(content) >= _SHA256_OFFLOAD_THRESHOLD_BYTES:
+        return await asyncio.to_thread(compute_sha256, content)
+    return compute_sha256(content)
 
 
 async def cached_blob_download(sha256: str, bucket: str, key: str) -> bytes:

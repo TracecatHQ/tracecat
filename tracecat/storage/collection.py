@@ -19,7 +19,6 @@ Usage:
 
 from __future__ import annotations
 
-import asyncio
 import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal
@@ -40,7 +39,7 @@ from tracecat.storage.object import (
 )
 from tracecat.storage.utils import (
     cached_blob_download,
-    compute_sha256,
+    compute_sha256_async,
     deserialize_object,
     serialize_object,
 )
@@ -150,7 +149,7 @@ async def store_collection(
             items=chunk_items,
         )
         chunk_bytes = serialize_object(chunk.model_dump())
-        chunk_sha256 = await _compute_collection_sha256(chunk_bytes)
+        chunk_sha256 = await compute_sha256_async(chunk_bytes)
         chunk_key = content_addressed_key(f"{prefix}/chunks/{i}.json", chunk_sha256)
 
         await blob.upload_file(
@@ -182,7 +181,7 @@ async def store_collection(
     manifest_bytes = serialize_object(
         manifest.model_dump(exclude={"chunks": {"__all__": {"created_at"}}})
     )
-    manifest_sha256 = await _compute_collection_sha256(manifest_bytes)
+    manifest_sha256 = await compute_sha256_async(manifest_bytes)
     manifest_key = content_addressed_key(f"{prefix}/manifest.json", manifest_sha256)
 
     await blob.upload_file(
@@ -218,30 +217,7 @@ async def store_collection(
     )
 
 
-# Stay below TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES (128 KB default)
-# so externalized chunks/manifests offload GIL-releasing SHA-256 on both reads and writes.
-_COLLECTION_CPU_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
 _COLLECTION_MATERIALIZE_YIELD_EVERY = 64
-
-
-async def _compute_collection_sha256(content: bytes) -> str:
-    if len(content) >= _COLLECTION_CPU_OFFLOAD_THRESHOLD_BYTES:
-        return await asyncio.to_thread(compute_sha256, content)
-    return compute_sha256(content)
-
-
-def _verify_and_deserialize_collection_blob(
-    content: bytes,
-    expected_sha256: str,
-    label: str,
-) -> Any:
-    actual_sha256 = compute_sha256(content)
-    if actual_sha256 != expected_sha256:
-        raise ValueError(
-            f"{label} integrity check failed: expected {expected_sha256}, "
-            f"got {actual_sha256}"
-        )
-    return deserialize_object(content)
 
 
 async def _fetch_manifest(collection: CollectionObject) -> CollectionManifestV1:
@@ -252,17 +228,14 @@ async def _fetch_manifest(collection: CollectionObject) -> CollectionManifestV1:
         key=collection.manifest_ref.key,
     )
 
-    if len(content) >= _COLLECTION_CPU_OFFLOAD_THRESHOLD_BYTES:
-        data = await asyncio.to_thread(
-            _verify_and_deserialize_collection_blob,
-            content,
-            collection.manifest_ref.sha256,
-            "Manifest",
+    actual_sha256 = await compute_sha256_async(content)
+    if actual_sha256 != collection.manifest_ref.sha256:
+        raise ValueError(
+            f"Manifest integrity check failed: expected {collection.manifest_ref.sha256}, "
+            f"got {actual_sha256}"
         )
-    else:
-        data = _verify_and_deserialize_collection_blob(
-            content, collection.manifest_ref.sha256, "Manifest"
-        )
+
+    data = deserialize_object(content)
     return CollectionManifestV1.model_validate(data)
 
 
@@ -274,15 +247,13 @@ async def _fetch_chunk(ref: ObjectRef) -> CollectionChunkV1:
         key=ref.key,
     )
 
-    if len(content) >= _COLLECTION_CPU_OFFLOAD_THRESHOLD_BYTES:
-        data = await asyncio.to_thread(
-            _verify_and_deserialize_collection_blob,
-            content,
-            ref.sha256,
-            "Chunk",
+    actual_sha256 = await compute_sha256_async(content)
+    if actual_sha256 != ref.sha256:
+        raise ValueError(
+            f"Chunk integrity check failed: expected {ref.sha256}, got {actual_sha256}"
         )
-    else:
-        data = _verify_and_deserialize_collection_blob(content, ref.sha256, "Chunk")
+
+    data = deserialize_object(content)
     return CollectionChunkV1.model_validate(data)
 
 

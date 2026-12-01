@@ -3,23 +3,38 @@
 from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import contextvars
 import ctypes
+import dataclasses
 import threading
+import uuid
 import warnings
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from temporalio.exceptions import CancelledError as TemporalCancelledError
+from temporalio import activity
+from temporalio.exceptions import (
+    ApplicationError,
+)
+from temporalio.exceptions import (
+    CancelledError as TemporalCancelledError,
+)
+from temporalio.testing import ActivityEnvironment
 
+from tracecat.auth.types import Role
+from tracecat.contexts import ctx_role
 from tracecat.dsl import action
-from tracecat.dsl.common import NON_RETRYABLE_ERROR_TYPES, RETRY_POLICIES
+from tracecat.dsl.common import NON_RETRYABLE_ERROR_TYPES
+from tracecat.runtime.errors import RetryDisposition, RuntimeErrorOwner
 from tracecat.storage import blob as blob_module
 from tracecat.storage import collection as collection_module
 from tracecat.storage.blob import get_storage_client
 from tracecat.storage.object import CollectionObject, InlineObject, ObjectRef
+from tracecat.temporal.errors import (
+    activity_error_boundary,
+    extract_error_classification,
+)
 
 _probe_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "dsl_run_sync_probe", default=None
@@ -27,13 +42,11 @@ _probe_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 
 @pytest.fixture(autouse=True)
-def cleanup_shared_io_loop():
-    action.shutdown_run_sync_loop()
+def cleanup_storage_session_cache():
     blob_module.clear_storage_session_cache()
     try:
         yield
     finally:
-        action.shutdown_run_sync_loop()
         blob_module.clear_storage_session_cache()
 
 
@@ -272,60 +285,108 @@ async def test_store_collection_as_refs_yields_cooperatively(
     assert ticks_during_store >= 5
 
 
-def test_storage_client_pool_size_and_idempotent_retry_policy() -> None:
-    """S3 pool is sized for shared-loop concurrency and retry policy excludes user errors."""
-    # botocore.config.Config attaches option keys dynamically in __init__, so
-    # max_pool_connections is absent from AioConfig type stubs.
-    assert vars(blob_module._STORAGE_CLIENT_CONFIG)["max_pool_connections"] == 100
-    assert vars(blob_module._AWS_STORAGE_CLIENT_CONFIG)["max_pool_connections"] == 100
+def test_run_sync_preserves_ctx_role_and_activity_info_per_caller() -> None:
+    """Tenant ctx_role and Temporal activity.info() stay isolated per caller across thread reuse."""
+    thread_count = 8
 
-    policy = RETRY_POLICIES["activity:retry_idempotent"]
-    assert policy.maximum_attempts == 3
-    assert policy.non_retryable_error_types == NON_RETRYABLE_ERROR_TYPES
+    async def read_runtime_context() -> tuple[Role | None, str]:
+        await asyncio.sleep(0)
+        return ctx_role.get(), activity.info().activity_id
+
+    with ThreadPoolExecutor(max_workers=thread_count) as pool:
+        for round_num in range(2):
+            barrier = threading.Barrier(thread_count)
+
+            def worker(
+                idx: int, r: int = round_num, b: threading.Barrier = barrier
+            ) -> tuple[Role, str, Role | None, str]:
+                b.wait()
+                expected_role = Role(
+                    type="service",
+                    service_id="tracecat-runner",
+                    workspace_id=uuid.uuid4(),
+                    organization_id=uuid.uuid4(),
+                )
+                expected_activity_id = f"act-{r}-{idx}"
+                env = ActivityEnvironment()
+                env.info = dataclasses.replace(
+                    env.info, activity_id=expected_activity_id
+                )
+
+                def _run_activity() -> tuple[Role | None, str]:
+                    token = ctx_role.set(expected_role)
+                    try:
+                        return action.run_sync(read_runtime_context())
+                    finally:
+                        ctx_role.reset(token)
+
+                seen_role, seen_activity_id = env.run(_run_activity)
+                return expected_role, expected_activity_id, seen_role, seen_activity_id
+
+            for (
+                expected_role,
+                expected_activity_id,
+                seen_role,
+                seen_activity_id,
+            ) in pool.map(worker, range(thread_count)):
+                assert seen_role == expected_role
+                assert seen_activity_id == expected_activity_id
 
 
-def test_run_sync_returns_result_when_future_completes_right_after_poll_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Completing between future.result(timeout=...) expiry and future.done() returns the value."""
-    fake_loop = AsyncMock(spec=asyncio.AbstractEventLoop)
-    fake_loop.is_closed.return_value = False
-    real_future: concurrent.futures.Future[str] = concurrent.futures.Future()
+def test_run_sync_loop_death_raises_retryable_error_and_restarts() -> None:
+    """Unexpected loop death fails in-flight calls with a retryable error and restarts cleanly."""
+    caller_count = 4
+    all_started = threading.Event()
+    captured_loops: list[asyncio.AbstractEventLoop] = []
+    captured_lock = threading.Lock()
+    caller_errors: list[BaseException | None] = [None] * caller_count
 
-    class _RaceFuture:
-        """Complete real_future right after raising a polling TimeoutError."""
+    async def wait_until_loop_dies() -> None:
+        loop = asyncio.get_running_loop()
+        with captured_lock:
+            captured_loops.append(loop)
+            if len(captured_loops) == caller_count:
+                all_started.set()
+        await asyncio.Event().wait()
 
-        def __init__(self, inner: concurrent.futures.Future[str]) -> None:
-            self._inner = inner
-            self._first_call = True
+    def worker(idx: int) -> None:
+        try:
+            with activity_error_boundary(action._materialization_error_classification):
+                action.run_sync(wait_until_loop_dies())
+        except BaseException as exc:
+            caller_errors[idx] = exc
 
-        def result(self, timeout: float | None = None) -> str:
-            if self._first_call:
-                self._first_call = False
-                self._inner.set_result("success")
-                raise TimeoutError
-            return self._inner.result(timeout=timeout)
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(caller_count)]
+    for t in threads:
+        t.start()
 
-        def done(self) -> bool:
-            return self._inner.done()
+    assert all_started.wait(timeout=5.0)
+    assert len(captured_loops) == caller_count
+    dead_loop = captured_loops[0]
+    assert all(loop is dead_loop for loop in captured_loops)
 
-        def cancel(self) -> bool:
-            return self._inner.cancel()
+    # Simulate unexpected loop termination while callers are in flight.
+    dead_loop.call_soon_threadsafe(dead_loop.stop)
 
-    race_future = _RaceFuture(real_future)
+    for t in threads:
+        t.join(timeout=5.0)
+        assert not t.is_alive()
 
-    def _fake_submit(coro: object) -> tuple[object, object]:
-        close = getattr(coro, "close", None)
-        if callable(close):
-            close()
-        return fake_loop, race_future
+    for err in caller_errors:
+        assert isinstance(err, ApplicationError)
+        assert err.non_retryable is False
+        assert err.type not in NON_RETRYABLE_ERROR_TYPES
+        classification = extract_error_classification(err)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.PLATFORM
+        assert classification.retry_disposition is RetryDisposition.RETRYABLE
 
-    monkeypatch.setattr(action._shared_io_loop, "submit", _fake_submit)
+    async def get_loop() -> asyncio.AbstractEventLoop:
+        return asyncio.get_running_loop()
 
-    async def _never_runs() -> str:
-        return "unused"
-
-    assert action.run_sync(_never_runs()) == "success"
+    next_loop = action.run_sync(get_loop())
+    assert next_loop is not dead_loop
+    assert not next_loop.is_closed()
 
 
 @pytest.mark.anyio

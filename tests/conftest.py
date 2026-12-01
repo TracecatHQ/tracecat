@@ -433,6 +433,13 @@ def clear_ctx_role_context() -> Iterator[None]:
     ctx_role.set(None)
 
 
+@pytest.fixture(autouse=True, scope="function")
+def shutdown_shared_run_sync_loop() -> Iterator[None]:
+    """Shut down the shared sync-activity I/O loop and its cached S3 client between tests."""
+    yield
+    shutdown_run_sync_loop()
+
+
 @pytest.fixture(autouse=True, scope="session")
 def monkeysession(request: pytest.FixtureRequest):
     mpatch = pytest.MonkeyPatch()
@@ -1983,11 +1990,7 @@ async def aioboto3_minio_client(monkeypatch):
 @pytest.fixture(scope="function")
 def threadpool() -> Iterator[ThreadPoolExecutor]:
     with ThreadPoolExecutor(max_workers=4) as executor:
-        try:
-            yield executor
-        finally:
-            executor.shutdown(wait=True)
-            shutdown_run_sync_loop()
+        yield executor
 
 
 @pytest.fixture(scope="function")

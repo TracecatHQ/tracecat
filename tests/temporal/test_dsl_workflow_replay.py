@@ -26,7 +26,6 @@ from tracecat.dsl._converter import get_data_converter
 from tracecat.dsl.action import (
     DSLActivities,
     PrepareSubflowActivityInput,
-    shutdown_run_sync_loop,
 )
 from tracecat.dsl.common import RETRY_POLICIES, DSLEntrypoint, DSLInput, DSLRunArgs
 from tracecat.dsl.init_activities import (
@@ -711,35 +710,31 @@ async def test_dsl_workflow_replays_fail_fast_history_under_idempotent_retry_pol
         task_queue = f"dsl-retry-replay-{uuid.uuid4()}"
         run_args = _idempotent_retry_replay_run_args()
         with ThreadPoolExecutor(max_workers=4) as executor:
-            try:
-                async with (
-                    Worker(
-                        client=temporal_client,
-                        task_queue=task_queue,
-                        activities=activities,
-                        workflows=[DSLWorkflow],
-                        workflow_runner=new_sandbox_runner(),
-                        interceptors=[RuntimeErrorAttributionInterceptor()],
-                        activity_executor=executor,
-                    ),
-                    Worker(
-                        client=temporal_client,
-                        task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-                        activities=[_stub_noop_action_activity],
-                    ),
-                ):
-                    handle = await temporal_client.start_workflow(
-                        DSLWorkflow.run,
-                        run_args,
-                        id=generate_exec_id(run_args.wf_id),
-                        task_queue=task_queue,
-                        execution_timeout=timedelta(seconds=60),
-                    )
-                    result = await handle.result()
-                    return result, await handle.fetch_history()
-            finally:
-                executor.shutdown(wait=True)
-                shutdown_run_sync_loop()
+            async with (
+                Worker(
+                    client=temporal_client,
+                    task_queue=task_queue,
+                    activities=activities,
+                    workflows=[DSLWorkflow],
+                    workflow_runner=new_sandbox_runner(),
+                    interceptors=[RuntimeErrorAttributionInterceptor()],
+                    activity_executor=executor,
+                ),
+                Worker(
+                    client=temporal_client,
+                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                    activities=[_stub_noop_action_activity],
+                ),
+            ):
+                handle = await temporal_client.start_workflow(
+                    DSLWorkflow.run,
+                    run_args,
+                    id=generate_exec_id(run_args.wf_id),
+                    task_queue=task_queue,
+                    execution_timeout=timedelta(seconds=60),
+                )
+                result = await handle.result()
+                return result, await handle.fetch_history()
 
     # Record a pre-change history where every idempotent site uses fail_fast (max_attempts=1).
     with monkeypatch.context() as legacy_policy:
@@ -820,44 +815,40 @@ async def test_dsl_workflow_retries_transient_scatter_activity_failure(
     task_queue = f"dsl-scatter-retry-{uuid.uuid4()}"
     run_args = _scatter_only_run_args("${{ TRIGGER.items }}")
     with ThreadPoolExecutor(max_workers=4) as executor:
-        try:
-            async with (
-                Worker(
-                    client=temporal_client,
-                    task_queue=task_queue,
-                    activities=[
-                        _disable_workflow_concurrency_limits,
-                        _unlimited_run_limits,
-                        DSLActivities.compile_dsl_dependencies_activity,
-                        DSLActivities.handle_scatter_input_activity,
-                        DSLActivities.evaluate_templated_object_activity,
-                        DSLActivities.finalize_gather_activity,
-                        DSLActivities.noop_gather_action_activity,
-                        DSLActivities.resolve_return_expression_activity,
-                    ],
-                    workflows=[DSLWorkflow],
-                    workflow_runner=new_sandbox_runner(),
-                    interceptors=[RuntimeErrorAttributionInterceptor()],
-                    activity_executor=executor,
-                ),
-                Worker(
-                    client=temporal_client,
-                    task_queue=config.TRACECAT__EXECUTOR_QUEUE,
-                    activities=[_stub_noop_action_activity],
-                ),
-            ):
-                handle = await temporal_client.start_workflow(
-                    DSLWorkflow.run,
-                    run_args,
-                    id=generate_exec_id(run_args.wf_id),
-                    task_queue=task_queue,
-                    execution_timeout=timedelta(seconds=60),
-                )
-                result = await handle.result()
-                history = await handle.fetch_history()
-        finally:
-            executor.shutdown(wait=True)
-            shutdown_run_sync_loop()
+        async with (
+            Worker(
+                client=temporal_client,
+                task_queue=task_queue,
+                activities=[
+                    _disable_workflow_concurrency_limits,
+                    _unlimited_run_limits,
+                    DSLActivities.compile_dsl_dependencies_activity,
+                    DSLActivities.handle_scatter_input_activity,
+                    DSLActivities.evaluate_templated_object_activity,
+                    DSLActivities.finalize_gather_activity,
+                    DSLActivities.noop_gather_action_activity,
+                    DSLActivities.resolve_return_expression_activity,
+                ],
+                workflows=[DSLWorkflow],
+                workflow_runner=new_sandbox_runner(),
+                interceptors=[RuntimeErrorAttributionInterceptor()],
+                activity_executor=executor,
+            ),
+            Worker(
+                client=temporal_client,
+                task_queue=config.TRACECAT__EXECUTOR_QUEUE,
+                activities=[_stub_noop_action_activity],
+            ),
+        ):
+            handle = await temporal_client.start_workflow(
+                DSLWorkflow.run,
+                run_args,
+                id=generate_exec_id(run_args.wf_id),
+                task_queue=task_queue,
+                execution_timeout=timedelta(seconds=60),
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
 
     assert scatter_attempts == 2
     assert isinstance(result, InlineObject)
@@ -904,37 +895,33 @@ async def test_dsl_workflow_scatter_user_expression_error_fails_on_first_attempt
     # Non-iterable scalar triggers TracecatExpressionError -> non_retryable user ApplicationError.
     run_args = _scatter_only_run_args("${{ 123 }}")
     with ThreadPoolExecutor(max_workers=4) as executor:
-        try:
-            async with (
-                Worker(
-                    client=temporal_client,
-                    task_queue=task_queue,
-                    activities=[
-                        _disable_workflow_concurrency_limits,
-                        _unlimited_run_limits,
-                        DSLActivities.compile_dsl_dependencies_activity,
-                        DSLActivities.handle_scatter_input_activity,
-                        _no_error_handler,
-                    ],
-                    workflows=[DSLWorkflow],
-                    workflow_runner=new_sandbox_runner(),
-                    interceptors=[RuntimeErrorAttributionInterceptor()],
-                    activity_executor=executor,
-                ),
-            ):
-                handle = await temporal_client.start_workflow(
-                    DSLWorkflow.run,
-                    run_args,
-                    id=generate_exec_id(run_args.wf_id),
-                    task_queue=task_queue,
-                    execution_timeout=timedelta(seconds=60),
-                )
-                with pytest.raises(WorkflowFailureError) as exc_info:
-                    await handle.result()
-                history = await handle.fetch_history()
-        finally:
-            executor.shutdown(wait=True)
-            shutdown_run_sync_loop()
+        async with (
+            Worker(
+                client=temporal_client,
+                task_queue=task_queue,
+                activities=[
+                    _disable_workflow_concurrency_limits,
+                    _unlimited_run_limits,
+                    DSLActivities.compile_dsl_dependencies_activity,
+                    DSLActivities.handle_scatter_input_activity,
+                    _no_error_handler,
+                ],
+                workflows=[DSLWorkflow],
+                workflow_runner=new_sandbox_runner(),
+                interceptors=[RuntimeErrorAttributionInterceptor()],
+                activity_executor=executor,
+            ),
+        ):
+            handle = await temporal_client.start_workflow(
+                DSLWorkflow.run,
+                run_args,
+                id=generate_exec_id(run_args.wf_id),
+                task_queue=task_queue,
+                execution_timeout=timedelta(seconds=60),
+            )
+            with pytest.raises(WorkflowFailureError) as exc_info:
+                await handle.result()
+            history = await handle.fetch_history()
 
     classification = extract_error_classification(exc_info.value)
     assert classification is not None
