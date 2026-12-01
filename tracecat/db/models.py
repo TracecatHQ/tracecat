@@ -67,8 +67,9 @@ from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
 from tracecat.agent.channel_users.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
-from tracecat.agent.resources.types import ResourceAccess
+from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.session.enums import UserMessageOrigin
+from tracecat.agent.skill.types import StoredSkillResources
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
@@ -6188,7 +6189,7 @@ class SkillVersion(WorkspaceModel):
         nullable=True,
         doc="Cached description parsed from root SKILL.md frontmatter",
     )
-    resources: Mapped[dict[str, Any] | None] = mapped_column(
+    resources: Mapped[StoredSkillResources | None] = mapped_column(
         JSONB(none_as_null=True),
         nullable=True,
         doc="Resources declared in root SKILL.md metadata.resources",

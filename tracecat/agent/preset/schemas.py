@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from tracecat.agent.resources.types import ResourceAccess, ResourceBinding
+from tracecat.agent.resources.enums import ResourceAccess
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.schemas import SkillName
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
 from tracecat.agent.types import AgentConfig, OutputType

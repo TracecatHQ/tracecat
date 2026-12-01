@@ -1,24 +1,30 @@
-"""Registry of resource kinds agents can be bound to."""
+"""Registry of resource kinds agents can be bound to, and lookups across it."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.resources.case import CaseResourceKind
+from tracecat.agent.resources.enums import ResourceKind, ResourceToolErrorCode
+from tracecat.agent.resources.exceptions import ResourceToolError
 from tracecat.agent.resources.spec import ResourceKindSpec
 from tracecat.agent.resources.table import TableResourceKind
-from tracecat.agent.resources.types import ResourceKind
+from tracecat.agent.resources.types import (
+    LoadedResource,
+    ResourceBinding,
+    ResourceOperation,
+    ResourceToolGrant,
+)
 from tracecat.identifiers import WorkspaceID
 
-RESOURCE_KINDS: Mapping[ResourceKind, ResourceKindSpec[Any]] = {
+RESOURCE_KINDS: Mapping[ResourceKind, ResourceKindSpec] = {
     spec.kind: spec for spec in (TableResourceKind(), CaseResourceKind())
 }
 
-type LoadedResources = dict[tuple[ResourceKind, uuid.UUID], Any]
+type LoadedResources = dict[tuple[ResourceKind, uuid.UUID], LoadedResource]
 
 
 async def load_resources(
@@ -37,3 +43,27 @@ async def load_resources(
         ).items():
             loaded[(kind, resource_id)] = resource
     return loaded
+
+
+def granted_operation(grant: ResourceToolGrant) -> ResourceOperation:
+    """The operation a grant authorizes.
+
+    Raises:
+        ResourceToolError: If the kind has no such operation.
+    """
+    if operation := RESOURCE_KINDS[grant.kind].operation(grant.operation):
+        return operation
+    raise ResourceToolError(
+        f"Unknown {grant.kind.value} operation '{grant.operation}'",
+        code=ResourceToolErrorCode.UNKNOWN_OPERATION,
+    )
+
+
+def granted_actions(grants: Mapping[str, ResourceToolGrant]) -> set[str]:
+    """Registry actions the grants run."""
+    return {granted_operation(grant).action for grant in grants.values()}
+
+
+def resource_tool_count(bindings: Sequence[ResourceBinding]) -> int:
+    """How many tools the bindings generate."""
+    return sum(len(RESOURCE_KINDS[b.kind].operations_for(b.access)) for b in bindings)

@@ -69,11 +69,9 @@ from tracecat.agent.preset.types import (
     SkillBindingSpec,
     StdioMCPIntegrationSnapshot,
 )
-from tracecat.agent.resources.names import (
-    resource_tool_count,
-    resource_tool_key,
-    stale_resource_rules,
-)
+from tracecat.agent.resources.kinds import resource_tool_count
+from tracecat.agent.resources.names import resource_tool_key
+from tracecat.agent.resources.policy import stale_resource_rules
 from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.bindings import (
     SkillBindingService,

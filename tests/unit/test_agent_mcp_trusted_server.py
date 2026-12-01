@@ -24,8 +24,9 @@ from tracecat.agent.mcp.user_client import UserMCPClient, UserMCPDiscoveryResult
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.types import StdioMCPIntegrationSnapshot
 from tracecat.agent.resources import tools as resource_tools
-from tracecat.agent.resources.spec import ResourceToolError, ResourceToolErrorCode
-from tracecat.agent.resources.types import ResourceKind, ResourceToolGrant
+from tracecat.agent.resources.enums import ResourceKind, ResourceToolErrorCode
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.tokens import (
     MCPTokenClaims,
     UserMCPServerClaim,

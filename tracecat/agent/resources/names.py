@@ -8,26 +8,20 @@ from __future__ import annotations
 import hashlib
 import re
 import uuid
-from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
 
 from tracecat.agent.mcp.utils import (
     MCP_TOOL_NAME_RE,
     ReservedToolNamespace,
     mcp_tool_name_to_action_name,
 )
+from tracecat.agent.resources.enums import ResourceKind
 from tracecat.agent.resources.kinds import RESOURCE_KINDS
-from tracecat.agent.resources.spec import (
-    ResourceKindSpec,
-    ResourceOperation,
-    ResourceToolError,
-    ResourceToolErrorCode,
-)
+from tracecat.agent.resources.spec import ResourceKindSpec
 from tracecat.agent.resources.types import (
+    LoadedResource,
     ResourceBinding,
-    ResourceKind,
-    ResourceToolGrant,
+    ResourceOperation,
 )
 
 _MCP_TOOL_NAME_MAX = 64
@@ -35,23 +29,7 @@ _ID_HASH_CHARS = 8
 _LABEL_RE = re.compile(rf"[a-z0-9_]+_(?P<id_hash>[0-9a-f]{{{_ID_HASH_CHARS}}})")
 
 
-def granted_operation(grant: ResourceToolGrant) -> ResourceOperation:
-    """The operation a grant authorizes.
-
-    Raises:
-        ResourceToolError: If the kind has no such operation.
-    """
-    if operation := RESOURCE_KINDS[grant.kind].operation(grant.operation):
-        return operation
-    raise ResourceToolError(
-        f"Unknown {grant.kind.value} operation '{grant.operation}'",
-        code=ResourceToolErrorCode.UNKNOWN_OPERATION,
-    )
-
-
-def resource_label(
-    spec: ResourceKindSpec[Any], resource_id: uuid.UUID, name: str
-) -> str:
+def resource_label(spec: ResourceKindSpec, resource_id: uuid.UUID, name: str) -> str:
     """Tool-name label for a resource with this ID and display name."""
     # Slug keeps names readable; the ID hash keeps them unique after truncation.
     longest_operation = max(len(op.name) for op in spec.operations)
@@ -76,11 +54,11 @@ def resource_tool_name(label: str, kind: ResourceKind, operation: str) -> str:
 
 
 def resource_tool_names(
-    binding: ResourceBinding, resource: Any
+    binding: ResourceBinding, resource: LoadedResource
 ) -> dict[str, ResourceOperation]:
     """Tools a binding generates, by canonical name."""
     spec = RESOURCE_KINDS[binding.kind]
-    label = resource_label(spec, binding.resource_id, spec.name(resource))
+    label = resource_label(spec, binding.resource_id, resource.name)
     return {
         resource_tool_name(label, binding.kind, op.name): op
         for op in spec.operations_for(binding.access)
@@ -116,70 +94,3 @@ def resource_tool_key(name: str) -> ResourceToolKey | None:
             )
         case _:
             return None
-
-
-def resource_tool_count(bindings: Sequence[ResourceBinding]) -> int:
-    """How many tools the bindings generate."""
-    return sum(len(RESOURCE_KINDS[b.kind].operations_for(b.access)) for b in bindings)
-
-
-def granted_actions(grants: Mapping[str, ResourceToolGrant]) -> set[str]:
-    """Registry actions the grants run."""
-    return {granted_operation(grant).action for grant in grants.values()}
-
-
-def resource_rule_names(name: str, approvals: Mapping[str, bool]) -> list[str]:
-    """``approvals`` keys that govern a resource tool, highest precedence first.
-
-    The tool's own name, then rules stored under older names of the same tool
-    (the resource was renamed), asking ones first so any that asks wins.
-    """
-    if (key := resource_tool_key(name)) is None:
-        return [name]
-    older = [
-        stored
-        for stored in approvals
-        if stored != name and resource_tool_key(stored) == key
-    ]
-    return [name, *sorted(older, key=lambda stored: (not approvals[stored], stored))]
-
-
-def resource_tool_approvals(
-    grants: Mapping[str, ResourceToolGrant],
-    approvals: Mapping[str, bool],
-    approval_defaults: Collection[str],
-) -> dict[str, bool]:
-    """Approval rules for resource tools.
-
-    The first rule in ``resource_rule_names`` wins, then the action's rule,
-    then the action's registry default (``approval_defaults`` lists actions
-    that require approval).
-    """
-    rules: dict[str, bool] = {}
-    for name, grant in grants.items():
-        action = granted_operation(grant).action
-        governing = [
-            approvals[rule]
-            for rule in resource_rule_names(name, approvals)
-            if rule in approvals
-        ]
-        if governing:
-            rules[name] = governing[0]
-        elif action in approvals:
-            rules[name] = approvals[action]
-        elif action in approval_defaults:
-            rules[name] = True
-    return rules
-
-
-def stale_resource_rules(
-    approvals: Mapping[str, bool], bindings: Collection[ResourceBinding]
-) -> set[str]:
-    """Resource tool rules whose resource no bound table or case matches."""
-    bound = {(b.kind, resource_id_hash(b.resource_id)) for b in bindings}
-    return {
-        name
-        for name in approvals
-        if (key := resource_tool_key(name)) is not None
-        and (key.kind, key.id_hash) not in bound
-    }

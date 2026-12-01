@@ -54,8 +54,9 @@ from tracecat.agent.mcp.utils import (
     reserved_tool_namespace,
 )
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
-from tracecat.agent.resources.names import granted_actions, resource_tool_approvals
-from tracecat.agent.resources.spec import ResourceToolError
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.kinds import granted_actions
+from tracecat.agent.resources.policy import resource_tool_approvals
 from tracecat.agent.resources.tools import ResourceToolBuild, build_resource_tools
 from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
 from tracecat.agent.schemas import ToolFilters

@@ -20,65 +20,24 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field
-from enum import StrEnum
+from collections.abc import Collection
 from typing import Any, ClassVar
 
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import KeyedColumnElement
 
-from tracecat.agent.resources.types import ResourceAccess, ResourceKind
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
+from tracecat.agent.resources.types import (
+    LoadedResource,
+    ResourceOperation,
+    SkillReference,
+)
 from tracecat.agent.skill.types import SkillResources
 from tracecat.identifiers import WorkspaceID
 
 
-class ResourceToolErrorCode(StrEnum):
-    RESOURCE_NOT_FOUND = "resource_not_found"
-    UNKNOWN_OPERATION = "unknown_operation"
-    UNSUPPORTED_COLUMN_TYPE = "unsupported_column_type"
-    PINNED_ARGUMENT = "pinned_argument"
-    INVALID_ARGUMENTS = "invalid_arguments"
-
-
-class ResourceToolError(Exception):
-    """A resource tool cannot be built or called."""
-
-    def __init__(self, message: str, *, code: ResourceToolErrorCode) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-@dataclass(frozen=True, slots=True)
-class ResourceOperation:
-    """One tool a kind generates for a bound resource."""
-
-    name: str
-    access: ResourceAccess
-    action: str
-    summary: str
-    arguments: type[BaseModel] | Callable[[Any], type[BaseModel]]
-    """Argument model, or a builder narrowing it to one resource."""
-    fixed_args: Mapping[str, Any] = field(default_factory=dict)
-    """Action arguments the model never sets."""
-
-    def resource_arguments(self, resource: Any) -> type[BaseModel]:
-        if isinstance(self.arguments, type):
-            return self.arguments
-        return self.arguments(resource)
-
-
-@dataclass(frozen=True, slots=True)
-class SkillReference:
-    """One resource a skill declares, as written in ``metadata.resources``."""
-
-    key: str
-    access: ResourceAccess
-
-
-class ResourceKindSpec[R](ABC):
-    """How one resource kind is loaded, named, described and pinned."""
+class ResourceKindSpec(ABC):
+    """How one resource kind is bound, loaded and turned into tools."""
 
     kind: ClassVar[ResourceKind]
     pinned_arg: ClassVar[str]
@@ -95,7 +54,7 @@ class ResourceKindSpec[R](ABC):
         session: AsyncSession,
         workspace_id: WorkspaceID,
         resource_ids: Collection[uuid.UUID],
-    ) -> dict[uuid.UUID, R]:
+    ) -> dict[uuid.UUID, LoadedResource]:
         """Load resources by ID, scoped to the workspace."""
 
     @abstractmethod
@@ -110,19 +69,6 @@ class ResourceKindSpec[R](ABC):
         keys: Collection[str],
     ) -> dict[str, uuid.UUID]:
         """Map reference keys to resource IDs; unresolved keys are omitted."""
-
-    @abstractmethod
-    def name(self, resource: R) -> str:
-        """Name shown in the UI and used for tool names."""
-
-    def describe(self, resource: R) -> str:
-        """Sentence naming the resource for tool descriptions."""
-        return f"{self.kind.value.capitalize()} {self.name(resource)}."
-
-    def pinned_value(self, resource_id: uuid.UUID, resource: R) -> str:
-        """Value of ``pinned_arg`` for the resource, read at call time."""
-        del resource
-        return str(resource_id)
 
     def operation(self, name: str) -> ResourceOperation | None:
         return next((op for op in self.operations if op.name == name), None)

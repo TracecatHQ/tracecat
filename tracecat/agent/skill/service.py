@@ -1583,7 +1583,7 @@ class SkillService(SkillBindingService):
             name=manifest_name,
             description=validation.description,
             resources=(
-                validation.resources.model_dump(mode="json")
+                validation.resources.stored()
                 if validation.resources is not None
                 else None
             ),

@@ -8,7 +8,8 @@ import jwt
 import pytest
 
 from tracecat import config
-from tracecat.agent.resources.types import ResourceKind, ResourceToolGrant
+from tracecat.agent.resources.enums import ResourceKind
+from tracecat.agent.resources.types import ResourceToolGrant
 from tracecat.agent.tokens import (
     AGENT_OTEL_TOKEN_AUDIENCE,
     AGENT_OTEL_TOKEN_ISSUER,

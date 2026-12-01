@@ -3,23 +3,31 @@
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
+from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_ee.agent.activities import BuildToolDefsResult
 from tracecat_ee.agent.workflows.durable import _approved_internal_tool_name
+from tracecat_registry.core import cases as core_cases
+from tracecat_registry.core import table as core_table
 
 from tracecat.agent.common.types import MCPToolDefinition
 from tracecat.agent.resources import tools
-from tracecat.agent.resources.names import (
-    granted_operation,
-    resource_id_hash,
+from tracecat.agent.resources.enums import (
+    ResourceAccess,
+    ResourceKind,
+    ResourceToolErrorCode,
+)
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.kinds import RESOURCE_KINDS, granted_operation
+from tracecat.agent.resources.names import resource_id_hash
+from tracecat.agent.resources.policy import (
     resource_rule_names,
     resource_tool_approvals,
     stale_resource_rules,
 )
-from tracecat.agent.resources.spec import ResourceToolError, ResourceToolErrorCode
 from tracecat.agent.resources.tools import (
     ResourceToolBuild,
     build_resource_tools,
@@ -27,9 +35,8 @@ from tracecat.agent.resources.tools import (
     resource_tool_call_args,
 )
 from tracecat.agent.resources.types import (
-    ResourceAccess,
     ResourceBinding,
-    ResourceKind,
+    ResourceOperation,
     ResourceToolGrant,
     merge_resource_bindings,
 )
@@ -140,9 +147,9 @@ async def test_write_binding_types_columns_and_hides_pinned_arg(
     assert insert.parameters_json_schema["additionalProperties"] is False
     assert "table" not in insert.parameters_json_schema["properties"]
     row = _schema(insert, "row_data")
-    assert {k: v["type"] for k, v in row["properties"].items()} == {
-        "title": "string",
-        "score": "integer",
+    assert row["properties"] == {
+        "title": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "score": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
     }
     assert row["additionalProperties"] is False
     assert granted_operation(build.grants[names["update_row"]]).action == (
@@ -151,7 +158,7 @@ async def test_write_binding_types_columns_and_hides_pinned_arg(
 
 
 @pytest.mark.anyio
-async def test_row_data_is_typed_and_omitted_columns_stay_unset(
+async def test_row_data_passes_through_for_the_tables_service_to_validate(
     tables: TablesService, svc_workspace: Workspace
 ) -> None:
     table = await _alerts(tables)
@@ -159,22 +166,95 @@ async def test_row_data_is_typed_and_omitted_columns_stay_unset(
         [_table_binding(table, ResourceAccess.WRITE)], workspace_id=svc_workspace.id
     )
     grant = build.grants[_names(build)["update_row"]]
-    row_id = uuid.uuid4()
+    row_id = str(uuid.uuid4())
 
-    args = await resource_tool_call_args(
-        grant,
-        {"row_id": str(row_id), "row_data": {"score": 3}},
-        workspace_id=svc_workspace.id,
-    )
-    assert args == {"row_id": str(row_id), "row_data": {"score": 3}, "table": "alerts"}
+    # Clearing a nullable column and exact decimals reach the service unchanged.
+    for row_data in ({"score": None}, {"score": "12345678901234567890.123456"}):
+        args = await resource_tool_call_args(
+            grant,
+            {"row_id": row_id, "row_data": row_data},
+            workspace_id=svc_workspace.id,
+        )
+        assert args == {"row_id": row_id, "row_data": row_data, "table": "alerts"}
 
     with pytest.raises(ResourceToolError) as exc:
         await resource_tool_call_args(
-            grant,
-            {"row_id": str(row_id), "row_data": {"missing": 1}},
-            workspace_id=svc_workspace.id,
+            grant, {"row_id": row_id, "extra": 1}, workspace_id=svc_workspace.id
         )
     assert exc.value.code == ResourceToolErrorCode.INVALID_ARGUMENTS
+
+
+@pytest.mark.anyio
+async def test_insert_schema_requires_non_nullable_columns_without_default(
+    tables: TablesService, svc_workspace: Workspace
+) -> None:
+    table = await tables.create_table(
+        TableCreate(
+            name="assets",
+            columns=[
+                TableColumnCreate(name="host", type=SqlType.TEXT, nullable=False),
+                TableColumnCreate(
+                    name="tier", type=SqlType.SELECT, options=["gold", "silver"]
+                ),
+                TableColumnCreate(name="cost", type=SqlType.NUMERIC),
+            ],
+        )
+    )
+    build = await build_resource_tools(
+        [_table_binding(table, ResourceAccess.WRITE)], workspace_id=svc_workspace.id
+    )
+    names = _names(build)
+
+    insert = _schema(build.definitions[names["insert_row"]], "row_data")
+    assert insert["required"] == ["host"]
+    assert insert["properties"]["host"] == {"type": "string"}
+    assert insert["properties"]["tier"]["anyOf"][0] == {
+        "type": "string",
+        "enum": ["gold", "silver"],
+    }
+    assert insert["properties"]["cost"]["anyOf"][0] == {"type": ["number", "string"]}
+    assert "required" not in _schema(build.definitions[names["update_row"]], "row_data")
+
+
+def _schema_leaves(schema: Any) -> tuple[set[str], set[str]]:
+    """JSON types and enum values anywhere in a schema."""
+    types: set[str] = set()
+    values: set[str] = set()
+    if isinstance(schema, dict):
+        match schema.get("type"):
+            case str() as kind:
+                types.add(kind)
+            case list() as kinds:
+                types.update(kinds)
+        values.update(str(v) for v in schema.get("enum", ()))
+        for child in schema.values():
+            child_types, child_values = _schema_leaves(child)
+            types |= child_types
+            values |= child_values
+    elif isinstance(schema, list):
+        for child in schema:
+            child_types, child_values = _schema_leaves(child)
+            types |= child_types
+            values |= child_values
+    return types, values
+
+
+_ACTION_MODULES = {"core.cases": core_cases, "core.table": core_table}
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [op for spec in RESOURCE_KINDS.values() for op in spec.operations],
+    ids=lambda op: op.action,
+)
+def test_arguments_match_their_action_parameters(operation: ResourceOperation) -> None:
+    namespace, function = operation.action.rsplit(".", 1)
+    parameters = get_type_hints(vars(_ACTION_MODULES[namespace])[function])
+    for name, field in operation.arguments.model_fields.items():
+        assert name in parameters, f"{operation.action} has no '{name}'"
+        assert _schema_leaves(
+            TypeAdapter(field.annotation).json_schema()
+        ) == _schema_leaves(TypeAdapter(parameters[name]).json_schema()), name
 
 
 @pytest.mark.anyio
@@ -310,6 +390,16 @@ async def test_case_tools_pin_case_id(
             workspace_id=svc_workspace.id,
         )
     assert exc.value.code == ResourceToolErrorCode.PINNED_ARGUMENT
+
+    # Action parameters a resource tool does not expose stay unreachable.
+    update = build.grants[_names(build)["update"]]
+    for grant_, hidden in (
+        (grant, {"content": "x", "workflow_id": str(uuid.uuid4())}),
+        (update, {"verdict": "true_positive"}),
+    ):
+        with pytest.raises(ResourceToolError) as exc:
+            await resource_tool_call_args(grant_, hidden, workspace_id=svc_workspace.id)
+        assert exc.value.code == ResourceToolErrorCode.INVALID_ARGUMENTS
 
 
 def test_unknown_operation_is_rejected() -> None:

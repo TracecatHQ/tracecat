@@ -6,11 +6,11 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from tracecat.agent.resources.types import ResourceAccess
+from tracecat.agent.resources.enums import ResourceAccess
 
 if TYPE_CHECKING:
     from tracecat.db.models import MCPIntegration, SkillVersion
@@ -103,3 +103,31 @@ class SkillResources(BaseModel):
     cases: list[SkillCaseResource] = Field(
         default_factory=list, max_length=MAX_SKILL_RESOURCES
     )
+
+    def stored(self) -> StoredSkillResources:
+        """Shape kept in ``skill_version.resources``."""
+        return {
+            "tables": [
+                {"name": table.name, "access": table.access} for table in self.tables
+            ],
+            "cases": [
+                {"id": str(case.id), "access": case.access} for case in self.cases
+            ],
+        }
+
+
+class StoredSkillTable(TypedDict):
+    name: str
+    access: ResourceAccess
+
+
+class StoredSkillCase(TypedDict):
+    id: str
+    access: ResourceAccess
+
+
+class StoredSkillResources(TypedDict):
+    """``skill_version.resources`` JSONB; read back with ``SkillResources``."""
+
+    tables: list[StoredSkillTable]
+    cases: list[StoredSkillCase]

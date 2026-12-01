@@ -18,18 +18,16 @@ from tracecat.agent.mcp.utils import (
     action_name_to_mcp_tool_name,
     sanitize_tool_description,
 )
+from tracecat.agent.resources.enums import ResourceKind, ResourceToolErrorCode
+from tracecat.agent.resources.exceptions import ResourceToolError
 from tracecat.agent.resources.kinds import (
     RESOURCE_KINDS,
     LoadedResources,
+    granted_operation,
     load_resources,
 )
-from tracecat.agent.resources.names import granted_operation, resource_tool_names
-from tracecat.agent.resources.spec import ResourceToolError, ResourceToolErrorCode
-from tracecat.agent.resources.types import (
-    ResourceBinding,
-    ResourceKind,
-    ResourceToolGrant,
-)
+from tracecat.agent.resources.names import resource_tool_names
+from tracecat.agent.resources.types import ResourceBinding, ResourceToolGrant
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.contexts import ctx_role
 from tracecat.db.engine import get_async_session_context_manager
@@ -54,15 +52,11 @@ def _describe(
         if resource is None:
             continue
         operation = granted_operation(grant)
-        description = (
-            f"{operation.summary}. {RESOURCE_KINDS[grant.kind].describe(resource)}"
-        )
+        description = f"{operation.summary}. {resource.description}"
         definitions[name] = MCPToolDefinition(
             name=name,
             description=sanitize_tool_description(description),
-            parameters_json_schema=operation.resource_arguments(
-                resource
-            ).model_json_schema(),
+            parameters_json_schema=resource.arguments(operation).model_json_schema(),
         )
     return definitions
 
@@ -142,7 +136,7 @@ async def resource_tool_call_args(
             code=ResourceToolErrorCode.RESOURCE_NOT_FOUND,
         )
     try:
-        validated = operation.resource_arguments(resource).model_validate(dict(args))
+        validated = resource.arguments(operation).model_validate(dict(args))
     except ValidationError as e:
         raise ResourceToolError(
             f"Invalid arguments: {e}", code=ResourceToolErrorCode.INVALID_ARGUMENTS
@@ -151,7 +145,7 @@ async def resource_tool_call_args(
     return {
         **validated.model_dump(mode="json"),
         **operation.fixed_args,
-        spec.pinned_arg: spec.pinned_value(grant.resource_id, resource),
+        spec.pinned_arg: resource.pinned_value,
     }
 
 

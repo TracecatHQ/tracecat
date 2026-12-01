@@ -14,13 +14,11 @@ from tracecat.agent.preset.schemas import (
     AgentPresetSkillResourceBindingRead,
 )
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
+from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.resources.kinds import RESOURCE_KINDS, load_resources
-from tracecat.agent.resources.names import resource_rule_names, resource_tool_names
-from tracecat.agent.resources.types import (
-    ResourceAccess,
-    ResourceBinding,
-    merge_resource_bindings,
-)
+from tracecat.agent.resources.names import resource_tool_names
+from tracecat.agent.resources.policy import resource_rule_names
+from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.types import SkillResources
 from tracecat.db.models import AgentPresetVersionResource, SkillVersion
 from tracecat.exceptions import TracecatValidationError
@@ -126,9 +124,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
         return [
             AgentPresetResourceBindingRead(
                 **binding.model_dump(),
-                name=RESOURCE_KINDS[binding.kind].name(
-                    found[(binding.kind, binding.resource_id)]
-                ),
+                name=found[(binding.kind, binding.resource_id)].name,
                 tools=[
                     AgentPresetResourceToolRead(
                         name=name,

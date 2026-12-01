@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
-from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.resources.spec import (
-    ResourceKindSpec,
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
+from tracecat.agent.resources.spec import ResourceKindSpec
+from tracecat.agent.resources.types import (
+    LoadedResource,
     ResourceOperation,
     SkillReference,
 )
-from tracecat.agent.resources.types import ResourceAccess, ResourceKind
 from tracecat.agent.skill.types import SkillResources
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.db.models import AgentPresetVersionResource, Case
@@ -46,13 +46,14 @@ class _CreateCommentArguments(BaseModel):
     content: str = Field(min_length=1, description="Comment text.")
 
 
-@dataclass(frozen=True, slots=True)
-class CaseResource:
-    id: uuid.UUID
-    case_number: int
+def _loaded_case(case_id: uuid.UUID, case_number: int) -> LoadedResource:
+    name = f"CASE-{case_number:04d}"
+    return LoadedResource(
+        name=name, description=f"Case {name}.", pinned_value=str(case_id)
+    )
 
 
-class CaseResourceKind(ResourceKindSpec[CaseResource]):
+class CaseResourceKind(ResourceKindSpec):
     kind = ResourceKind.CASE
     pinned_arg = "case_id"
     binding_column = AgentPresetVersionResource.__table__.c.case_id
@@ -92,13 +93,13 @@ class CaseResourceKind(ResourceKindSpec[CaseResource]):
         session: AsyncSession,
         workspace_id: WorkspaceID,
         resource_ids: Collection[uuid.UUID],
-    ) -> dict[uuid.UUID, CaseResource]:
+    ) -> dict[uuid.UUID, LoadedResource]:
         # Never load the summary: it is user text and must stay out of prompts.
         stmt = select(Case.id, Case.case_number).where(
             Case.workspace_id == workspace_id, Case.id.in_(resource_ids)
         )
         return {
-            case_id: CaseResource(id=case_id, case_number=number)
+            case_id: _loaded_case(case_id, number)
             for case_id, number in (await session.execute(stmt)).tuples()
         }
 
@@ -116,6 +117,3 @@ class CaseResourceKind(ResourceKindSpec[CaseResource]):
     ) -> dict[str, uuid.UUID]:
         found = await self.load(session, workspace_id, {uuid.UUID(key) for key in keys})
         return {str(case_id): case_id for case_id in found}
-
-    def name(self, resource: CaseResource) -> str:
-        return f"CASE-{resource.case_number:04d}"

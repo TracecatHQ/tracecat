@@ -7,23 +7,13 @@ schemas can share them.
 from __future__ import annotations
 
 import uuid
-from enum import StrEnum
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-
-class ResourceKind(StrEnum):
-    """Kind of workspace resource an agent can be bound to."""
-
-    TABLE = "table"
-    CASE = "case"
-
-
-class ResourceAccess(StrEnum):
-    """Access an agent has to a bound resource. Write includes read."""
-
-    READ = "read"
-    WRITE = "write"
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 
 
 class ResourceBinding(BaseModel):
@@ -62,3 +52,41 @@ def merge_resource_bindings(
             if current is None or binding.access == ResourceAccess.WRITE:
                 merged[key] = binding
     return list(merged.values())
+
+
+@dataclass(frozen=True, slots=True)
+class ResourceOperation:
+    """One tool a kind generates for a bound resource."""
+
+    name: str
+    access: ResourceAccess
+    action: str
+    summary: str
+    arguments: type[BaseModel]
+    """Argument model; a loaded resource may narrow it."""
+    fixed_args: Mapping[str, Any] = field(default_factory=dict)
+    """Action arguments the model never sets."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LoadedResource:
+    """A bound resource as its tools present it."""
+
+    name: str
+    """Shown in the UI and slugged into tool names."""
+    description: str
+    """Sentence naming the resource for tool descriptions."""
+    pinned_value: str
+    """Value of the kind's ``pinned_arg``, read at call time."""
+
+    def arguments(self, operation: ResourceOperation) -> type[BaseModel]:
+        """Argument model for one of this resource's operations."""
+        return operation.arguments
+
+
+@dataclass(frozen=True, slots=True)
+class SkillReference:
+    """One resource a skill declares, as written in ``metadata.resources``."""
+
+    key: str
+    access: ResourceAccess

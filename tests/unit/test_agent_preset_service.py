@@ -35,11 +35,8 @@ from tracecat.agent.preset.schemas import (
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.preset.types import SkillBindingSpec
-from tracecat.agent.resources.types import (
-    ResourceAccess,
-    ResourceBinding,
-    ResourceKind,
-)
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.schemas import (
     SkillCreate,
     SkillDraftPatch,
