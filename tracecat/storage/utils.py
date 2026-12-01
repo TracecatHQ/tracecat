@@ -200,6 +200,8 @@ async def cached_blob_download(sha256: str, bucket: str, key: str) -> bytes:
     cached = await _blob_cache.get(sha256)
     if cached is not None:
         logger.debug("Blob cache hit", sha256=sha256[:16])
+        # Yield once on cache hits so multi-blob gathers do not parse bursts back-to-back.
+        await asyncio.sleep(0)
         return cached
 
     content = await retry_storage_transport_error(

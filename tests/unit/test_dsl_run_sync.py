@@ -211,16 +211,21 @@ def test_run_sync_rejects_nested_call_on_shared_loop() -> None:
 def test_shutdown_run_sync_loop_restarts_cleanly_on_next_call() -> None:
     """Shutting down closes the old loop; subsequent run_sync lazily creates a new one."""
 
-    async def get_loop_id() -> int:
-        return id(asyncio.get_running_loop())
+    async def get_loop() -> asyncio.AbstractEventLoop:
+        return asyncio.get_running_loop()
 
-    first_loop_id = action.run_sync(get_loop_id())
+    first_loop = action.run_sync(get_loop())
+    assert not first_loop.is_closed()
+
     action.shutdown_run_sync_loop()
+    assert first_loop.is_closed()
+
     # Second shutdown is a safe no-op.
     action.shutdown_run_sync_loop()
 
-    second_loop_id = action.run_sync(get_loop_id())
-    assert second_loop_id != first_loop_id
+    second_loop = action.run_sync(get_loop())
+    assert second_loop is not first_loop
+    assert not second_loop.is_closed()
 
 
 @pytest.mark.anyio

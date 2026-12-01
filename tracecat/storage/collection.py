@@ -150,7 +150,7 @@ async def store_collection(
             items=chunk_items,
         )
         chunk_bytes = serialize_object(chunk.model_dump())
-        chunk_sha256 = compute_sha256(chunk_bytes)
+        chunk_sha256 = await _compute_collection_sha256(chunk_bytes)
         chunk_key = content_addressed_key(f"{prefix}/chunks/{i}.json", chunk_sha256)
 
         await blob.upload_file(
@@ -182,7 +182,7 @@ async def store_collection(
     manifest_bytes = serialize_object(
         manifest.model_dump(exclude={"chunks": {"__all__": {"created_at"}}})
     )
-    manifest_sha256 = compute_sha256(manifest_bytes)
+    manifest_sha256 = await _compute_collection_sha256(manifest_bytes)
     manifest_key = content_addressed_key(f"{prefix}/manifest.json", manifest_sha256)
 
     await blob.upload_file(
@@ -218,8 +218,16 @@ async def store_collection(
     )
 
 
-_COLLECTION_CPU_OFFLOAD_THRESHOLD_BYTES = 256 * 1024
+# Stay below TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES (128 KB default)
+# so externalized chunks/manifests offload GIL-releasing SHA-256 on both reads and writes.
+_COLLECTION_CPU_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
 _COLLECTION_MATERIALIZE_YIELD_EVERY = 64
+
+
+async def _compute_collection_sha256(content: bytes) -> str:
+    if len(content) >= _COLLECTION_CPU_OFFLOAD_THRESHOLD_BYTES:
+        return await asyncio.to_thread(compute_sha256, content)
+    return compute_sha256(content)
 
 
 def _verify_and_deserialize_collection_blob(

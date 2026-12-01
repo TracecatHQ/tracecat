@@ -27,7 +27,9 @@ from tracecat.storage.utils import (
     serialize_object,
 )
 
-_S3_CPU_OFFLOAD_THRESHOLD_BYTES = 256 * 1024
+# Stay below TRACECAT__RESULT_EXTERNALIZATION_THRESHOLD_BYTES (128 KB default)
+# so every externalized blob offloads GIL-releasing SHA-256 and yields on read.
+_S3_CPU_OFFLOAD_THRESHOLD_BYTES = 64 * 1024
 
 
 def _verify_and_deserialize_blob(
