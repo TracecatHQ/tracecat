@@ -16,16 +16,20 @@ import { workflowUuidToShortId } from "@/lib/workflow-ids"
 /**
  * Why a webhook trigger's targets can't change right now, or `undefined`
  * when they can. Without `trigger_targets` a webhook runs its own workflow
- * only; with it, wait mode on still holds it to that one workflow.
+ * only; with it, wait mode on still holds it to that one workflow. A webhook
+ * left with wait mode off after the plan lapsed keeps its targets editable,
+ * so the extra ones can be removed and wait mode turned back on.
  */
 export function webhookFixedTargets(
   trigger: TriggerRead,
   hasTriggerTargets: boolean
 ): string | undefined {
-  if (!hasTriggerTargets) {
+  const awaitable =
+    trigger.config.kind !== "webhook" || trigger.config.awaitable
+  if (!hasTriggerTargets && awaitable) {
     return "A webhook runs the workflow it belongs to. To run another workflow, use that workflow's webhook."
   }
-  if (trigger.config.kind === "webhook" && trigger.config.awaitable) {
+  if (awaitable) {
     return "Wait mode is on, so this webhook runs the workflow it belongs to only. Turn wait mode off below to add workflows and agents."
   }
   return undefined

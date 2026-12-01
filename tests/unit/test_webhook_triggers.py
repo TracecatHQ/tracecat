@@ -589,6 +589,13 @@ async def test_a_managed_webhook_toggles_in_the_tab_but_keeps_its_settings(
         )
     assert (await _webhook(session, workflow)).methods == ["POST"]
 
+    # Wait mode off would let the package's URL start other targets.
+    with pytest.raises(ManagedResourceLockedError):
+        await triggers.update_trigger(
+            created_id, TriggerUpdate(config=_config(workflow, awaitable=False))
+        )
+    assert (await _webhook(session, workflow)).awaitable is True
+
 
 async def test_a_rollout_landing_mid_request_still_hits_the_managed_check(
     monkeypatch: pytest.MonkeyPatch,

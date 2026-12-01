@@ -323,9 +323,9 @@ async def _guard_write(
     # Customers may toggle a managed workflow's webhook on and off; its other
     # settings come from the package. A toggle still takes the ownership lock,
     # so it cannot land while a rollout carries the old status forward. Wait
-    # mode is not in the package (or the Git sync file), so it is the
-    # customer's too.
-    if params.model_fields_set - {"status", "awaitable"}:
+    # mode counts as a setting: turning it off lets the package's webhook URL
+    # start other targets, so a managed workflow's webhook keeps it on.
+    if params.model_fields_set - {"status"}:
         await ensure_unmanaged(
             session,
             workspace_id=workspace_id,

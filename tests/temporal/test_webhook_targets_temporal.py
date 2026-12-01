@@ -204,7 +204,7 @@ async def test_a_request_starts_one_linked_run_per_target_and_a_retry_none(
     # The request died after its row was written (simulated: record only,
     # then let the lease run out). The dispatcher starts both targets.
     [recorded] = await targets._record(
-        outbox, svc_workspace.id, trigger.id, [WebhookEvent(body={"alert": "y"})]
+        outbox, svc_workspace.id, trigger.id, [[WebhookEvent(body={"alert": "y"})]]
     )
     await outbox.execute(
         update(EventOutbox)

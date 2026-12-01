@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import orjson
 from sqlalchemy import delete, func, insert, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,6 +82,19 @@ from tracecat.webhooks.schemas import (
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 _HANDLER = WebhookTriggerHandler()
+# One insert statement's share of a request: few enough rows to stay far
+# under asyncpg's 32,767 bind parameters (7 per row), and a bounded amount of
+# payload, since every event of an include_headers request repeats the raw body.
+_INSERT_CHUNK_ROWS = 500
+_INSERT_CHUNK_BYTES = 8 * 1024 * 1024
+MAX_REQUEST_EVENT_BYTES = 16 * 1024 * 1024
+"""Most bytes one request may queue. Every event of an ``include_headers``
+request repeats the raw body, so an NDJSON body grows with its line count;
+a Temporal run input over 2 MB fails to start anyway."""
+
+
+class WebhookEventsTooLargeError(Exception):
+    """A request's events add up to more than ``MAX_REQUEST_EVENT_BYTES``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,10 +137,15 @@ async def start_webhook_targets(
         One entry per (event, target): ``started``, ``queued`` (the dispatcher
         retries it) or ``dropped`` (it can never start, such as a workflow
         that was never published).
+
+    Raises:
+        WebhookEventsTooLargeError: The events add up to more than
+            ``MAX_REQUEST_EVENT_BYTES``; nothing is queued.
     """
+    chunks = _insert_chunks(events)
     role = trigger_service_role(workspace_id, organization_id)
     async with get_async_session_bypass_rls_context_manager() as session:
-        recorded = await _record(session, workspace_id, trigger_id, events)
+        recorded = await _record(session, workspace_id, trigger_id, chunks)
         context = await _load_context(session, recorded, role)
 
     deadline = asyncio.get_running_loop().time() + START_TIMEOUT_SECONDS
@@ -177,52 +196,86 @@ async def _record(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     trigger_id: uuid.UUID,
-    events: Sequence[WebhookEvent],
+    chunks: Sequence[Sequence[WebhookEvent]],
 ) -> list[_RecordedEvent]:
     """Write one leased ``event_outbox`` row per event and commit.
 
     The row counts this request as its first attempt, and its lease keeps the
-    dispatcher away while the request starts the targets.
+    dispatcher away while the request starts the targets. Rows go in chunks
+    (``_insert_chunks``) in one transaction, so a body of many NDJSON lines
+    stays under the driver's bind parameter limit and no one statement holds
+    every payload.
     """
-    if not events:
-        return []
-    result = await session.execute(
-        insert(EventOutbox)
-        .values(
-            [
-                {
-                    "workspace_id": workspace_id,
-                    "kind": TriggerKind.WEBHOOK.value,
-                    "trigger_id": trigger_id,
-                    # A request has no identity of its own (see module doc).
-                    "occurrence_key": uuid.uuid4().hex,
-                    "payload": dict(event),
-                    "attempts": 1,
-                    # clock_timestamp, as the dispatcher's claim does: the
-                    # lease value fences this request's finish.
-                    "next_attempt_at": func.clock_timestamp() + LEASE,
-                }
-                for event in events
-            ]
+    recorded: list[_RecordedEvent] = []
+    for chunk in chunks:
+        payloads = {uuid.uuid4().hex: dict(event) for event in chunk}
+        result = await session.execute(
+            insert(EventOutbox)
+            .values(
+                [
+                    {
+                        "workspace_id": workspace_id,
+                        "kind": TriggerKind.WEBHOOK.value,
+                        "trigger_id": trigger_id,
+                        # A request has no identity of its own (module doc).
+                        "occurrence_key": occurrence_key,
+                        "payload": payload,
+                        "attempts": 1,
+                        # clock_timestamp, as the dispatcher's claim does:
+                        # the lease value fences this request's finish.
+                        "next_attempt_at": func.clock_timestamp() + LEASE,
+                    }
+                    for occurrence_key, payload in payloads.items()
+                ]
+            )
+            .returning(
+                EventOutbox.id,
+                EventOutbox.occurrence_key,
+                EventOutbox.next_attempt_at,
+            )
         )
-        .returning(
-            EventOutbox.id,
-            EventOutbox.occurrence_key,
-            EventOutbox.payload,
-            EventOutbox.next_attempt_at,
+        recorded.extend(
+            _RecordedEvent(
+                id=row.id,
+                occurrence_key=row.occurrence_key,
+                payload=payloads[row.occurrence_key],
+                lease_until=row.next_attempt_at,
+            )
+            for row in result
         )
-    )
-    recorded = [
-        _RecordedEvent(
-            id=row.id,
-            occurrence_key=row.occurrence_key,
-            payload=row.payload,
-            lease_until=row.next_attempt_at,
-        )
-        for row in result
-    ]
     await session.commit()
     return sorted(recorded, key=lambda event: event.id)
+
+
+def _insert_chunks(events: Sequence[WebhookEvent]) -> list[list[WebhookEvent]]:
+    """Split events into insert statements of bounded rows and payload bytes.
+
+    Raises:
+        WebhookEventsTooLargeError: The events add up to more than
+            ``MAX_REQUEST_EVENT_BYTES``.
+    """
+    chunks: list[list[WebhookEvent]] = []
+    chunk: list[WebhookEvent] = []
+    chunk_bytes = 0
+    total_bytes = 0
+    for event in events:
+        size = len(orjson.dumps(event))
+        total_bytes += size
+        if total_bytes > MAX_REQUEST_EVENT_BYTES:
+            raise WebhookEventsTooLargeError(
+                f"The request would queue more than {MAX_REQUEST_EVENT_BYTES}"
+                " bytes of events"
+            )
+        if chunk and (
+            len(chunk) >= _INSERT_CHUNK_ROWS or chunk_bytes + size > _INSERT_CHUNK_BYTES
+        ):
+            chunks.append(chunk)
+            chunk, chunk_bytes = [], 0
+        chunk.append(event)
+        chunk_bytes += size
+    if chunk:
+        chunks.append(chunk)
+    return chunks
 
 
 async def _load_context(
@@ -373,10 +426,13 @@ async def _finish(
 def _run_entry(
     event: _RecordedEvent, target: Target, status: WebhookTargetRunStatus
 ) -> WebhookTargetRun:
-    """The response entry for one target: its fixed run ID and how it went."""
+    """The response entry for one target: its fixed run ID and how it went.
+
+    The caller is outside the workspace, so it gets no binding or preset IDs;
+    the workflow ID is in the run ID anyway.
+    """
     if isinstance(target, WorkflowTarget):
         return WebhookTargetRun(
-            binding_id=str(target.binding_id),
             target_type=TriggerTargetType.WORKFLOW.value,
             status=status,
             wf_id=WorkflowUUID.new(target.workflow_id).short(),
@@ -385,10 +441,8 @@ def _run_entry(
             ),
         )
     return WebhookTargetRun(
-        binding_id=str(target.binding_id),
         target_type=TriggerTargetType.AGENT.value,
         status=status,
-        agent_preset_id=str(target.agent_preset_id),
         session_id=str(trigger_run_uuid(target.binding_id, event.occurrence_key)),
     )
 

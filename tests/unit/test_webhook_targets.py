@@ -78,7 +78,7 @@ from tracecat.webhooks.dependencies import (
     validate_workflow_definition,
 )
 from tracecat.webhooks.router import router as webhook_router
-from tracecat.webhooks.schemas import WebhookUpdate
+from tracecat.webhooks.schemas import WebhookTargetRun, WebhookUpdate
 from tracecat.webhooks.targets import start_webhook_targets
 from tracecat.workflow.executions.enums import TriggerType
 
@@ -334,6 +334,15 @@ async def _outbox_rows(session: AsyncSession) -> list[EventOutbox]:
     )
 
 
+def _target(run: WebhookTargetRun) -> str:
+    """Which target a response entry is for: its workflow, or ``agent``."""
+    return run.get("wf_id") or "agent"
+
+
+def _wf(workflow_id: uuid.UUID) -> str:
+    return WorkflowUUID.new(workflow_id).short()
+
+
 # ----- Wait mode and targets -----
 
 
@@ -459,11 +468,16 @@ async def test_a_request_starts_every_target_once_and_leaves_no_row(
 
     assert await _outbox_rows(outbox) == []
     runs = response["runs"]
-    assert {run["binding_id"] for run in runs} == {
-        str(setup.own_binding),
-        str(setup.other_binding),
-        str(setup.agent_binding),
+    assert {_target(run) for run in runs} == {
+        _wf(setup.own),
+        _wf(setup.other),
+        "agent",
     }
+    # The caller is outside the workspace: no binding or preset IDs.
+    assert all(
+        set(run) <= {"target_type", "status", "wf_id", "wf_exec_id", "session_id"}
+        for run in runs
+    )
     assert {run["status"] for run in runs} == {"started"}
     calls = {
         call.kwargs["wf_id"]: call.kwargs for call in starts.workflow.await_args_list
@@ -475,12 +489,12 @@ async def test_a_request_starts_every_target_once_and_leaves_no_row(
         assert call["trigger_id"] == setup.trigger_id
         assert call["trigger_chain"] == [setup.trigger_id]
     # Every reported run ID is the fixed one a retry would derive.
-    by_binding = {run["binding_id"]: run for run in runs}
-    own_run = by_binding[str(setup.own_binding)]
+    by_target = {_target(run): run for run in runs}
+    own_run = by_target[_wf(setup.own)]
     assert own_run.get("wf_exec_id") == calls[WorkflowUUID.new(setup.own)]["wf_exec_id"]
     (agent_call,) = starts.agent.await_args_list
     (session_call,) = starts.create_session.await_args_list
-    agent_run = by_binding[str(setup.agent_binding)]
+    agent_run = by_target["agent"]
     assert agent_run.get("session_id") == str(session_call.args[0].id)
     occurrence_key = agent_call.kwargs["request_id"]
     assert session_call.args[0].id == trigger_run_uuid(
@@ -540,7 +554,7 @@ def test_a_workflow_schema_without_raw_body_gets_no_raw_body() -> None:
     assert webhook_handler.webhook_workflow_payload({"body": [1]}, None) == [1]
 
 
-async def test_ndjson_lines_are_one_event_each(
+async def test_events_start_their_targets_once_each(
     outbox: AsyncSession,
     triggers: TriggersService,
     svc_workspace: Workspace,
@@ -585,11 +599,11 @@ async def test_a_failed_start_is_queued_and_the_dispatcher_finishes_it(
         events=[WebhookEvent(body={"alert": "x"})],
     )
 
-    status = {run["binding_id"]: run["status"] for run in response["runs"]}
+    status = {_target(run): run["status"] for run in response["runs"]}
     assert status == {
-        str(setup.own_binding): "started",
-        str(setup.other_binding): "queued",
-        str(setup.agent_binding): "started",
+        _wf(setup.own): "started",
+        _wf(setup.other): "queued",
+        "agent": "started",
     }
     [row] = await _outbox_rows(outbox)
     assert row.attempts == 1
@@ -636,7 +650,7 @@ async def test_a_crash_after_the_row_is_written_is_finished_by_the_dispatcher(
         outbox,
         svc_workspace.id,
         setup.trigger_id,
-        [WebhookEvent(body={"alert": "x"})],
+        [[WebhookEvent(body={"alert": "x"})]],
     )
     assert starts.workflow.await_count == 0
     await outbox.execute(
@@ -660,6 +674,70 @@ async def test_a_crash_after_the_row_is_written_is_finished_by_the_dispatcher(
         "Triage the alert.", {"body": {"alert": "x"}}, AGENT_WEBHOOK_NOTICE
     )
     assert await _outbox_rows(outbox) == []
+
+
+async def test_many_events_are_written_in_chunks(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """More events than one statement holds are all written, in one commit."""
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+    monkeypatch.setattr(targets, "_INSERT_CHUNK_ROWS", 3)
+
+    recorded = await targets._record(
+        outbox,
+        svc_workspace.id,
+        setup.trigger_id,
+        targets._insert_chunks([WebhookEvent(body={"n": n}) for n in range(7)]),
+    )
+
+    assert [event.payload["body"]["n"] for event in recorded] == list(range(7))
+    assert len({event.occurrence_key for event in recorded}) == 7
+    assert len(await _outbox_rows(outbox)) == 7
+
+
+def test_insert_chunks_bound_rows_and_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(targets, "_INSERT_CHUNK_BYTES", 100)
+    big = WebhookEvent(body=None, headers={}, raw_body="x" * 80)
+    chunks = targets._insert_chunks([big, big, big])
+    assert [len(chunk) for chunk in chunks] == [1, 1, 1]
+    monkeypatch.setattr(targets, "_INSERT_CHUNK_BYTES", 10_000)
+    monkeypatch.setattr(targets, "_INSERT_CHUNK_ROWS", 2)
+    assert [len(c) for c in targets._insert_chunks([big] * 5)] == [2, 2, 1]
+
+
+async def test_a_request_too_large_to_queue_is_refused_whole(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+    monkeypatch.setattr(targets, "MAX_REQUEST_EVENT_BYTES", 1_000)
+    event = WebhookEvent(body=None, headers={}, raw_body="x" * 400)
+
+    with pytest.raises(targets.WebhookEventsTooLargeError):
+        await start_webhook_targets(
+            workspace_id=svc_workspace.id,
+            organization_id=svc_workspace.organization_id,
+            trigger_id=setup.trigger_id,
+            events=[event, event, event],
+        )
+
+    assert await _outbox_rows(outbox) == []
+    assert starts.workflow.await_count == 0
+
+
+def test_stopped_event_redaction_reaches_nested_values() -> None:
+    values = webhook_handler._redaction_values(
+        {"body": [{"user": {"token": "nested-secret"}}], "raw_body": "raw"}
+    )
+    assert {"nested-secret", "raw"} <= set(values.values())
 
 
 async def test_a_resent_request_is_a_new_event(
@@ -700,7 +778,7 @@ async def test_without_trigger_targets_only_the_own_workflow_starts(
         events=[WebhookEvent(body={"alert": "x"})],
     )
 
-    assert [run["binding_id"] for run in response["runs"]] == [str(setup.own_binding)]
+    assert [_target(run) for run in response["runs"]] == [_wf(setup.own)]
     (call,) = starts.workflow.await_args_list
     assert call.kwargs["wf_id"] == WorkflowUUID.new(setup.own)
     assert starts.agent.await_count == 0
@@ -734,9 +812,9 @@ async def test_offline_targets_and_unstartable_ones_are_skipped(
         events=[WebhookEvent(body={"alert": "x"})],
     )
 
-    assert {run["binding_id"]: run["status"] for run in response["runs"]} == {
-        str(setup.own_binding): "started",
-        str(setup.agent_binding): "dropped",
+    assert {_target(run): run["status"] for run in response["runs"]} == {
+        _wf(setup.own): "started",
+        "agent": "dropped",
     }
     assert await _outbox_rows(outbox) == []
 
@@ -876,17 +954,31 @@ def test_wait_mode_off_starts_the_targets(route: Route) -> None:
     assert call.kwargs["events"] == [{"body": {"alert": "x"}}]
 
 
-def test_wait_mode_off_splits_ndjson_into_events(route: Route) -> None:
+def test_a_request_too_large_answers_413(route: Route) -> None:
+    route.awaitable = False
+    route.started.side_effect = targets.WebhookEventsTooLargeError("too big")
+
+    response = route.client.post(_url(), json={"alert": "x"})
+
+    assert response.status_code == 413
+    assert "wait mode off" in response.json()["detail"]
+
+
+def test_wait_mode_off_batches_ndjson_as_today(route: Route) -> None:
     route.awaitable = False
 
     route.client.post(
         _url(),
-        content=b'{"n": 1}\n{"n": 2}',
+        content=b"\n".join(b'{"n": %d}' % n for n in range(1, 10)),
         headers={"content-type": "application/x-ndjson"},
     )
 
     (call,) = route.started.await_args_list
-    assert call.kwargs["events"] == [{"body": {"n": 1}}, {"body": {"n": 2}}]
+    # Batches of 8 lines, each a list, as on today's path.
+    assert call.kwargs["events"] == [
+        {"body": [{"n": n} for n in range(1, 9)]},
+        {"body": [{"n": 9}]},
+    ]
 
 
 @pytest.mark.parametrize("suffix", ["/wait", "/draft"])

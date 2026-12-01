@@ -71,7 +71,7 @@ WAIT_MODE_ON_REFUSES_TARGETS = (
 
 
 class WebhookEvent(TypedDict):
-    """One webhook request (or one NDJSON line) as its ``event_outbox`` row keeps it.
+    """One webhook request (or 8 NDJSON lines) as its ``event_outbox`` row keeps it.
 
     ``headers`` and ``raw_body`` are present only when the webhook includes
     headers. Workflow targets get today's run input built from it
@@ -422,13 +422,18 @@ async def check_targets_change(
 
 
 def _redaction_values(payload: dict[str, Any]) -> dict[str, Any]:
-    """The event's own strings, flat, so ``stopped_error`` can blank them."""
-    values: dict[str, Any] = dict(payload.get("headers") or {})
-    if isinstance(raw_body := payload.get("raw_body"), str):
-        values["raw_body"] = raw_body
-    if isinstance(body := payload.get("body"), dict):
-        values.update(body)
-    return values
+    """Every string in the event, at any depth, so ``stopped_error`` blanks them."""
+    strings: list[str] = []
+    pending: list[Any] = [payload]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            strings.append(value)
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return {str(i): each for i, each in enumerate(strings)}
 
 
 def _webhook_update(

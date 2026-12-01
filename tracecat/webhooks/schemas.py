@@ -35,18 +35,16 @@ class WebhookTargetRun(TypedDict):
     workflow or a deleted agent preset).
     """
 
-    binding_id: str
     target_type: Literal["workflow", "agent"]
     status: WebhookTargetRunStatus
     wf_id: NotRequired[str]
     wf_exec_id: NotRequired[str]
-    agent_preset_id: NotRequired[str]
     session_id: NotRequired[str]
 
 
 class WebhookTargetsResponse(TypedDict):
     """The answer to a request to a webhook with wait mode off: one entry per
-    started target, for each event (one per NDJSON line)."""
+    started target, for each event (one per batch of 8 NDJSON lines)."""
 
     message: str
     runs: list[WebhookTargetRun]

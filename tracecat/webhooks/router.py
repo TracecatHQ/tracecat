@@ -69,7 +69,11 @@ from tracecat.webhooks.schemas import (
     WebhookWaitErrorResponse,
     WebhookWaitFailureDetail,
 )
-from tracecat.webhooks.targets import start_webhook_targets
+from tracecat.webhooks.targets import (
+    MAX_REQUEST_EVENT_BYTES,
+    WebhookEventsTooLargeError,
+    start_webhook_targets,
+)
 from tracecat.workflow.executions.enums import TriggerType
 from tracecat.workflow.executions.schemas import (
     WorkflowExecutionCreateResponse,
@@ -585,8 +589,8 @@ async def _start_targets(
 
     The events carry what today's run input is built from: the body, and with
     ``include_headers`` the headers (the webhook's own API key left out) and
-    the raw body. An NDJSON body is one event per line, as today it is one
-    run per line.
+    the raw body. An NDJSON body is one event per batch of 8 lines, as today
+    it is one run per batch.
     """
     role = ctx_role.get()
     if role is None or role.workspace_id is None or role.organization_id is None:
@@ -595,8 +599,10 @@ async def _start_targets(
             detail="Unauthorized webhook request",
         )
     mime_type = parse_content_type(content_type)[0] if content_type else ""
-    bodies = (
-        payload
+    # NDJSON runs in batches of 8 lines, each run getting its batch as a
+    # list, as on today's path.
+    bodies: list[TriggerInputs | None] = (
+        [list(batch) for batch in batched(payload, 8)]
         if mime_type in NDJSON_CONTENT_TYPES and isinstance(payload, list)
         else [payload]
     )
@@ -616,12 +622,22 @@ async def _start_targets(
             event["headers"] = headers
             event["raw_body"] = raw_body
         events.append(event)
-    response = await start_webhook_targets(
-        workspace_id=role.workspace_id,
-        organization_id=role.organization_id,
-        trigger_id=trigger_id,
-        events=events,
-    )
+    try:
+        response = await start_webhook_targets(
+            workspace_id=role.workspace_id,
+            organization_id=role.organization_id,
+            trigger_id=trigger_id,
+            events=events,
+        )
+    except WebhookEventsTooLargeError as e:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=(
+                "The request is too large for a webhook with wait mode off:"
+                f" its events may add up to {MAX_REQUEST_EVENT_BYTES} bytes."
+                " Send fewer NDJSON lines per request."
+            ),
+        ) from e
     try:
         set_current_span_attributes(
             {
