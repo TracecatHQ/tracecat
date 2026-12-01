@@ -21,7 +21,7 @@ const POPOVER_COPY: Record<
   },
   workflow: {
     loading: "Loading workflows...",
-    empty: "No task actions found",
+    empty: "No response actions found",
     locked: "Workflow commands are an Enterprise feature",
     error: "Could not load workflows. Try again.",
   },

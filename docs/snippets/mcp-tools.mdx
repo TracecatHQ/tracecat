@@ -422,7 +422,7 @@
 </ResponseField>
 
 <ResponseField name="create_case_comment" type="tool">
-  Create a new comment on a case. Provide `parent_id` to reply to an existing comment, or `task_action_id` to run a task action from the comment the way a `/` command does.
+  Create a new comment on a case. Provide `parent_id` to reply to an existing comment, or `response_action_id` to run a response action from the comment the way a `/` command does.
 </ResponseField>
 
 <ResponseField name="update_case_comment" type="tool">
@@ -461,18 +461,18 @@
   List activity events for a case. Events are system-generated audit entries that track every change to a case — status changes, priority changes, assignee changes, comments, tasks, tags, field changes, etc.
 </ResponseField>
 
-<ResponseField name="list_task_actions" type="tool">
-  List task actions: the workflows and registry actions that case tasks and comment slash commands may run.
+<ResponseField name="list_response_actions" type="tool">
+  List response actions: the workflows and registry actions that case tasks and comment slash commands may run.
 </ResponseField>
 
-<ResponseField name="create_task_action" type="tool">
-  Add a workflow or registry action to the workspace's task actions.
+<ResponseField name="create_response_action" type="tool">
+  Add a workflow or registry action to the workspace's response actions.
 
-  Only task actions can be attached to case tasks or run from comment slash commands. Provide exactly one of ``workflow_id`` or ``action_name``.
+  Only response actions can be attached to case tasks or run from comment slash commands. Provide exactly one of ``workflow_id`` or ``action_name``.
 </ResponseField>
 
-<ResponseField name="update_task_action" type="tool">
-  Replace the default arguments of an action task action.
+<ResponseField name="update_response_action" type="tool">
+  Replace the default arguments of a response action that runs a registry action.
 </ResponseField>
 
 <ResponseField name="list_case_tags" type="tool">

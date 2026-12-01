@@ -6,7 +6,7 @@ import {
   type ReactNode,
   useState,
 } from "react"
-import type { TaskActionRead } from "@/client"
+import type { ResponseActionRead } from "@/client"
 import { getIcon } from "@/components/icons"
 import {
   Command,
@@ -26,11 +26,11 @@ import { cn } from "@/lib/utils"
 
 /** Props for {@link CaseTaskWorkflowCommand}. */
 export interface CaseTaskWorkflowCommandProps {
-  /** The workspace's task actions: the only things a task may run. */
-  taskActions: readonly TaskActionRead[]
-  /** The task's task action ID; `null` selects "No action". */
+  /** The workspace's response actions: the only things a task may run. */
+  responseActions: readonly ResponseActionRead[]
+  /** The task's response action ID; `null` selects "No action". */
   value: string | null
-  onSelect: (taskActionId: string | null) => void
+  onSelect: (responseActionId: string | null) => void
   /**
    * Handles Escape inside the palette. Leave unset to let Escape reach the
    * surrounding menu, which closes itself.
@@ -39,13 +39,13 @@ export interface CaseTaskWorkflowCommandProps {
 }
 
 /**
- * The task action palette: a search input over "No action" and the
- * workspace's task actions (workflows and registry actions), with the alias
+ * The response action palette: a search input over "No action" and the
+ * workspace's response actions (workflows and registry actions), with the alias
  * or action name beside the title and a trailing check on the current one. Hosted by {@link CaseTaskWorkflowPicker} in the composer
  * and inline in the task row's "Set workflow" submenu.
  */
 export function CaseTaskWorkflowCommand({
-  taskActions,
+  responseActions,
   value,
   onSelect,
   onEscape,
@@ -64,10 +64,12 @@ export function CaseTaskWorkflowCommand({
     event.stopPropagation()
   }
 
-  const workflowItems = taskActions.filter((item) => item.kind === "workflow")
-  const actionItems = taskActions.filter((item) => item.kind === "action")
+  const workflowItems = responseActions.filter(
+    (item) => item.kind === "workflow"
+  )
+  const actionItems = responseActions.filter((item) => item.kind === "action")
 
-  function renderItem(item: TaskActionRead) {
+  function renderItem(item: ResponseActionRead) {
     const hint =
       item.kind === "workflow" ? item.workflow_alias : item.action_name
     return (
@@ -97,12 +99,12 @@ export function CaseTaskWorkflowCommand({
     <Command aria-label="Set action" onKeyDown={handleKeyDown}>
       <CommandInput
         autoFocus
-        placeholder="Search task actions…"
+        placeholder="Search response actions…"
         className="text-xs"
       />
       <CommandList className="max-h-[min(300px,calc(var(--radix-popper-available-height,100vh)-3rem))]">
         <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
-          No task actions found.
+          No response actions found.
         </CommandEmpty>
         <CommandGroup>
           <WorkflowCommandItem
@@ -131,9 +133,10 @@ export function CaseTaskWorkflowCommand({
             </CommandGroup>
           </>
         )}
-        {taskActions.length === 0 && (
+        {responseActions.length === 0 && (
           <p className="px-3 pb-3 pt-1 text-[11px] text-muted-foreground">
-            Add workflows or actions under Task actions to run them from a task.
+            Add workflows or actions under Response actions to run them from a
+            task.
           </p>
         )}
       </CommandList>
@@ -189,7 +192,7 @@ export interface CaseTaskWorkflowPickerProps
 
 /** {@link CaseTaskWorkflowCommand} in a popover opened by `children`. */
 export function CaseTaskWorkflowPicker({
-  taskActions,
+  responseActions,
   value,
   onSelect,
   children,
@@ -205,11 +208,11 @@ export function CaseTaskWorkflowPicker({
         onClick={(e) => e.stopPropagation()}
       >
         <CaseTaskWorkflowCommand
-          taskActions={taskActions}
+          responseActions={responseActions}
           value={value}
-          onSelect={(taskActionId) => {
+          onSelect={(responseActionId) => {
             setOpen(false)
-            onSelect(taskActionId)
+            onSelect(responseActionId)
           }}
           onEscape={() => setOpen(false)}
         />

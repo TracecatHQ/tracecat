@@ -1,10 +1,10 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Task actions",
+  title: "Response actions",
 }
 
-export default function TaskActionsLayout({
+export default function ResponseActionsLayout({
   children,
 }: {
   children: React.ReactNode

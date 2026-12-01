@@ -2,9 +2,9 @@
 
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
-import { TaskActionsDashboard } from "@/components/task-actions/task-actions-dashboard"
+import { ResponseActionsDashboard } from "@/components/response-actions/response-actions-dashboard"
 
-export default function WorkspaceTaskActionsPage() {
+export default function WorkspaceResponseActionsPage() {
   const canReadCases = useScopeCheck("case:read")
 
   if (canReadCases === undefined) {
@@ -18,7 +18,7 @@ export default function WorkspaceTaskActionsPage() {
   return (
     <div className="size-full overflow-auto">
       <div className="flex h-full flex-col">
-        <TaskActionsDashboard />
+        <ResponseActionsDashboard />
       </div>
     </div>
   )

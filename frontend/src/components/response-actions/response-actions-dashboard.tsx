@@ -12,7 +12,11 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { useState } from "react"
-import type { ApiError, TaskActionRead, TaskActionSortBy } from "@/client"
+import type {
+  ApiError,
+  ResponseActionRead,
+  ResponseActionSortBy,
+} from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   CatalogHeader,
@@ -26,7 +30,7 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { TaskActionInputsDialog } from "@/components/task-actions/task-action-inputs-dialog"
+import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
 import { RowTimestamps } from "@/components/timestamps"
 import {
   AlertDialog,
@@ -64,14 +68,16 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { useDebounce } from "@/hooks/use-debounce"
 import {
-  useTaskActionMutations,
-  useTaskActions,
-} from "@/hooks/use-task-actions"
+  useResponseActionMutations,
+  useResponseActions,
+} from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type KindFilter = "all" | "workflow" | "action"
 
-const TASK_ACTION_SORT_OPTIONS: Array<ListSortFieldOption<TaskActionSortBy>> = [
+const RESPONSE_ACTION_SORT_OPTIONS: Array<
+  ListSortFieldOption<ResponseActionSortBy>
+> = [
   { value: "name", label: "Name", icon: CaseSensitiveIcon },
   { value: "created_at", label: "Created", icon: ClockPlusIcon },
   { value: "updated_at", label: "Updated", icon: PencilLineIcon },
@@ -84,38 +90,38 @@ const ACTION_TYPE_LABELS: Record<string, string> = {
 
 const badgeClassName = "h-5 px-2 text-[10px] font-normal"
 
-/** The task actions list: the workflows and actions tasks and comment commands may run. */
-export function TaskActionsDashboard() {
+/** The response actions list: the workflows and actions tasks and comment commands may run. */
+export function ResponseActionsDashboard() {
   const workspaceId = useWorkspaceId()
   const canManage = useScopeCheck("workflow:update") === true
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch] = useDebounce(searchQuery, 300)
   const [kindFilter, setKindFilter] = useState<KindFilter>("all")
-  const [sort, setSort] = useState<ListSortValue<TaskActionSortBy>>({
+  const [sort, setSort] = useState<ListSortValue<ResponseActionSortBy>>({
     field: "name",
     direction: "asc",
   })
-  const [pendingDelete, setPendingDelete] = useState<TaskActionRead | null>(
+  const [pendingDelete, setPendingDelete] = useState<ResponseActionRead | null>(
     null
   )
-  const [editingInputs, setEditingInputs] = useState<TaskActionRead | null>(
+  const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
     null
   )
 
   const {
-    taskActions,
+    responseActions,
     isLoading,
     error,
     hasNextPage,
     fetchNextPage,
     isFetchingNextPage,
-  } = useTaskActions(workspaceId, {
+  } = useResponseActions(workspaceId, {
     search: debouncedSearch.trim(),
     kind: kindFilter === "all" ? undefined : kindFilter,
     sortBy: sort.field,
     descending: sort.direction === "desc",
   })
-  const { deleteTaskAction } = useTaskActionMutations(workspaceId)
+  const { deleteResponseAction } = useResponseActionMutations(workspaceId)
 
   const selectFilters: CatalogHeaderSelectFilter[] = [
     {
@@ -133,14 +139,17 @@ export function TaskActionsDashboard() {
     },
   ]
 
-  function confirmDelete(taskAction: TaskActionRead) {
-    deleteTaskAction.mutate(taskAction.id, {
+  function confirmDelete(responseAction: ResponseActionRead) {
+    deleteResponseAction.mutate(responseAction.id, {
       onSuccess: () => {
-        toast({ title: "Task action removed", description: taskAction.title })
+        toast({
+          title: "Response action removed",
+          description: responseAction.title,
+        })
       },
       onError: (deleteError: ApiError) => {
         toast({
-          title: "Could not remove task action",
+          title: "Could not remove response action",
           description:
             deleteError.status === 409
               ? "Case tasks still use it. Detach it from those tasks first."
@@ -166,20 +175,20 @@ export function TaskActionsDashboard() {
       <CatalogHeader
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Search task actions..."
+        searchPlaceholder="Search response actions..."
         selectFilters={selectFilters}
-        displayCount={taskActions.length}
-        countLabel={hasNextPage ? "loaded" : "task actions"}
+        displayCount={responseActions.length}
+        countLabel={hasNextPage ? "loaded" : "response actions"}
         actions={
           <ListSortSelect
             value={sort}
             onChange={setSort}
-            options={TASK_ACTION_SORT_OPTIONS}
+            options={RESPONSE_ACTION_SORT_OPTIONS}
           />
         }
       />
       <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-        {taskActions.length === 0 ? (
+        {responseActions.length === 0 ? (
           <div className="flex h-full p-6">
             <Empty>
               <EmptyHeader>
@@ -187,11 +196,13 @@ export function TaskActionsDashboard() {
                   <ListChecksIcon className="size-5 text-muted-foreground/60" />
                 </EmptyMedia>
                 <EmptyTitle>
-                  {hasFilters ? "No task actions found" : "No task actions yet"}
+                  {hasFilters
+                    ? "No response actions found"
+                    : "No response actions yet"}
                 </EmptyTitle>
                 <EmptyDescription>
                   {hasFilters
-                    ? "No task actions match your criteria."
+                    ? "No response actions match your criteria."
                     : "Add workflows or actions here to run them from case tasks and comment commands."}
                 </EmptyDescription>
               </EmptyHeader>
@@ -199,10 +210,10 @@ export function TaskActionsDashboard() {
           </div>
         ) : (
           <div className="w-full pb-10">
-            {taskActions.map((taskAction) => (
-              <TaskActionRow
-                key={taskAction.id}
-                taskAction={taskAction}
+            {responseActions.map((responseAction) => (
+              <ResponseActionRow
+                key={responseAction.id}
+                responseAction={responseAction}
                 workspaceId={workspaceId}
                 canManage={canManage}
                 onDelete={setPendingDelete}
@@ -227,9 +238,9 @@ export function TaskActionsDashboard() {
       </div>
 
       {editingInputs ? (
-        <TaskActionInputsDialog
+        <ResponseActionInputsDialog
           key={editingInputs.id}
-          taskAction={editingInputs}
+          responseAction={editingInputs}
           onClose={() => setEditingInputs(null)}
         />
       ) : null}
@@ -242,7 +253,7 @@ export function TaskActionsDashboard() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove task action</AlertDialogTitle>
+            <AlertDialogTitle>Remove response action</AlertDialogTitle>
             <AlertDialogDescription>
               {pendingDelete?.title} will no longer be available to case tasks
               and comment commands. The{" "}
@@ -254,7 +265,7 @@ export function TaskActionsDashboard() {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={deleteTaskAction.isPending}
+              disabled={deleteResponseAction.isPending}
               onClick={(event) => {
                 event.preventDefault()
                 if (pendingDelete) confirmDelete(pendingDelete)
@@ -269,28 +280,28 @@ export function TaskActionsDashboard() {
   )
 }
 
-function TaskActionRow({
-  taskAction,
+function ResponseActionRow({
+  responseAction,
   workspaceId,
   canManage,
   onDelete,
   onEditInputs,
 }: {
-  taskAction: TaskActionRead
+  responseAction: ResponseActionRead
   workspaceId: string
   canManage: boolean
-  onDelete: (taskAction: TaskActionRead) => void
-  onEditInputs: (taskAction: TaskActionRead) => void
+  onDelete: (responseAction: ResponseActionRead) => void
+  onEditInputs: (responseAction: ResponseActionRead) => void
 }) {
-  const isWorkflow = taskAction.kind === "workflow"
+  const isWorkflow = responseAction.kind === "workflow"
   const subtitle = isWorkflow
-    ? (taskAction.workflow_alias ?? taskAction.description)
-    : taskAction.action_name
-  const taskCount = taskAction.task_count ?? 0
+    ? (responseAction.workflow_alias ?? responseAction.description)
+    : responseAction.action_name
+  const taskCount = responseAction.task_count ?? 0
   const inUse = taskCount > 0
   let typeLabel = "Workflow"
   if (!isWorkflow) {
-    typeLabel = ACTION_TYPE_LABELS[taskAction.action_type ?? ""] ?? "Action"
+    typeLabel = ACTION_TYPE_LABELS[responseAction.action_type ?? ""] ?? "Action"
   }
 
   return (
@@ -305,19 +316,19 @@ function TaskActionRow({
             <WorkflowIcon className="size-3.5 text-muted-foreground" />
           </span>
         ) : (
-          getIcon(taskAction.action_name ?? "", {
+          getIcon(responseAction.action_name ?? "", {
             className: "size-6 rounded border",
           })
         )}
       </ItemMedia>
       <ItemContent className="min-w-0 gap-0">
         <ItemTitle className="flex w-full min-w-0 items-center gap-2 text-xs">
-          <span className="truncate">{taskAction.title}</span>
+          <span className="truncate">{responseAction.title}</span>
         </ItemTitle>
         {subtitle ? (
           <ItemDescription
             className={
-              isWorkflow && !taskAction.workflow_alias
+              isWorkflow && !responseAction.workflow_alias
                 ? "truncate text-[11px]"
                 : "truncate font-mono text-[11px]"
             }
@@ -327,12 +338,12 @@ function TaskActionRow({
         ) : null}
       </ItemContent>
       <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
-        {isWorkflow && taskAction.workflow_published === false ? (
+        {isWorkflow && responseAction.workflow_published === false ? (
           <Badge variant="outline" className={badgeClassName}>
             Not published
           </Badge>
         ) : null}
-        {!isWorkflow && taskAction.available === false ? (
+        {!isWorkflow && responseAction.available === false ? (
           <Badge variant="outline" className={badgeClassName}>
             Unavailable
           </Badge>
@@ -344,8 +355,8 @@ function TaskActionRow({
           {taskCount} {taskCount === 1 ? "task" : "tasks"}
         </Badge>
         <RowTimestamps
-          createdAt={taskAction.created_at}
-          updatedAt={taskAction.updated_at}
+          createdAt={responseAction.created_at}
+          updatedAt={responseAction.updated_at}
         />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -355,17 +366,17 @@ function TaskActionRow({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {isWorkflow && taskAction.workflow_id ? (
+            {isWorkflow && responseAction.workflow_id ? (
               <DropdownMenuItem asChild>
                 <Link
-                  href={`/workspaces/${workspaceId}/workflows/${taskAction.workflow_id}`}
+                  href={`/workspaces/${workspaceId}/workflows/${responseAction.workflow_id}`}
                 >
                   Open workflow
                 </Link>
               </DropdownMenuItem>
             ) : null}
             {canManage && !isWorkflow ? (
-              <DropdownMenuItem onSelect={() => onEditInputs(taskAction)}>
+              <DropdownMenuItem onSelect={() => onEditInputs(responseAction)}>
                 Edit action inputs
               </DropdownMenuItem>
             ) : null}
@@ -373,7 +384,7 @@ function TaskActionRow({
               <DropdownMenuItem
                 disabled={inUse}
                 className="text-destructive focus:text-destructive"
-                onSelect={() => onDelete(taskAction)}
+                onSelect={() => onDelete(responseAction)}
               >
                 {inUse ? "Remove (in use by tasks)" : "Remove"}
               </DropdownMenuItem>

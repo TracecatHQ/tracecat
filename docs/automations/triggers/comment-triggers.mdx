@@ -6,13 +6,13 @@ icon: "lock"
 
 ## Overview
 
-Type `/` in a case comment or reply, select a task action from the autocomplete list, and submit the comment.
-The list shows the workflows and actions you added as [task actions](/automations/cases/tasks#add-task-actions).
+Type `/` in a case comment or reply, select a response action from the autocomplete list, and submit the comment.
+The list shows the workflows and actions you added as [response actions](/automations/cases/tasks#add-response-actions).
 Only published workflows appear in the list, so publish a draft before you run it from a comment.
 
-![Comment trigger](/img/triggers/comment-triggers.png)
+![Response actions in the comment / menu](/img/triggers/comment-response-actions.png)
 
-Your workspace role needs `workflow:read` to list task actions, `workflow:execute` to run the workflow, and `case:update` to create the comment.
+Your workspace role needs `workflow:read` to list response actions, `workflow:execute` to run the workflow, and `case:update` to create the comment.
 Without `workflow:read` and `workflow:execute`, `/` behaves as regular comment text and never starts a workflow.
 Without Enterprise, `/` still opens the list, showing an Enterprise notice in place of workflow titles.
 

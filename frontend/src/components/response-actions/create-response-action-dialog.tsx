@@ -2,7 +2,7 @@
 
 import { Plus, WorkflowIcon } from "lucide-react"
 import { useMemo, useState } from "react"
-import type { ApiError, TaskActionCreate } from "@/client"
+import type { ApiError, ResponseActionCreate } from "@/client"
 import { getIcon } from "@/components/icons"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,9 +24,9 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
 import {
-  useAllTaskActions,
-  useTaskActionMutations,
-} from "@/hooks/use-task-actions"
+  useAllResponseActions,
+  useResponseActionMutations,
+} from "@/hooks/use-response-actions"
 import { useRegistryActions, useWorkflowManager } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -42,7 +42,7 @@ interface Candidate {
   searchText: string
   /** Registry action name; unset for workflows. */
   actionName?: string
-  request: TaskActionCreate
+  request: ResponseActionCreate
 }
 
 function errorDetail(error: ApiError): string {
@@ -55,8 +55,8 @@ function errorDetail(error: ApiError): string {
   return error.message
 }
 
-/** Header button that opens the dialog for adding a workflow or action to task actions. */
-export function CreateTaskActionButton() {
+/** Header button that opens the dialog for adding a workflow or action to response actions. */
+export function CreateResponseActionButton() {
   const [open, setOpen] = useState(false)
   return (
     <>
@@ -67,15 +67,15 @@ export function CreateTaskActionButton() {
         onClick={() => setOpen(true)}
       >
         <Plus className="mr-1 h-3.5 w-3.5" />
-        New task action
+        New response action
       </Button>
-      {open ? <CreateTaskActionDialog open onOpenChange={setOpen} /> : null}
+      {open ? <CreateResponseActionDialog open onOpenChange={setOpen} /> : null}
     </>
   )
 }
 
-/** Dialog that searches workflows and registry actions and adds one as a task action. */
-export function CreateTaskActionDialog({
+/** Dialog that searches workflows and registry actions and adds one as a response action. */
+export function CreateResponseActionDialog({
   open,
   onOpenChange,
 }: {
@@ -87,12 +87,12 @@ export function CreateTaskActionDialog({
   const [search, setSearch] = useState("")
   const { workflows } = useWorkflowManager()
   const { registryActions } = useRegistryActions()
-  const { taskActions } = useAllTaskActions(workspaceId)
-  const { createTaskAction } = useTaskActionMutations(workspaceId)
+  const { responseActions } = useAllResponseActions(workspaceId)
+  const { createResponseAction } = useResponseActionMutations(workspaceId)
 
   const candidates = useMemo<Candidate[]>(() => {
     if (kind === "workflow") {
-      const added = new Set(taskActions.map((item) => item.workflow_id))
+      const added = new Set(responseActions.map((item) => item.workflow_id))
       return (workflows ?? [])
         .filter((workflow) => !added.has(workflow.id))
         .map((workflow) => ({
@@ -103,7 +103,7 @@ export function CreateTaskActionDialog({
           request: { workflow_id: workflow.id },
         }))
     }
-    const added = new Set(taskActions.map((item) => item.action_name))
+    const added = new Set(responseActions.map((item) => item.action_name))
     return (registryActions ?? [])
       .filter(
         (action) => !added.has(action.action) && !action.availability?.locked
@@ -117,7 +117,7 @@ export function CreateTaskActionDialog({
         actionName: action.action,
         request: { action_name: action.action },
       }))
-  }, [kind, registryActions, taskActions, workflows])
+  }, [kind, registryActions, responseActions, workflows])
 
   const query = search.trim().toLowerCase()
   const matches = useMemo(
@@ -130,14 +130,14 @@ export function CreateTaskActionDialog({
   const visible = matches.slice(0, MAX_VISIBLE_CANDIDATES)
 
   function handleSelect(candidate: Candidate) {
-    createTaskAction.mutate(candidate.request, {
+    createResponseAction.mutate(candidate.request, {
       onSuccess: () => {
-        toast({ title: "Task action added", description: candidate.title })
+        toast({ title: "Response action added", description: candidate.title })
         onOpenChange(false)
       },
       onError: (error) => {
         toast({
-          title: "Failed to add task action",
+          title: "Failed to add response action",
           description: errorDetail(error),
           variant: "destructive",
         })
@@ -149,7 +149,7 @@ export function CreateTaskActionDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md">
         <DialogHeader>
-          <DialogTitle>New task action</DialogTitle>
+          <DialogTitle>New response action</DialogTitle>
           <DialogDescription>
             Add a workflow or action that case tasks and comment commands can
             run.
@@ -193,7 +193,7 @@ export function CreateTaskActionDialog({
                   <CommandItem
                     key={candidate.key}
                     value={candidate.key}
-                    disabled={createTaskAction.isPending}
+                    disabled={createResponseAction.isPending}
                     onSelect={() => handleSelect(candidate)}
                     className="gap-2"
                   >

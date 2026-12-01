@@ -2728,13 +2728,13 @@ export type CaseCommentCreate = {
   content: string
   parent_id?: string | null
   /**
-   * Workflow to run. It must be a task action.
+   * Workflow to run. It must be a response action.
    */
   workflow_id?: string | null
   /**
-   * Task action to run. Takes precedence over workflow_id.
+   * Response action to run. Takes precedence over workflow_id.
    */
-  task_action_id?: string | null
+  response_action_id?: string | null
 }
 
 export type CaseCommentDeleteMode = "soft" | "hard"
@@ -2779,6 +2779,10 @@ export type CaseCommentWorkflowRead = {
   workflow_id?: string | null
   title: string
   alias?: string | null
+  /**
+   * Registry action the comment ran instead of a workflow. Its run has no workflow to open.
+   */
+  action_name?: string | null
   wf_exec_id?: string | null
   status: CaseCommentWorkflowStatus
 }
@@ -3926,13 +3930,13 @@ export type CaseTaskCreate = {
   status?: CaseTaskStatus
   assignee_id?: string | null
   /**
-   * Workflow to attach. It must be a task action.
+   * Workflow to attach. It must be a response action.
    */
   workflow_id?: string | null
   /**
-   * Task action to attach. Takes precedence over workflow_id.
+   * Response action to attach. Takes precedence over workflow_id.
    */
-  task_action_id?: string | null
+  response_action_id?: string | null
   default_trigger_values?: {
     [key: string]: unknown
   } | null
@@ -3949,9 +3953,9 @@ export type CaseTaskRead = {
   status: CaseTaskStatus
   assignee?: UserRead | null
   workflow_id: string | null
-  task_action_id?: string | null
+  response_action_id?: string | null
   /**
-   * Registry action the task runs, when its task action is an action.
+   * Registry action the task runs, when its response action is an action.
    */
   action_name?: string | null
   default_trigger_values?: {
@@ -3971,13 +3975,13 @@ export type CaseTaskUpdate = {
   status?: CaseTaskStatus | null
   assignee_id?: string | null
   /**
-   * Workflow to attach. It must be a task action.
+   * Workflow to attach. It must be a response action.
    */
   workflow_id?: string | null
   /**
-   * Task action to attach. Takes precedence over workflow_id.
+   * Response action to attach. Takes precedence over workflow_id.
    */
-  task_action_id?: string | null
+  response_action_id?: string | null
   default_trigger_values?: {
     [key: string]: unknown
   } | null
@@ -9994,6 +9998,18 @@ export type Page_ManagedWorkspaceRead_ = {
   prev_cursor?: string | null
 }
 
+export type Page_ResponseActionRead_ = {
+  items: Array<ResponseActionRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
 export type Page_SecretStoreRead_ = {
   items: Array<SecretStoreRead>
   /**
@@ -10008,18 +10024,6 @@ export type Page_SecretStoreRead_ = {
 
 export type Page_SyncOperationRead_ = {
   items: Array<SyncOperationRead>
-  /**
-   * Next-page cursor
-   */
-  next_cursor?: string | null
-  /**
-   * Previous-page cursor
-   */
-  prev_cursor?: string | null
-}
-
-export type Page_TaskActionRead_ = {
-  items: Array<TaskActionRead>
   /**
    * Next-page cursor
    */
@@ -11012,6 +11016,79 @@ export type ResourceRef = {
    * Local database id of the resource, if referenced by local id.
    */
   local_id?: string | null
+}
+
+/**
+ * Add a workflow or a registry action to the workspace's response actions.
+ */
+export type ResponseActionCreate = {
+  workflow_id?: string | null
+  /**
+   * Registry action name, for example `tools.slack.post_message`.
+   */
+  action_name?: string | null
+  /**
+   * Default arguments for an action. Values may be expressions over `TRIGGER`, the inputs the task or comment runs it with.
+   */
+  args?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
+ * What a response action runs.
+ */
+export type ResponseActionKind = "workflow" | "action"
+
+/**
+ * A workflow or registry action that case tasks and comment commands may run.
+ */
+export type ResponseActionRead = {
+  id: string
+  kind: ResponseActionKind
+  title: string
+  description?: string | null
+  workflow_id?: string | null
+  workflow_alias?: string | null
+  /**
+   * Whether the workflow has a published version. Null for actions.
+   */
+  workflow_published?: boolean | null
+  action_name?: string | null
+  /**
+   * `udf` or `template`. Null for workflows.
+   */
+  action_type?: string | null
+  action_group?: string | null
+  /**
+   * False when the action is no longer in the registry.
+   */
+  available?: boolean
+  args?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Case tasks that use it.
+   */
+  task_count?: number
+  created_at: string
+  updated_at: string
+}
+
+export type ResponseActionRunCreate = {
+  inputs?: unknown | null
+  /**
+   * Case task that started this run; the run is listed under it.
+   */
+  case_task_id?: string | null
+}
+
+export type ResponseActionSortBy = "name" | "created_at" | "updated_at"
+
+export type ResponseActionUpdate = {
+  args?: {
+    [key: string]: unknown
+  } | null
 }
 
 export type ResultMessage = {
@@ -13833,79 +13910,6 @@ export type TagUpdate = {
    * Hex color code
    */
   color?: string | null
-}
-
-/**
- * Add a workflow or a registry action to the workspace's task actions.
- */
-export type TaskActionCreate = {
-  workflow_id?: string | null
-  /**
-   * Registry action name, for example `tools.slack.post_message`.
-   */
-  action_name?: string | null
-  /**
-   * Default arguments for an action. Values may be expressions over `TRIGGER`, the inputs the task or comment runs it with.
-   */
-  args?: {
-    [key: string]: unknown
-  } | null
-}
-
-/**
- * What a task action runs.
- */
-export type TaskActionKind = "workflow" | "action"
-
-/**
- * A workflow or registry action that case tasks and comment commands may run.
- */
-export type TaskActionRead = {
-  id: string
-  kind: TaskActionKind
-  title: string
-  description?: string | null
-  workflow_id?: string | null
-  workflow_alias?: string | null
-  /**
-   * Whether the workflow has a published version. Null for actions.
-   */
-  workflow_published?: boolean | null
-  action_name?: string | null
-  /**
-   * `udf` or `template`. Null for workflows.
-   */
-  action_type?: string | null
-  action_group?: string | null
-  /**
-   * False when the action is no longer in the registry.
-   */
-  available?: boolean
-  args?: {
-    [key: string]: unknown
-  } | null
-  /**
-   * Case tasks that use it.
-   */
-  task_count?: number
-  created_at: string
-  updated_at: string
-}
-
-export type TaskActionRunCreate = {
-  inputs?: unknown | null
-  /**
-   * Case task that started this run; the run is listed under it.
-   */
-  case_task_id?: string | null
-}
-
-export type TaskActionSortBy = "name" | "created_at" | "updated_at"
-
-export type TaskActionUpdate = {
-  args?: {
-    [key: string]: unknown
-  } | null
 }
 
 /**
@@ -20759,6 +20763,50 @@ export type RegistryRepositoriesGetPreviousRegistryVersionData = {
 export type RegistryRepositoriesGetPreviousRegistryVersionResponse =
   tracecat__registry__repositories__schemas__RegistryVersionRead | null
 
+export type ResponseActionsListResponseActionsData = {
+  cursor?: string | null
+  descending?: boolean
+  kind?: ResponseActionKind | null
+  limit?: number
+  search?: string | null
+  sortBy?: ResponseActionSortBy
+  workspaceId: string
+}
+
+export type ResponseActionsListResponseActionsResponse =
+  Page_ResponseActionRead_
+
+export type ResponseActionsCreateResponseActionData = {
+  requestBody: ResponseActionCreate
+  workspaceId: string
+}
+
+export type ResponseActionsCreateResponseActionResponse = ResponseActionRead
+
+export type ResponseActionsUpdateResponseActionData = {
+  requestBody: ResponseActionUpdate
+  responseActionId: string
+  workspaceId: string
+}
+
+export type ResponseActionsUpdateResponseActionResponse = ResponseActionRead
+
+export type ResponseActionsDeleteResponseActionData = {
+  responseActionId: string
+  workspaceId: string
+}
+
+export type ResponseActionsDeleteResponseActionResponse = void
+
+export type ResponseActionsCreateResponseActionRunData = {
+  requestBody: ResponseActionRunCreate
+  responseActionId: string
+  workspaceId: string
+}
+
+export type ResponseActionsCreateResponseActionRunResponse =
+  WorkflowExecutionCreateResponse
+
 export type SchedulesListSchedulesData = {
   workflowId?: string | null
   workspaceId: string
@@ -21763,49 +21811,6 @@ export type TagsDeleteTagData = {
 }
 
 export type TagsDeleteTagResponse = unknown
-
-export type TaskActionsListTaskActionsData = {
-  cursor?: string | null
-  descending?: boolean
-  kind?: TaskActionKind | null
-  limit?: number
-  search?: string | null
-  sortBy?: TaskActionSortBy
-  workspaceId: string
-}
-
-export type TaskActionsListTaskActionsResponse = Page_TaskActionRead_
-
-export type TaskActionsCreateTaskActionData = {
-  requestBody: TaskActionCreate
-  workspaceId: string
-}
-
-export type TaskActionsCreateTaskActionResponse = TaskActionRead
-
-export type TaskActionsUpdateTaskActionData = {
-  requestBody: TaskActionUpdate
-  taskActionId: string
-  workspaceId: string
-}
-
-export type TaskActionsUpdateTaskActionResponse = TaskActionRead
-
-export type TaskActionsDeleteTaskActionData = {
-  taskActionId: string
-  workspaceId: string
-}
-
-export type TaskActionsDeleteTaskActionResponse = void
-
-export type TaskActionsCreateTaskActionRunData = {
-  requestBody: TaskActionRunCreate
-  taskActionId: string
-  workspaceId: string
-}
-
-export type TaskActionsCreateTaskActionRunResponse =
-  WorkflowExecutionCreateResponse
 
 export type TriggersCreateWebhookData = {
   requestBody: WebhookCreate
@@ -29665,6 +29670,77 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/response-actions": {
+    get: {
+      req: ResponseActionsListResponseActionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_ResponseActionRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: ResponseActionsCreateResponseActionData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ResponseActionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions/{response_action_id}": {
+    patch: {
+      req: ResponseActionsUpdateResponseActionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ResponseActionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: ResponseActionsDeleteResponseActionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions/{response_action_id}/runs": {
+    post: {
+      req: ResponseActionsCreateResponseActionRunData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/schedules": {
     get: {
       req: SchedulesListSchedulesData
@@ -31729,77 +31805,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: unknown
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/task-actions": {
-    get: {
-      req: TaskActionsListTaskActionsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: Page_TaskActionRead_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    post: {
-      req: TaskActionsCreateTaskActionData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: TaskActionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/task-actions/{task_action_id}": {
-    patch: {
-      req: TaskActionsUpdateTaskActionData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: TaskActionRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-    delete: {
-      req: TaskActionsDeleteTaskActionData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/task-actions/{task_action_id}/runs": {
-    post: {
-      req: TaskActionsCreateTaskActionRunData
-      res: {
-        /**
-         * Successful Response
-         */
-        202: WorkflowExecutionCreateResponse
         /**
          * Validation Error
          */

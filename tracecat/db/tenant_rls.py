@@ -117,7 +117,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "trigger_binding",
     "event_outbox",
     "table_trigger",
-    "task_action",
+    "response_action",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (

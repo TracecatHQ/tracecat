@@ -1,26 +1,26 @@
 "use client"
 
 import { useMemo } from "react"
-import type { TaskActionRead } from "@/client"
-import { useAllTaskActions } from "@/hooks/use-task-actions"
+import type { ResponseActionRead } from "@/client"
+import { useAllResponseActions } from "@/hooks/use-response-actions"
 
-/** A task action the comment composer can offer as a `/` command. */
+/** A response action the comment composer can offer as a `/` command. */
 export interface CommentWorkflowItem {
-  /** Task action ID, sent as the comment's `task_action_id`. */
+  /** Response action ID, sent as the comment's `response_action_id`. */
   id: string
   title: string
   /** Workflow alias, or the registry action name for an action. */
   alias: string | null
-  kind: TaskActionRead["kind"]
+  kind: ResponseActionRead["kind"]
 }
 
-/** Keep the task actions a comment can run. */
+/** Keep the response actions a comment can run. */
 export function toCommentWorkflowItems(
-  taskActions: readonly TaskActionRead[]
+  responseActions: readonly ResponseActionRead[]
 ): CommentWorkflowItem[] {
   // The trigger consumer fails a comment whose workflow has no published
   // definition or whose action left the registry, so neither is offered.
-  const runnable = taskActions.filter((item) =>
+  const runnable = responseActions.filter((item) =>
     item.kind === "workflow"
       ? item.workflow_published === true
       : item.available !== false
@@ -36,7 +36,7 @@ export function toCommentWorkflowItems(
 }
 
 /**
- * Task actions a comment can trigger, as flat selector items.
+ * Response actions a comment can trigger, as flat selector items.
  *
  * Fetches nothing while `enabled` is false so a composer without the case
  * add-ons entitlement or the `workflow:execute` scope makes no requests.
@@ -48,10 +48,13 @@ export function useCommentWorkflows(
   items: CommentWorkflowItem[]
   isLoading: boolean
 } {
-  const { taskActions, isLoading } = useAllTaskActions(workspaceId, enabled)
+  const { responseActions, isLoading } = useAllResponseActions(
+    workspaceId,
+    enabled
+  )
   const items = useMemo(
-    () => toCommentWorkflowItems(taskActions),
-    [taskActions]
+    () => toCommentWorkflowItems(responseActions),
+    [responseActions]
   )
   return { items, isLoading }
 }

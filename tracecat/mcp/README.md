@@ -306,16 +306,16 @@ Notes:
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
 
-## Task action tools
+## Response action tools
 
-Task actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a task action is rejected by `create_case_task`, `update_case_task`, and comment commands.
+Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
 
-- `list_task_actions(workspace_id, search=None, kind=None, sort_by="name", descending=False, limit=20, cursor=None)`
-- `create_task_action(workspace_id, workflow_id=None, action_name=None, args=None)` adds a workflow or a registry action (UDF or template); `args` are default arguments for an action
-- `update_task_action(workspace_id, task_action_id, args=None)` replaces an action's default arguments
-- `create_case_task(..., task_action_id=None)` and `update_case_task(..., task_action_id=None)` attach a task action; `run_case_task` runs an action task action as a one-step workflow run
+- `list_response_actions(workspace_id, search=None, kind=None, sort_by="name", descending=False, limit=20, cursor=None)`
+- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None)` adds a workflow or a registry action (UDF or template); `args` are default arguments for an action
+- `update_response_action(workspace_id, response_action_id, args=None)` replaces an action's default arguments
+- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
 
-There is no tool to remove a task action; use the Tasks page.
+There is no tool to remove a response action; use the Response actions page.
 
 ## Case tag tools
 

@@ -891,6 +891,16 @@ import type {
   RegistryRepositoriesSyncRegistryRepositoryResponse,
   RegistryRepositoriesUpdateRegistryRepositoryData,
   RegistryRepositoriesUpdateRegistryRepositoryResponse,
+  ResponseActionsCreateResponseActionData,
+  ResponseActionsCreateResponseActionResponse,
+  ResponseActionsCreateResponseActionRunData,
+  ResponseActionsCreateResponseActionRunResponse,
+  ResponseActionsDeleteResponseActionData,
+  ResponseActionsDeleteResponseActionResponse,
+  ResponseActionsListResponseActionsData,
+  ResponseActionsListResponseActionsResponse,
+  ResponseActionsUpdateResponseActionData,
+  ResponseActionsUpdateResponseActionResponse,
   SchedulesCreateScheduleData,
   SchedulesCreateScheduleResponse,
   SchedulesDeleteScheduleData,
@@ -1158,16 +1168,6 @@ import type {
   TagsListTagsResponse,
   TagsUpdateTagData,
   TagsUpdateTagResponse,
-  TaskActionsCreateTaskActionData,
-  TaskActionsCreateTaskActionResponse,
-  TaskActionsCreateTaskActionRunData,
-  TaskActionsCreateTaskActionRunResponse,
-  TaskActionsDeleteTaskActionData,
-  TaskActionsDeleteTaskActionResponse,
-  TaskActionsListTaskActionsData,
-  TaskActionsListTaskActionsResponse,
-  TaskActionsUpdateTaskActionData,
-  TaskActionsUpdateTaskActionResponse,
   TriggersCreateCaseTriggerData,
   TriggersCreateCaseTriggerResponse,
   TriggersCreateEventSourceData,
@@ -13552,6 +13552,150 @@ export const registryRepositoriesGetPreviousRegistryVersion = (
 }
 
 /**
+ * List Response Actions
+ * List the workflows and actions that tasks and comment commands may run.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.search
+ * @param data.kind
+ * @param data.sortBy
+ * @param data.descending
+ * @returns Page_ResponseActionRead_ Successful Response
+ * @throws ApiError
+ */
+export const responseActionsListResponseActions = (
+  data: ResponseActionsListResponseActionsData
+): CancelablePromise<ResponseActionsListResponseActionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/response-actions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+      kind: data.kind,
+      sort_by: data.sortBy,
+      descending: data.descending,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action
+ * Add a workflow or registry action to the response actions.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ResponseActionRead Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseAction = (
+  data: ResponseActionsCreateResponseActionData
+): CancelablePromise<ResponseActionsCreateResponseActionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Response Action
+ * Set the default arguments of a response action that runs a registry action.
+ * @param data The data for the request.
+ * @param data.responseActionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ResponseActionRead Successful Response
+ * @throws ApiError
+ */
+export const responseActionsUpdateResponseAction = (
+  data: ResponseActionsUpdateResponseActionData
+): CancelablePromise<ResponseActionsUpdateResponseActionResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}",
+    path: {
+      response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Response Action
+ * Remove a response action. Fails with 409 while case tasks use it.
+ * @param data The data for the request.
+ * @param data.responseActionId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const responseActionsDeleteResponseAction = (
+  data: ResponseActionsDeleteResponseActionData
+): CancelablePromise<ResponseActionsDeleteResponseActionResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}",
+    path: {
+      response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action Run
+ * Start a run of a response action, optionally on behalf of a case task.
+ * @param data The data for the request.
+ * @param data.responseActionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseActionRun = (
+  data: ResponseActionsCreateResponseActionRunData
+): CancelablePromise<ResponseActionsCreateResponseActionRunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/runs",
+    path: {
+      response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Schedules
  * @param data The data for the request.
  * @param data.workspaceId
@@ -17065,150 +17209,6 @@ export const tagsDeleteTag = (
       tag_id: data.tagId,
       workspace_id: data.workspaceId,
     },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Task Actions
- * List the workflows and actions that tasks and comment commands may run.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.search
- * @param data.kind
- * @param data.sortBy
- * @param data.descending
- * @returns Page_TaskActionRead_ Successful Response
- * @throws ApiError
- */
-export const taskActionsListTaskActions = (
-  data: TaskActionsListTaskActionsData
-): CancelablePromise<TaskActionsListTaskActionsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/task-actions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      search: data.search,
-      kind: data.kind,
-      sort_by: data.sortBy,
-      descending: data.descending,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Task Action
- * Add a workflow or registry action to the task actions.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TaskActionRead Successful Response
- * @throws ApiError
- */
-export const taskActionsCreateTaskAction = (
-  data: TaskActionsCreateTaskActionData
-): CancelablePromise<TaskActionsCreateTaskActionResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/task-actions",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Update Task Action
- * Set the default arguments of an action task action.
- * @param data The data for the request.
- * @param data.taskActionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns TaskActionRead Successful Response
- * @throws ApiError
- */
-export const taskActionsUpdateTaskAction = (
-  data: TaskActionsUpdateTaskActionData
-): CancelablePromise<TaskActionsUpdateTaskActionResponse> => {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: "/workspaces/{workspace_id}/task-actions/{task_action_id}",
-    path: {
-      task_action_id: data.taskActionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Delete Task Action
- * Remove a task action. Fails with 409 while case tasks use it.
- * @param data The data for the request.
- * @param data.taskActionId
- * @param data.workspaceId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const taskActionsDeleteTaskAction = (
-  data: TaskActionsDeleteTaskActionData
-): CancelablePromise<TaskActionsDeleteTaskActionResponse> => {
-  return __request(OpenAPI, {
-    method: "DELETE",
-    url: "/workspaces/{workspace_id}/task-actions/{task_action_id}",
-    path: {
-      task_action_id: data.taskActionId,
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Task Action Run
- * Start a run of a task action, optionally on behalf of a case task.
- * @param data The data for the request.
- * @param data.taskActionId
- * @param data.workspaceId
- * @param data.requestBody
- * @returns WorkflowExecutionCreateResponse Successful Response
- * @throws ApiError
- */
-export const taskActionsCreateTaskActionRun = (
-  data: TaskActionsCreateTaskActionRunData
-): CancelablePromise<TaskActionsCreateTaskActionRunResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/task-actions/{task_action_id}/runs",
-    path: {
-      task_action_id: data.taskActionId,
-      workspace_id: data.workspaceId,
-    },
-    body: data.requestBody,
-    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

@@ -4,9 +4,9 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { CaseRead, CaseTaskRead, TaskActionRead } from "@/client"
+import type { CaseRead, CaseTaskRead, ResponseActionRead } from "@/client"
 import { CaseTasksPanel } from "@/components/cases/case-tasks-panel"
-import { useAllTaskActions } from "@/hooks/use-task-actions"
+import { useAllResponseActions } from "@/hooks/use-response-actions"
 import { useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
   useCaseTasks,
@@ -22,9 +22,9 @@ jest.mock("@/lib/hooks", () => ({
   useDeleteCaseTask: jest.fn(),
 }))
 
-jest.mock("@/hooks/use-task-actions", () => ({
-  useAllTaskActions: jest.fn(),
-  useRunTaskAction: () => ({ mutateAsync: jest.fn(), isPending: false }),
+jest.mock("@/hooks/use-response-actions", () => ({
+  useAllResponseActions: jest.fn(),
+  useRunResponseAction: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }))
 
 jest.mock("@/hooks/use-workspace", () => ({
@@ -70,8 +70,8 @@ const mockUseUpdateCaseTask = useUpdateCaseTask as jest.MockedFunction<
 const mockUseDeleteCaseTask = useDeleteCaseTask as jest.MockedFunction<
   typeof useDeleteCaseTask
 >
-const mockUseAllTaskActions = useAllTaskActions as jest.MockedFunction<
-  typeof useAllTaskActions
+const mockUseAllResponseActions = useAllResponseActions as jest.MockedFunction<
+  typeof useAllResponseActions
 >
 const mockUseWorkspaceMembers = useWorkspaceMembers as jest.MockedFunction<
   typeof useWorkspaceMembers
@@ -104,7 +104,7 @@ function makeTask(overrides: Partial<CaseTaskRead> = {}): CaseTaskRead {
     status: "todo",
     assignee: null,
     workflow_id: null,
-    task_action_id: null,
+    response_action_id: null,
     ...overrides,
   }
 }
@@ -170,8 +170,8 @@ describe("CaseTasksPanel", () => {
       deleteTaskIsPending: false,
       deleteTaskError: null,
     } as unknown as ReturnType<typeof useDeleteCaseTask>)
-    mockUseAllTaskActions.mockReturnValue({
-      taskActions: [
+    mockUseAllResponseActions.mockReturnValue({
+      responseActions: [
         {
           id: "ta-1",
           kind: "workflow",
@@ -179,7 +179,7 @@ describe("CaseTasksPanel", () => {
           workflow_id: "wf-1",
           workflow_published: true,
         },
-      ] as TaskActionRead[],
+      ] as ResponseActionRead[],
       isLoading: false,
       error: null,
     })
@@ -277,7 +277,7 @@ describe("CaseTasksPanel", () => {
         id: "t1",
         title: "Ordered task",
         workflow_id: "wf-1",
-        task_action_id: "ta-1",
+        response_action_id: "ta-1",
         assignee: {
           id: "user-1",
           email: "analyst@example.com",
@@ -348,7 +348,7 @@ describe("CaseTasksPanel", () => {
         id: "t1",
         description: "Has description",
         workflow_id: "wf-1",
-        task_action_id: "ta-1",
+        response_action_id: "ta-1",
         assignee: {
           id: "user-1",
           email: "analyst@example.com",
@@ -534,7 +534,7 @@ describe("CaseTasksPanel", () => {
   // --- Workflow pill: run in read mode ------------------------------------
 
   it("runs the linked workflow from the pill instead of a play button", () => {
-    setTasks([makeTask({ workflow_id: "wf-1", task_action_id: "ta-1" })])
+    setTasks([makeTask({ workflow_id: "wf-1", response_action_id: "ta-1" })])
 
     renderPanel()
 
@@ -553,7 +553,7 @@ describe("CaseTasksPanel", () => {
   })
 
   it("hides the workflow pill entirely when no workflow is set", () => {
-    setTasks([makeTask({ task_action_id: null })])
+    setTasks([makeTask({ response_action_id: null })])
 
     renderPanel()
 
@@ -599,7 +599,7 @@ describe("CaseTasksPanel", () => {
       status: "todo",
       priority: "unknown",
       assignee_id: null,
-      task_action_id: null,
+      response_action_id: null,
     })
     // default_trigger_values must never ride along — sending it as null
     // erases trigger defaults written by WorkflowTriggerDialog.
@@ -790,7 +790,7 @@ describe("CaseTasksPanel", () => {
       status: "todo",
       priority: "unknown",
       assignee_id: null,
-      task_action_id: null,
+      response_action_id: null,
     })
     // default_trigger_values must never ride along — sending it as null
     // erases trigger defaults written by WorkflowTriggerDialog.
@@ -817,7 +817,7 @@ describe("CaseTasksPanel", () => {
     await waitFor(() => expect(createTask).toHaveBeenCalledTimes(1))
     expect(createTask.mock.calls[0][0]).toMatchObject({
       title: "Run containment",
-      task_action_id: "ta-1",
+      response_action_id: "ta-1",
     })
   })
 
@@ -826,7 +826,9 @@ describe("CaseTasksPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Create task" }))
     fireEvent.click(screen.getByRole("button", { name: "Action" }))
-    const search = await screen.findByPlaceholderText("Search task actions…")
+    const search = await screen.findByPlaceholderText(
+      "Search response actions…"
+    )
     fireEvent.keyDown(search, { key: "Escape" })
 
     // Radix portals the palette, but React synthetic events still bubble
@@ -834,7 +836,7 @@ describe("CaseTasksPanel", () => {
     // instead of letting it cancel the card underneath.
     await waitFor(() =>
       expect(
-        screen.queryByPlaceholderText("Search task actions…")
+        screen.queryByPlaceholderText("Search response actions…")
       ).not.toBeInTheDocument()
     )
     expect(screen.getByPlaceholderText("Task title")).toBeInTheDocument()

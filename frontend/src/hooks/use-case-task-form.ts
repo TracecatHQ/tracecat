@@ -40,7 +40,7 @@ export const caseTaskFormSchema = z.object({
   status: z.enum(CASE_TASK_STATUS_VALUES),
   priority: z.enum(CASE_TASK_PRIORITY_VALUES),
   assignee_id: z.string().nullable(),
-  task_action_id: z.string().nullable(),
+  response_action_id: z.string().nullable(),
 })
 
 /** Values held by the case task form. */
@@ -48,7 +48,7 @@ export type CaseTaskFormValues = z.infer<typeof caseTaskFormSchema>
 
 /**
  * Blank composer defaults: an empty title and description, `todo`, `unknown`
- * priority, and no assignee or task action.
+ * priority, and no assignee or response action.
  */
 export function caseTaskFormDefaults(): CaseTaskFormValues {
   return {
@@ -57,7 +57,7 @@ export function caseTaskFormDefaults(): CaseTaskFormValues {
     status: "todo",
     priority: "unknown",
     assignee_id: null,
-    task_action_id: null,
+    response_action_id: null,
   }
 }
 
@@ -71,7 +71,7 @@ export function caseTaskFormValuesFromTask(
     status: task.status,
     priority: task.priority,
     assignee_id: task.assignee?.id ?? null,
-    task_action_id: task.task_action_id ?? null,
+    response_action_id: task.response_action_id ?? null,
   }
 }
 
@@ -87,7 +87,7 @@ function toCaseTaskPayload(values: CaseTaskFormValues): CaseTaskCreate {
     status: values.status,
     priority: values.priority,
     assignee_id: values.assignee_id,
-    task_action_id: values.task_action_id,
+    response_action_id: values.response_action_id,
   }
 }
 

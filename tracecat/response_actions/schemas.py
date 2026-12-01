@@ -9,14 +9,14 @@ from pydantic import Field, field_validator, model_validator
 from tracecat.core.schemas import Schema
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
-from tracecat.task_actions.enums import TaskActionKind
+from tracecat.response_actions.enums import ResponseActionKind
 
 
-class TaskActionRead(Schema):
+class ResponseActionRead(Schema):
     """A workflow or registry action that case tasks and comment commands may run."""
 
     id: uuid.UUID
-    kind: TaskActionKind
+    kind: ResponseActionKind
     title: str
     description: str | None = None
     workflow_id: WorkflowIDShort | None = None
@@ -47,8 +47,8 @@ class TaskActionRead(Schema):
         return WorkflowUUID.new(v).short()
 
 
-class TaskActionCreate(Schema):
-    """Add a workflow or a registry action to the workspace's task actions."""
+class ResponseActionCreate(Schema):
+    """Add a workflow or a registry action to the workspace's response actions."""
 
     workflow_id: AnyWorkflowID | None = Field(default=None)
     action_name: str | None = Field(
@@ -74,11 +74,11 @@ class TaskActionCreate(Schema):
         return self
 
 
-class TaskActionUpdate(Schema):
+class ResponseActionUpdate(Schema):
     args: dict[str, Any] | None = Field(default=None)
 
 
-class TaskActionRunCreate(Schema):
+class ResponseActionRunCreate(Schema):
     inputs: TriggerInputs | None = Field(default=None)
     case_task_id: uuid.UUID | None = Field(
         default=None,

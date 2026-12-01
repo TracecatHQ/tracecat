@@ -84,11 +84,11 @@ class CaseCommentWorkflowTrigger(BaseModel):
     """
 
     workflow_id: uuid.UUID
-    task_action_id: uuid.UUID | None = Field(
+    response_action_id: uuid.UUID | None = Field(
         default=None,
         description=(
             "Set when the comment runs a registry action. The run is a one-step "
-            "workflow and workflow_id is the task action's ID."
+            "workflow and workflow_id is the response action's ID."
         ),
     )
     wf_exec_id: WorkflowExecutionID

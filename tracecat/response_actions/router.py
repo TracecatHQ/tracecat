@@ -17,24 +17,24 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.pagination import Page, PageParams, PaginationError
-from tracecat.task_actions.enums import TaskActionKind, TaskActionSortBy
-from tracecat.task_actions.schemas import (
-    TaskActionCreate,
-    TaskActionRead,
-    TaskActionRunCreate,
-    TaskActionUpdate,
+from tracecat.response_actions.enums import ResponseActionKind, ResponseActionSortBy
+from tracecat.response_actions.schemas import (
+    ResponseActionCreate,
+    ResponseActionRead,
+    ResponseActionRunCreate,
+    ResponseActionUpdate,
 )
-from tracecat.task_actions.service import TaskActionsService
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.schemas import WorkflowExecutionCreateResponse
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
-router = APIRouter(prefix="/task-actions", tags=["task-actions"])
+router = APIRouter(prefix="/response-actions", tags=["response-actions"])
 
 
-@router.get("", response_model=Page[TaskActionRead])
+@router.get("", response_model=Page[ResponseActionRead])
 @require_scope("case:read")
-async def list_task_actions(
+async def list_response_actions(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
     limit: Annotated[
@@ -43,13 +43,13 @@ async def list_task_actions(
     ] = config.TRACECAT__LIMIT_DEFAULT,
     cursor: Annotated[str | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=255)] = None,
-    kind: Annotated[TaskActionKind | None, Query()] = None,
-    sort_by: Annotated[TaskActionSortBy, Query()] = TaskActionSortBy.NAME,
+    kind: Annotated[ResponseActionKind | None, Query()] = None,
+    sort_by: Annotated[ResponseActionSortBy, Query()] = ResponseActionSortBy.NAME,
     descending: Annotated[bool, Query()] = False,
-) -> Page[TaskActionRead]:
+) -> Page[ResponseActionRead]:
     """List the workflows and actions that tasks and comment commands may run."""
     try:
-        return await TaskActionsService(session, role=role).list_task_actions(
+        return await ResponseActionsService(session, role=role).list_response_actions(
             page=PageParams(limit=limit, cursor=cursor),
             search=search,
             kind=kind,
@@ -64,15 +64,15 @@ async def list_task_actions(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 @require_scope("workflow:update")
-async def create_task_action(
+async def create_response_action(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    params: TaskActionCreate,
-) -> TaskActionRead:
-    """Add a workflow or registry action to the task actions."""
-    service = TaskActionsService(session, role=role)
+    params: ResponseActionCreate,
+) -> ResponseActionRead:
+    """Add a workflow or registry action to the response actions."""
+    service = ResponseActionsService(session, role=role)
     try:
-        task_action = await service.create_task_action(params)
+        response_action = await service.create_response_action(params)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatValidationError as e:
@@ -84,40 +84,44 @@ async def create_task_action(
             status_code=status.HTTP_409_CONFLICT,
             detail={"message": str(e), **(e.detail or {})},
         ) from e
-    return (await service.to_read([task_action]))[0]
+    return (await service.to_read([response_action]))[0]
 
 
-@router.patch("/{task_action_id}")
+@router.patch("/{response_action_id}")
 @require_scope("workflow:update")
-async def update_task_action(
+async def update_response_action(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    task_action_id: uuid.UUID,
-    params: TaskActionUpdate,
-) -> TaskActionRead:
-    """Set the default arguments of an action task action."""
-    service = TaskActionsService(session, role=role)
+    response_action_id: uuid.UUID,
+    params: ResponseActionUpdate,
+) -> ResponseActionRead:
+    """Set the default arguments of a response action that runs a registry action."""
+    service = ResponseActionsService(session, role=role)
     try:
-        task_action = await service.update_task_action_args(task_action_id, params.args)
+        response_action = await service.update_response_action_args(
+            response_action_id, params.args
+        )
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatValidationError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
-    return (await service.to_read([task_action]))[0]
+    return (await service.to_read([response_action]))[0]
 
 
-@router.delete("/{task_action_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{response_action_id}", status_code=status.HTTP_204_NO_CONTENT)
 @require_scope("workflow:update")
-async def delete_task_action(
+async def delete_response_action(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    task_action_id: uuid.UUID,
+    response_action_id: uuid.UUID,
 ) -> None:
-    """Remove a task action. Fails with 409 while case tasks use it."""
+    """Remove a response action. Fails with 409 while case tasks use it."""
     try:
-        await TaskActionsService(session, role=role).delete_task_action(task_action_id)
+        await ResponseActionsService(session, role=role).delete_response_action(
+            response_action_id
+        )
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatConflictError as e:
@@ -127,18 +131,18 @@ async def delete_task_action(
         ) from e
 
 
-@router.post("/{task_action_id}/runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/{response_action_id}/runs", status_code=status.HTTP_202_ACCEPTED)
 @require_scope("workflow:execute")
-async def create_task_action_run(
+async def create_response_action_run(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    task_action_id: uuid.UUID,
-    params: TaskActionRunCreate,
+    response_action_id: uuid.UUID,
+    params: ResponseActionRunCreate,
 ) -> WorkflowExecutionCreateResponse:
-    """Start a run of a task action, optionally on behalf of a case task."""
-    service = TaskActionsService(session, role=role)
+    """Start a run of a response action, optionally on behalf of a case task."""
+    service = ResponseActionsService(session, role=role)
     try:
-        task_action = await service.get_task_action(task_action_id)
+        response_action = await service.get_response_action(response_action_id)
         correlation_id: str | None = None
         inputs = params.inputs if isinstance(params.inputs, dict) else None
         payload = params.inputs
@@ -147,7 +151,7 @@ async def create_task_action_run(
                 select(CaseTask).where(
                     CaseTask.workspace_id == role.workspace_id,
                     CaseTask.id == params.case_task_id,
-                    CaseTask.task_action_id == task_action.id,
+                    CaseTask.response_action_id == response_action.id,
                 )
             )
             if task is None:
@@ -161,7 +165,7 @@ async def create_task_action_run(
                 "case_id": str(task.case_id),
                 "task_id": str(task.id),
             }
-        target = await service.build_run_target(task_action)
+        target = await service.build_run_target(response_action)
         executions = await WorkflowExecutionsService.connect(role=role)
         return executions.create_workflow_execution_nowait(
             dsl=target.dsl,

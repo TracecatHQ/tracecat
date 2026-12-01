@@ -281,7 +281,7 @@ export function useMentionSuggestions({
       if (items.length === 0) {
         return []
       }
-      return [{ section: "workflows", label: "Task actions", items }]
+      return [{ section: "workflows", label: "Response actions", items }]
     }
     const items = (presets ?? [])
       .filter(

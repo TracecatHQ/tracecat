@@ -399,10 +399,15 @@ function CommentRow({
         ? "running"
         : "failed"
     : persistedStatus
-  const workflowRunPath = getWorkflowRunPath(
-    workspaceId,
-    execution?.id ?? comment.workflow?.wf_exec_id ?? null
-  )
+  // An action runs without a workflow, so its run has no page to open.
+  const workflowRunPath = comment.workflow?.action_name
+    ? null
+    : getWorkflowRunPath(
+        workspaceId,
+        execution?.id ?? comment.workflow?.wf_exec_id ?? null
+      )
+  const workflowBadge =
+    comment.workflow?.alias ?? comment.workflow?.action_name ?? null
   const canDeleteAnyComment = useScopeCheck("case:delete") === true
   const isAuthor = currentUserId === comment.user?.id
   const canEdit = !comment.is_deleted && isAuthor && !isWorkflowComment
@@ -455,12 +460,12 @@ function CommentRow({
               <span className="truncate text-sm font-medium text-foreground">
                 {comment.workflow.title}
               </span>
-              {comment.workflow.alias ? (
+              {workflowBadge ? (
                 <Badge
                   variant="outline"
                   className="h-5 shrink-0 rounded-full px-1.5 text-xs leading-none"
                 >
-                  {comment.workflow.alias}
+                  {workflowBadge}
                 </Badge>
               ) : null}
               {workflowRunPath ? (
@@ -618,8 +623,8 @@ function CommentComposer({
         await createComment({
           content: nextContent,
           parent_id: parentId,
-          // The `/` menu lists task actions, so the picked id is a task action
-          ...(workflowId ? { task_action_id: workflowId } : {}),
+          // The `/` menu lists response actions, so the picked id is a response action
+          ...(workflowId ? { response_action_id: workflowId } : {}),
         })
         form.reset({ content: "" })
         resetMentions()

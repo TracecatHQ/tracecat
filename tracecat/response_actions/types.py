@@ -9,8 +9,8 @@ from tracecat.registry.lock.types import RegistryLock
 
 
 @dataclass(frozen=True, slots=True)
-class TaskActionRunTarget:
-    """What the workflow engine needs to start a run of a task action."""
+class ResponseActionRunTarget:
+    """What the workflow engine needs to start a run of a response action."""
 
     wf_id: WorkflowUUID
     dsl: DSLInput
@@ -23,10 +23,11 @@ class TaskActionRunTarget:
 class CommentRunTarget:
     """The run a comment command starts, as the comment records it.
 
-    ``id`` is the workflow ID, or the task action ID for a registry action.
+    ``id`` is the workflow ID, or the response action ID for a registry action.
     """
 
     id: uuid.UUID
     title: str
     alias: str | None
-    action_task_action_id: uuid.UUID | None
+    action_response_action_id: uuid.UUID | None
+    action_name: str | None

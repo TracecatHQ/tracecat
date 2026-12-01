@@ -3950,6 +3950,11 @@ class CaseComment(WorkspaceModel):
         nullable=True,
         doc="Workflow alias snapshot captured when the comment was created.",
     )
+    workflow_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Registry action the comment ran instead of a workflow, if any.",
+    )
     workflow_wf_exec_id: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
@@ -4184,10 +4189,10 @@ class CaseTriggerOutbox(WorkspaceModel):
     )
 
 
-class TaskAction(WorkspaceModel):
+class ResponseAction(WorkspaceModel):
     """A workflow or registry action that case tasks and comment commands may run."""
 
-    __tablename__ = "task_action"
+    __tablename__ = "response_action"
     __table_args__ = (
         UniqueConstraint("workspace_id", "workflow_id"),
         UniqueConstraint("workspace_id", "action_name"),
@@ -4213,6 +4218,11 @@ class TaskAction(WorkspaceModel):
         index=True,
     )
     action_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Registry title of an action when it was added, for search and sort.",
+    )
     args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,
@@ -4261,9 +4271,9 @@ class CaseTask(WorkspaceModel):
         ForeignKey("workflow.id", ondelete="SET NULL"),
         nullable=True,
     )
-    task_action_id: Mapped[uuid.UUID | None] = mapped_column(
+    response_action_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
-        ForeignKey("task_action.id", ondelete="SET NULL"),
+        ForeignKey("response_action.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -4276,7 +4286,9 @@ class CaseTask(WorkspaceModel):
     case: Mapped[Case] = relationship("Case", back_populates="tasks")
     assignee: Mapped[User | None] = relationship("User", lazy="selectin")
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
-    task_action: Mapped[TaskAction | None] = relationship("TaskAction", lazy="selectin")
+    response_action: Mapped[ResponseAction | None] = relationship(
+        "ResponseAction", lazy="selectin"
+    )
 
 
 class Interaction(WorkspaceModel):

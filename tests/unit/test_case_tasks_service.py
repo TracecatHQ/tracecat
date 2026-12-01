@@ -9,7 +9,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus, CaseTaskStatus
 from tracecat.cases.schemas import CaseCreate, CaseTaskCreate, CaseTaskUpdate
 from tracecat.cases.service import CasesService, CaseTasksService
-from tracecat.db.models import Case, TaskAction, User, Workflow, Workspace
+from tracecat.db.models import Case, ResponseAction, User, Workflow, Workspace
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.identifiers import WorkflowUUID
 
@@ -69,9 +69,9 @@ async def test_workflow(
     )
     session.add(workflow)
     await session.flush()
-    # Tasks may only link workflows that are task actions
+    # Tasks may only link workflows that are response actions
     session.add(
-        TaskAction(
+        ResponseAction(
             workspace_id=svc_workspace.id, kind="workflow", workflow_id=workflow.id
         )
     )
@@ -310,14 +310,14 @@ class TestCaseTasksService:
 
 
 @pytest.mark.anyio
-async def test_task_rejects_workflow_that_is_not_a_task_action(
+async def test_task_rejects_workflow_that_is_not_a_response_action(
     session: AsyncSession,
     svc_workspace: Workspace,
     case_tasks_service: CaseTasksService,
     test_case: Case,
 ) -> None:
     workflow = Workflow(
-        title="not-a-task-action",
+        title="not-a-response-action",
         workspace_id=svc_workspace.id,
         description="",
         status="active",
@@ -327,7 +327,7 @@ async def test_task_rejects_workflow_that_is_not_a_task_action(
     session.add(workflow)
     await session.commit()
 
-    with pytest.raises(TracecatValidationError, match="not a task action"):
+    with pytest.raises(TracecatValidationError, match="not a response action"):
         await case_tasks_service.create_task(
             test_case.id,
             CaseTaskCreate(title="Blocked", workflow_id=WorkflowUUID.new(workflow.id)),
@@ -335,25 +335,26 @@ async def test_task_rejects_workflow_that_is_not_a_task_action(
 
 
 @pytest.mark.anyio
-async def test_task_links_workflow_by_task_action_and_dual_writes_workflow_id(
+async def test_task_links_workflow_by_response_action_and_dual_writes_workflow_id(
     session: AsyncSession,
     case_tasks_service: CaseTasksService,
     test_case: Case,
     test_workflow: Workflow,
 ) -> None:
-    task_action = await session.scalar(
-        select(TaskAction).where(TaskAction.workflow_id == test_workflow.id)
+    response_action = await session.scalar(
+        select(ResponseAction).where(ResponseAction.workflow_id == test_workflow.id)
     )
-    assert task_action is not None
+    assert response_action is not None
 
     task = await case_tasks_service.create_task(
-        test_case.id, CaseTaskCreate(title="Linked", task_action_id=task_action.id)
+        test_case.id,
+        CaseTaskCreate(title="Linked", response_action_id=response_action.id),
     )
-    assert task.task_action_id == task_action.id
+    assert task.response_action_id == response_action.id
     assert task.workflow_id == test_workflow.id
 
     updated = await case_tasks_service.update_task(
-        task.id, CaseTaskUpdate(task_action_id=None)
+        task.id, CaseTaskUpdate(response_action_id=None)
     )
-    assert updated.task_action_id is None
+    assert updated.response_action_id is None
     assert updated.workflow_id is None

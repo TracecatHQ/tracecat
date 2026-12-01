@@ -82,7 +82,7 @@ from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.core.schemas import Schema
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.errors import is_data_error
-from tracecat.db.models import Case, CaseTask, TaskAction
+from tracecat.db.models import Case, CaseTask, ResponseAction
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.validation import (
     format_input_schema_validation_error,
@@ -101,7 +101,7 @@ from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.query.errors import TracecatQueryOverflowError, TracecatQueryTimeoutError
 from tracecat.query.lexical_types import LexicalSearchError, SearchMode
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.task_actions.service import TaskActionsService
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.chain_context import current_trigger_chain
 from tracecat.validation.schemas import ValidationDetail
@@ -1040,8 +1040,10 @@ async def list_tasks(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
         for task in tasks
     ]
@@ -1075,8 +1077,10 @@ async def create_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -1125,8 +1129,10 @@ async def update_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -1186,19 +1192,19 @@ class CaseTaskRunResponse(Schema):
     message: str
 
 
-async def _run_task_action(
+async def _run_response_action(
     *,
     session: AsyncDBSession,
     role: ExecutorWorkspaceRole,
     task: CaseTask,
-    task_action: TaskAction,
+    response_action: ResponseAction,
     inputs: dict[str, Any] | None,
 ) -> CaseTaskRunResponse:
     """Run a task's registry action as a one-step workflow run."""
     inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
     try:
-        target = await TaskActionsService(session, role=role).build_run_target(
-            task_action
+        target = await ResponseActionsService(session, role=role).build_run_target(
+            response_action
         )
         exec_service = await WorkflowExecutionsService.connect(
             role=role, session=session
@@ -1241,12 +1247,14 @@ async def run_task(
         ) from e
     if task.case_id != case_id:
         raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail="Task not found")
-    if (task_action := task.task_action) is not None and task_action.action_name:
-        return await _run_task_action(
+    if (
+        response_action := task.response_action
+    ) is not None and response_action.action_name:
+        return await _run_response_action(
             session=session,
             role=role,
             task=task,
-            task_action=task_action,
+            response_action=response_action,
             inputs=params.inputs,
         )
     if task.workflow_id is None:
@@ -1343,8 +1351,10 @@ async def get_task_by_id(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -1382,8 +1392,10 @@ async def update_task_by_id(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(

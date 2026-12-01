@@ -13,7 +13,7 @@ Each task has its own status, priority, assignee, and optional workflow, so you 
 1. Open a case and select the tasks control in the case toolbar. It shows completed and total task counts, such as `1/4`.
 2. Select `Add task`.
 3. Enter a `Task title` and an optional description.
-4. Set the status, priority, and assignee, then pick a task action with `Action`.
+4. Set the status, priority, and assignee, then pick a response action with `Action`.
 5. Select `Create task`.
 
 ![Add a case task](/img/cases/case-tasks.png)
@@ -31,24 +31,32 @@ Right-click a task to edit it, change its status, assignee, priority, or action,
 
 The tasks control lists every task with its status so you can jump to open work from anywhere in the case.
 
-## Add task actions
+## Add response actions
 
-Tasks and `/` commands in comments run task actions: the workflows and actions you add under `Tasks` in the sidebar.
+Tasks and `/` commands in comments run response actions: the workflows and actions you add under `Response actions` in the sidebar.
 
-1. Open `Tasks` in the workspace sidebar.
-2. Select `New task action`.
+![Response actions list](/img/cases/response-actions.png)
+
+1. Open `Response actions` in the workspace sidebar.
+2. Select `New response action`.
 3. Pick a workflow or an action, such as `Isolate endpoint`.
 4. For an action, open the row menu and select `Edit action inputs` to set its Action inputs. Use `${{ TRIGGER.case_id }}` and `${{ TRIGGER.task_id }}` to read the case and task the action runs from.
 
-Adding and removing task actions needs `workflow:update`.
-Tracecat keeps a task action while a case task uses it, so clear it from those tasks before you remove it.
-Workflows already set on tasks before task actions existed are added for you.
+![New response action dialog](/img/cases/response-actions-new.png)
+
+![Edit action inputs dialog](/img/cases/response-action-inputs.png)
+
+Adding and removing response actions needs `workflow:update`.
+Tracecat keeps a response action while a case task uses it, so clear it from those tasks before you remove it.
+Workflows already set on tasks before response actions existed are added for you.
 
 ## Start workflows from tasks
 
 <Steps>
-  <Step title="Set a task action">
-    Pick a task action with `Action` when you add the task, or right-click the task and select `Set action`.
+  <Step title="Set a response action">
+    Pick a response action with `Action` when you add the task, or right-click the task and select `Set action`.
+
+    ![Response action picker on a case task](/img/cases/case-response-action-picker.png)
   </Step>
   <Step title="Run the workflow">
     Select the workflow button on the task row, such as `Reset user credentials`.
@@ -73,7 +81,8 @@ Every run started from a task is linked to that task, so you can review what alr
   </Step>
   <Step title="Review the runs">
     The `Workflow runs` drawer lists the task's runs, newest first, with each run's workflow, status, and start time.
-    Select a run to open its execution in the workflow builder.
+    Select a workflow run to open its execution in the workflow builder.
+    An action run shows its status in the list only.
     Select `Load more` to see older runs.
 
     ![Workflow runs for a task](/img/cases/case-task-workflow-runs.png)

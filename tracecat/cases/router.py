@@ -1193,8 +1193,10 @@ async def list_tasks(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
         for task in tasks
     ]
@@ -1232,8 +1234,10 @@ async def create_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -1286,8 +1290,10 @@ async def update_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
-            task_action_id=task.task_action_id,
-            action_name=task.task_action.action_name if task.task_action else None,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(

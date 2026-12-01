@@ -19,7 +19,7 @@ import type {
   CaseRead,
   CaseTaskRead,
   CaseTaskStatus,
-  TaskActionRead,
+  ResponseActionRead,
   WorkspaceMember,
 } from "@/client"
 import { PRIORITIES } from "@/components/cases/case-categories"
@@ -71,7 +71,7 @@ import {
 } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import UserAvatar from "@/components/user-avatar"
-import { useRunTaskAction } from "@/hooks/use-task-actions"
+import { useRunResponseAction } from "@/hooks/use-response-actions"
 import { useUpdateCaseTask } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -80,10 +80,10 @@ export interface CaseTaskRowProps {
   task: CaseTaskRead
   /** Whether this row is the panel's one row in edit mode. */
   editing: boolean
-  /** Task action linked to the task, resolved by the panel. */
-  taskAction: TaskActionRead | null
-  /** The workspace's task actions, for the composer picker and submenu. */
-  taskActions: readonly TaskActionRead[]
+  /** Response action linked to the task, resolved by the panel. */
+  responseAction: ResponseActionRead | null
+  /** The workspace's response actions, for the composer picker and submenu. */
+  responseActions: readonly ResponseActionRead[]
   /** Workspace members, for the assignee palette and submenu. */
   members: readonly WorkspaceMember[]
   caseData: CaseRead
@@ -112,8 +112,8 @@ export interface CaseTaskRowProps {
 export function CaseTaskRow({
   task,
   editing,
-  taskAction,
-  taskActions,
+  responseAction,
+  responseActions,
   members,
   caseData,
   caseId,
@@ -128,7 +128,7 @@ export function CaseTaskRow({
         task={task}
         caseId={caseId}
         workspaceId={workspaceId}
-        taskActions={taskActions}
+        responseActions={responseActions}
         members={members}
         onClose={onCloseEdit}
       />
@@ -137,8 +137,8 @@ export function CaseTaskRow({
   return (
     <CaseTaskReadRow
       task={task}
-      taskAction={taskAction}
-      taskActions={taskActions}
+      responseAction={responseAction}
+      responseActions={responseActions}
       members={members}
       caseData={caseData}
       caseId={caseId}
@@ -158,14 +158,14 @@ interface PendingTaskPatch {
   status?: CaseTaskStatus
   priority?: CasePriority
   assignee_id?: string | null
-  task_action_id?: string | null
+  response_action_id?: string | null
 }
 
 /** Props for the read face of {@link CaseTaskRow}. */
 interface CaseTaskReadRowProps {
   task: CaseTaskRead
-  taskAction: TaskActionRead | null
-  taskActions: readonly TaskActionRead[]
+  responseAction: ResponseActionRead | null
+  responseActions: readonly ResponseActionRead[]
   members: readonly WorkspaceMember[]
   caseData: CaseRead
   caseId: string
@@ -177,8 +177,8 @@ interface CaseTaskReadRowProps {
 /** The row's read face. */
 function CaseTaskReadRow({
   task,
-  taskAction,
-  taskActions,
+  responseAction,
+  responseActions,
   members,
   caseData,
   caseId,
@@ -220,12 +220,12 @@ function CaseTaskReadRow({
       if (next.assignee_id === (task.assignee?.id ?? null)) {
         delete next.assignee_id
       }
-      if (next.task_action_id === (task.task_action_id ?? null)) {
-        delete next.task_action_id
+      if (next.response_action_id === (task.response_action_id ?? null)) {
+        delete next.response_action_id
       }
       return Object.keys(next).length === Object.keys(prev).length ? prev : next
     })
-  }, [task.status, task.priority, task.assignee?.id, task.task_action_id])
+  }, [task.status, task.priority, task.assignee?.id, task.response_action_id])
 
   const status = pendingPatch.status ?? task.status
   const priority = pendingPatch.priority ?? task.priority
@@ -233,10 +233,10 @@ function CaseTaskReadRow({
     pendingPatch.assignee_id !== undefined
       ? pendingPatch.assignee_id
       : (task.assignee?.id ?? null)
-  const taskActionId =
-    pendingPatch.task_action_id !== undefined
-      ? pendingPatch.task_action_id
-      : (task.task_action_id ?? null)
+  const responseActionId =
+    pendingPatch.response_action_id !== undefined
+      ? pendingPatch.response_action_id
+      : (task.response_action_id ?? null)
 
   // A pending assignee arrives as a bare id, so its display resolves through
   // the member list rather than the task's hydrated assignee.
@@ -257,15 +257,16 @@ function CaseTaskReadRow({
       : null
   }
   // The run pill follows the overlay too, resolved from the workspace list
-  // because the panel's `taskAction` prop is derived from the stale task.
-  const resolvedTaskAction =
-    pendingPatch.task_action_id === undefined
-      ? taskAction
-      : (taskActions.find((item) => item.id === pendingPatch.task_action_id) ??
-        null)
-  const isActionRun = resolvedTaskAction?.kind === "action"
+  // because the panel's `responseAction` prop is derived from the stale task.
+  const resolvedResponseAction =
+    pendingPatch.response_action_id === undefined
+      ? responseAction
+      : (responseActions.find(
+          (item) => item.id === pendingPatch.response_action_id
+        ) ?? null)
+  const isActionRun = resolvedResponseAction?.kind === "action"
   const runLabel = isActionRun ? "Run action" : "Run workflow"
-  const runTaskAction = useRunTaskAction(workspaceId)
+  const runResponseAction = useRunResponseAction(workspaceId)
 
   const statusDefinition = CASE_TASK_STATUSES[status]
   const priorityDefinition = PRIORITIES[priority]
@@ -323,20 +324,20 @@ function CaseTaskReadRow({
 
   // An action has no trigger form: it runs with its saved arguments.
   function handleRun() {
-    if (!resolvedTaskAction) {
+    if (!resolvedResponseAction) {
       return
     }
-    if (resolvedTaskAction.kind === "workflow") {
+    if (resolvedResponseAction.kind === "workflow") {
       setRunDialogOpen(true)
       return
     }
-    runTaskAction.mutate(
-      { taskActionId: resolvedTaskAction.id, caseTaskId: task.id },
+    runResponseAction.mutate(
+      { responseActionId: resolvedResponseAction.id, caseTaskId: task.id },
       {
         onSuccess: () => {
           toast({
             title: "Action run started",
-            description: resolvedTaskAction.title,
+            description: resolvedResponseAction.title,
           })
         },
         onError: (error) => {
@@ -351,8 +352,8 @@ function CaseTaskReadRow({
   }
 
   function patchWorkflow(value: string | null) {
-    if (value !== taskActionId) {
-      patchTask({ task_action_id: value })
+    if (value !== responseActionId) {
+      patchTask({ response_action_id: value })
     }
   }
 
@@ -494,13 +495,13 @@ function CaseTaskReadRow({
                 {/* The workflow pill is the run button, and it disappears
                     entirely when no workflow is set. Picking a workflow lives
                     in the composer and the context menu. */}
-                {resolvedTaskAction && (
+                {resolvedResponseAction && (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <button
                         type="button"
-                        aria-label={`${runLabel}: ${resolvedTaskAction.title}`}
-                        disabled={runTaskAction.isPending}
+                        aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
+                        disabled={runResponseAction.isPending}
                         onClick={handleRun}
                         className={cn(
                           TASK_PILL_CLASS,
@@ -509,7 +510,7 @@ function CaseTaskReadRow({
                       >
                         <Play className="size-3.5 shrink-0" />
                         <span className="truncate">
-                          {resolvedTaskAction.title}
+                          {resolvedResponseAction.title}
                         </span>
                       </button>
                     </TooltipTrigger>
@@ -655,8 +656,8 @@ function CaseTaskReadRow({
             </ContextMenuSubTrigger>
             <ContextMenuSubContent className="w-72 p-0">
               <CaseTaskWorkflowCommand
-                taskActions={taskActions}
-                value={taskActionId}
+                responseActions={responseActions}
+                value={responseActionId}
                 onSelect={(value) => {
                   patchWorkflow(value)
                   closeContextMenu()
@@ -676,15 +677,20 @@ function CaseTaskReadRow({
       </ContextMenu>
       <CaseTaskWorkflowRunsDrawer
         task={task}
+        actionTitle={
+          resolvedResponseAction?.kind === "action"
+            ? resolvedResponseAction.title
+            : null
+        }
         workspaceId={workspaceId}
         open={runsDrawerOpen}
         onOpenChange={setRunsDrawerOpen}
       />
-      {resolvedTaskAction?.kind === "workflow" && (
+      {resolvedResponseAction?.kind === "workflow" && (
         <WorkflowTriggerDialog
           caseData={caseData}
-          workflowId={resolvedTaskAction.workflow_id ?? null}
-          workflowTitle={resolvedTaskAction.title}
+          workflowId={resolvedResponseAction.workflow_id ?? null}
+          workflowTitle={resolvedResponseAction.title}
           taskId={task.id}
           defaultTriggerValues={task.default_trigger_values}
           open={runDialogOpen}

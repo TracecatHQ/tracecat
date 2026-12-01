@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { parse, stringify } from "yaml"
-import type { ApiError, TaskActionRead } from "@/client"
+import type { ApiError, ResponseActionRead } from "@/client"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,7 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toast } from "@/components/ui/use-toast"
-import { useTaskActionMutations } from "@/hooks/use-task-actions"
+import { useResponseActionMutations } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const PLACEHOLDER = "value: ${{ TRIGGER.case_id }}"
@@ -26,7 +26,7 @@ const PLACEHOLDER = "value: ${{ TRIGGER.case_id }}"
  * Returns `null` for an empty document, and throws when the document is not a
  * mapping.
  */
-export function parseTaskActionInputs(
+export function parseResponseActionInputs(
   source: string
 ): Record<string, unknown> | null {
   if (source.trim() === "") {
@@ -42,23 +42,23 @@ export function parseTaskActionInputs(
   return parsed as Record<string, unknown>
 }
 
-/** Props for {@link TaskActionInputsDialog}. */
-export interface TaskActionInputsDialogProps {
-  /** The action task action being edited. */
-  taskAction: TaskActionRead
+/** Props for {@link ResponseActionInputsDialog}. */
+export interface ResponseActionInputsDialogProps {
+  /** The response action being edited. */
+  responseAction: ResponseActionRead
   onClose: () => void
 }
 
-/** Edit the Action inputs an action task action runs with. */
-export function TaskActionInputsDialog({
-  taskAction,
+/** Edit the Action inputs a response action that runs a registry action runs with. */
+export function ResponseActionInputsDialog({
+  responseAction,
   onClose,
-}: TaskActionInputsDialogProps) {
+}: ResponseActionInputsDialogProps) {
   const workspaceId = useWorkspaceId()
-  const { updateTaskActionArgs } = useTaskActionMutations(workspaceId)
+  const { updateResponseActionArgs } = useResponseActionMutations(workspaceId)
   const [source, setSource] = useState(() =>
-    taskAction.args && Object.keys(taskAction.args).length > 0
-      ? stringify(taskAction.args)
+    responseAction.args && Object.keys(responseAction.args).length > 0
+      ? stringify(responseAction.args)
       : ""
   )
   const [parseError, setParseError] = useState<string | null>(null)
@@ -66,17 +66,20 @@ export function TaskActionInputsDialog({
   function handleSave() {
     let args: Record<string, unknown> | null
     try {
-      args = parseTaskActionInputs(source)
+      args = parseResponseActionInputs(source)
     } catch (error) {
       setParseError(error instanceof Error ? error.message : "Invalid YAML")
       return
     }
     setParseError(null)
-    updateTaskActionArgs.mutate(
-      { taskActionId: taskAction.id, args },
+    updateResponseActionArgs.mutate(
+      { responseActionId: responseAction.id, args },
       {
         onSuccess: () => {
-          toast({ title: "Action inputs saved", description: taskAction.title })
+          toast({
+            title: "Action inputs saved",
+            description: responseAction.title,
+          })
           onClose()
         },
         onError: (error: ApiError) => {
@@ -101,8 +104,8 @@ export function TaskActionInputsDialog({
         <DialogHeader>
           <DialogTitle>Edit action inputs</DialogTitle>
           <DialogDescription>
-            {taskAction.title} runs with these inputs. Read the case, task, or
-            comment it runs from with TRIGGER expressions.
+            {responseAction.title} runs with these inputs. Read the case, task,
+            or comment it runs from with TRIGGER expressions.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -122,7 +125,7 @@ export function TaskActionInputsDialog({
         <DialogFooter>
           <Button
             size="sm"
-            disabled={updateTaskActionArgs.isPending}
+            disabled={updateResponseActionArgs.isPending}
             onClick={handleSave}
           >
             Save

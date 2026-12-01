@@ -54,7 +54,7 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.task_actions.service import TaskActionsService
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.workflow.executions.enums import TriggerType
@@ -631,15 +631,17 @@ class CaseTriggerOutboxDispatcher:
         )
         dsl: DSLInput | None = None
         registry_lock: RegistryLock | None = None
-        if trigger.task_action_id is not None:
+        if trigger.response_action_id is not None:
             # A registry action: runs as a one-step workflow
-            task_actions = TaskActionsService(session, role=role)
+            response_actions = ResponseActionsService(session, role=role)
             try:
-                target = await task_actions.build_run_target(
-                    await task_actions.get_task_action(trigger.task_action_id)
+                target = await response_actions.build_run_target(
+                    await response_actions.get_response_action(
+                        trigger.response_action_id
+                    )
                 )
             except (TracecatNotFoundError, TracecatValidationError):
-                log.warning("Comment task action missing or invalid")
+                log.warning("Comment response action missing or invalid")
                 return False
             dsl, registry_lock = target.dsl, target.registry_lock
         else:
