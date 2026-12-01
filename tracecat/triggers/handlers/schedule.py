@@ -14,6 +14,7 @@ from temporalio.service import RPCError, RPCStatusCode
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import Schedule, Trigger, TriggerBinding
 from tracecat.db.session_events import AfterCommitQueue
+from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import TracecatConflictError, TracecatNotFoundError
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import WorkflowUUID
@@ -43,6 +44,7 @@ from tracecat.triggers.schemas import (
     TriggerUpdate,
 )
 from tracecat.workflow.executions.enums import TriggerType
+from tracecat.workflow.executions.trigger_link import trigger_id_registered
 from tracecat.workflow.schedules import bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleUpdate
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
@@ -242,6 +244,14 @@ async def sync_schedule_action(ctx: HandlerContext, trigger: Trigger) -> None:
             _switch_back_after_commit(ctx.workspace_id, trigger.id)
         )
         return
+    # The starter's runs are linked to the schedule by TracecatTriggerId
+    # alone; without it they would be missing from its runs.
+    if not await trigger_id_registered(await get_temporal_client()):
+        raise TriggerError(
+            TriggerErrorCode.CONFLICT,
+            "This Temporal namespace can't link runs to triggers yet, so the"
+            " schedule can't start other targets. Try again later.",
+        )
     try:
         await _switch_to_starter(schedule.id)
     except Exception as e:

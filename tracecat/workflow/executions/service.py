@@ -2176,7 +2176,8 @@ class WorkflowExecutionsService:
         """Start a DSL workflow run, paced by the org's start rate.
 
         ``execution_timeout``, when given, replaces the timeout the workspace
-        settings and the workflow's own setting resolve to.
+        settings and the workflow's own setting resolve to; a zero timedelta
+        means no execution timeout, as a schedule's zero timeout does.
         """
         if self.role is None:
             raise ValueError("Role is required to dispatch a workflow")

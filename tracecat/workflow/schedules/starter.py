@@ -36,6 +36,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.auth.types import Role
     from tracecat.db.engine import get_async_session_bypass_rls_context_manager
     from tracecat.db.models import Schedule, Trigger, TriggerBinding, Workspace
+    from tracecat.dsl.client import get_temporal_client
     from tracecat.logger import logger
     from tracecat.tiers.access import is_org_entitled
     from tracecat.tiers.enums import Entitlement
@@ -61,6 +62,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from tracecat.workflow.executions.enums import TriggerType
     from tracecat.workflow.executions.service import WorkflowExecutionsService
+    from tracecat.workflow.executions.trigger_link import trigger_id_registered
     from tracecat.workflow.schedules.bridge import SCHEDULE_TRIGGER_WORKFLOW
     from tracecat.workflow.schedules.schemas import (
         ScheduleTriggerArgs,
@@ -165,6 +167,10 @@ async def start_schedule_targets(input: StartScheduleTargetsInput) -> int:
     if fire is None:
         log.info("Schedule fired with nothing to start")
         return 0
+    # Runs started here carry no TemporalScheduledById; TracecatTriggerId is
+    # what links them to the schedule, so wait (retry) until it is usable.
+    if not await trigger_id_registered(await get_temporal_client()):
+        raise RuntimeError("TracecatTriggerId is not usable on this namespace yet")
     slots = asyncio.Semaphore(MAX_CONCURRENT_STARTS)
     results = await asyncio.gather(
         *(_start(fire, target, key, input, slots) for target in fire.targets),
@@ -347,7 +353,9 @@ async def _start_workflow(
     # timeout. Other workflows get the inputs and time anchor, and keep their
     # own timeout setting.
     own = target.workflow_id == fire.own_workflow_id
-    timeout = fire.timeout if own else None
+    # Zero means no timeout, as on the schedule's own action: a zero
+    # timedelta skips the workflow's own setting and sets none.
+    own_timeout = timedelta(seconds=fire.timeout or 0)
     return await start_workflow_target(
         fire.own_executions if own else fire.executions,
         target=target,
@@ -357,7 +365,7 @@ async def _start_workflow(
         trigger_type=TriggerType.SCHEDULED,
         trigger_chain=extend_trigger_chain((), target.trigger_id),
         time_anchor=input.scheduled_at,
-        execution_timeout=timedelta(seconds=timeout) if timeout else None,
+        execution_timeout=own_timeout if own else None,
     )
 
 

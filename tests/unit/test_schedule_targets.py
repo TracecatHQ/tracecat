@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import delete, select, update
@@ -115,6 +116,10 @@ def temporal(monkeypatch: pytest.MonkeyPatch) -> _Temporal:
     monkeypatch.setattr(bridge, "delete_schedule", _delete)
     monkeypatch.setattr(bridge, "use_starter_action", _to_starter)
     monkeypatch.setattr(bridge, "use_workflow_action", _to_workflow)
+    monkeypatch.setattr(schedule_handler, "get_temporal_client", AsyncMock())
+    monkeypatch.setattr(
+        schedule_handler, "trigger_id_registered", AsyncMock(return_value=True)
+    )
     return fake
 
 
@@ -700,6 +705,8 @@ def starts(session: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> _Starts:
     monkeypatch.setattr(starter, "start_agent_target", _start_agent)
     monkeypatch.setattr(starter.AgentSessionService, "with_session", _sessions)
     monkeypatch.setattr(starter, "is_org_entitled", _entitled)
+    monkeypatch.setattr(starter, "get_temporal_client", AsyncMock())
+    monkeypatch.setattr(starter, "trigger_id_registered", AsyncMock(return_value=True))
     return recorded
 
 
@@ -717,9 +724,11 @@ async def _schedule_with_targets(
     svc_workspace: Workspace,
     svc_role: Role,
     triggers: TriggersService,
+    *,
+    timeout: float = 120,
 ) -> _Fired:
     setup = await _schedule_trigger(
-        session, triggers, svc_workspace, timeout=120, inputs={"region": "eu"}
+        session, triggers, svc_workspace, timeout=timeout, inputs={"region": "eu"}
     )
     other = await triggers.create_binding(setup.trigger_id, _bind_workflow(setup.other))
     agent = await triggers.create_binding(setup.trigger_id, _bind_agent(setup.preset))
@@ -784,6 +793,56 @@ async def test_a_fire_starts_every_online_target_once(
     assert "Summarize the night" in agent["message"]
     assert key in agent["message"]
     assert '"region":"eu"' in agent["message"]
+
+
+async def test_a_zero_schedule_timeout_still_means_no_timeout(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    triggers: TriggersService,
+    plan: _Plan,
+    temporal: _Temporal,
+    switch_backs: list[uuid.UUID],
+    starts: _Starts,
+) -> None:
+    """As on the direct action: zero sets no execution timeout at all."""
+    fired = await _schedule_with_targets(
+        session, svc_workspace, svc_role, triggers, timeout=0
+    )
+
+    await starter.start_schedule_targets(fired.input)
+
+    by_workflow = {w["target"].workflow_id: w for w in starts.workflows}
+    # A zero timedelta: the executions service then sets none.
+    assert by_workflow[fired.setup.own]["execution_timeout"] == timedelta(0)
+    assert by_workflow[fired.setup.other]["execution_timeout"] is None
+
+
+async def test_runs_wait_for_the_trigger_link_attribute(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    svc_role: Role,
+    triggers: TriggersService,
+    plan: _Plan,
+    temporal: _Temporal,
+    switch_backs: list[uuid.UUID],
+    starts: _Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without TracecatTriggerId the runs would be missing from the schedule."""
+    fired = await _schedule_with_targets(session, svc_workspace, svc_role, triggers)
+    unregistered = AsyncMock(return_value=False)
+    monkeypatch.setattr(starter, "trigger_id_registered", unregistered)
+    monkeypatch.setattr(schedule_handler, "trigger_id_registered", unregistered)
+
+    with pytest.raises(RuntimeError, match="TracecatTriggerId"):
+        await starter.start_schedule_targets(fired.input)
+    assert starts.workflows == []
+    with pytest.raises(TriggerError) as e:
+        await triggers.create_binding(
+            fired.setup.trigger_id, _bind_agent(fired.setup.preset)
+        )
+    assert e.value.code is TriggerErrorCode.CONFLICT
 
 
 async def test_a_retried_fire_starts_nothing_twice(

@@ -120,6 +120,7 @@ def wired(
     monkeypatch.setattr(starter, "start_agent_target", _agent)
     monkeypatch.setattr(starter.AgentSessionService, "with_session", _sessions)
     monkeypatch.setattr(starter, "is_org_entitled", AsyncMock(return_value=True))
+    monkeypatch.setattr(starter, "get_temporal_client", client)
     with patch(
         "tracecat.workflow.schedules.service.AfterCommitQueue.of"
     ) as after_commit:
