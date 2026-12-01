@@ -82,6 +82,23 @@ def default_trigger_name(
     return f"{title[: max(_NAME_MAX - len(suffix), 0)]}{suffix}"[:_NAME_MAX]
 
 
+def _same_settings(
+    schedule: Schedule, params: ScheduleCreate, *, compare_inputs: bool
+) -> bool:
+    """Whether a desired schedule has exactly a saved schedule's settings."""
+    if compare_inputs and (schedule.inputs or {}) != (params.inputs or {}):
+        return False
+    return (
+        schedule.cron == params.cron
+        and schedule.every == params.every
+        and schedule.offset == params.offset
+        and schedule.start_at == params.start_at
+        and schedule.end_at == params.end_at
+        and (schedule.timeout or 0) == (params.timeout or 0)
+        and schedule.status == params.status
+    )
+
+
 @dataclass(frozen=True)
 class DeletedSchedule:
     """The ID of a schedule that was just deleted."""
@@ -711,18 +728,101 @@ class WorkflowSchedulesService(BaseWorkspaceService):
         user who is allowed to edit workflows can change their schedules without
         also holding the admin-only ``schedule:delete`` scope. The delete and
         create work is committed as a single transaction with the rest of the
-        edit.
+        edit. A schedule with other targets whose settings did not change is
+        kept (``unkept_schedules``).
         """
         existing = await self.list_schedules(workflow_id=workflow_id)
-        for schedule in existing:
+        stale, new = await self.unkept_schedules(existing, schedules)
+        for schedule in stale:
             await self._delete_schedule_impl(schedule.id, commit=False)
-        for params in schedules:
+        for params in new:
             await self._create_schedule_impl(params, commit=False)
 
         if commit:
             await self.session.commit()
         else:
             await self.session.flush()
+
+    async def unkept_schedules(
+        self,
+        existing: Sequence[Schedule],
+        desired: Sequence[ScheduleCreate],
+        *,
+        compare_inputs: bool = True,
+    ) -> tuple[list[Schedule], list[ScheduleCreate]]:
+        """Split a replacement of a workflow's schedules into what changes.
+
+        A workflow edit or Git sync replaces all of a workflow's schedules. An
+        existing schedule that has a target other than its workflow, and
+        whose settings equal a desired one, is kept in place with its ID and
+        its targets (decision 4a). Every other schedule is replaced, as it
+        always was, so a schedule that only runs its workflow behaves as
+        before. Each desired schedule keeps at most one existing one.
+
+        Args:
+            existing: The workflow's schedules.
+            desired: The schedules the edit or sync asks for.
+            compare_inputs: ``False`` for a Git sync, whose file carries no
+                inputs: a kept schedule keeps its saved inputs.
+
+        Returns:
+            The existing schedules to delete and the desired ones to create.
+        """
+        with_targets = await self._with_other_targets(existing)
+        stale: list[Schedule] = []
+        new = list(desired)
+        for schedule in existing:
+            match = next(
+                (
+                    params
+                    for params in new
+                    if schedule.id in with_targets
+                    and _same_settings(schedule, params, compare_inputs=compare_inputs)
+                ),
+                None,
+            )
+            if match is None:
+                stale.append(schedule)
+            else:
+                new.remove(match)
+        return stale, new
+
+    async def _with_other_targets(
+        self, schedules: Sequence[Schedule]
+    ) -> set[uuid.UUID]:
+        """The schedules bound to a target other than their own workflow.
+
+        Locks their workflow, then their trigger rows, until commit first. A
+        binding write needs a key share on its trigger row, so one still in
+        flight is committed (and read here) before the replacement goes on,
+        and one that starts later waits for it. Workflow first, as schedule
+        updates lock it, so the two never wait on each other in a cycle.
+        """
+        trigger_ids = {s.trigger_id: s for s in schedules if s.trigger_id is not None}
+        if not trigger_ids:
+            return set()
+        for workflow_id in sorted({s.workflow_id for s in schedules if s.workflow_id}):
+            await self._lock_workflow(workflow_id)
+        await self.session.execute(
+            select(Trigger.id)
+            .where(
+                Trigger.workspace_id == self.workspace_id,
+                Trigger.id.in_(trigger_ids),
+            )
+            .order_by(Trigger.id)
+            .with_for_update()
+        )
+        rows = await self.session.execute(
+            select(TriggerBinding.trigger_id, TriggerBinding.workflow_id).where(
+                TriggerBinding.workspace_id == self.workspace_id,
+                TriggerBinding.trigger_id.in_(trigger_ids),
+            )
+        )
+        return {
+            trigger_ids[trigger_id].id
+            for trigger_id, workflow_id in rows.tuples()
+            if workflow_id != trigger_ids[trigger_id].workflow_id
+        }
 
     @staticmethod
     @activity.defn

@@ -22,7 +22,6 @@ from tracecat.db.models import (
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams, PaginationError
-from tracecat.triggers import service as trigger_service
 from tracecat.triggers.enums import (
     EventSourceKind,
     SubscriptionStatus,
@@ -32,6 +31,7 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.handlers import base as handlers_base
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsSourceConfig,
@@ -1005,13 +1005,14 @@ async def test_gated_writes_take_the_workspace_config_lock(
     trigger_id = await _trigger(service)
     source_id = _os((await service.get_trigger(trigger_id)).config).source_id
     keys: list[int] = []
-    real_lock = trigger_service.pg_advisory_xact_lock
+    # TriggersService._lock_config takes it through the shared helper.
+    real_lock = handlers_base.pg_advisory_xact_lock
 
     async def recording_lock(session: AsyncSession, key: int) -> None:
         keys.append(key)
         await real_lock(session, key)
 
-    monkeypatch.setattr(trigger_service, "pg_advisory_xact_lock", recording_lock)
+    monkeypatch.setattr(handlers_base, "pg_advisory_xact_lock", recording_lock)
 
     binding = await service.create_binding(
         trigger_id,

@@ -44,6 +44,10 @@ from tracecat.triggers.dispatcher import (
     trigger_event_dispatcher_lifespan,
     wait_for_trigger_events,
 )
+from tracecat.workflow.schedules.starter import (
+    ScheduleTriggerWorkflow,
+    start_schedule_targets,
+)
 from tracecat.workspace_sync.operations.activities import (
     workspace_sync_apply,
     workspace_sync_fail,
@@ -85,6 +89,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     SearchIndexDispatcher,
                     CaseTriggerDispatcher,
                     TriggerEventDispatcher,
+                    ScheduleTriggerWorkflow,
                 ],
                 workflow_runner=new_sandbox_runner(),
                 activities=[
@@ -105,6 +110,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     dispatch_case_trigger_outbox_batch,
                     wait_for_trigger_events,
                     dispatch_trigger_events,
+                    start_schedule_targets,
                 ],
                 max_concurrent_activities=config.TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES,
                 disable_eager_activity_execution=True,

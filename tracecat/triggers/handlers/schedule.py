@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
+from temporalio.service import RPCError, RPCStatusCode
 
-from tracecat.db.models import Schedule, Trigger
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.models import Schedule, Trigger, TriggerBinding
+from tracecat.db.session_events import AfterCommitQueue
+from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import TracecatConflictError, TracecatNotFoundError
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.logger import logger
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     EventSourceKind,
@@ -26,6 +34,7 @@ from tracecat.triggers.handlers.base import (
     RunsQueryFilter,
     check_can_run,
     get_trigger_row,
+    lock_trigger_config,
     not_found,
 )
 from tracecat.triggers.schemas import (
@@ -36,16 +45,27 @@ from tracecat.triggers.schemas import (
     TriggerUpdate,
 )
 from tracecat.workflow.executions.enums import TriggerType
+from tracecat.workflow.executions.trigger_link import trigger_id_registered
+from tracecat.workflow.schedules import bridge
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleUpdate
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 
-# Until schedules start their targets through bindings, the Temporal schedule
-# runs the schedule's workflow and ignores every binding.
+# Without ``trigger_targets`` a schedule runs its own workflow only, and its
+# bindings stay as they are, with today's refusal.
 _SCHEDULE_TARGET_FIXED = (
     "A schedule trigger runs its schedule's workflow only, so its target"
     " cannot be added, changed or removed. Create another schedule for"
     " another workflow."
 )
+
+
+_ROLLBACK_SWITCHES: set[asyncio.Task[None]] = set()
+"""Switch-backs scheduled by a rollback, held so they finish."""
+
+# A Temporal schedule not found yet is waited for this long in all, about 2 s,
+# while the trigger config lock is held.
+_SWITCH_NOT_FOUND_ATTEMPTS = 4
+_SWITCH_NOT_FOUND_DELAY_SECONDS = 0.5
 
 
 class ScheduleTriggerHandler(BaseTriggerHandler):
@@ -55,7 +75,8 @@ class ScheduleTriggerHandler(BaseTriggerHandler):
     entitlement: Entitlement | None = None
     read_scope: str | None = "schedule:read"
     source_kinds: frozenset[EventSourceKind] = frozenset()
-    fixed_target_message: str | None = _SCHEDULE_TARGET_FIXED
+    fixed_target_message: str | None = None
+    targets_locked_message: str | None = _SCHEDULE_TARGET_FIXED
     trigger_type: TriggerType = TriggerType.SCHEDULED
     agent_event_notice: str | None = None
 
@@ -178,7 +199,13 @@ class ScheduleTriggerHandler(BaseTriggerHandler):
         return row[0]
 
     def runs_query_filter(self, config: TriggerConfigRead) -> RunsQueryFilter:
-        """Schedules query Temporal by ``TemporalScheduledById`` for workflow runs."""
+        """Schedules query Temporal by ``TemporalScheduledById``.
+
+        Runs the schedule's own action started carry it. Runs the starter
+        workflow started (``tracecat.workflow.schedules.starter``) carry the
+        trigger's ``TracecatTriggerId`` instead, so the runs service matches
+        either one.
+        """
         if not isinstance(config, ScheduleTriggerConfigRead):
             raise TypeError(f"Expected ScheduleTriggerConfigRead, got {type(config)}")
         return RunsQueryFilter(
@@ -186,6 +213,179 @@ class ScheduleTriggerHandler(BaseTriggerHandler):
             workflows_only=True,
             allow_missing_search_attr=False,
         )
+
+
+async def sync_schedule_action(ctx: HandlerContext, trigger: Trigger) -> None:
+    """Keep a schedule's Temporal action in step with its targets.
+
+    Called after a binding write is flushed and before it commits, under the
+    workspace's trigger config lock. A schedule whose only target is its own
+    workflow starts it directly, as it always has; any other set of targets
+    (online or not) needs the starter workflow, which reads them when the
+    schedule fires.
+
+    - Switching to the starter happens now. The starter reads the database,
+      so it is right for any set of targets even if the commit then fails.
+      If the switch fails, the change is refused.
+    - Switching back happens after the commit (``_switch_back_after_commit``).
+      Done before, a failed commit would leave the other targets saved but
+      never started.
+
+    Raises:
+        TriggerError: ``not_found`` without a schedule row; ``conflict`` if
+            Temporal refused the switch to the starter.
+    """
+    schedule = await ctx.session.scalar(
+        select(Schedule).where(
+            Schedule.workspace_id == ctx.workspace_id,
+            Schedule.trigger_id == trigger.id,
+        )
+    )
+    if schedule is None:
+        raise not_found("Trigger settings")
+    if await _own_workflow_only(ctx.session, ctx.workspace_id, schedule):
+        AfterCommitQueue.of(ctx.session).add(
+            _switch_back_after_commit(ctx.workspace_id, trigger.id)
+        )
+        return
+    # The starter's runs are linked to the schedule by TracecatTriggerId
+    # alone; without it they would be missing from its runs.
+    if not await trigger_id_registered(await get_temporal_client()):
+        raise TriggerError(
+            TriggerErrorCode.CONFLICT,
+            "This Temporal namespace can't link runs to triggers yet, so the"
+            " schedule can't start other targets. Try again later.",
+        )
+    try:
+        await _switch_to_starter(schedule.id)
+    except Exception as e:
+        logger.warning(
+            "Couldn't switch the schedule to start several targets",
+            schedule_id=str(schedule.id),
+            error_type=type(e).__name__,
+        )
+        raise TriggerError(
+            TriggerErrorCode.CONFLICT,
+            "The schedule couldn't be switched to start several targets."
+            " Nothing was changed; try again.",
+        ) from e
+    _switch_back_on_rollback(ctx.session, ctx.workspace_id, trigger.id)
+
+
+def _switch_back_on_rollback(
+    session: AsyncSession, workspace_id: uuid.UUID, trigger_id: uuid.UUID
+) -> None:
+    """If this transaction rolls back, put the schedule's action back in step.
+
+    The action was switched to the starter before the commit. If the commit
+    then fails, the targets the switch was for were never saved, so the
+    switch back runs: it reads the bindings again under the config lock and
+    switches only if the schedule's own workflow is its only target. Fires
+    once, for whichever of commit or rollback ends the transaction first.
+    """
+    loop = asyncio.get_running_loop()
+    done = False
+
+    def _on_commit(_: Session) -> None:
+        nonlocal done
+        done = True
+
+    def _on_rollback(_: Session, previous_transaction: SessionTransaction) -> None:
+        nonlocal done
+        # Only the outermost transaction: a savepoint rollback keeps the rest.
+        if done or previous_transaction.parent is not None:
+            return
+        done = True
+        task = loop.create_task(_switch_back_after_commit(workspace_id, trigger_id)())
+        _ROLLBACK_SWITCHES.add(task)
+        task.add_done_callback(_ROLLBACK_SWITCHES.discard)
+
+    event.listen(session.sync_session, "after_commit", _on_commit, once=True)
+    event.listen(session.sync_session, "after_soft_rollback", _on_rollback)
+
+
+async def _switch_to_starter(schedule_id: uuid.UUID) -> None:
+    """Switch the action, waiting up to about 2 s for a schedule being created.
+
+    A new schedule's Temporal schedule is created after its commit, so a
+    target added right after the schedule was created can arrive first.
+    """
+    for attempt in range(_SWITCH_NOT_FOUND_ATTEMPTS):
+        try:
+            await bridge.use_starter_action(schedule_id)
+            return
+        except RPCError as e:
+            if (
+                e.status != RPCStatusCode.NOT_FOUND
+                or attempt == _SWITCH_NOT_FOUND_ATTEMPTS - 1
+            ):
+                raise
+        await asyncio.sleep(_SWITCH_NOT_FOUND_DELAY_SECONDS)
+
+
+async def _own_workflow_only(
+    session: AsyncSession, workspace_id: uuid.UUID, schedule: Schedule
+) -> bool:
+    """Whether the schedule's only binding is its own workflow's."""
+    rows = await session.execute(
+        select(TriggerBinding.target_type, TriggerBinding.workflow_id).where(
+            TriggerBinding.workspace_id == workspace_id,
+            TriggerBinding.trigger_id == schedule.trigger_id,
+        )
+    )
+    bindings = rows.tuples().all()
+    return schedule.workflow_id is not None and bindings == [
+        (TriggerTargetType.WORKFLOW.value, schedule.workflow_id)
+    ]
+
+
+def _switch_back_after_commit(
+    workspace_id: uuid.UUID, trigger_id: uuid.UUID
+) -> Callable[[], Coroutine[Any, Any, None]]:
+    """A callback that points the schedule's action back at its own workflow.
+
+    It takes the trigger config lock and reads the bindings again first: a
+    target added since this change committed has already switched the action
+    to the starter, and must keep it. A failure is logged; the starter is
+    right for any set of targets, so the schedule keeps working.
+    """
+
+    async def _switch_back() -> None:
+        try:
+            async with get_async_session_bypass_rls_context_manager() as session:
+                await lock_trigger_config(session, workspace_id)
+                # Locked, so a settings update can't commit between this read
+                # and the switch and leave the action with a stale timeout.
+                schedule = await session.scalar(
+                    select(Schedule)
+                    .where(
+                        Schedule.workspace_id == workspace_id,
+                        Schedule.trigger_id == trigger_id,
+                    )
+                    .with_for_update()
+                )
+                if (
+                    schedule is None
+                    or schedule.workflow_id is None
+                    or not await _own_workflow_only(session, workspace_id, schedule)
+                ):
+                    return
+                await bridge.use_workflow_action(
+                    schedule.id,
+                    WorkflowUUID.new(schedule.workflow_id),
+                    timeout=schedule.timeout,
+                )
+                # Ends the transaction, and with it the lock.
+                await session.commit()
+        except Exception as e:
+            logger.error(
+                "Couldn't switch the schedule back to its own workflow; the"
+                " starter keeps running it",
+                trigger_id=str(trigger_id),
+                error_type=type(e).__name__,
+            )
+
+    return _switch_back
 
 
 def _schedule_settings(config: ScheduleTriggerConfig) -> dict[str, Any]:
