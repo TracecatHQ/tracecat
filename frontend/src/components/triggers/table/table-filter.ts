@@ -37,6 +37,11 @@ export interface ConditionDraft {
    * (which would drop a timestamp's fractions of a second).
    */
   stored?: Map<string, AnyScalar>
+  /**
+   * A stored `in`/`not_in` list, sent back as it was while `values` still
+   * shows it unchanged (an empty list included).
+   */
+  storedList?: AnyScalar[]
 }
 
 /** The builder's state. */
@@ -248,9 +253,27 @@ function rowFromNode(node: AnyFilter): ConditionDraft | null {
   }
   const row = { ...emptyCondition(), field: node.field, op: node.op, stored }
   if (Array.isArray(node.value)) {
-    return { ...row, values: node.value.map(toText) }
+    return { ...row, values: node.value.map(toText), storedList: node.value }
   }
   return { ...row, value: toText(node.value) }
+}
+
+/** Whether a list condition still shows its stored list unchanged. */
+function isStoredList(condition: ConditionDraft): boolean {
+  const stored = condition.storedList
+  return (
+    stored !== undefined &&
+    stored.length === condition.values.length &&
+    stored.every((value, index) => toText(value) === condition.values[index])
+  )
+}
+
+/**
+ * The values of a list condition: one per entry, empty lines of a text list
+ * left out. Text keeps its spaces.
+ */
+function listValues(condition: ConditionDraft): string[] {
+  return condition.values.filter((value) => value !== "")
 }
 
 /**
@@ -337,7 +360,10 @@ function apiScalar(column: FilterColumn | undefined, text: string): AnyScalar {
       // Only when JSON holds it exactly: a bigint or a long decimal goes as
       // text, which the API reads as an exact decimal.
       const number = Number(text)
-      return String(number) === text.trim() ? number : text
+      const exact =
+        String(number) === text.trim() &&
+        (!Number.isInteger(number) || Number.isSafeInteger(number))
+      return exact ? number : text
     }
     case "boolean":
       return text === "true"
@@ -373,7 +399,7 @@ export function validateDraft(
     } else if (!opsFor(column).includes(condition.op)) {
       errors[condition.key] = "Pick an operation."
     } else if (isListOp(condition.op)) {
-      if (condition.values.length === 0) {
+      if (!isStoredList(condition) && listValues(condition).length === 0) {
         errors[condition.key] = "Add at least one value."
       }
     } else if (
@@ -408,9 +434,12 @@ export function filterFromDraft(
       return {
         field: condition.field,
         op: condition.op,
-        value: condition.values.map(
-          (value) => condition.stored?.get(value) ?? apiScalar(column, value)
-        ),
+        value: isStoredList(condition)
+          ? (condition.storedList ?? [])
+          : listValues(condition).map(
+              (value) =>
+                condition.stored?.get(value) ?? apiScalar(column, value)
+            ),
       }
     }
     return {

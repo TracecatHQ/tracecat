@@ -129,6 +129,54 @@ describe("table trigger filters", () => {
     expect(read && filterFromDraft(read, FILTER_COLUMNS)).toEqual(stored)
   })
 
+  it("sends a typed integer outside the safe range as text", () => {
+    // 2^53 parses back to itself, but the browser can't hold the next one.
+    expect(
+      filterFromDraft(
+        draft([{ field: "score", op: "eq", value: "9007199254740992" }]),
+        FILTER_COLUMNS
+      )
+    ).toEqual({ field: "score", op: "eq", value: "9007199254740992" })
+  })
+
+  it("keeps text list values as typed, one per line", () => {
+    expect(
+      filterFromDraft(
+        draft([{ field: "title", op: "in", values: [" pending ", "", "x"] }]),
+        FILTER_COLUMNS
+      )
+    ).toEqual({ field: "title", op: "in", value: [" pending ", "x"] })
+  })
+
+  it("keeps a stored list, empty ones too, until it is changed", () => {
+    for (const op of ["in", "not_in"] as const) {
+      const read = draftFromFilter({ field: "title", op, value: [] })!
+      expect(validateDraft(read, FILTER_COLUMNS)).toEqual({})
+      expect(filterFromDraft(read, FILTER_COLUMNS)).toEqual({
+        field: "title",
+        op,
+        value: [],
+      })
+    }
+    const read = draftFromFilter({ field: "score", op: "in", value: [1, 2] })!
+    const edited = {
+      ...read,
+      conditions: [{ ...read.conditions[0], values: ["1", "3"] }],
+    }
+    expect(filterFromDraft(edited, FILTER_COLUMNS)).toEqual({
+      field: "score",
+      op: "in",
+      value: [1, 3],
+    })
+    const emptied = {
+      ...read,
+      conditions: [{ ...read.conditions[0], values: [] }],
+    }
+    expect(validateDraft(emptied, FILTER_COLUMNS)).toEqual({
+      [read.conditions[0].key]: "Add at least one value.",
+    })
+  })
+
   it("keeps numbers JSON can't hold exactly as text", () => {
     const filter = filterFromDraft(
       draft([

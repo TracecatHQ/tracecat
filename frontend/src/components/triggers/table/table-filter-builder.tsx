@@ -24,6 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
 import { ToggleTabs } from "@/components/ui/toggle-tabs"
 
 /** Props for {@link TableFilterBuilder}. */
@@ -149,7 +150,14 @@ function ConditionRow({
     // Keep the operation when the new column allows it; values may not fit
     // the new type, so they start empty.
     const op = nextOps.includes(condition.op) ? condition.op : "eq"
-    onChange({ field: name, op, value: "", values: [], stored: undefined })
+    onChange({
+      field: name,
+      op,
+      value: "",
+      values: [],
+      stored: undefined,
+      storedList: undefined,
+    })
   }
 
   return (
@@ -261,6 +269,22 @@ function ConditionValue({
   onChange: (next: Partial<ConditionDraft>) => void
 }) {
   const options = column.options ?? []
+  if (isListOp(condition.op) && column.type === "TEXT") {
+    // One value per line: a tag input trims, and text values keep spaces.
+    return (
+      <Textarea
+        aria-label={label}
+        aria-invalid={invalid}
+        className="min-h-16 text-xs"
+        placeholder="One value per line"
+        value={condition.values.join("\n")}
+        disabled={disabled}
+        onChange={(event) =>
+          onChange({ values: event.target.value.split("\n") })
+        }
+      />
+    )
+  }
   if (isListOp(condition.op)) {
     const isSelect = column.type === "SELECT"
     return (
