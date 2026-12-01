@@ -1,11 +1,10 @@
 "use client"
 
 import {
-  ChevronRight,
   CircleDot,
   CircleSlash,
   CircleUserRound,
-  History,
+  PanelLeft,
   Pencil,
   Play,
   SignalHigh,
@@ -23,9 +22,9 @@ import type {
   WorkspaceMember,
 } from "@/client"
 import { PRIORITIES } from "@/components/cases/case-categories"
-import { CaseCommentViewer } from "@/components/cases/case-description-editor"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
 import { CaseTaskComposer } from "@/components/cases/case-task-composer"
+import { CaseTaskDetailsDrawer } from "@/components/cases/case-task-details-drawer"
 import { CaseTaskFieldMenu } from "@/components/cases/case-task-field-menu"
 import { CaseTaskFieldPicker } from "@/components/cases/case-task-field-picker"
 import {
@@ -50,7 +49,6 @@ import {
   priorityIconTone,
 } from "@/components/cases/case-task-status"
 import { CaseTaskWorkflowCommand } from "@/components/cases/case-task-workflow-picker"
-import { CaseTaskWorkflowRunsDrawer } from "@/components/cases/case-task-workflow-runs-drawer"
 import { WorkflowTriggerDialog } from "@/components/cases/workflow-trigger-dialog"
 import {
   ContextMenu,
@@ -99,11 +97,13 @@ export interface CaseTaskRowProps {
 
 /**
  * One task, as a single dense line: the status glyph, the title, and a
- * right-aligned metadata cluster of priority, the workflow run pill, and the
- * assignee avatar. Every glyph in the row is its own live picker, so a status
- * or assignee change costs one click and never opens the composer. There is no
- * `⋯`: right-click is the row's menu, carrying the four field submenus plus
- * Edit and Delete. Edit mode swaps the line for {@link CaseTaskComposer}.
+ * right-aligned metadata cluster of the run pill, priority, and the assignee
+ * avatar. Every glyph in the row is its own live picker, so a status or
+ * assignee change costs one click and never opens the composer. Clicking the
+ * title opens {@link CaseTaskDetailsDrawer} with the description, the response
+ * action, and the task's runs. There is no `⋯`: right-click is the row's menu,
+ * carrying the four field submenus plus Edit and Delete. Edit mode swaps the
+ * line for {@link CaseTaskComposer}.
  *
  * Every patch here is a single-field `useUpdateCaseTask` call. Never spread a
  * wider object into it: `default_trigger_values` must never ride along, or it
@@ -188,8 +188,7 @@ function CaseTaskReadRow({
 }: CaseTaskReadRowProps) {
   const [contextMenuOpen, setContextMenuOpen] = useState(false)
   const [runDialogOpen, setRunDialogOpen] = useState(false)
-  const [runsDrawerOpen, setRunsDrawerOpen] = useState(false)
-  const [descriptionExpanded, setDescriptionExpanded] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
 
   const { updateTask } = useUpdateCaseTask({
     caseId,
@@ -359,7 +358,7 @@ function CaseTaskReadRow({
 
   return (
     <>
-      {/* Non-modal: a modal menu that closes as the runs drawer opens can
+      {/* Non-modal: a modal menu that closes as the details drawer opens can
           leave the page without pointer events. */}
       <ContextMenu modal={false} onOpenChange={setContextMenuOpen}>
         <ContextMenuTrigger asChild>
@@ -390,46 +389,51 @@ function CaseTaskReadRow({
                   <CaseTaskStatusIcon status={status} className="size-4" />
                 </button>
               </CaseTaskFieldMenu>
-              {/* Inert on purpose — editing goes through ⋯ → Edit. The title
-                  truncates rather than wrapping, so the row stays one line at
-                  any width and the metadata cluster never gets pushed off. */}
-              <div className="flex min-w-0 flex-1 items-center gap-1">
+              {/* The title is the row's way into the details drawer. It
+                  fills the line and truncates rather than wrapping, so the
+                  row stays one line at any width. */}
+              <button
+                type="button"
+                aria-label={`View task details: ${task.title}`}
+                onClick={() => setDetailsOpen(true)}
+                className="flex h-full min-w-0 flex-1 items-center rounded text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              >
                 <span className="min-w-0 truncate text-sm font-medium leading-6 text-foreground">
                   {task.title}
                 </span>
-                {/* Disclosure caret, rendered only when a description exists,
-                    sitting after the title so the title's position is
-                    identical either way. */}
-                {task.description ? (
-                  <button
-                    type="button"
-                    aria-expanded={descriptionExpanded}
-                    aria-label={
-                      descriptionExpanded
-                        ? "Hide description"
-                        : "Show description"
-                    }
-                    onClick={() => setDescriptionExpanded((prev) => !prev)}
-                    className={cn(
-                      TASK_ICON_TRIGGER_CLASS,
-                      "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <ChevronRight
-                      className={cn(
-                        "size-3.5 transition-transform duration-150",
-                        descriptionExpanded && "rotate-90"
-                      )}
-                    />
-                  </button>
-                ) : null}
-              </div>
-              {/* Metadata cluster, right-aligned: priority, the assignee, then
-                  the workflow run pill. Every control in it is 24px tall, so
-                  the glyphs share one baseline with the pill. The run pill sits
-                  last because it is the only action here — the two glyphs left
-                  of it are fields, and an action reads better at the edge. */}
+              </button>
+              {/* Metadata cluster, right-aligned: the run pill, then priority
+                  and the assignee. The pill is the only variable-width
+                  control, so it sits inside; the two fixed 24px glyphs hold
+                  the right edge and line up as columns down the list. */}
               <div className="flex shrink-0 items-center gap-1.5 pl-2">
+                {/* The workflow pill is the run button, and it disappears
+                    entirely when no workflow is set. Picking a workflow lives
+                    in the composer and the context menu. */}
+                {resolvedResponseAction && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
+                        disabled={runResponseAction.isPending}
+                        onClick={handleRun}
+                        className={cn(
+                          TASK_PILL_CLASS,
+                          "max-w-48 text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <Play className="size-3.5 shrink-0" />
+                        <span className="truncate">
+                          {resolvedResponseAction.title}
+                        </span>
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="text-xs">
+                      {runLabel}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
                 <CaseTaskFieldMenu
                   items={PRIORITY_MENU_ITEMS}
                   value={priority}
@@ -492,46 +496,8 @@ function CaseTaskReadRow({
                     )}
                   </button>
                 </CaseTaskFieldPicker>
-                {/* The workflow pill is the run button, and it disappears
-                    entirely when no workflow is set. Picking a workflow lives
-                    in the composer and the context menu. */}
-                {resolvedResponseAction && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        aria-label={`${runLabel}: ${resolvedResponseAction.title}`}
-                        disabled={runResponseAction.isPending}
-                        onClick={handleRun}
-                        className={cn(
-                          TASK_PILL_CLASS,
-                          "max-w-36 text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        <Play className="size-3.5 shrink-0" />
-                        <span className="truncate">
-                          {resolvedResponseAction.title}
-                        </span>
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" className="text-xs">
-                      {runLabel}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
               </div>
             </div>
-            {/* Markdown, rendered exactly like a comment — but only once the
-                caret opens it. pl-8 lands it on the title's left edge: the
-                24px status trigger plus the row's 8px gap. */}
-            {descriptionExpanded && task.description ? (
-              <div className="min-w-0 pb-2 pl-8 pr-1 text-sm leading-6">
-                <CaseCommentViewer
-                  content={task.description}
-                  workspaceId={workspaceId}
-                />
-              </div>
-            ) : null}
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent className="w-48">
@@ -549,10 +515,10 @@ function CaseTaskReadRow({
           </ContextMenuItem>
           <ContextMenuItem
             className="text-xs"
-            onClick={() => setRunsDrawerOpen(true)}
+            onClick={() => setDetailsOpen(true)}
           >
-            <History className="mr-2 size-3.5" />
-            View workflow runs
+            <PanelLeft className="mr-2 size-3.5" />
+            View details
           </ContextMenuItem>
           <ContextMenuSeparator />
           <ContextMenuSub>
@@ -675,11 +641,17 @@ function CaseTaskReadRow({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      <CaseTaskWorkflowRunsDrawer
+      <CaseTaskDetailsDrawer
         task={task}
+        status={status}
+        priority={priority}
+        assignee={assignee}
+        responseAction={resolvedResponseAction}
+        onRun={handleRun}
+        runPending={runResponseAction.isPending}
         workspaceId={workspaceId}
-        open={runsDrawerOpen}
-        onOpenChange={setRunsDrawerOpen}
+        open={detailsOpen}
+        onOpenChange={setDetailsOpen}
       />
       {resolvedResponseAction?.kind === "workflow" && (
         <WorkflowTriggerDialog

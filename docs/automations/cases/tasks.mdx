@@ -18,7 +18,7 @@ Each task has its own status, priority, assignee, and optional workflow, so you 
 
 ![Add a case task](/img/cases/case-tasks.png)
 
-Right-click a task to edit it, change its status, assignee, priority, or action, view its workflow runs, or delete it.
+Right-click a task to edit it, change its status, assignee, priority, or action, view its details, or delete it.
 
 ## Track progress
 
@@ -69,25 +69,16 @@ Workflows already set on tasks before response actions existed are added for you
 Use task workflows for repeatable response steps an analyst should approve, such as `Reset user credentials` or `Isolate host`.
 Use a [case trigger](/automations/cases/workflow-triggers) instead when the workflow should run automatically.
 
-## View workflow runs for a task
+## View task details and runs
 
-Every run started from a task is linked to that task, so you can review what already ran before you run it again.
+Select a task's title to open its details: the description, status, priority, assignee, the response action it runs, that action's inputs, and every run started from the task.
 
-<Steps>
-  <Step title="Open the task menu">
-    Right-click the task and select `View workflow runs`.
+![Task details](/img/cases/case-task-details.png)
 
-    ![View workflow runs menu item](/img/cases/case-task-menu.png)
-  </Step>
-  <Step title="Review the runs">
-    The `Workflow runs` drawer lists the task's runs, newest first, with each run's workflow, status, and start time.
-    Select a workflow run to open its execution in the workflow builder.
-    An action run shows its status in the list only.
-    Select `Load more` to see older runs.
-
-    ![Workflow runs for a task](/img/cases/case-task-workflow-runs.png)
-  </Step>
-</Steps>
+The `Runs` list shows the newest run first, with each run's name, status, and start time, and updates while the drawer is open.
+Select a workflow run to open its execution in the workflow builder.
+An action run shows its status in the list only.
+Select `Run` to start the task's response action from the drawer.
 
 The drawer lists runs started from the task row.
 Runs started by case triggers or `/` commands do not appear here.

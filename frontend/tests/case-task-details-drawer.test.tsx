@@ -4,7 +4,7 @@
 
 import { render, screen } from "@testing-library/react"
 import type { CaseTaskRead, WorkflowRunReadMinimal } from "@/client"
-import { CaseTaskWorkflowRunsDrawer } from "@/components/cases/case-task-workflow-runs-drawer"
+import { CaseTaskDetailsDrawer } from "@/components/cases/case-task-details-drawer"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
 
 jest.mock("@/hooks/use-workflow-runs", () => ({
@@ -15,6 +15,10 @@ jest.mock("@/components/cases/case-value-drawer", () => ({
   CaseValueDrawer: ({ children }: { children: React.ReactNode }) => (
     <div>{children}</div>
   ),
+}))
+
+jest.mock("@/components/cases/case-description-editor", () => ({
+  CaseCommentViewer: ({ content }: { content: string }) => <div>{content}</div>,
 }))
 
 jest.mock("@/components/executions/nav", () => ({
@@ -49,8 +53,22 @@ function renderDrawer(runs: WorkflowRunReadMinimal[]) {
     fetchNextPage: jest.fn(),
   } as unknown as ReturnType<typeof useCaseTaskWorkflowRuns>)
   render(
-    <CaseTaskWorkflowRunsDrawer
-      task={{ id: "task-1", title: "Contain host" } as CaseTaskRead}
+    <CaseTaskDetailsDrawer
+      task={
+        {
+          id: "task-1",
+          title: "Contain host",
+          description: null,
+          created_at: "2024-01-01T00:00:00Z",
+          updated_at: "2024-01-01T00:00:00Z",
+        } as CaseTaskRead
+      }
+      status="todo"
+      priority="unknown"
+      assignee={null}
+      responseAction={null}
+      onRun={jest.fn()}
+      runPending={false}
       workspaceId="ws-1"
       open
       onOpenChange={jest.fn()}
@@ -58,7 +76,7 @@ function renderDrawer(runs: WorkflowRunReadMinimal[]) {
   )
 }
 
-describe("CaseTaskWorkflowRunsDrawer", () => {
+describe("CaseTaskDetailsDrawer", () => {
   it("links a workflow run to its execution view", () => {
     renderDrawer([makeRun({})])
 

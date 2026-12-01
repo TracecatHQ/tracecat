@@ -27,6 +27,17 @@ jest.mock("@/hooks/use-response-actions", () => ({
   useRunResponseAction: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }))
 
+jest.mock("@/hooks/use-workflow-runs", () => ({
+  useCaseTaskWorkflowRuns: () => ({
+    runs: [],
+    isLoading: false,
+    error: null,
+    hasNextPage: false,
+    isFetchingNextPage: false,
+    fetchNextPage: jest.fn(),
+  }),
+}))
+
 jest.mock("@/hooks/use-workspace", () => ({
   useWorkspaceMembers: jest.fn(),
 }))
@@ -198,7 +209,7 @@ describe("CaseTasksPanel", () => {
 
   // --- Read mode ----------------------------------------------------------
 
-  it("renders a row per task with an inert title", () => {
+  it("renders a row per task without opening the composer from the title", () => {
     setTasks([
       makeTask({ id: "t1", title: "Plain task" }),
       makeTask({ id: "t2", title: "Documented task", description: "Notes" }),
@@ -208,10 +219,7 @@ describe("CaseTasksPanel", () => {
 
     expect(screen.getByText("Plain task")).toBeInTheDocument()
     expect(screen.getByText("Documented task")).toBeInTheDocument()
-    // Titles are text, not buttons: clicking them must do nothing.
-    expect(
-      screen.queryByRole("button", { name: "Plain task" })
-    ).not.toBeInTheDocument()
+    // The title opens the details drawer, never the composer.
     fireEvent.click(screen.getByText("Plain task"))
     expect(screen.queryByLabelText("Task title")).not.toBeInTheDocument()
   })
@@ -233,45 +241,31 @@ describe("CaseTasksPanel", () => {
     ).toEqual(["Alpha", "bravo", "Task 2", "Task 10"])
   })
 
-  it("hides the description until the chevron expands it", () => {
+  it("opens the task details drawer from the title instead of expanding the row", () => {
     setTasks([
       makeTask({ id: "t1", title: "Documented task", description: "- a" }),
     ])
 
     renderPanel()
 
-    // Collapsed at rest: the chevron is the only trace of the description.
-    expect(
-      screen.queryByTestId("task-description-viewer")
-    ).not.toBeInTheDocument()
-    const chevron = screen.getByRole("button", { name: "Show description" })
-    expect(chevron).toHaveAttribute("aria-expanded", "false")
-
-    fireEvent.click(chevron)
-    expect(screen.getByTestId("task-description-viewer")).toHaveTextContent(
-      "- a"
-    )
-
-    fireEvent.click(screen.getByRole("button", { name: "Hide description" }))
-    expect(
-      screen.queryByTestId("task-description-viewer")
-    ).not.toBeInTheDocument()
-  })
-
-  it("renders neither a chevron nor a description region when the description is empty", () => {
-    setTasks([makeTask({ id: "t1", title: "Plain task" })])
-
-    renderPanel()
-
-    expect(
-      screen.queryByTestId("task-description-viewer")
-    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Show description" })
     ).not.toBeInTheDocument()
+    expect(
+      screen.queryByTestId("task-description-viewer")
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "View task details: Documented task",
+      })
+    )
+    expect(screen.getByTestId("task-description-viewer")).toHaveTextContent(
+      "- a"
+    )
   })
 
-  it("orders one dense line: status, title, then the priority/assignee/workflow cluster", () => {
+  it("orders one dense line: status, title, then the workflow/priority/assignee cluster", () => {
     setTasks([
       makeTask({
         id: "t1",
@@ -296,9 +290,9 @@ describe("CaseTasksPanel", () => {
     const sequence = [
       screen.getByRole("button", { name: /change status/i }),
       screen.getByText("Ordered task"),
+      screen.getByRole("button", { name: /run workflow/i }),
       screen.getByRole("button", { name: /set priority/i }),
       screen.getByRole("button", { name: /assign to/i }),
-      screen.getByRole("button", { name: /run workflow/i }),
     ]
     for (let i = 0; i < sequence.length - 1; i++) {
       // DOCUMENT_POSITION_FOLLOWING: the next element comes after this one.
