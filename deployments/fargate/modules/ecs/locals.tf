@@ -101,12 +101,16 @@ locals {
     TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE = var.managed_sns_max_sources_per_workspace
   }
 
-  # Match the effective TRACECAT__PUBLIC_API_URL seen by api/background-worker
+  # Match the raw effective TRACECAT__PUBLIC_API_URL seen by api/background-worker
   # (where var.extra_environment is merged last) and strip trailing slashes as
-  # event_source_endpoint_url() does in tracecat/triggers/types.py.
-  managed_sns_public_api_url_override = try(trimspace(var.extra_environment["TRACECAT__PUBLIC_API_URL"]), "")
+  # event_source_endpoint_url() does in tracecat/triggers/types.py. Explicitly
+  # supplied blank, null, or whitespace-padded overrides are preserved so the
+  # IAM policy precondition rejects them instead of silently falling back.
+  managed_sns_raw_public_api_url = contains(keys(var.extra_environment), "TRACECAT__PUBLIC_API_URL") ? (
+    var.extra_environment["TRACECAT__PUBLIC_API_URL"] != null ? var.extra_environment["TRACECAT__PUBLIC_API_URL"] : ""
+  ) : local.public_api_url
   managed_sns_effective_public_api_url = replace(
-    local.managed_sns_public_api_url_override != "" ? local.managed_sns_public_api_url_override : local.public_api_url,
+    local.managed_sns_raw_public_api_url,
     "/\\/+$/",
     "",
   )

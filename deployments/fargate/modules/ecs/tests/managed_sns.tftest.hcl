@@ -178,6 +178,74 @@ run "reject_wildcard_public_api_url_override" {
   expect_failures = [aws_iam_policy.managed_sns_access]
 }
 
+run "reject_non_https_public_api_url_override" {
+  command = plan
+
+  plan_options {
+    target = [aws_iam_policy.managed_sns_access]
+  }
+
+  variables {
+    managed_sns_enabled = true
+    extra_environment = {
+      TRACECAT__PUBLIC_API_URL = "http://events.example.com/api"
+    }
+  }
+
+  expect_failures = [aws_iam_policy.managed_sns_access]
+}
+
+run "reject_whitespace_public_api_url_override" {
+  command = plan
+
+  plan_options {
+    target = [aws_iam_policy.managed_sns_access]
+  }
+
+  variables {
+    managed_sns_enabled = true
+    extra_environment = {
+      TRACECAT__PUBLIC_API_URL = " https://events.example.com/api "
+    }
+  }
+
+  expect_failures = [aws_iam_policy.managed_sns_access]
+}
+
+run "reject_blank_public_api_url_override" {
+  command = plan
+
+  plan_options {
+    target = [aws_iam_policy.managed_sns_access]
+  }
+
+  variables {
+    managed_sns_enabled = true
+    extra_environment = {
+      TRACECAT__PUBLIC_API_URL = ""
+    }
+  }
+
+  expect_failures = [aws_iam_policy.managed_sns_access]
+}
+
+run "reject_query_public_api_url_override" {
+  command = plan
+
+  plan_options {
+    target = [aws_iam_policy.managed_sns_access]
+  }
+
+  variables {
+    managed_sns_enabled = true
+    extra_environment = {
+      TRACECAT__PUBLIC_API_URL = "https://events.example.com/api?foo=1"
+    }
+  }
+
+  expect_failures = [aws_iam_policy.managed_sns_access]
+}
+
 run "managed_sns_default_env_values_are_safe" {
   command = apply
 

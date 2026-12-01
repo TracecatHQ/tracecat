@@ -155,7 +155,14 @@ Not yet active: this Terraform configuration wires the environment variables and
 
 Leave `managed_sns_enabled` set to `false` (the default) unless you are preparing an operator rollout. Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) need none of these variables.
 
-When `managed_sns_enabled = true`, Terraform attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to a dedicated task role (`<iam_name_prefix>APIManagedSNSTaskRole`) used only by `api` and `background-worker`, scoped to `arn:<partition>:sns:*:<account-id>:<managed_sns_topic_prefix>*` with `sns:Subscribe` restricted to `https` and `https://<domain_name>/api/ingest/sns/*`, and passes `managed_sns_allowed_regions` (default `[]`), `managed_sns_topic_prefix` (default `"tracecat-ingest-"`), and `managed_sns_max_sources_per_workspace` (default `25`) to `api`, `background-worker`, and `mcp`. When several stacks share one AWS account, set a unique, non-overlapping `managed_sns_topic_prefix` per stack so their IAM scopes and topic namespaces do not collide. See [Managed SNS topics (operator setup)](/self-hosting/environment-variables#managed-sns-topics-operator-setup) for variable details.
+When `managed_sns_enabled = true`, Terraform configures the following resources and settings:
+
+- Dedicated task role: creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only, and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to it.
+- Scoped IAM policy: restricts SNS actions to `arn:<partition>:sns:*:<account-id>:<managed_sns_topic_prefix>*`, with `sns:Subscribe` limited to `https` and `<effective TRACECAT__PUBLIC_API_URL>/ingest/sns/*`.
+- Environment variables: passes `managed_sns_allowed_regions` (default `[]`), `managed_sns_topic_prefix` (default `"tracecat-ingest-"`), and `managed_sns_max_sources_per_workspace` (default `25`) to `api`, `background-worker`, and `mcp`.
+- Multi-stack isolation: when several stacks share one AWS account, set a unique, non-overlapping `managed_sns_topic_prefix` per stack so their IAM scopes and topic namespaces do not collide.
+
+See [Managed SNS topics (operator setup)](/self-hosting/environment-variables#managed-sns-topics-operator-setup) for variable details.
 
 ## FAQ
 
