@@ -284,8 +284,6 @@ class WebhookTriggerHandler(BaseTriggerHandler):
                         EventOutbox.attempts,
                         EventOutbox.last_error,
                         EventOutbox.created_at,
-                        # Read only to blank its values out of the error.
-                        EventOutbox.payload,
                     )
                     .where(and_(*filters))
                     .order_by(
@@ -300,12 +298,14 @@ class WebhookTriggerHandler(BaseTriggerHandler):
         has_more = len(rows) > params.limit
         rows = rows[: params.limit]
         events = [
+            # The payload is not read: a row may hold up to a megabyte. The
+            # error is a start error, saved with credentials redacted.
             TriggerStoppedEventRead(
                 attempts=attempts,
-                error=stopped_error(last_error, _redaction_values(payload)),
+                error=stopped_error(last_error, {}),
                 created_at=created_at,
             )
-            for _, attempts, last_error, created_at, payload in rows
+            for _, attempts, last_error, created_at in rows
         ]
         next_cursor = (
             encode_stopped_cursor(trigger.id, rows[-1][3], rows[-1][0])
@@ -419,21 +419,6 @@ async def check_targets_change(
         raise not_found("Trigger settings")
     if webhook.awaitable:
         raise TriggerError(TriggerErrorCode.CONFLICT, WAIT_MODE_ON_REFUSES_TARGETS)
-
-
-def _redaction_values(payload: dict[str, Any]) -> dict[str, Any]:
-    """Every string in the event, at any depth, so ``stopped_error`` blanks them."""
-    strings: list[str] = []
-    pending: list[Any] = [payload]
-    while pending:
-        value = pending.pop()
-        if isinstance(value, str):
-            strings.append(value)
-        elif isinstance(value, dict):
-            pending.extend(value.values())
-        elif isinstance(value, list):
-            pending.extend(value)
-    return {str(i): each for i, each in enumerate(strings)}
 
 
 def _webhook_update(

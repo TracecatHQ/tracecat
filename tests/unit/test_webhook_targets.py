@@ -34,7 +34,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.dsl.common import DSLInput
-from tracecat.exceptions import EntitlementRequired
+from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams
 from tracecat.tiers.enums import Entitlement
@@ -733,11 +733,77 @@ async def test_a_request_too_large_to_queue_is_refused_whole(
     assert starts.workflow.await_count == 0
 
 
-def test_stopped_event_redaction_reaches_nested_values() -> None:
-    values = webhook_handler._redaction_values(
-        {"body": [{"user": {"token": "nested-secret"}}], "raw_body": "raw"}
+def test_request_limits_count_events_and_event_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(targets, "MAX_REQUEST_EVENTS", 2)
+    small = WebhookEvent(body={"n": 1})
+    assert len(targets._insert_chunks([small, small])) == 1
+    with pytest.raises(targets.WebhookEventsTooLargeError):
+        targets._insert_chunks([small, small, small])
+    monkeypatch.setattr(targets, "MAX_EVENT_BYTES", 50)
+    with pytest.raises(targets.WebhookEventsTooLargeError):
+        targets._insert_chunks([WebhookEvent(body="x" * 60)])
+
+
+async def test_targets_are_matched_once_per_request(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every event of a request shares one match, so nothing grows with N x M."""
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+    calls: list[int] = []
+    real_match = WebhookTriggerHandler.match_outbox_rows
+
+    async def _match(self: Any, session: Any, row_ids: Any) -> Any:
+        calls.append(len(row_ids))
+        return await real_match(self, session, row_ids)
+
+    monkeypatch.setattr(WebhookTriggerHandler, "match_outbox_rows", _match)
+
+    response = await start_webhook_targets(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        trigger_id=setup.trigger_id,
+        events=[WebhookEvent(body={"n": n}) for n in range(5)],
     )
-    assert {"nested-secret", "raw"} <= set(values.values())
+
+    assert calls == [1]
+    assert len(response["runs"]) == 15
+    assert len({c.kwargs["wf_exec_id"] for c in starts.workflow.await_args_list}) == 10
+
+
+async def test_the_workflow_page_turns_a_webhook_on_only_with_the_right_to_run_its_targets(
+    session: AsyncSession, svc_role: Role, triggers: TriggersService, plan: Plan
+) -> None:
+    """As the Triggers tab: turning it on makes its online agent target live."""
+    setup = await _webhook_with_targets(session, triggers, plan)
+    await triggers.update_trigger(
+        setup.trigger_id, TriggerUpdate(status=TriggerStatus.OFFLINE)
+    )
+    no_agent = svc_role.model_copy(
+        update={"scopes": frozenset(svc_role.scopes or ()) - {"agent:execute"}}
+    )
+
+    with pytest.raises(ScopeDeniedError):
+        await webhook_service.update_webhook(
+            role=no_agent,
+            session=session,
+            workflow_id=WorkflowUUID.new(setup.own),
+            params=WebhookUpdate.model_validate({"status": "online"}),
+        )
+
+    webhook = await webhook_service.update_webhook(
+        role=svc_role,
+        session=session,
+        workflow_id=WorkflowUUID.new(setup.own),
+        params=WebhookUpdate.model_validate({"status": "online"}),
+    )
+    assert webhook.status == "online"
 
 
 async def test_a_resent_request_is_a_new_event(
@@ -853,7 +919,8 @@ async def test_stopped_webhook_events_are_listed_for_their_trigger(
 
     (event,) = page.items
     assert event.attempts == MAX_ATTEMPTS
-    assert event.error is not None and "secret-value" not in event.error
+    # The payload is not read back; the error is shown as the start saved it.
+    assert event.error == "binding x: failed with secret-value"
 
 
 async def test_handler_has_no_fixed_target_message() -> None:

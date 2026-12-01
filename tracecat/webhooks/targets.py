@@ -87,14 +87,20 @@ _HANDLER = WebhookTriggerHandler()
 # payload, since every event of an include_headers request repeats the raw body.
 _INSERT_CHUNK_ROWS = 500
 _INSERT_CHUNK_BYTES = 8 * 1024 * 1024
+MAX_REQUEST_EVENTS = 1_000
+"""Most events one request may queue: 8,000 NDJSON lines."""
+MAX_EVENT_BYTES = 1024 * 1024
+"""Most bytes one event may hold, so a dispatcher batch of 100 rows stays
+bounded. With ``include_headers`` an event holds the body twice (parsed and
+raw)."""
 MAX_REQUEST_EVENT_BYTES = 16 * 1024 * 1024
 """Most bytes one request may queue. Every event of an ``include_headers``
-request repeats the raw body, so an NDJSON body grows with its line count;
-a Temporal run input over 2 MB fails to start anyway."""
+request repeats the raw body, so an NDJSON body grows with its line count."""
 
 
 class WebhookEventsTooLargeError(Exception):
-    """A request's events add up to more than ``MAX_REQUEST_EVENT_BYTES``."""
+    """A request's events exceed ``MAX_REQUEST_EVENTS``, ``MAX_EVENT_BYTES``
+    or ``MAX_REQUEST_EVENT_BYTES``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,8 +145,8 @@ async def start_webhook_targets(
         that was never published).
 
     Raises:
-        WebhookEventsTooLargeError: The events add up to more than
-            ``MAX_REQUEST_EVENT_BYTES``; nothing is queued.
+        WebhookEventsTooLargeError: The events exceed the request limits
+            (``_insert_chunks``); nothing is queued.
     """
     chunks = _insert_chunks(events)
     role = trigger_service_role(workspace_id, organization_id)
@@ -251,15 +257,25 @@ def _insert_chunks(events: Sequence[WebhookEvent]) -> list[list[WebhookEvent]]:
     """Split events into insert statements of bounded rows and payload bytes.
 
     Raises:
-        WebhookEventsTooLargeError: The events add up to more than
-            ``MAX_REQUEST_EVENT_BYTES``.
+        WebhookEventsTooLargeError: Too many events, one too large, or more
+            than ``MAX_REQUEST_EVENT_BYTES`` in all.
     """
+    if len(events) > MAX_REQUEST_EVENTS:
+        raise WebhookEventsTooLargeError(
+            f"The request would queue {len(events)} events; at most"
+            f" {MAX_REQUEST_EVENTS} are allowed"
+        )
     chunks: list[list[WebhookEvent]] = []
     chunk: list[WebhookEvent] = []
     chunk_bytes = 0
     total_bytes = 0
     for event in events:
         size = len(orjson.dumps(event))
+        if size > MAX_EVENT_BYTES:
+            raise WebhookEventsTooLargeError(
+                f"An event of the request holds {size} bytes; at most"
+                f" {MAX_EVENT_BYTES} are allowed"
+            )
         total_bytes += size
         if total_bytes > MAX_REQUEST_EVENT_BYTES:
             raise WebhookEventsTooLargeError(
@@ -281,13 +297,20 @@ def _insert_chunks(events: Sequence[WebhookEvent]) -> list[list[WebhookEvent]]:
 async def _load_context(
     session: AsyncSession, recorded: Sequence[_RecordedEvent], role: Role
 ) -> _Context:
-    """Read the targets, published workflows and presets the starts need."""
-    targets = await _HANDLER.match_outbox_rows(
-        session, [event.id for event in recorded]
-    )
-    all_targets = [target for each in targets.values() for target in each]
+    """Read the targets, published workflows and presets the starts need.
+
+    Every event of a request is for the same trigger at the same moment, so
+    the targets are matched once, on the first row, and shared: no query or
+    row set grows with the number of events.
+    """
+    all_targets: list[Target] = []
+    if recorded:
+        first = recorded[0].id
+        all_targets = (await _HANDLER.match_outbox_rows(session, [first])).get(
+            first, []
+        )
     return _Context(
-        targets=targets,
+        targets={event.id: all_targets for event in recorded},
         workflows=await published_workflows(
             session,
             {t.workflow_id for t in all_targets if isinstance(t, WorkflowTarget)},

@@ -70,7 +70,6 @@ from tracecat.webhooks.schemas import (
     WebhookWaitFailureDetail,
 )
 from tracecat.webhooks.targets import (
-    MAX_REQUEST_EVENT_BYTES,
     WebhookEventsTooLargeError,
     start_webhook_targets,
 )
@@ -633,9 +632,8 @@ async def _start_targets(
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=(
-                "The request is too large for a webhook with wait mode off:"
-                f" its events may add up to {MAX_REQUEST_EVENT_BYTES} bytes."
-                " Send fewer NDJSON lines per request."
+                f"The request is too large for a webhook with wait mode off: {e}."
+                " Send a smaller body or fewer NDJSON lines per request."
             ),
         ) from e
     try:

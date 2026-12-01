@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, cast
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.audit.logger import (
@@ -29,7 +29,7 @@ from tracecat.audit.logger import (
     audit_log,
 )
 from tracecat.auth.types import Role
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import check_scopes, require_scope
 from tracecat.db.models import Trigger, TriggerBinding, Webhook, Workflow
 from tracecat.exceptions import (
     EntitlementRequired,
@@ -46,6 +46,7 @@ from tracecat.managed_resources.guard import (
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
 from tracecat.webhooks.schemas import (
     WebhookCreate,
     WebhookTriggerUpdate,
@@ -247,6 +248,39 @@ async def _check_wait_mode_change(
         raise TracecatConflictError(WAIT_MODE_NEEDS_ONE_TARGET)
 
 
+async def _check_can_run_other_targets(
+    session: AsyncSession, role: Role, webhook: Webhook
+) -> None:
+    """Require the right to run the webhook's other online targets.
+
+    Turning a webhook on makes its online bindings live, as turning its
+    trigger on in the Triggers tab does (``TriggersService.update_trigger``).
+    Its own workflow is left out: the workflow page has always turned it on
+    with ``workflow:update`` alone.
+
+    Raises:
+        ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
+            for a bound target of that type.
+    """
+    if webhook.trigger_id is None:
+        return
+    target_types = await session.scalars(
+        select(TriggerBinding.target_type)
+        .where(
+            TriggerBinding.workspace_id == webhook.workspace_id,
+            TriggerBinding.trigger_id == webhook.trigger_id,
+            TriggerBinding.status == TriggerStatus.ONLINE.value,
+            or_(
+                TriggerBinding.workflow_id.is_(None),
+                TriggerBinding.workflow_id != webhook.workflow_id,
+            ),
+        )
+        .distinct()
+    )
+    for target_type in target_types:
+        check_scopes(role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)])
+
+
 async def lock_trigger_webhook(
     session: AsyncSession, workspace_id: uuid.UUID, trigger_id: uuid.UUID
 ) -> Webhook | None:
@@ -281,6 +315,12 @@ async def _write_webhook(
     ``role``'s plan.
     """
     webhook = locked.webhook
+    if (
+        role is not None
+        and params.status == TriggerStatus.ONLINE
+        and webhook.status != TriggerStatus.ONLINE
+    ):
+        await _check_can_run_other_targets(session, role, webhook)
     if isinstance(params, WebhookTriggerUpdate) and params.awaitable is not None:
         if role is None:
             raise TracecatAuthorizationError("A wait mode change needs a role")
@@ -407,7 +447,7 @@ async def update_webhook(
     )
     if title is None or webhook is None:
         raise TracecatNotFoundError("Webhook not found")
-    await _write_webhook(session, _LockedWebhook(title, webhook), params)
+    await _write_webhook(session, _LockedWebhook(title, webhook), params, role=role)
     await session.commit()
     await session.refresh(webhook)
     return webhook
