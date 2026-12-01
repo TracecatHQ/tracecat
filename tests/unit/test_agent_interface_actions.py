@@ -65,11 +65,8 @@ async def test_slackbot_interface_prepares_direct_agent_config(
             )
         ),
     )
-    monkeypatch.setattr(
-        dsl_action,
-        "_slackbot_secret_context",
-        AsyncMock(return_value={"SLACK_BOT_TOKEN": "synthetic-token"}),
-    )
+    secret_context = AsyncMock(return_value={"SLACK_BOT_TOKEN": "synthetic-token"})
+    monkeypatch.setattr(dsl_action, "_slackbot_secret_context", secret_context)
     prepare = AsyncMock(
         return_value=PreparedSlackbotPrompt(
             user_prompt="Prepared Slack prompt",
@@ -96,6 +93,8 @@ async def test_slackbot_interface_prepares_direct_agent_config(
     assert result.args.instructions == "Prepared Slack instructions"
     assert result.args.actions == ["tools.slack.post_message"]
     assert result.args.environment == "environment_a"
+    assert secret_context.await_args is not None
+    assert secret_context.await_args.kwargs["environment"] == "environment_a"
     assert result.context == SlackbotContext(channel_id="C01234567")
     prepare.assert_awaited_once()
 

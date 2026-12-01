@@ -152,7 +152,7 @@ async def _resolve_mcp_integrations(
 
 
 async def _slackbot_secret_context(
-    *, role: Role, registry_lock: RegistryLock | None
+    *, role: Role, registry_lock: RegistryLock | None, environment: str
 ) -> dict[str, str]:
     if registry_lock is None:
         raise ApplicationError(
@@ -176,6 +176,7 @@ async def _slackbot_secret_context(
         resolved = await secrets_manager.get_action_secrets(
             secret_exprs=set(),
             action_secrets=action_secrets,
+            environment=environment,
         )
     finally:
         ctx_role.reset(role_token)
@@ -192,11 +193,15 @@ async def _slackbot_secret_context(
 
 
 async def _prepare_slackbot_agent_action(
-    evaled_args: dict[str, Any], *, input: BuildAgentArgsActivityInput
+    evaled_args: dict[str, Any],
+    *,
+    input: BuildAgentArgsActivityInput,
+    environment: str,
 ) -> PreparedSlackbotPrompt:
     secret_context = await _slackbot_secret_context(
         role=input.role,
         registry_lock=input.registry_lock,
+        environment=environment,
     )
     token = registry_secrets.set_context(secret_context)
     try:
@@ -217,10 +222,12 @@ async def _finalize_slackbot_action(
     *,
     succeeded: bool,
     input: BuildAgentArgsActivityInput | FinalizeSlackbotActivityInput,
+    environment: str,
 ) -> None:
     secret_context = await _slackbot_secret_context(
         role=input.role,
         registry_lock=input.registry_lock,
+        environment=environment,
     )
     token = registry_secrets.set_context(secret_context)
     try:
@@ -343,6 +350,7 @@ class FinalizeSlackbotActivityInput(BaseModel):
     registry_lock: RegistryLock
     context: SlackbotContext
     succeeded: bool
+    environment: str = "default"
 
 
 class EvaluateTemplatedObjectActivityInput(BaseModel):
@@ -971,7 +979,9 @@ class DSLActivities:
         """Build Slackbot agent args and the Slack context for finalization."""
         with activity_error_boundary(_agent_preparation_error_classification):
             evaled_args, environment = await _evaluate_agent_args(input)
-            prepared = await _prepare_slackbot_agent_action(evaled_args, input=input)
+            prepared = await _prepare_slackbot_agent_action(
+                evaled_args, input=input, environment=environment
+            )
             try:
                 for key in ("event", "prompt", "channel_id", "limit_messages"):
                     evaled_args.pop(key, None)
@@ -988,7 +998,10 @@ class DSLActivities:
                 # Slack was already acked; clear it even on cancellation.
                 try:
                     await _finalize_slackbot_action(
-                        prepared.context, succeeded=False, input=input
+                        prepared.context,
+                        succeeded=False,
+                        input=input,
+                        environment=environment,
                     )
                 except Exception as exc:
                     logger.warning(
@@ -1002,7 +1015,10 @@ class DSLActivities:
         input: FinalizeSlackbotActivityInput,
     ) -> None:
         await _finalize_slackbot_action(
-            input.context, succeeded=input.succeeded, input=input
+            input.context,
+            succeeded=input.succeeded,
+            input=input,
+            environment=input.environment,
         )
 
     @staticmethod
