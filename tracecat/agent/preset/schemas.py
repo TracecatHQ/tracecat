@@ -95,8 +95,12 @@ class AgentPresetResourceToolRead(Schema):
     action: str = Field(description="Registry action the tool runs.")
     requires_approval: bool = Field(
         description="Registry default for `action`; rules in `tool_approvals` "
-        "for `name` (or an older name of the same tool), then `action`, take "
-        "precedence."
+        "for `rule_names`, then `action`, take precedence."
+    )
+    rule_names: list[str] = Field(
+        description="`tool_approvals` keys that govern this tool, highest "
+        "precedence first: `name`, then stored older names of the same tool. "
+        "The first with a rule wins."
     )
 
 
@@ -105,7 +109,7 @@ class AgentPresetResourceBindingRead(ResourceBinding):
 
     name: str
     """Table name, or case short ID."""
-    tools: list[AgentPresetResourceToolRead] = Field(default_factory=list)
+    tools: list[AgentPresetResourceToolRead]
 
 
 class AgentPresetSkillResourceBindingRead(AgentPresetResourceBindingRead):

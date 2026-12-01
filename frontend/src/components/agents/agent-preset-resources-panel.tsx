@@ -25,7 +25,6 @@ import {
   ResourceAccessSelect,
 } from "@/components/agents/resource-binding-controls"
 import { Button } from "@/components/ui/button"
-import { resourceToolKey } from "@/lib/resource-tool-names"
 import { cn } from "@/lib/utils"
 
 export type ResourceBindingFormValue = {
@@ -42,27 +41,18 @@ export type ToolApprovalRule = { tool: string; allow: boolean }
 const NO_SAVED: AgentPresetResourceBindingRead[] = []
 const NO_SKILL_BINDINGS: AgentPresetSkillResourceBindingRead[] = []
 
-/** Whether a rule is for this tool under an older name (the resource was renamed). */
-function isRenamedRule(rule: ToolApprovalRule, toolName: string): boolean {
-  const key = resourceToolKey(toolName)
-  return (
-    key !== null && rule.tool !== toolName && resourceToolKey(rule.tool) === key
-  )
-}
-
 /**
- * Whether a resource tool needs approval: its own rule, else a rule under an
- * older name of the same tool (any that asks wins), else its action's rule,
- * else the action's registry default. Mirrors the backend.
+ * Whether a resource tool needs approval: the first of its `rule_names` with a
+ * rule, else its action's rule, else the action's registry default.
  */
 export function resourceToolAsks(
   rules: ToolApprovalRule[],
   tool: AgentPresetResourceToolRead
 ): boolean {
-  const own = rules.find((rule) => rule.tool === tool.name)
-  if (own) return own.allow
-  const renamed = rules.filter((rule) => isRenamedRule(rule, tool.name))
-  if (renamed.length > 0) return renamed.some((rule) => rule.allow)
+  for (const name of tool.rule_names) {
+    const rule = rules.find((candidate) => candidate.tool === name)
+    if (rule) return rule.allow
+  }
   return (
     rules.find((rule) => rule.tool === tool.action)?.allow ??
     tool.requires_approval
@@ -72,13 +62,16 @@ export function resourceToolAsks(
 /** Sets a tool's rule and drops rules left under its older names. */
 function setRule(
   rules: ToolApprovalRule[],
-  tool: string,
+  tool: AgentPresetResourceToolRead,
   allow: boolean
 ): ToolApprovalRule[] {
-  const kept = rules.filter((rule) => !isRenamedRule(rule, tool))
-  const position = kept.findIndex((rule) => rule.tool === tool)
-  if (position < 0) return [...kept, { tool, allow }]
-  return kept.map((rule, i) => (i === position ? { tool, allow } : rule))
+  const older = new Set(tool.rule_names.filter((name) => name !== tool.name))
+  const kept = rules.filter((rule) => !older.has(rule.tool))
+  const position = kept.findIndex((rule) => rule.tool === tool.name)
+  if (position < 0) return [...kept, { tool: tool.name, allow }]
+  return kept.map((rule, i) =>
+    i === position ? { tool: tool.name, allow } : rule
+  )
 }
 
 /** Drops the rules of tools a binding no longer generates, under any name. */
@@ -86,12 +79,8 @@ export function dropToolRules(
   rules: ToolApprovalRule[],
   tools: AgentPresetResourceToolRead[]
 ): ToolApprovalRule[] {
-  const names = new Set(tools.map((tool) => tool.name))
-  const keys = new Set(tools.map((tool) => resourceToolKey(tool.name)))
-  keys.delete(null)
-  return rules.filter(
-    (rule) => !names.has(rule.tool) && !keys.has(resourceToolKey(rule.tool))
-  )
+  const names = new Set(tools.flatMap((tool) => tool.rule_names))
+  return rules.filter((rule) => !names.has(rule.tool))
 }
 
 /** Expandable rail row whose drop-down lists the resource's tools. */
@@ -169,9 +158,7 @@ function ResourceRow({
                   ask={ask}
                   disabled={isSaving}
                   onToggle={() =>
-                    onToolApprovalsChange(
-                      setRule(toolApprovals, tool.name, !ask)
-                    )
+                    onToolApprovalsChange(setRule(toolApprovals, tool, !ask))
                   }
                 />
               </div>
@@ -232,14 +219,14 @@ function groupSkillBindings(
         name: binding.name,
         access: binding.access,
         skillNames: [binding.skill_name],
-        tools: binding.tools ?? [],
+        tools: binding.tools,
       })
       continue
     }
     if (!group.skillNames.includes(binding.skill_name))
       group.skillNames.push(binding.skill_name)
     if (binding.access === "write") group.access = "write"
-    group.tools = mergeTools(group.tools, binding.tools ?? [])
+    group.tools = mergeTools(group.tools, binding.tools)
   }
   return groups
 }

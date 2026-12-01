@@ -188,10 +188,14 @@ async def execute_resource_tool(
             code=e.code,
         )
         raise ToolError(str(e)) from None
+    if claims.registry_lock is None:
+        # Grants are minted with a lock; a token without one is malformed.
+        raise ToolError(f"Tool '{tool_name}' not bound in registry lock")
     return await run_authorized_action(
         action,
         action_args,
         claims,
+        claims.registry_lock,
         tool_name=tool_name,
         tool_call_id=tool_call_id,
     )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy import select
 
@@ -15,7 +15,7 @@ from tracecat.agent.preset.schemas import (
 )
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.resources.kinds import RESOURCE_KINDS, load_resources
-from tracecat.agent.resources.names import resource_tool_names
+from tracecat.agent.resources.names import resource_rule_names, resource_tool_names
 from tracecat.agent.resources.types import (
     ResourceAccess,
     ResourceBinding,
@@ -102,9 +102,14 @@ class PresetResourceBindingService(BaseWorkspaceService):
             )
 
     async def reads(
-        self, bindings: Sequence[ResourceBinding]
+        self,
+        bindings: Sequence[ResourceBinding],
+        tool_approvals: Mapping[str, bool] | None,
     ) -> list[AgentPresetResourceBindingRead]:
-        """Attach current names and tools; deleted resources are dropped."""
+        """Attach current names and tools; deleted resources are dropped.
+
+        ``tool_approvals`` are the preset's stored rules, matched to each tool.
+        """
         found = await load_resources(
             self.session, self.workspace_id, [(b.kind, b.resource_id) for b in bindings]
         )
@@ -131,6 +136,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
                         access=op.access,
                         action=op.action,
                         requires_approval=op.action in approval_defaults,
+                        rule_names=resource_rule_names(name, tool_approvals or {}),
                     )
                     for name, op in operations.items()
                 ],
@@ -139,7 +145,9 @@ class PresetResourceBindingService(BaseWorkspaceService):
         ]
 
     async def skill_reads(
-        self, skills: Sequence[AgentPresetSkillBindingRead]
+        self,
+        skills: Sequence[AgentPresetSkillBindingRead],
+        tool_approvals: Mapping[str, bool] | None,
     ) -> list[AgentPresetSkillResourceBindingRead]:
         """Resolved resources each skill declares, in skill order."""
         declared, _ = await self._resolve_skill_references(
@@ -155,7 +163,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
         unique = list(dict.fromkeys(b for bs in per_skill.values() for b in bs))
         reads = {
             (read.kind, read.resource_id, read.access): read
-            for read in await self.reads(unique)
+            for read in await self.reads(unique, tool_approvals)
         }
         return [
             AgentPresetSkillResourceBindingRead(

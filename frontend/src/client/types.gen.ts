@@ -1139,7 +1139,7 @@ export type AgentPresetResourceBindingRead = {
   resource_id: string
   access: ResourceAccess
   name: string
-  tools?: Array<AgentPresetResourceToolRead>
+  tools: Array<AgentPresetResourceToolRead>
 }
 
 /**
@@ -1160,9 +1160,13 @@ export type AgentPresetResourceToolRead = {
    */
   action: string
   /**
-   * Registry default for `action`; rules in `tool_approvals` for `name` (or an older name of the same tool), then `action`, take precedence.
+   * Registry default for `action`; rules in `tool_approvals` for `rule_names`, then `action`, take precedence.
    */
   requires_approval: boolean
+  /**
+   * `tool_approvals` keys that govern this tool, highest precedence first: `name`, then stored older names of the same tool. The first with a rule wins.
+   */
+  rule_names: Array<string>
 }
 
 /**
@@ -1205,7 +1209,7 @@ export type AgentPresetSkillResourceBindingRead = {
   resource_id: string
   access: ResourceAccess
   name: string
-  tools?: Array<AgentPresetResourceToolRead>
+  tools: Array<AgentPresetResourceToolRead>
   skill_id: string
   skill_name: string
 }

@@ -3932,7 +3932,7 @@ export const $AgentPresetResourceBindingRead = {
   },
   additionalProperties: false,
   type: "object",
-  required: ["kind", "resource_id", "access", "name"],
+  required: ["kind", "resource_id", "access", "name", "tools"],
   title: "AgentPresetResourceBindingRead",
   description:
     "A table or case bound to a preset, with its current name and tools.",
@@ -3962,11 +3962,26 @@ export const $AgentPresetResourceToolRead = {
       type: "boolean",
       title: "Requires Approval",
       description:
-        "Registry default for `action`; rules in `tool_approvals` for `name` (or an older name of the same tool), then `action`, take precedence.",
+        "Registry default for `action`; rules in `tool_approvals` for `rule_names`, then `action`, take precedence.",
+    },
+    rule_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Rule Names",
+      description: `\`tool_approvals\` keys that govern this tool, highest precedence first: \`name\`, then stored older names of the same tool. The first with a rule wins.`,
     },
   },
   type: "object",
-  required: ["name", "operation", "access", "action", "requires_approval"],
+  required: [
+    "name",
+    "operation",
+    "access",
+    "action",
+    "requires_approval",
+    "rule_names",
+  ],
   title: "AgentPresetResourceToolRead",
   description: "One tool generated for a bound table or case.",
 } as const
@@ -4115,7 +4130,15 @@ export const $AgentPresetSkillResourceBindingRead = {
   },
   additionalProperties: false,
   type: "object",
-  required: ["kind", "resource_id", "access", "name", "skill_id", "skill_name"],
+  required: [
+    "kind",
+    "resource_id",
+    "access",
+    "name",
+    "tools",
+    "skill_id",
+    "skill_name",
+  ],
   title: "AgentPresetSkillResourceBindingRead",
   description:
     "A table or case an attached skill declares, resolved in this workspace.",

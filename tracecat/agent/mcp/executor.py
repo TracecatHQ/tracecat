@@ -59,10 +59,6 @@ from tracecat.workflow.executions.enums import TemporalSearchAttr
 _WORKFLOW_RPC_TIMEOUT = timedelta(seconds=10)
 
 
-class ActionNotAllowedError(Exception):
-    """Raised when an action is not in the allowed actions list."""
-
-
 class ActionExecutionError(Exception):
     """Raised when action execution fails."""
 
@@ -98,56 +94,13 @@ async def execute_action(
     args: dict[str, Any],
     claims: MCPTokenClaims,
     registry_lock: RegistryLock,
-    tool_call_id: str | None = None,
-) -> Any:
-    """Execute a registry UDF through the shared executor queue.
-
-    Args:
-        action_name: The action to execute (e.g., "core.http_request")
-        args: Arguments to pass to the action
-        claims: Token claims containing role and allowed_actions
-        registry_lock: Registry lock with origin→version mappings for action resolution
-
-    Returns:
-        The action result
-
-    Raises:
-        ActionNotAllowedError: If action is not in allowed_actions
-        ActionExecutionError: If execution fails
-    """
-    # Validate action is allowed
-    if action_name not in claims.allowed_actions:
-        logger.warning(
-            "Action not allowed",
-            action_name=action_name,
-            allowed_actions=claims.allowed_actions,
-        )
-        raise ActionNotAllowedError(
-            f"Action '{action_name}' is not in allowed actions for this token"
-        )
-    return await execute_granted_action(
-        action_name,
-        args,
-        claims,
-        registry_lock,
-        tool_call_id=tool_call_id,
-        tunnel=claims.tool_tunnels.get(action_name),
-    )
-
-
-async def execute_granted_action(
-    action_name: str,
-    args: dict[str, Any],
-    claims: MCPTokenClaims,
-    registry_lock: RegistryLock,
     *,
     tool_call_id: str | None = None,
     tunnel: str | None = None,
 ) -> Any:
     """Execute a registry UDF the caller has already authorized.
 
-    Resource tools authorize through their signed grant instead of
-    ``allowed_actions``, so they call this directly.
+    Callers check ``allowed_actions`` or a resource grant before calling.
     """
     role = build_role_from_claims(claims)
     ctx_role.set(role)

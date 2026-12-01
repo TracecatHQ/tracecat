@@ -66,6 +66,7 @@ function tool(name: string): AgentPresetResourceToolRead {
     access: "read",
     action: "",
     requires_approval: false,
+    rule_names: [name],
   }
 }
 

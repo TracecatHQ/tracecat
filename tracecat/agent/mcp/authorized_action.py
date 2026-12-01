@@ -16,8 +16,7 @@ from temporalio.exceptions import is_cancelled_exception
 
 from tracecat.agent.mcp.executor import (
     ActionExecutionError,
-    ActionNotAllowedError,
-    execute_granted_action,
+    execute_action,
 )
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.exceptions import (
@@ -26,15 +25,15 @@ from tracecat.exceptions import (
     ExecutionError,
 )
 from tracecat.logger import logger
-from tracecat.registry.lock.service import RegistryLockService
+from tracecat.registry.lock.types import RegistryLock
 
 
 @contextmanager
-def _action_tool_errors(action_name: str, claims: MCPTokenClaims) -> Iterator[None]:
+def action_tool_errors(action_name: str, claims: MCPTokenClaims) -> Iterator[None]:
     """Turn registry action failures into tool errors safe to show the model."""
     try:
         yield
-    except (ActionExecutionError, ActionNotAllowedError) as e:
+    except ActionExecutionError as e:
         raise ToolError(str(e)) from e
     except ExecutionError as e:
         error_msg = e.info.message if e.info else str(e)
@@ -70,8 +69,9 @@ async def run_authorized_action(
     action_name: str,
     args: dict[str, Any],
     claims: MCPTokenClaims,
+    registry_lock: RegistryLock,
     *,
-    tool_name: str,
+    tool_name: str | None = None,
     tool_call_id: str | None = None,
     tunnel: str | None = None,
 ) -> str:
@@ -81,27 +81,22 @@ async def run_authorized_action(
         action_name: Registry action to run.
         args: Action arguments.
         claims: The calling token's claims.
-        tool_name: Name the model called, for errors.
+        registry_lock: Lock that must bind the action.
+        tool_name: Name the model called, for errors. Defaults to the action.
         tool_call_id: Model tool call ID, for correlation.
         tunnel: Tool tunnel for the action, if any.
 
     Raises:
-        ToolError: If the token's registry lock does not bind the action, or
-            the action fails.
+        ToolError: If the registry lock does not bind the action, or the
+            action fails.
     """
-    with _action_tool_errors(action_name, claims):
-        registry_lock = claims.registry_lock
-        if registry_lock is None:
-            # Signed tokens cannot be mutated after issue. Tokens minted before
-            # this claim existed get a one-action lock as a rollout fallback.
-            async with RegistryLockService.with_session() as lock_service:
-                registry_lock = await lock_service.resolve_lock_with_bindings(
-                    {action_name}
-                )
-        elif action_name not in registry_lock.actions:
+    with action_tool_errors(action_name, claims):
+        if action_name not in registry_lock.actions:
             # The token's compile-time lock is the scope; fail closed.
-            raise ToolError(f"Tool '{tool_name}' not bound in registry lock")
-        result = await execute_granted_action(
+            raise ToolError(
+                f"Tool '{tool_name or action_name}' not bound in registry lock"
+            )
+        result = await execute_action(
             action_name,
             args,
             claims,

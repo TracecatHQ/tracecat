@@ -14,6 +14,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from tracecat.agent.channel_notifier import RunUpdate
+from tracecat.agent.common.exceptions import AgentToolResolutionError
 from tracecat.agent.common.stream_types import UnifiedStreamEvent
 from tracecat.agent.common.types import (
     MCPHttpServerConfig,
@@ -48,6 +49,7 @@ from tracecat.agent.mcp.stdio_runner import (
 from tracecat.agent.mcp.utils import (
     MCP_TOOL_NAME_RE,
     REGISTRY_MCP_SERVER_NAME,
+    ReservedToolNamespace,
     normalize_mcp_tool_name,
     reserved_tool_namespace,
 )
@@ -521,6 +523,13 @@ class AgentActivities:
                 actions=actions_to_build if actions_to_build else None,
                 tool_approvals=args.tool_approvals,
             )
+            # Resource tools own this namespace; tokens refuse such actions.
+            if reserved := frozenset(
+                tool.name
+                for tool in result.tools
+                if reserved_tool_namespace(tool.name) is ReservedToolNamespace.RESOURCE
+            ):
+                raise AgentToolResolutionError(failed_custom_actions=reserved)
         except ValueError as e:
             raise_application_error_from_classification(agent_tool_build_failure(e))
         # Convert to dict[str, MCPToolDefinition] keyed by canonical action name

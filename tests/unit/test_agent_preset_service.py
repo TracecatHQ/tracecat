@@ -4923,6 +4923,60 @@ async def test_preset_resource_bindings_version_and_merge_with_skills(
 
 
 @pytest.mark.anyio
+async def test_unbinding_a_resource_prunes_its_approval_rules(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(session, svc_admin_role, "asset-skill", ["assets"])
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=alerts.id,
+                        access=ResourceAccess.READ,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    read = await service.build_preset_read(preset)
+    [alerts_tool, *_] = read.resource_bindings[0].tools
+    [assets_tool, *_] = read.skill_resource_bindings[0].tools
+    old_alerts_name = alerts_tool.name.replace("alerts_", "old_alerts_")
+    rules = {
+        alerts_tool.name: True,
+        old_alerts_name: True,
+        assets_tool.name: True,
+        "core.http_request": True,
+    }
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+    read = await service.build_preset_read(preset)
+    assert read.resource_bindings[0].tools[0].rule_names == [
+        alerts_tool.name,
+        old_alerts_name,
+    ]
+
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(resource_bindings=[])
+    )
+
+    # Rules for the unbound table, under any name, are gone; skill ones stay.
+    assert preset.tool_approvals == {
+        assets_tool.name: True,
+        "core.http_request": True,
+    }
+
+
+@pytest.mark.anyio
 async def test_preset_resource_bindings_reject_unknown_and_duplicate(
     agent_preset_service: AgentPresetService,
     agent_preset_create_params: AgentPresetCreate,

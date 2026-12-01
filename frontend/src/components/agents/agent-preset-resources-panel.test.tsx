@@ -48,25 +48,31 @@ jest.mock("@/components/agents/resource-binding-controls", () => ({
 const TABLE_ID = "00000000-0000-4000-8000-000000000001"
 const SKILL_TABLE_ID = "00000000-0000-4000-8000-000000000002"
 
+const OLD_UPDATE = "resource.table.old_alerts_1a2b3c4d.update_row"
+const OLD_INSERT = "resource.table.old_alerts_1a2b3c4d.insert_row"
+
 function tool(
   operation: string,
   access: "read" | "write",
-  requiresApproval = false
+  requiresApproval = false,
+  olderNames: string[] = []
 ): AgentPresetResourceToolRead {
+  const name = `resource.table.alerts_1a2b3c4d.${operation}`
   return {
-    name: `resource.table.alerts_1a2b3c4d.${operation}`,
+    name,
     operation,
     access,
     action: `core.table.${operation}`,
     requires_approval: requiresApproval,
+    rule_names: [name, ...olderNames],
   }
 }
 
 const TOOLS = [
   tool("search_rows", "read"),
   tool("lookup_rows", "read"),
-  tool("insert_row", "write", true),
-  tool("update_row", "write"),
+  tool("insert_row", "write", true, [OLD_INSERT]),
+  tool("update_row", "write", false, [OLD_UPDATE]),
 ]
 
 const SAVED: AgentPresetResourceBindingRead[] = [
@@ -92,6 +98,7 @@ const FROM_SKILL: AgentPresetSkillResourceBindingRead[] = [
         access: "read",
         action: "core.table.search_rows",
         requires_approval: false,
+        rule_names: ["resource.table.assets_5e6f7a8b.search_rows"],
       },
     ],
     skill_id: "skill-1",
@@ -164,8 +171,7 @@ describe("AgentPresetResourcesPanel approvals", () => {
   })
 
   it("keeps a rule saved under the table's old name", () => {
-    const oldUpdate = "resource.table.old_alerts_1a2b3c4d.update_row"
-    const onChange = renderPanel([{ tool: oldUpdate, allow: true }])
+    const onChange = renderPanel([{ tool: OLD_UPDATE, allow: true }])
     fireEvent.click(
       screen.getByRole("button", { name: "Show tools for alerts" })
     )
@@ -184,7 +190,7 @@ describe("AgentPresetResourcesPanel approvals", () => {
     const onChange = renderPanel([
       { tool: "core.table.search_rows", allow: true },
       { tool: TOOLS[0].name, allow: true },
-      { tool: "resource.table.old_alerts_1a2b3c4d.insert_row", allow: false },
+      { tool: OLD_INSERT, allow: false },
     ])
     fireEvent.click(screen.getByRole("button", { name: "Remove alerts" }))
 

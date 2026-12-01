@@ -12,7 +12,13 @@ from tracecat_ee.agent.workflows.durable import _approved_internal_tool_name
 
 from tracecat.agent.common.types import MCPToolDefinition
 from tracecat.agent.resources import tools
-from tracecat.agent.resources.names import granted_operation, resource_tool_approvals
+from tracecat.agent.resources.names import (
+    granted_operation,
+    resource_id_hash,
+    resource_rule_names,
+    resource_tool_approvals,
+    stale_resource_rules,
+)
 from tracecat.agent.resources.spec import ResourceToolError, ResourceToolErrorCode
 from tracecat.agent.resources.tools import (
     ResourceToolBuild,
@@ -437,3 +443,37 @@ async def test_approval_rules_survive_a_table_rename(
         after.grants, {**approvals, new_insert: False}, approval_defaults=()
     )
     assert rules[new_insert] is False
+
+
+def test_rule_names_list_own_name_then_older_names_asking_first() -> None:
+    current = "resource.table.alerts_1a2b3c4d.insert_row"
+    approvals = {
+        "resource.table.a_old_1a2b3c4d.insert_row": False,
+        "resource.table.b_old_1a2b3c4d.insert_row": True,
+        # Another operation or resource never governs this tool.
+        "resource.table.a_old_1a2b3c4d.search_rows": True,
+        "resource.table.alerts_9f8e7d6c.insert_row": True,
+        "core.table.insert_row": False,
+    }
+
+    assert resource_rule_names(current, approvals) == [
+        current,
+        "resource.table.b_old_1a2b3c4d.insert_row",
+        "resource.table.a_old_1a2b3c4d.insert_row",
+    ]
+    assert resource_rule_names("core.table.insert_row", approvals) == [
+        "core.table.insert_row"
+    ]
+
+
+def test_stale_resource_rules_match_bound_resources_by_id_hash() -> None:
+    bound_id, unbound_id = uuid.uuid4(), uuid.uuid4()
+    bound = f"resource.table.renamed_{resource_id_hash(bound_id)}.search_rows"
+    unbound = f"resource.table.alerts_{resource_id_hash(unbound_id)}.search_rows"
+    wrong_kind = f"resource.case.c_{resource_id_hash(bound_id)}.get"
+    approvals = {bound: True, unbound: True, wrong_kind: True, "core.x": True}
+    binding = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=bound_id, access=ResourceAccess.READ
+    )
+
+    assert stale_resource_rules(approvals, [binding]) == {unbound, wrong_kind}

@@ -59,8 +59,12 @@ def resource_label(
     room = _MCP_TOOL_NAME_MAX - fixed - longest_operation - _ID_HASH_CHARS - 1
     slug = re.sub(r"[^a-z0-9]+", "_", name.lower())
     slug = slug.strip("_")[:room].rstrip("_") or spec.kind.value
-    digest = hashlib.sha256(resource_id.bytes).hexdigest()[:_ID_HASH_CHARS]
-    return f"{slug}_{digest}"
+    return f"{slug}_{resource_id_hash(resource_id)}"
+
+
+def resource_id_hash(resource_id: uuid.UUID) -> str:
+    """Short hash of a resource ID that tool names carry."""
+    return hashlib.sha256(resource_id.bytes).hexdigest()[:_ID_HASH_CHARS]
 
 
 def resource_tool_name(label: str, kind: ResourceKind, operation: str) -> str:
@@ -124,6 +128,22 @@ def granted_actions(grants: Mapping[str, ResourceToolGrant]) -> set[str]:
     return {granted_operation(grant).action for grant in grants.values()}
 
 
+def resource_rule_names(name: str, approvals: Mapping[str, bool]) -> list[str]:
+    """``approvals`` keys that govern a resource tool, highest precedence first.
+
+    The tool's own name, then rules stored under older names of the same tool
+    (the resource was renamed), asking ones first so any that asks wins.
+    """
+    if (key := resource_tool_key(name)) is None:
+        return [name]
+    older = [
+        stored
+        for stored in approvals
+        if stored != name and resource_tool_key(stored) == key
+    ]
+    return [name, *sorted(older, key=lambda stored: (not approvals[stored], stored))]
+
+
 def resource_tool_approvals(
     grants: Mapping[str, ResourceToolGrant],
     approvals: Mapping[str, bool],
@@ -131,25 +151,35 @@ def resource_tool_approvals(
 ) -> dict[str, bool]:
     """Approval rules for resource tools.
 
-    A tool's own rule wins, then a rule stored under an older name of the same
-    tool (the resource was renamed), then its action's rule, then the action's
-    registry default (``approval_defaults`` lists actions that require approval).
-    If several older names disagree, approval is required.
+    The first rule in ``resource_rule_names`` wins, then the action's rule,
+    then the action's registry default (``approval_defaults`` lists actions
+    that require approval).
     """
-    renamed: dict[ResourceToolKey, bool] = {}
-    for stored_name, required in approvals.items():
-        if key := resource_tool_key(stored_name):
-            renamed[key] = renamed.get(key, False) or required
     rules: dict[str, bool] = {}
     for name, grant in grants.items():
         action = granted_operation(grant).action
-        key = resource_tool_key(name)
-        if name in approvals:
-            rules[name] = approvals[name]
-        elif key is not None and key in renamed:
-            rules[name] = renamed[key]
+        governing = [
+            approvals[rule]
+            for rule in resource_rule_names(name, approvals)
+            if rule in approvals
+        ]
+        if governing:
+            rules[name] = governing[0]
         elif action in approvals:
             rules[name] = approvals[action]
         elif action in approval_defaults:
             rules[name] = True
     return rules
+
+
+def stale_resource_rules(
+    approvals: Mapping[str, bool], bindings: Collection[ResourceBinding]
+) -> set[str]:
+    """Resource tool rules whose resource no bound table or case matches."""
+    bound = {(b.kind, resource_id_hash(b.resource_id)) for b in bindings}
+    return {
+        name
+        for name in approvals
+        if (key := resource_tool_key(name)) is not None
+        and (key.kind, key.id_hash) not in bound
+    }
