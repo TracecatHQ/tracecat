@@ -495,3 +495,9 @@ async def test_session_search_names_the_workflow_run_behind_a_channel_thread(
         wf_exec_id,
     )
     assert items["Slack thread"].workflow is None
+
+    agent_only = actors.owner.model_copy(update={"scopes": frozenset({"agent:read"})})
+    hidden = await AgentSessionSearchService(session, agent_only).list_items(
+        entity_type=AgentSessionEntity.EXTERNAL_CHANNEL
+    )
+    assert [item.workflow for item in hidden.items] == [None, None]

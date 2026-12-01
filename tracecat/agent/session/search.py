@@ -976,11 +976,14 @@ class AgentSessionSearchService(BaseCursorPaginator):
         # Fetch workflow metadata for sessions with entity_id
         workflow_ids = {s.entity_id for s in sessions if s.entity_id}
         # A channel thread a workflow started is owned by the channel, so its
-        # workflow is only named by the run recorded on the session.
+        # workflow is only named by the run recorded on the session. Naming it
+        # takes the scope that reading the run does.
+        can_read_workflows = has_scope(self.role.scopes or frozenset(), "workflow:read")
         source_workflow_ids: dict[uuid.UUID, uuid.UUID] = {}
         for s in sessions:
             if (
-                s.entity_type == AgentSessionEntity.EXTERNAL_CHANNEL
+                can_read_workflows
+                and s.entity_type == AgentSessionEntity.EXTERNAL_CHANNEL
                 and s.source_wf_exec_id
             ):
                 try:
