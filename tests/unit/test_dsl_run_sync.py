@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextvars
 import ctypes
 import threading
@@ -16,8 +17,9 @@ from temporalio.exceptions import CancelledError as TemporalCancelledError
 from tracecat.dsl import action
 from tracecat.dsl.common import NON_RETRYABLE_ERROR_TYPES, RETRY_POLICIES
 from tracecat.storage import blob as blob_module
+from tracecat.storage import collection as collection_module
 from tracecat.storage.blob import get_storage_client
-from tracecat.storage.object import InlineObject, ObjectRef
+from tracecat.storage.object import CollectionObject, InlineObject, ObjectRef
 
 _probe_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "dsl_run_sync_probe", default=None
@@ -274,3 +276,101 @@ def test_storage_client_pool_size_and_idempotent_retry_policy() -> None:
     policy = RETRY_POLICIES["activity:retry_idempotent"]
     assert policy.maximum_attempts == 3
     assert policy.non_retryable_error_types == NON_RETRYABLE_ERROR_TYPES
+
+
+def test_run_sync_returns_result_when_future_completes_right_after_poll_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Completing between future.result(timeout=...) expiry and future.done() returns the value."""
+    fake_loop = AsyncMock(spec=asyncio.AbstractEventLoop)
+    fake_loop.is_closed.return_value = False
+    real_future: concurrent.futures.Future[str] = concurrent.futures.Future()
+
+    class _RaceFuture:
+        """Complete real_future right after raising a polling TimeoutError."""
+
+        def __init__(self, inner: concurrent.futures.Future[str]) -> None:
+            self._inner = inner
+            self._first_call = True
+
+        def result(self, timeout: float | None = None) -> str:
+            if self._first_call:
+                self._first_call = False
+                self._inner.set_result("success")
+                raise TimeoutError
+            return self._inner.result(timeout=timeout)
+
+        def done(self) -> bool:
+            return self._inner.done()
+
+        def cancel(self) -> bool:
+            return self._inner.cancel()
+
+    race_future = _RaceFuture(real_future)
+
+    def _fake_submit(coro: object) -> tuple[object, object]:
+        close = getattr(coro, "close", None)
+        if callable(close):
+            close()
+        return fake_loop, race_future
+
+    monkeypatch.setattr(action._shared_io_loop, "submit", _fake_submit)
+
+    async def _never_runs() -> str:
+        return "unused"
+
+    assert action.run_sync(_never_runs()) == "success"
+
+
+@pytest.mark.anyio
+async def test_materialize_collection_values_yields_cooperatively_on_inline_handles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reading large inline-handle collections yields so other loop coroutines run."""
+    item_count = collection_module._COLLECTION_MATERIALIZE_YIELD_EVERY * 10
+    inline_handles = [
+        InlineObject(data=i, typename="int").model_dump() for i in range(item_count)
+    ]
+
+    async def _fake_get_collection_page(
+        _collection: CollectionObject,
+        _offset: int = 0,
+        _limit: int | None = None,
+    ) -> list[dict[str, object]]:
+        return inline_handles
+
+    monkeypatch.setattr(
+        collection_module, "get_collection_page", _fake_get_collection_page
+    )
+
+    coll = CollectionObject(
+        manifest_ref=ObjectRef(
+            backend="s3",
+            bucket="test",
+            key="test/manifest.json",
+            size_bytes=1,
+            sha256="0" * 64,
+        ),
+        count=item_count,
+        chunk_size=1000,
+        element_kind="stored_object",
+    )
+
+    ticks = 0
+    done = False
+
+    async def concurrent_ticker() -> None:
+        nonlocal ticks
+        while not done:
+            ticks += 1
+            await asyncio.sleep(0)
+
+    ticker = asyncio.create_task(concurrent_ticker())
+    try:
+        values = await collection_module.materialize_collection_values(coll)
+    finally:
+        done = True
+        await ticker
+
+    assert values == list(range(item_count))
+    assert ticks >= 5

@@ -55,6 +55,7 @@ from tracecat.runtime.errors import (
     RuntimeErrorKind,
     RuntimeErrorOwner,
 )
+from tracecat.storage import object as object_module
 from tracecat.storage.object import InlineObject, StoredObject
 from tracecat.temporal.errors import (
     build_error_transport_detail,
@@ -691,6 +692,7 @@ async def test_dsl_workflow_replays_fail_fast_history_under_idempotent_retry_pol
     monkeypatch.setattr(
         config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
     )
+    monkeypatch.setattr(object_module, "_object_storage", None)
 
     activities = [
         _disable_workflow_concurrency_limits,
@@ -798,6 +800,7 @@ async def test_dsl_workflow_retries_transient_scatter_activity_failure(
     monkeypatch.setattr(
         config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
     )
+    monkeypatch.setattr(object_module, "_object_storage", None)
 
     original_materialize = action_module.materialize_context
     scatter_attempts = 0
@@ -887,6 +890,7 @@ async def test_dsl_workflow_scatter_user_expression_error_fails_on_first_attempt
     monkeypatch.setattr(
         config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", False, raising=False
     )
+    monkeypatch.setattr(object_module, "_object_storage", None)
 
     @activity.defn(
         name=_activity_name(WorkflowsManagementService.get_error_handler_workflow_id)

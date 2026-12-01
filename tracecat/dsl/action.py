@@ -145,7 +145,7 @@ class _SharedIOLoop:
                 loop.call_soon(ready.set)
                 loop.run_forever()
             except BaseException as exc:
-                if not started_loop:
+                if not ready.is_set():
                     start_error.append(exc)
                     ready.set()
                 else:
@@ -560,7 +560,7 @@ def run_sync[T: Any](coro: Coroutine[Any, Any, T]) -> T:
                 return future.result(timeout=_RUN_SYNC_POLL_INTERVAL_SECONDS)
             except TimeoutError:
                 if future.done():
-                    raise
+                    return future.result()
                 if loop.is_closed():
                     if future.done():
                         return future.result()
