@@ -154,9 +154,7 @@ def _online_triggers(
         .where(
             TableTrigger.table_id == Table.id,
             TableTrigger.workspace_id == Table.workspace_id,
-            TableTrigger.operations.overlap(
-                sa.cast([op.value for op in operations], ARRAY(sa.String))
-            ),
+            TableTrigger.operations.overlap([op.value for op in operations]),
             Trigger.kind == TriggerKind.TABLE.value,
             Trigger.status == TriggerStatus.ONLINE.value,
             has_online_binding,
