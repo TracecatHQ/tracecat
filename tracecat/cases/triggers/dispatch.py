@@ -50,7 +50,11 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.dsl.common import DSLInput
-from tracecat.exceptions import TracecatDSLError
+from tracecat.exceptions import (
+    TracecatDSLError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
 from tracecat.identifiers.workflow import (
     ExecutionUUID,
     WorkflowExecutionID,
@@ -58,6 +62,7 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
@@ -934,25 +939,45 @@ class CaseTriggerOutboxDispatcher:
         trigger: CaseCommentWorkflowTrigger,
     ) -> bool:
         """Return whether Temporal accepted the start; raise if it should retry."""
-        defn = await WorkflowDefinitionsService(
-            session, role=role
-        ).get_definition_by_workflow_id(
-            WorkflowUUID.new(trigger.workflow_id), load_relationships=False
-        )
         log = logger.bind(
             workflow_id=str(trigger.workflow_id),
             event_id=str(event.id),
             wf_exec_id=trigger.wf_exec_id,
         )
-        try:
-            dsl = (
-                DSLInput.model_validate(defn.content) if defn and defn.content else None
+        dsl: DSLInput | None = None
+        registry_lock: RegistryLock | None = None
+        if trigger.response_action_id is not None:
+            # A registry action: runs as a one-step workflow
+            response_actions = ResponseActionsService(session, role=role)
+            try:
+                target = await response_actions.build_run_target(
+                    await response_actions.get_response_action(
+                        trigger.response_action_id
+                    )
+                )
+            except (TracecatNotFoundError, TracecatValidationError):
+                log.warning("Comment response action missing or invalid")
+                return False
+            dsl, registry_lock = target.dsl, target.registry_lock
+        else:
+            defn = await WorkflowDefinitionsService(
+                session, role=role
+            ).get_definition_by_workflow_id(
+                WorkflowUUID.new(trigger.workflow_id), load_relationships=False
             )
-        except (ValidationError, TracecatDSLError):
-            dsl = None
-        if defn is None or dsl is None:
-            log.warning("Comment workflow definition missing or invalid")
-            return False
+            try:
+                dsl = (
+                    DSLInput.model_validate(defn.content)
+                    if defn and defn.content
+                    else None
+                )
+            except (ValidationError, TracecatDSLError):
+                dsl = None
+            if defn is None or dsl is None:
+                log.warning("Comment workflow definition missing or invalid")
+                return False
+            if defn.registry_lock:
+                registry_lock = RegistryLock.model_validate(defn.registry_lock)
         try:
             await service.create_workflow_execution_wait_for_start(
                 dsl=dsl,
@@ -962,9 +987,7 @@ class CaseTriggerOutboxDispatcher:
                     case=case, event=event, trigger=trigger
                 ),
                 trigger_type=TriggerType.CASE,
-                registry_lock=RegistryLock.model_validate(defn.registry_lock)
-                if defn.registry_lock
-                else None,
+                registry_lock=registry_lock,
                 trigger_chain=trigger.trigger_chain,
             )
         except WorkflowAlreadyStartedError:
