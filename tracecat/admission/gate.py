@@ -23,14 +23,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
+from temporalio import activity
 
 from tracecat import config
 from tracecat.admission.leases import MAX_LEASE_TTL_SECONDS, LeaseStore, Waiter
@@ -393,33 +392,19 @@ async def acquire(
                 backoff *= 2
 
 
-@asynccontextmanager
-async def admit(
-    *,
-    org_id: OrganizationID,
-    resource: ConcurrencyResource,
-    lease_id: str,
-    units: int,
-    deadline: datetime,
-) -> AsyncGenerator[Lease | None]:
-    """Hold a lease for the body; yields ``None`` when running uncounted.
+def activity_lease_id(info: activity.Info) -> str:
+    """Attempt-specific lease ID for an activity: a retry never reuses a lease."""
+    run_id = info.workflow_run_id or info.workflow_id or "no-workflow"
+    return f"{run_id}:{info.activity_id}:{info.attempt}"
 
-    Raises:
-        NotAdmittedError: The organization is at its limit. Raised before the
-            body runs.
-    """
-    lease = await acquire(
-        org_id=org_id,
-        resource=resource,
-        lease_id=lease_id,
-        units=units,
-        deadline=deadline,
-    )
-    try:
-        yield lease
-    finally:
-        if lease is not None:
-            await lease.release()
+
+def activity_lease_deadline(info: activity.Info, *, fallback: timedelta) -> datetime:
+    """When an activity attempt must end; a lease never outlives it."""
+    if info.start_to_close_timeout is not None:
+        return info.started_time + info.start_to_close_timeout
+    if info.schedule_to_close_timeout is not None:
+        return info.scheduled_time + info.schedule_to_close_timeout
+    return datetime.now(UTC) + fallback
 
 
 def reset_breaker() -> None:

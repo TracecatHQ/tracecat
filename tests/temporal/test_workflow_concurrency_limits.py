@@ -67,7 +67,6 @@ from tracecat.redis.client import get_redis_client
 from tracecat.runtime.errors import RuntimeErrorKind, RuntimeErrorOwner
 from tracecat.temporal.errors import extract_error_classification
 from tracecat.temporal.patches import WorkflowPatch
-from tracecat.tiers.limits_cache import invalidate_effective_limits_cache
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
@@ -239,7 +238,6 @@ async def _configure_org_limits(
             )
         )
         await session.commit()
-    await invalidate_effective_limits_cache(org_id)
 
 
 def _role_for_org(base_role: Role, org_id: uuid.UUID) -> Role:
