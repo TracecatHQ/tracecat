@@ -152,7 +152,7 @@ Lower `TEMPORAL__THREADPOOL_MAX_WORKERS` and `TEMPORAL__MAX_CONCURRENT_WORKFLOW_
 
 ## Size Redis
 
-Redis holds short-lived state: agent chat streams, case duration sync jobs, deduplication keys, and concurrency limits.
+Redis holds short-lived state and queued work: agent chat streams, case duration sync jobs, deduplication keys, and concurrency limits.
 Size it for memory, not CPU.
 
 ### What uses memory
