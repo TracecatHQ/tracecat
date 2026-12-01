@@ -79,10 +79,10 @@ Each event has three fields:
 | `row` | The row as written, with `id`, `created_at`, `updated_at`, and every user column. |
 | `previous` | The row before the write on an update (same columns and formatting as `row`), or `null` on an insert. Also `null` on an update when two upserts create the same key at the same moment: the second one updates a row it never read. |
 
-In a workflow, read fields from `TRIGGER`: `${{ TRIGGER.operation }}`, `${{ TRIGGER.row.status }}`, and `${{ TRIGGER.previous.status }}`. A field of a `null` `previous` reads as `None`: `==` and `!=` work with it, but `<` and `>` fail the run, and `&&` does not stop that because it evaluates both sides. Check the operation when the trigger fires on both inserts and updates:
+In a workflow, read fields from `TRIGGER`: `${{ TRIGGER.operation }}`, `${{ TRIGGER.row.status }}`, and `${{ TRIGGER.previous.status }}`. A field of a `null` `previous` reads as `None`: `==` and `!=` work with it, but `<` and `>` fail the run, and `&&` does not stop that because it evaluates both sides. Check `previous` before you compare it, so a step runs only when a value really changed:
 
 ```yaml
-run_if: ${{ TRIGGER.operation == "update" && TRIGGER.previous.status != TRIGGER.row.status }}
+run_if: ${{ TRIGGER.previous != None && TRIGGER.previous.status != TRIGGER.row.status }}
 ```
 
 An agent target receives the same JSON object inside its trigger event block. Table values come from whoever writes to the table; treat both `row` and `previous` as untrusted data. Overwriting a value sends the old value to every matching trigger's targets in `previous`, so a value you clear from the table stays in those runs.
