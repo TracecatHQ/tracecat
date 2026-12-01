@@ -20,7 +20,12 @@ A table trigger starts its workflows and agents for each row inserted into or up
 4. Optionally add column conditions under `Only rows where`.
 5. On the trigger's page, add targets: workflows, agents, or both. Then put the trigger online.
 
-You need the `table:read` scope to create a table trigger, change its settings, or add a target to it, because every target receives the table's rows.
+Every target receives the table's rows, so each change also needs `table:read`:
+
+- Create a table trigger: `trigger:create` and `table:read`.
+- Change its settings: `trigger:update` and `table:read`.
+- Add a target or put one online: `trigger:update`, `table:read`, and that target's `workflow:execute` or `agent:execute`.
+- Put the trigger online, or change the settings of an online trigger: `trigger:update` and the `workflow:execute` or `agent:execute` scope of each online target.
 
 ## Column conditions
 
@@ -38,7 +43,7 @@ Conditions compare a column of the row as written with a value. Join several wit
 
 Conditions follow a column when you rename it. If you delete a column that a condition uses, the trigger matches no rows, and its page shows the error until you replace the filter. A new column created later under the old name is a different column and is never matched by the old condition. Deleting the table deletes its table triggers.
 
-Through the API or the MCP server, `filter` is a tree of conditions joined with `and`, `or` and `not`, nested up to 4 levels with at most 50 conditions. Operations: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`, `contains`, `starts_with`, `is_null` (no `value`).
+Through the API or the MCP server, `filter` is a tree of conditions joined with `and`, `or` and `not`, nested up to 4 levels with at most 50 conditions and 1,000 values in total. Operations: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`, `contains`, `starts_with`, `is_null` (no `value`).
 
 ```json
 {
@@ -49,7 +54,7 @@ Through the API or the MCP server, `filter` is a tree of conditions joined with 
 }
 ```
 
-The Triggers tab edits one group of conditions. It shows other filters (nested groups, a text value that spans lines, or an empty value in a list) in words and keeps them unless you replace them.
+The Triggers tab edits one group of conditions. It shows other filters, such as nested groups, in words and keeps them unless you replace them.
 
 ## What fires a trigger
 

@@ -9,6 +9,7 @@ import {
   hasInexactNumber,
   localizeDraft,
   opsFor,
+  toLocalDateTime,
   validateDraft,
 } from "@/components/triggers/table/table-filter"
 
@@ -158,6 +159,9 @@ describe("table trigger filters", () => {
     expect(
       draftFromFilter({ field: "title", op: "not_in", value: ["a\rb", "c"] })
     ).toBeNull()
+    expect(
+      draftFromFilter({ field: "score", op: "in", value: [1, "1"] })
+    ).toBeNull()
     for (const value of ["a\nb", "a\rb", "a\r\nb"]) {
       expect(draftFromFilter({ field: "title", op: "ne", value })).toBeNull()
     }
@@ -206,6 +210,15 @@ describe("table trigger filters", () => {
         { field: "score", op: "in", value: ["0.10000000000000000001", 7] },
       ],
     })
+  })
+
+  it("reads a stored timestamp without an offset as UTC, as the API does", () => {
+    expect(toLocalDateTime("2026-11-30T12:00:00")).toBe(
+      toLocalDateTime("2026-11-30T12:00:00Z")
+    )
+    expect(toLocalDateTime("2026-11-30T12:00:00+00:00")).toBe(
+      toLocalDateTime("2026-11-30T12:00:00Z")
+    )
   })
 
   it("sends an unchanged stored timestamp back exactly as stored", () => {

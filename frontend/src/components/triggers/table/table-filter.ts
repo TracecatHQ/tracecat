@@ -263,7 +263,13 @@ function rowFromNode(node: AnyFilter): ConditionDraft | null {
   if (Array.isArray(node.value)) {
     // An empty line is dropped from a text list, so an empty value can't
     // survive an edit either.
-    if (node.value.some((value) => value === "")) {
+    // Values are matched back to the stored ones by their text, so two that
+    // read the same (such as 1 and "1") can't be told apart either.
+    const texts = node.value.map(toText)
+    if (
+      node.value.some((value) => value === "") ||
+      new Set(texts).size !== texts.length
+    ) {
       return null
     }
     return { ...row, values: node.value.map(toText), storedList: node.value }
@@ -292,7 +298,8 @@ function listValues(condition: ConditionDraft): string[] {
 /**
  * The builder state for a stored filter, or `null` when the builder can't
  * edit its shape (nested groups, a `not` other than "is not empty", a text
- * value with a line break, or an empty list value).
+ * value with a line break, or a list value that is empty or reads like
+ * another).
  */
 export function draftFromFilter(
   filter: AnyFilter | null | undefined
@@ -325,7 +332,10 @@ export function draftFromFilter(
  * Text that isn't a timestamp comes back as it is.
  */
 export function toLocalDateTime(value: string): string {
-  const date = new Date(value)
+  // The API reads a timestamp without an offset as UTC; the browser would
+  // read it as local time.
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
+  const date = new Date(value.includes("T") && !hasOffset ? `${value}Z` : value)
   if (value === "" || Number.isNaN(date.getTime())) {
     return value
   }
