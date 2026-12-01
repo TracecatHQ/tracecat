@@ -442,7 +442,14 @@ function valueFor(
   text: string
 ): AnyScalar {
   const stored = condition.stored?.get(text)
-  return stored !== undefined && fitsColumn(stored, column)
+  // A stored integer the browser already rounded goes back as the number
+  // whatever the column now is, so `hasInexactNumber` refuses the save
+  // instead of the rounded text going out.
+  const rounded =
+    typeof stored === "number" &&
+    Number.isInteger(stored) &&
+    !Number.isSafeInteger(stored)
+  return stored !== undefined && (rounded || fitsColumn(stored, column))
     ? stored
     : apiScalar(column, text)
 }

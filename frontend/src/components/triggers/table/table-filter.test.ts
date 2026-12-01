@@ -329,6 +329,11 @@ describe("table trigger filters", () => {
       value: 2 ** 53 + 2,
     })!
     expect(hasInexactNumber(filterFromDraft(read, FILTER_COLUMNS))).toBe(true)
+    // Also after the column became text.
+    const asText = filterableColumns([
+      { id: "c2", name: "score", type: "TEXT" },
+    ])
+    expect(hasInexactNumber(filterFromDraft(read, asText))).toBe(true)
   })
 
   it("spots a stored integer the browser already rounded", () => {
