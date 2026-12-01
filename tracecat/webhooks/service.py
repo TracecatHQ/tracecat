@@ -253,8 +253,9 @@ async def _check_can_run_other_targets(
 ) -> None:
     """Require the right to run the webhook's other online targets.
 
-    Turning a webhook on makes its online bindings live, as turning its
-    trigger on in the Triggers tab does (``TriggersService.update_trigger``).
+    Turning a webhook on, or changing the settings of an online one, makes
+    its online bindings run on new requests, as the same change to its
+    trigger in the Triggers tab does (``TriggersService.update_trigger``).
     Its own workflow is left out: the workflow page has always turned it on
     with ``workflow:update`` alone.
 
@@ -315,11 +316,15 @@ async def _write_webhook(
     ``role``'s plan.
     """
     webhook = locked.webhook
-    if (
-        role is not None
-        and params.status == TriggerStatus.ONLINE
-        and webhook.status != TriggerStatus.ONLINE
-    ):
+    goes_online = (
+        params.status == TriggerStatus.ONLINE and webhook.status != TriggerStatus.ONLINE
+    )
+    # As the Triggers tab: changing which requests an online webhook takes
+    # (methods, allowlist, ...) is a change to what its targets run on.
+    changes_online = webhook.status == TriggerStatus.ONLINE and bool(
+        params.model_fields_set - {"status"}
+    )
+    if role is not None and (goes_online or changes_online):
         await _check_can_run_other_targets(session, role, webhook)
     if isinstance(params, WebhookTriggerUpdate) and params.awaitable is not None:
         if role is None:

@@ -105,11 +105,9 @@ function TriggerDetailBody({
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const isObjectStorage = trigger.kind === "object_storage"
-  // Events wait in the outbox for object storage, and for a webhook with
-  // wait mode off.
-  const hasOutbox =
-    isObjectStorage ||
-    (trigger.config.kind === "webhook" && !trigger.config.awaitable)
+  // Events wait in the outbox for object storage and for webhooks (with wait
+  // mode off; stopped ones stay listed after it is turned back on).
+  const hasOutbox = isObjectStorage || trigger.kind === "webhook"
   const tab = triggerTabFromParam(searchParams?.get("tab"), hasOutbox)
   // A database read, done on load so the tab can show a count.
   const stoppedEvents = useTriggerStoppedEvents(workspaceId, trigger.id, {

@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any, NotRequired, TypedDict
 
+import orjson
 from sqlalchemy import and_, literal, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,6 +82,20 @@ class WebhookEvent(TypedDict):
     body: TriggerInputs | None
     headers: NotRequired[dict[str, str]]
     raw_body: NotRequired[str]
+
+
+def store_webhook_event(event: WebhookEvent) -> dict[str, Any]:
+    """An event as its ``event_outbox.payload`` keeps it: JSON text in JSONB.
+
+    A request body may hold ``\\u0000``, which JSONB refuses; inside a JSON
+    string it is just six characters.
+    """
+    return {"event": orjson.dumps(event).decode()}
+
+
+def load_webhook_event(payload: dict[str, Any]) -> dict[str, Any]:
+    """The event ``store_webhook_event`` stored."""
+    return orjson.loads(payload["event"])
 
 
 def include_raw_body(input_schema: dict[str, Any] | None) -> bool:
@@ -393,11 +408,13 @@ class WebhookTriggerHandler(BaseTriggerHandler):
         self, payload: dict[str, Any], published: PublishedWorkflow
     ) -> TriggerInputs | None:
         """Today's webhook run input for the event (``webhook_workflow_payload``)."""
-        return webhook_workflow_payload(payload, published.dsl.entrypoint.expects)
+        return webhook_workflow_payload(
+            load_webhook_event(payload), published.dsl.entrypoint.expects
+        )
 
     def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The request body only (``webhook_agent_event``)."""
-        return webhook_agent_event(payload)
+        return webhook_agent_event(load_webhook_event(payload))
 
 
 async def check_targets_change(

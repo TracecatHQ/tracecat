@@ -28,7 +28,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-import orjson
 from sqlalchemy import delete, func, insert, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,6 +60,7 @@ from tracecat.triggers.handlers.webhook import (
     AGENT_WEBHOOK_NOTICE,
     WebhookEvent,
     WebhookTriggerHandler,
+    store_webhook_event,
 )
 from tracecat.triggers.start import (
     PERMANENT_START_ERRORS,
@@ -214,7 +214,7 @@ async def _record(
     """
     recorded: list[_RecordedEvent] = []
     for chunk in chunks:
-        payloads = {uuid.uuid4().hex: dict(event) for event in chunk}
+        payloads = {uuid.uuid4().hex: store_webhook_event(event) for event in chunk}
         result = await session.execute(
             insert(EventOutbox)
             .values(
@@ -270,7 +270,7 @@ def _insert_chunks(events: Sequence[WebhookEvent]) -> list[list[WebhookEvent]]:
     chunk_bytes = 0
     total_bytes = 0
     for event in events:
-        size = len(orjson.dumps(event))
+        size = len(store_webhook_event(event)["event"])
         if size > MAX_EVENT_BYTES:
             raise WebhookEventsTooLargeError(
                 f"An event of the request holds {size} bytes; at most"

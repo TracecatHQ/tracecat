@@ -694,7 +694,10 @@ async def test_many_events_are_written_in_chunks(
         targets._insert_chunks([WebhookEvent(body={"n": n}) for n in range(7)]),
     )
 
-    assert [event.payload["body"]["n"] for event in recorded] == list(range(7))
+    assert [
+        webhook_handler.load_webhook_event(event.payload)["body"]["n"]
+        for event in recorded
+    ] == list(range(7))
     assert len({event.occurrence_key for event in recorded}) == 7
     assert len(await _outbox_rows(outbox)) == 7
 
@@ -804,6 +807,41 @@ async def test_the_workflow_page_turns_a_webhook_on_only_with_the_right_to_run_i
         params=WebhookUpdate.model_validate({"status": "online"}),
     )
     assert webhook.status == "online"
+
+    # Opening an online webhook to more requests needs the same right.
+    with pytest.raises(ScopeDeniedError):
+        await webhook_service.update_webhook(
+            role=no_agent,
+            session=session,
+            workflow_id=WorkflowUUID.new(setup.own),
+            params=WebhookUpdate.model_validate({"allowlisted_cidrs": []}),
+        )
+
+
+async def test_a_body_with_an_escaped_nul_is_queued_and_started(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+) -> None:
+    """JSONB refuses \\u0000; the stored JSON text keeps it, as runs get it today."""
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+    starts.workflow.side_effect = ConnectionError("down")
+
+    await start_webhook_targets(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        trigger_id=setup.trigger_id,
+        events=[WebhookEvent(body={"value": "a\x00b"})],
+    )
+
+    [row] = await _outbox_rows(outbox)
+    assert webhook_handler.load_webhook_event(row.payload) == {
+        "body": {"value": "a\x00b"}
+    }
+    for call in starts.workflow.await_args_list:
+        assert call.kwargs["payload"] == {"value": "a\x00b"}
 
 
 async def test_a_resent_request_is_a_new_event(
