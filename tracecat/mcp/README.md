@@ -256,8 +256,20 @@ its on/off status unless `status` is passed. Online needs at least one event
 type and a published workflow. Creating it, and renaming it or updating its
 config or status, need `workflow:update` on top of `trigger:create` or
 `trigger:update` (creating also `workflow:execute`), and the `case_addons`
-feature; they refuse a managed workflow, as `update_case_trigger` does. Its one binding is fixed, as for
-schedules.
+feature; they refuse a managed workflow, as `update_case_trigger` does. Its
+own workflow's binding cannot be changed or removed. With the
+`trigger_targets` plan feature, `create_trigger_binding` adds other workflows
+and agents, and each matching case event starts every online binding once
+(an agent gets the event as data in its first message). Without it, only the
+own workflow starts.
+
+`create_trigger` with a `case_trigger` config that leaves out `workflow_id`
+makes a case trigger with no workflow of its own: it starts only the
+bindings added to it, and its events and tag allowlist are set with
+`create_trigger` and `update_trigger`. It needs `case_addons` and
+`trigger_targets` (also to put it online later), not `workflow:update`.
+Changes made by a workflow run or agent that a case trigger started through
+its bindings do not fire case triggers.
 
 ## Workflow tag tools
 

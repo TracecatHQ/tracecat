@@ -41,6 +41,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { useTrigger, useTriggerMutations } from "@/hooks/use-triggers"
 import { getErrorStatus } from "@/lib/errors"
@@ -114,6 +115,17 @@ function TriggerDetailBody({
     stoppedCount = `${stoppedEvents.items.length}${stoppedEvents.hasNextPage ? "+" : ""}`
   }
   const definition = getTriggerKind(trigger)
+  const { hasEntitlement } = useEntitlements()
+  const fixedTargets =
+    definition?.targetsEntitlement &&
+    hasEntitlement(definition.targetsEntitlement)
+      ? undefined
+      : definition?.fixedTargets
+  // A trigger's own workflow is always one of its targets.
+  const ownWorkflowId =
+    "workflow_id" in trigger.config && trigger.config.workflow_id
+      ? workflowUuidToShortId(trigger.config.workflow_id)
+      : null
   // The kind may need its own scopes too, such as schedule:update.
   const canUpdate =
     canUpdateTriggers === true &&
@@ -247,7 +259,7 @@ function TriggerDetailBody({
                   it and the trigger are online.
                 </p>
               </div>
-              {canUpdate === true && !definition?.fixedTargets ? (
+              {canUpdate === true && !fixedTargets ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -271,15 +283,18 @@ function TriggerDetailBody({
                     workspaceId={workspaceId}
                     trigger={trigger}
                     binding={binding}
-                    fixed={Boolean(definition?.fixedTargets)}
+                    fixed={
+                      Boolean(fixedTargets) ||
+                      (binding.target_type === "workflow" &&
+                        workflowUuidToShortId(binding.target_id) ===
+                          ownWorkflowId)
+                    }
                   />
                 ))}
               </div>
             )}
-            {definition?.fixedTargets ? (
-              <p className="text-xs text-muted-foreground">
-                {definition.fixedTargets}
-              </p>
+            {fixedTargets ? (
+              <p className="text-xs text-muted-foreground">{fixedTargets}</p>
             ) : null}
           </section>
 
@@ -397,7 +412,7 @@ function TargetRow({
   workspaceId: string
   trigger: TriggerRead
   binding: TriggerBindingRead
-  /** The kind's targets can't change: no switch or remove. */
+  /** This target can't change: no switch or remove. */
   fixed: boolean
 }) {
   const canUpdate = useScopeCheck("trigger:update")

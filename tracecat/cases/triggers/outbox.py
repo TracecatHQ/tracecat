@@ -11,7 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat import config
 from tracecat.cases.enums import CaseEventType
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
-from tracecat.db.models import CaseEvent, CaseTrigger, CaseTriggerOutbox
+from tracecat.db.models import CaseEvent, CaseTrigger, CaseTriggerOutbox, Trigger
+from tracecat.triggers.chain_context import current_trigger_chain
+from tracecat.triggers.enums import TriggerKind
 
 
 def matching_trigger_event_types(event_type: CaseEventType) -> tuple[str, ...]:
@@ -51,6 +53,38 @@ def is_workflow_originated(event: CaseEvent) -> bool:
     return isinstance(event.data, dict) and bool(event.data.get("wf_exec_id"))
 
 
+async def is_case_trigger_originated(
+    session: AsyncSession, workspace_id: uuid.UUID
+) -> bool:
+    """Whether a run or agent that a case trigger started made this change.
+
+    Case triggers that start their bound targets give each run and agent
+    session a trigger chain that holds the case trigger. Their case changes do
+    not fire case triggers, so such a target that updates a case cannot
+    trigger itself, or the other targets, in a loop. The ``wf_exec_id`` check
+    (``is_workflow_originated``) does not catch these changes: an action's or
+    an agent tool's case write reaches the API without a run context.
+
+    Reads only when the change has a chain: an agent's tool call costs one
+    primary key read for its session's chain, and a chain costs one more
+    read for its triggers' kinds.
+    """
+    chain = await current_trigger_chain(session, workspace_id)
+    if not chain:
+        return False
+    return bool(
+        await session.scalar(
+            select(
+                exists().where(
+                    Trigger.workspace_id == workspace_id,
+                    Trigger.id.in_(chain),
+                    Trigger.kind == TriggerKind.CASE_TRIGGER.value,
+                )
+            )
+        )
+    )
+
+
 async def has_online_trigger(
     session: AsyncSession, workspace_id: uuid.UUID, event_type: CaseEventType
 ) -> bool:
@@ -84,6 +118,8 @@ async def enqueue_case_trigger(
             session, event.workspace_id, CaseEventType(event.type)
         ):
             return
+        if await is_case_trigger_originated(session, event.workspace_id):
+            return
 
     session.add(
         CaseTriggerOutbox(
@@ -104,13 +140,22 @@ async def enqueue_case_triggers(
     if not config.TRACECAT__CASE_TRIGGERS_ENABLED:
         return
     online: dict[tuple[uuid.UUID, CaseEventType], bool] = {}
+    # The events come from one change, so one writer: checked once a
+    # workspace, and only once an event would add a row.
+    originated: dict[uuid.UUID, bool] = {}
     for event in events:
         if is_workflow_originated(event):
             continue
         key = (event.workspace_id, CaseEventType(event.type))
         if key not in online:
             online[key] = await has_online_trigger(session, *key)
-        if online[key]:
+        if not online[key]:
+            continue
+        if event.workspace_id not in originated:
+            originated[event.workspace_id] = await is_case_trigger_originated(
+                session, event.workspace_id
+            )
+        if not originated[event.workspace_id]:
             session.add(
                 CaseTriggerOutbox(
                     workspace_id=event.workspace_id,

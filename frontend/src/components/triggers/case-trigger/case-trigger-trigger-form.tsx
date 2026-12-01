@@ -13,13 +13,16 @@ import {
 } from "@/components/triggers/trigger-form-fields"
 import type { TriggerKindFormProps } from "@/components/triggers/trigger-kind-types"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
+import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
  * Settings for a new case trigger trigger: the workflow whose case trigger it
  * is, then the same case events and tag allowlist as the workflow page's Case
  * triggers panel. Every workflow already has a case trigger; this makes it a
- * trigger.
+ * trigger. With `trigger_targets`, it can instead have no workflow of its own
+ * and start only the targets added to it.
  */
 export function CaseTriggerTriggerForm({
   formId,
@@ -27,6 +30,9 @@ export function CaseTriggerTriggerForm({
   onSubmit,
 }: TriggerKindFormProps) {
   const workspaceId = useWorkspaceId()
+  const { hasEntitlement } = useEntitlements()
+  const canHaveNoWorkflow = hasEntitlement("trigger_targets")
+  const [noWorkflow, setNoWorkflow] = useState(false)
   const [workflowId, setWorkflowId] = useState("")
   const [eventTypes, setEventTypes] = useState<CaseEventType[]>([])
   const [tagFilters, setTagFilters] = useState<string[]>([])
@@ -80,10 +86,38 @@ export function CaseTriggerTriggerForm({
     }
   }
 
-  const locked = pending || loadingSettings
+  const standalone = canHaveNoWorkflow && noWorkflow
+  const locked = pending || (!standalone && loadingSettings)
+
+  function handleNoWorkflowChange(checked: boolean) {
+    setNoWorkflow(checked)
+    setFormError(null)
+    if (checked) {
+      // Drop the picked workflow and any read still in flight for it.
+      readRef.current += 1
+      setWorkflowId("")
+      setLoadedFor("")
+      setLoadedStatus(null)
+      setLoadingSettings(false)
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (standalone) {
+      setFormError(null)
+      try {
+        // Created offline: add targets, then put it online.
+        await onSubmit(async () => ({
+          kind: "case_trigger",
+          event_types: eventTypes,
+          tag_filters: tagFilters,
+        }))
+      } catch (error) {
+        setFormError(describeTriggerError(error))
+      }
+      return
+    }
     if (loadingSettings) {
       setFormError(
         "Loading this workflow's case trigger settings. Try again in a moment."
@@ -121,24 +155,44 @@ export function CaseTriggerTriggerForm({
 
   return (
     <form id={formId} className="space-y-4" onSubmit={handleSubmit}>
-      <div className="space-y-2">
-        <Label className="text-xs">Workflow</Label>
-        <TriggerWorkflowSelect
-          kind="case_trigger"
-          value={workflowId}
-          onValueChange={handleWorkflowChange}
-          disabled={pending}
-        />
-        <p className="text-xs text-muted-foreground">
-          Uses this workflow&apos;s case trigger. It also shows on the
-          workflow&apos;s Case triggers panel.
-        </p>
-        {loadedStatus === "online" ? (
+      {canHaveNoWorkflow ? (
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-1">
+            <Label htmlFor={`${formId}-no-workflow`} className="text-xs">
+              No workflow of its own
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              Starts only the workflows and agents you add as targets.
+            </p>
+          </div>
+          <Switch
+            id={`${formId}-no-workflow`}
+            checked={noWorkflow}
+            onCheckedChange={handleNoWorkflowChange}
+            disabled={pending}
+          />
+        </div>
+      ) : null}
+      {standalone ? null : (
+        <div className="space-y-2">
+          <Label className="text-xs">Workflow</Label>
+          <TriggerWorkflowSelect
+            kind="case_trigger"
+            value={workflowId}
+            onValueChange={handleWorkflowChange}
+            disabled={pending}
+          />
           <p className="text-xs text-muted-foreground">
-            This case trigger is online and stays online.
+            Uses this workflow&apos;s case trigger. It also shows on the
+            workflow&apos;s Case triggers panel.
           </p>
-        ) : null}
-      </div>
+          {loadedStatus === "online" ? (
+            <p className="text-xs text-muted-foreground">
+              This case trigger is online and stays online.
+            </p>
+          ) : null}
+        </div>
+      )}
       <fieldset disabled={locked} className="space-y-4">
         <CaseEventsField
           value={eventTypes}

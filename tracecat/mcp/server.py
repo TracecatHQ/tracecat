@@ -7138,7 +7138,8 @@ async def list_triggers(
     listed once it has been turned on: it runs its one bound workflow for each
     request to `config.url`. Kind `case_trigger` is a workflow's case trigger
     (the one `get_case_trigger` shows), listed once it has been turned on or
-    made a trigger with `create_trigger`: it runs its one bound workflow for
+    made a trigger with `create_trigger`, or a case trigger with no workflow
+    of its own (`config.workflow_id` null): it starts its online bindings for
     each case event in `config.event_types`. Kind `table` fires once for each
     row of `config.table_id` that is inserted or updated (`config.operations`)
     and matches `config.filter`. Forms are not listed here, though
@@ -7168,7 +7169,8 @@ async def list_triggers(
     start_at, end_at, timeout and inputs. A `webhook` config holds webhook_id,
     workflow_id, methods, allowlisted_cidrs, include_headers, url (it contains
     the webhook's secret) and api_key (preview only). A `case_trigger` config
-    holds case_trigger_id, workflow_id, event_types and tag_filters. A `table`
+    holds case_trigger_id, workflow_id (null if it has no workflow of its
+    own), event_types and tag_filters. A `table`
     config holds table_id, table_name, operations, filter and filter_error
     (set when the filter no longer fits the table, e.g. after a column it uses
     was deleted; the trigger then matches no rows). Schedules need
@@ -7389,8 +7391,12 @@ async def create_trigger(
     `status`. Online needs at least one event type and a published workflow.
     Tag filters must name existing case tags. It needs `workflow:update`,
     `workflow:execute` and the `case_addons` plan feature, and fails if the
-    case trigger already is a trigger or the workflow is managed. Its target
-    is fixed too.
+    case trigger already is a trigger or the workflow is managed. The
+    workflow stays one of its targets; with the `trigger_targets` plan
+    feature, `create_trigger_binding` adds others. Leave out `workflow_id`
+    to create a case trigger with no workflow of its own, which starts only
+    the targets you bind to it; that needs `case_addons` and
+    `trigger_targets`.
 
     For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"],
     "filter": ...}`, each inserted or updated row of the table that matches
@@ -7452,7 +7458,9 @@ async def update_trigger(
     `case_trigger` trigger is written through its case trigger (as
     `update_case_trigger` does) the same way, with `event_types` and
     `tag_filters`; any change needs `workflow:update` on top of
-    `trigger:update`, and the `case_addons` plan feature. A `table` trigger's
+    `trigger:update`, and the `case_addons` plan feature. A case trigger with
+    no workflow of its own needs only `trigger:update` and `case_addons`, and
+    `trigger_targets` to put it online. A `table` trigger's
     config replaces its operations and filter; its `table_id` must stay the
     same. It needs `table:read` and the `table_triggers` plan feature.
 
@@ -7493,10 +7501,12 @@ async def create_trigger_binding(
     `{"type": "agent", "agent_preset_id": ..., "instruction": "..."}` starts a
     new session of the preset's current version with the instruction; the
     event is added to the first message as data. Needs `agent:execute`.
-    A trigger can be bound to the same target only once. A `schedule`,
-    `webhook` or `case_trigger` trigger's one target is its own workflow; it
-    takes no other. A `table` trigger's binding also needs `table:read`, since
-    each row reaches the target.
+    A trigger can be bound to the same target only once. A `schedule` or
+    `webhook` trigger's one target is its own workflow; it takes no other. A
+    `case_trigger` trigger takes other targets with the `trigger_targets` plan
+    feature, and each case event starts every online one once; its own
+    workflow's binding cannot be changed or removed. A `table` trigger's
+    binding also needs `table:read`, since each row reaches the target.
 
     Args:
         workspace_id: The workspace ID.

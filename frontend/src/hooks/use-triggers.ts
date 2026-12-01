@@ -180,7 +180,7 @@ export function useTriggeredWorkflowIds(
           cursor,
         })
         for (const trigger of page.items) {
-          if ("workflow_id" in trigger.config) {
+          if ("workflow_id" in trigger.config && trigger.config.workflow_id) {
             ids.add(workflowUuidToShortId(trigger.config.workflow_id))
           }
         }

@@ -95,7 +95,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     // "Case event": the dialog says "New case event trigger", and the list's
     // kind column names what fires it, as for the other kinds.
     label: "Case event",
-    description: "Runs a workflow when selected case events occur.",
+    description: "Runs workflows or agents when selected case events occur.",
     icon: SquarePlay,
     entitlement: "case_addons",
     // As the API checks them: a case trigger is changed with workflow:update,
@@ -114,6 +114,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
       "This turns the workflow's case trigger off and removes it from this list. Its case events and tag allowlist stay on the workflow; turning it on again lists it here again.",
     fixedTargets:
       "A case trigger runs the workflow it belongs to. To run another workflow, use that workflow's case trigger.",
+    targetsEntitlement: "trigger_targets",
     describeSource: describeCaseTrigger,
     sourceColumn: "Case events",
     CreateForm: CaseTriggerTriggerForm,
