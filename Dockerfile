@@ -145,7 +145,8 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/duckdb; \
     jq --version; \
     duckdb --version; \
-    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"
+    test "$(duckdb -csv -noheader -c "SELECT count(*) FROM duckdb_extensions() WHERE extension_name IN ('json', 'httpfs', 'inet', 'fts') AND installed AND loaded;")" = "4"; \
+    test "$(duckdb -csv -noheader -c "SELECT current_setting('threads'), current_setting('async_threads');")" = "4,2"
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /usr/local/bin/uv
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uvx /usr/local/bin/uvx
