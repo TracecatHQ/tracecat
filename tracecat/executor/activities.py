@@ -324,16 +324,21 @@ class ExecutorActivities:
                 if input.agent_session_id is None
                 else ConcurrencyResource.TOOL_CALLS
             )
-            # Only action dispatches from a run that handles the wake are queued.
+            units = _for_each_width() if task.for_each else 1
+            # Only single-unit action dispatches from a run that handles the
+            # wake are queued. A wider for_each would be woken by every
+            # one-unit release and bounce; it waits on its backoff timer.
             wake_on_release = (
-                input.wake_on_release and resource is ConcurrencyResource.ACTIONS
+                input.wake_on_release
+                and resource is ConcurrencyResource.ACTIONS
+                and units == 1
             )
             try:
                 lease = await gate.acquire(
                     org_id=role.organization_id,
                     resource=resource,
                     lease_id=_lease_id(act_info),
-                    units=_for_each_width() if task.for_each else 1,
+                    units=units,
                     deadline=_lease_deadline(act_info),
                     waiter=_waiter(act_info) if wake_on_release else None,
                 )

@@ -425,6 +425,44 @@ async def test_only_opted_in_action_dispatches_queue_their_run(
 
 
 @pytest.mark.anyio
+async def test_wide_for_each_never_queues_its_run(
+    role: Role, mocks: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A one-unit release would wake it into another refusal; it waits on its timer."""
+    monkeypatch.setattr(config, "TRACECAT__EXECUTOR_FOR_EACH_MAX_CONCURRENCY", 4)
+    mocks.acquire.side_effect = NotAdmittedError(
+        resource=ConcurrencyResource.ACTIONS, in_use=3, limit=4
+    )
+
+    result = await ExecutorActivities.execute_action_activity(
+        _wake_input(for_each="${{ for var.x in [1, 2, 3, 4] }}"), role
+    )
+
+    assert isinstance(result, NotAdmitted)
+    kwargs = mocks.acquire.await_args.kwargs
+    assert kwargs["units"] == 4
+    assert kwargs["waiter"] is None
+
+
+@pytest.mark.anyio
+async def test_one_wide_for_each_still_queues_its_run(
+    role: Role, mocks: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__EXECUTOR_FOR_EACH_MAX_CONCURRENCY", 1)
+    mocks.acquire.side_effect = NotAdmittedError(
+        resource=ConcurrencyResource.ACTIONS, in_use=1, limit=1
+    )
+
+    await ExecutorActivities.execute_action_activity(
+        _wake_input(for_each="${{ for var.x in [1, 2] }}"), role
+    )
+
+    assert mocks.acquire.await_args.kwargs["waiter"] == Waiter(
+        workflow_id="wf_x/exec_y", run_id="run-1"
+    )
+
+
+@pytest.mark.anyio
 async def test_release_that_frees_units_wakes_the_popped_run(
     role: Role, mocks: SimpleNamespace
 ) -> None:

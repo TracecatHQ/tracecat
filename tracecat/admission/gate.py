@@ -11,7 +11,9 @@ When it gets no answer it tells two cases apart:
   Redis connection pool is exhausted. Redis is likely fine; this process is
   slow. The gate doesn't retry: it releases any lease the attempt may hold
   (bounded by ``RELEASE_TIMEOUT_SECONDS``) and raises a deferred
-  ``NotAdmittedError``. The breaker is left alone.
+  ``NotAdmittedError``. An exhausted pool never sent the acquire, so there is
+  nothing to release and the gate adds no call to that pool. The breaker is
+  left alone.
 
 A failed limit lookup never fails open: the gate serves a recently cached
 limit or defers.
@@ -33,6 +35,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from tracecat import config
 from tracecat.admission.leases import MAX_LEASE_TTL_SECONDS, LeaseStore, Waiter
 from tracecat.admission.limits import LimitUnavailableError, resolve_limit
+from tracecat.admission.metrics import AdmissionOutcome, record_outcome
 from tracecat.admission.types import (
     UNKNOWN_COUNT,
     Admitted,
@@ -270,6 +273,7 @@ def _fail_open(
     reason: str,
     error: BaseException | None = None,
 ) -> None:
+    record_outcome(resource, AdmissionOutcome.FAIL_OPEN, reason=reason)
     logger.warning(
         "concurrency.fail_open",
         org_id=str(org_id),
@@ -324,6 +328,7 @@ async def acquire(
             case _Unlimited():
                 return None
             case Admitted(in_use=in_use, limit=limit):
+                record_outcome(resource, AdmissionOutcome.ADMITTED)
                 logger.debug(
                     "concurrency.admitted",
                     org_id=str(org_id),
@@ -334,6 +339,7 @@ async def acquire(
                 )
                 return lease
             case Busy(in_use=in_use, limit=limit):
+                record_outcome(resource, AdmissionOutcome.BUSY)
                 logger.info(
                     "concurrency.busy",
                     org_id=str(org_id),
@@ -344,8 +350,16 @@ async def acquire(
                 )
                 raise NotAdmittedError(resource=resource, in_use=in_use, limit=limit)
             case Deferred(reason=reason, error=error):
-                if lease_uncertain or reason is NotAdmittedReason.EXECUTOR_OVERLOADED:
+                # Only an exhausted pool defers on a connection error, and it
+                # never sent the acquire: a release would only add to the pool.
+                pool_exhausted = isinstance(error, RedisConnectionError)
+                sent = (
+                    reason is NotAdmittedReason.EXECUTOR_OVERLOADED
+                    and not pool_exhausted
+                )
+                if lease_uncertain or sent:
                     await _release_quietly(org_id, resource, lease_id, units)
+                record_outcome(resource, AdmissionOutcome.DEFERRED, reason=reason.value)
                 logger.warning(
                     "concurrency.deferred",
                     org_id=str(org_id),
