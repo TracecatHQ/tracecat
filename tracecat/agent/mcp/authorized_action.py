@@ -17,6 +17,7 @@ from tracecat.agent.mcp.executor import (
     ActionExecutionError,
     execute_action,
 )
+from tracecat.agent.mcp.utils import safe_error_type
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
@@ -61,7 +62,7 @@ async def await_with_action_tool_errors[T](
             "Action execution failed",
             action_name=action_name,
             workspace_id=str(claims.workspace_id),
-            error_type=type(e).__name__,
+            error_type=safe_error_type(e),
         )
     # Raised after the handler so the original is not kept as __context__.
     raise ToolError("Action execution failed")

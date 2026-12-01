@@ -13,7 +13,6 @@ from dataclasses import dataclass
 
 from tracecat.agent.mcp.utils import (
     MCP_TOOL_NAME_RE,
-    ReservedToolNamespace,
     mcp_tool_name_to_action_name,
 )
 from tracecat.agent.resources.enums import ResourceKind
@@ -24,6 +23,7 @@ from tracecat.agent.resources.types import (
     ResourceBinding,
     ResourceOperation,
 )
+from tracecat.registry.constants import ReservedToolNamespace
 
 _MCP_TOOL_NAME_MAX = 64
 _ID_HASH_CHARS = 8

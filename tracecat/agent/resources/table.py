@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, create_model
@@ -98,14 +99,27 @@ def _row_schema(table: Table, *, inserting: bool) -> dict[str, Any]:
     return schema
 
 
+def _column_schema(table: Table) -> dict[str, Any]:
+    names = [column.name for column in _user_columns(table)]
+    return {"type": "string", "enum": names}
+
+
+_TABLE_SHAPED_FIELDS: Mapping[str, tuple[str, Callable[[Table], dict[str, Any]]]] = {
+    "lookup_rows": ("column", _column_schema),
+    "insert_row": ("row_data", partial(_row_schema, inserting=True)),
+    "update_row": ("row_data", partial(_row_schema, inserting=False)),
+}
+"""Per operation, the argument field described by the table's columns."""
+
+
 def _narrowed[M: BaseModel](
-    base: type[M], field: str, schema: dict[str, Any], description: str
+    base: type[M], field: str, schema: dict[str, Any]
 ) -> type[M]:
     """``base`` with ``field`` described by ``schema`` but validated as before."""
-    annotation = base.model_fields[field].annotation
-    described = WithJsonSchema({**schema, "description": description})
+    info = base.model_fields[field]
+    described = WithJsonSchema({**schema, "description": info.description})
     # Typed as Any: create_model takes field definitions as **kwargs.
-    fields: dict[str, Any] = {field: (Annotated[annotation, described], ...)}
+    fields: dict[str, Any] = {field: (Annotated[info.annotation, described], ...)}
     return create_model(base.__name__.lstrip("_"), __base__=base, **fields)
 
 
@@ -114,31 +128,11 @@ class LoadedTable(LoadedResource):
     table: Table
 
     def arguments(self, operation: ResourceOperation) -> type[BaseModel]:
-        # An unsupported column fails only the tools that use it.
-        match operation.name:
-            case "lookup_rows":
-                names = [column.name for column in _user_columns(self.table)]
-                return _narrowed(
-                    _LookupRowsArguments,
-                    "column",
-                    {"type": "string", "enum": names},
-                    "Column to match.",
-                )
-            case "insert_row":
-                return _narrowed(
-                    _InsertRowArguments,
-                    "row_data",
-                    _row_schema(self.table, inserting=True),
-                    "Column values for the new row.",
-                )
-            case "update_row":
-                return _narrowed(
-                    _UpdateRowArguments,
-                    "row_data",
-                    _row_schema(self.table, inserting=False),
-                    "Column values to change.",
-                )
-        return operation.arguments
+        # Built per call: an unsupported column fails only the tools that use it.
+        if (shaped := _TABLE_SHAPED_FIELDS.get(operation.name)) is None:
+            return operation.arguments
+        field, schema = shaped
+        return _narrowed(operation.arguments, field, schema(self.table))
 
 
 def _loaded_table(table: Table) -> LoadedTable:

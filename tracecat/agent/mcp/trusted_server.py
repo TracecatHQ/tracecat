@@ -66,7 +66,6 @@ from tracecat.agent.mcp.stdio_runner import (
 )
 from tracecat.agent.mcp.user_client import UserMCPClient
 from tracecat.agent.mcp.utils import (
-    ReservedToolNamespace,
     action_name_to_mcp_tool_name,
     canonical_mcp_tool_name,
     fetch_tool_definitions,
@@ -74,7 +73,7 @@ from tracecat.agent.mcp.utils import (
     flatten_mcp_content_blocks,
     mcp_tool_name_to_action_name,
     normalize_mcp_tool_name,
-    reserved_tool_namespace,
+    safe_error_type,
     strip_tracecat_registry_server_prefix,
 )
 from tracecat.agent.preset.service import AgentPresetService
@@ -96,6 +95,7 @@ from tracecat.integrations.mcp_validation import (
 )
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.logger import logger
+from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
 
@@ -245,11 +245,6 @@ def _set_role_context(claims: MCPTokenClaims) -> Role:
     return role
 
 
-def _safe_error_type(exc: Exception) -> str:
-    """Return only the exception class name for log-safe reporting."""
-    return type(exc).__name__
-
-
 def _safe_user_mcp_error_summary(exc: Exception) -> str:
     """Summarize user MCP discovery errors without secret-bearing details."""
     if isinstance(exc.__cause__, MCPSecretResolutionError):
@@ -352,7 +347,7 @@ def _claims_from_token(token: str) -> MCPTokenClaims:
     try:
         return verify_mcp_token(token)
     except ValueError as e:
-        logger.warning("MCP token verification failed", error_type=_safe_error_type(e))
+        logger.warning("MCP token verification failed", error_type=safe_error_type(e))
         raise ToolError("Authentication failed") from None
 
 
@@ -962,7 +957,7 @@ async def _execute_user_mcp(
             server_name=server_name,
             tool_name=tool_name,
             workspace_id=str(claims.workspace_id),
-            error_type=_safe_error_type(e),
+            error_type=safe_error_type(e),
         )
         raise ToolError(
             f"User MCP tool '{tool_name}' on server '{server_name}' failed"
@@ -1001,7 +996,7 @@ async def _execute_internal(
             "Internal tool execution error",
             tool_name=tool_name,
             workspace_id=str(claims.workspace_id),
-            error_type=_safe_error_type(e),
+            error_type=safe_error_type(e),
         )
         raise ToolError(str(e)) from e
 
@@ -1010,7 +1005,7 @@ async def _execute_internal(
             "Internal tool execution failed",
             tool_name=tool_name,
             workspace_id=str(claims.workspace_id),
-            error_type=_safe_error_type(e),
+            error_type=safe_error_type(e),
         )
         raise ToolError("Internal tool execution failed") from None
 

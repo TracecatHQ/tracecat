@@ -9,7 +9,6 @@ The tool definition fetchers require DB access and use lazy imports.
 from __future__ import annotations
 
 import re
-from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from mcp.types import (
@@ -24,7 +23,12 @@ from mcp.types import (
 )
 
 from tracecat.agent.common.types import MCPToolDefinition
-from tracecat.registry.constants import RESOURCE_TOOL_NAMESPACE
+from tracecat.registry.constants import (
+    LEGACY_REGISTRY_MCP_SERVER_NAME,
+    REGISTRY_MCP_SERVER_NAME,
+    is_tracecat_registry_server_name,
+    strip_tracecat_registry_server_prefix,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -32,54 +36,12 @@ if TYPE_CHECKING:
     from tracecat.identifiers import OrganizationID
     from tracecat.registry.lock.types import RegistryLock
 
-REGISTRY_MCP_SERVER_NAME = "tracecat-registry"
-LEGACY_REGISTRY_MCP_SERVER_NAME = "tracecat_registry"
-
-
-def is_tracecat_registry_server_name(server_name: str) -> bool:
-    """Return whether a server name routes to the built-in registry."""
-    return (
-        server_name in {REGISTRY_MCP_SERVER_NAME, LEGACY_REGISTRY_MCP_SERVER_NAME}
-        or server_name.startswith(f"{REGISTRY_MCP_SERVER_NAME}-")
-        or server_name.startswith(f"{LEGACY_REGISTRY_MCP_SERVER_NAME}_")
-    )
-
-
-def strip_tracecat_registry_server_prefix(tool_name: str) -> str:
-    """Drop a leading built-in registry server segment from a tool name.
-
-    Example: mcp__tracecat-registry__core__http_request -> core__http_request
-    """
-    if tool_name.startswith("mcp__"):
-        parts = tool_name.split("__", 2)
-        if len(parts) == 3 and is_tracecat_registry_server_name(parts[1]):
-            return parts[2]
-    if tool_name.startswith("mcp."):
-        parts = tool_name.split(".", 2)
-        if len(parts) == 3 and is_tracecat_registry_server_name(parts[1]):
-            return parts[2]
-    return tool_name
-
-
-class ReservedToolNamespace(StrEnum):
-    """Tool namespaces the trusted MCP server owns; never registry actions."""
-
-    INTERNAL = "internal"
-    RESOURCE = RESOURCE_TOOL_NAMESPACE
-
-
-def reserved_tool_namespace(action_name: str) -> ReservedToolNamespace | None:
-    """Reserved namespace of a canonical (dotted) tool name, or None."""
-    head, dot, _ = action_name.partition(".")
-    if not dot:
-        return None
-    try:
-        return ReservedToolNamespace(head)
-    except ValueError:
-        return None
-
-
 TOOL_DESCRIPTION_MAX_CHARS = 500
+
+
+def safe_error_type(exc: BaseException) -> str:
+    """Return only the exception class name for log-safe reporting."""
+    return type(exc).__name__
 
 
 def sanitize_tool_description(description: str) -> str:
@@ -265,19 +227,6 @@ def canonical_mcp_tool_name(tool_name: str) -> str:
             f"Ambiguous user MCP tool name {tool_name!r}: use mcp__{{server}}__{{tool}}"
         )
     return normalize_mcp_tool_name(mcp_tool_name_to_action_name(routed))
-
-
-def canonical_reserved_tool_namespace(tool_name: str) -> ReservedToolNamespace | None:
-    """Reserved namespace of a tool name in any spelling the server accepts.
-
-    Example: resource__table.x__insert_row -> RESOURCE
-    """
-    try:
-        canonical = canonical_mcp_tool_name(tool_name)
-    except ValueError:
-        # Only dotted user MCP names fail, and ``mcp`` is never reserved.
-        return None
-    return reserved_tool_namespace(canonical)
 
 
 def _is_user_mcp_name(parts: list[str]) -> bool:

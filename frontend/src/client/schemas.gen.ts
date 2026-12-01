@@ -4250,6 +4250,13 @@ export const $AgentPresetToolPolicyPreview = {
       type: "object",
       title: "Tool Approvals",
     },
+    resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/ResourceBinding",
+      },
+      type: "array",
+      title: "Resource Bindings",
+    },
   },
   type: "object",
   title: "AgentPresetToolPolicyPreview",
@@ -4308,6 +4315,13 @@ export const $AgentPresetToolPolicyRead = {
       },
       type: "array",
       title: "Internet Sources",
+    },
+    resource_tool_count: {
+      type: "integer",
+      title: "Resource Tool Count",
+      description:
+        "Tools generated for bound tables and cases, including skills'.",
+      default: 0,
     },
   },
   type: "object",

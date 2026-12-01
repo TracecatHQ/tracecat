@@ -17,10 +17,10 @@ from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
 from tracecat.agent.resources.kinds import RESOURCE_KINDS, load_resources
 from tracecat.agent.resources.names import resource_tool_names
-from tracecat.agent.resources.policy import resource_rule_names
+from tracecat.agent.resources.policy import check_can_bind, resource_rule_names
 from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.types import SkillResources
-from tracecat.authz.controls import check_scopes, has_scope
+from tracecat.authz.controls import has_scope
 from tracecat.db.models import AgentPresetVersionResource, SkillVersion
 from tracecat.exceptions import TracecatValidationError
 from tracecat.logger import logger
@@ -61,28 +61,13 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 "Each table or case can be bound once",
                 detail={"code": "duplicate_resource_bindings"},
             )
-        self.check_can_bind(set(bindings).difference(current))
+        check_can_bind(self.role, set(bindings).difference(current))
         found = await load_resources(self.session, self.workspace_id, keys)
         if missing := sorted(str(key[1]) for key in keys if key not in found):
             raise TracecatValidationError(
                 "Bound tables or cases were not found in this workspace",
                 detail={"code": "resource_bindings_not_found", "resource_ids": missing},
             )
-
-    def check_can_bind(self, bindings: Iterable[ResourceBinding]) -> None:
-        """Check the caller can read each resource, and update it for write access.
-
-        The agent uses a bound resource for every user who runs it.
-
-        Raises:
-            ScopeDeniedError: If the caller lacks a binding's scope.
-        """
-        for binding in bindings:
-            spec = RESOURCE_KINDS[binding.kind]
-            scopes = [spec.read_scope]
-            if binding.access == ResourceAccess.WRITE:
-                scopes.append(spec.update_scope)
-            check_scopes(self.role, *scopes)
 
     async def for_version(self, version_id: uuid.UUID | None) -> list[ResourceBinding]:
         """Return a version's bindings in insertion order."""
@@ -325,8 +310,9 @@ class PresetResourceBindingService(BaseWorkspaceService):
                 workspace_id=str(self.workspace_id),
                 missing=_keys_by_kind(unresolved),
             )
-        self.check_can_bind(
-            binding for version_id, binding in declared if version_id in attached
+        check_can_bind(
+            self.role,
+            (binding for version_id, binding in declared if version_id in attached),
         )
         skill_bindings = merge_resource_bindings([binding for _, binding in declared])
         merged = merge_resource_bindings(list(bindings), skill_bindings)

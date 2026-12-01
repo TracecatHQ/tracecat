@@ -88,7 +88,7 @@ def test_skill_actions_preserve_overlapping_grants_and_first_seen_order() -> Non
         "tools.example.second",
         "tools.example.third",
     )
-    assert AgentPresetService._tool_policy_read(policy).skill_actions == list(
+    assert AgentPresetService._tool_policy_read(policy, []).skill_actions == list(
         policy.skill_actions
     )
 

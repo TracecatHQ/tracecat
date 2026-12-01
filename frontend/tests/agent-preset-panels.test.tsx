@@ -845,6 +845,7 @@ it("previews changed skills and removes the group without a request when all ski
         mcp_integrations: ["mcp-example"],
         skill_ids: ["new-skill"],
         tool_approvals: {},
+        resource_bindings: [],
       },
     })
   )
@@ -915,6 +916,7 @@ it("previews cleared namespace filters even when skills are unchanged", async ()
       mcp_integrations: ["mcp-example"],
       skill_ids: ["saved-skill"],
       tool_approvals: {},
+      resource_bindings: [],
     },
   })
   expect(screen.queryByText("tools.test.saved")).not.toBeInTheDocument()

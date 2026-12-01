@@ -7,7 +7,7 @@ schemas can share them.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,7 +41,7 @@ class ResourceToolGrant(BaseModel):
 
 
 def merge_resource_bindings(
-    *groups: list[ResourceBinding] | None,
+    *groups: Sequence[ResourceBinding] | None,
 ) -> list[ResourceBinding]:
     """Union bindings, keeping the widest access per resource, in first-seen order."""
     merged: dict[tuple[ResourceKind, uuid.UUID], ResourceBinding] = {}

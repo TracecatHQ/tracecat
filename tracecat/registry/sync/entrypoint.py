@@ -27,10 +27,6 @@ from uuid import UUID
 
 from pydantic import UUID4
 
-from tracecat.agent.mcp.utils import (
-    ReservedToolNamespace,
-    canonical_reserved_tool_namespace,
-)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role
@@ -44,6 +40,8 @@ from tracecat.registry.actions.service import validate_action_template
 from tracecat.registry.constants import (
     DEFAULT_REGISTRY_ORIGIN,
     RESOURCE_TOOL_NAMESPACE,
+    ReservedToolNamespace,
+    reserved_tool_namespace,
 )
 from tracecat.registry.repository import Repository
 from tracecat.registry.sync.schemas import (
@@ -105,7 +103,7 @@ async def _serialize_loaded_repository(
     for bound_action in repo.store.values():
         # Only `resource` is reserved; custom registries may already use `internal`.
         if (
-            canonical_reserved_tool_namespace(bound_action.action)
+            reserved_tool_namespace(bound_action.action)
             == ReservedToolNamespace.RESOURCE
         ):
             message = (

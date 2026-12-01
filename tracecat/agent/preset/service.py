@@ -72,7 +72,7 @@ from tracecat.agent.preset.types import (
 from tracecat.agent.resources.kinds import resource_tool_count
 from tracecat.agent.resources.names import resource_tool_key
 from tracecat.agent.resources.policy import stale_resource_rules
-from tracecat.agent.resources.types import ResourceBinding
+from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.bindings import (
     SkillBindingService,
     validate_no_duplicate_skill_ids,
@@ -338,7 +338,10 @@ class AgentPresetService(BaseWorkspaceService):
         )
 
     @staticmethod
-    def _tool_policy_read(policy: EffectivePresetTools) -> AgentPresetToolPolicyRead:
+    def _tool_policy_read(
+        policy: EffectivePresetTools,
+        resource_bindings: Sequence[ResourceBinding],
+    ) -> AgentPresetToolPolicyRead:
         return AgentPresetToolPolicyRead(
             actions=list(policy.actions),
             skill_actions=list(policy.skill_actions),
@@ -355,6 +358,7 @@ class AgentPresetService(BaseWorkspaceService):
                 PresetToolSourceRead.model_validate(source, from_attributes=True)
                 for source in policy.internet_sources
             ],
+            resource_tool_count=resource_tool_count(resource_bindings),
         )
 
     async def resolve_tool_policies(
@@ -465,7 +469,11 @@ class AgentPresetService(BaseWorkspaceService):
         )
         policy = await self.tool_policy.resolve(inputs, metadata)
         self._validate_effective_tool_count(policy)
-        return self._tool_policy_read(policy)
+        resource_bindings = merge_resource_bindings(
+            params.resource_bindings,
+            await self.resources.skill_bindings(inputs.skill_version_ids),
+        )
+        return self._tool_policy_read(policy, resource_bindings)
 
     async def list_channel_tools(
         self, preset_id: uuid.UUID
@@ -556,6 +564,14 @@ class AgentPresetService(BaseWorkspaceService):
         policy = (await self.resolve_tool_policies([preset]))[preset.id]
         agents = AgentSubagentsConfig.model_validate(preset.agents)
         skills = await self._list_head_skill_bindings(preset.id)
+        # The head always matches its current version's execution fields.
+        resource_bindings = await self.resources.reads(
+            await self.resources.for_version(preset.current_version_id),
+            preset.tool_approvals,
+        )
+        skill_resource_bindings = await self.resources.skill_reads(
+            skills, preset.tool_approvals
+        )
         return AgentPresetRead(
             id=preset.id,
             workspace_id=preset.workspace_id,
@@ -582,18 +598,15 @@ class AgentPresetService(BaseWorkspaceService):
             enable_thinking=preset.enable_thinking,
             enable_internet_access=preset.enable_internet_access
             or policy.requires_internet_access,
-            tool_policy=self._tool_policy_read(policy),
+            tool_policy=self._tool_policy_read(
+                policy,
+                merge_resource_bindings(resource_bindings, skill_resource_bindings),
+            ),
             created_at=preset.created_at,
             updated_at=preset.updated_at,
             skills=skills,
-            # The head always matches its current version's execution fields.
-            resource_bindings=await self.resources.reads(
-                await self.resources.for_version(preset.current_version_id),
-                preset.tool_approvals,
-            ),
-            skill_resource_bindings=await self.resources.skill_reads(
-                skills, preset.tool_approvals
-            ),
+            resource_bindings=resource_bindings,
+            skill_resource_bindings=skill_resource_bindings,
         )
 
     async def build_version_read(
@@ -606,6 +619,13 @@ class AgentPresetService(BaseWorkspaceService):
         )
         agents = AgentSubagentsConfig.model_validate(version.agents)
         skills = await self._list_version_skill_bindings(version.id)
+        resource_bindings = await self.resources.reads(
+            await self.resources.for_version(version.id),
+            version.tool_approvals,
+        )
+        skill_resource_bindings = await self.resources.skill_reads(
+            skills, version.tool_approvals
+        )
         return AgentPresetVersionRead(
             id=version.id,
             preset_id=version.preset_id,
@@ -628,7 +648,10 @@ class AgentPresetService(BaseWorkspaceService):
             enable_thinking=version.enable_thinking,
             enable_internet_access=version.enable_internet_access
             or policy.requires_internet_access,
-            tool_policy=self._tool_policy_read(policy),
+            tool_policy=self._tool_policy_read(
+                policy,
+                merge_resource_bindings(resource_bindings, skill_resource_bindings),
+            ),
             capabilities=_agent_preset_capabilities(
                 agents_config=agents,
                 tool_approvals=policy.tool_approvals,
@@ -649,13 +672,8 @@ class AgentPresetService(BaseWorkspaceService):
                     for_update=False,
                 )
             ),
-            resource_bindings=await self.resources.reads(
-                await self.resources.for_version(version.id),
-                version.tool_approvals,
-            ),
-            skill_resource_bindings=await self.resources.skill_reads(
-                skills, version.tool_approvals
-            ),
+            resource_bindings=resource_bindings,
+            skill_resource_bindings=skill_resource_bindings,
         )
 
     @require_scope("agent:create")
@@ -2794,6 +2812,11 @@ class AgentPresetService(BaseWorkspaceService):
         await self.library.validated_bindings(version.library_skills)
         await self._lock_preset_update_dependencies(preset.id, version.agents)
         restored_agents = await self._resolve_restored_agents_config(preset, version)
+        restored_resources = await self.resources.for_version(version.id)
+        await self.resources.validate(
+            restored_resources,
+            current=await self.resources.for_version(preset.current_version_id),
+        )
         self._sync_preset_head_from_version(
             preset,
             version,
@@ -2806,7 +2829,7 @@ class AgentPresetService(BaseWorkspaceService):
         await self.publish_preset_head(
             preset,
             preset_locked=True,
-            resource_bindings=await self.resources.for_version(version.id),
+            resource_bindings=restored_resources,
         )
         await self.session.commit()
         await self.session.refresh(preset)

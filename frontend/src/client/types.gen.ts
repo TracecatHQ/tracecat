@@ -1251,6 +1251,7 @@ export type AgentPresetToolPolicyPreview = {
   tool_approvals?: {
     [key: string]: boolean
   }
+  resource_bindings?: Array<ResourceBinding>
 }
 
 /**
@@ -1267,6 +1268,10 @@ export type AgentPresetToolPolicyRead = {
   has_approvals?: boolean
   blocked_tools?: Array<PresetToolSourceRead>
   internet_sources?: Array<PresetToolSourceRead>
+  /**
+   * Tools generated for bound tables and cases, including skills'.
+   */
+  resource_tool_count?: number
 }
 
 /**

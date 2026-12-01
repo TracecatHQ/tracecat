@@ -47,13 +47,13 @@ import {
   type AgentPresetCreate,
   type AgentPresetRead,
   type AgentPresetReadMinimal,
-  type AgentPresetSkillResourceBindingRead,
   type AgentPresetSubagentEligibility,
   type AgentPresetUpdate,
   type AnyAttachedSubagentRef,
   type LibrarySkillRead,
   type MCPIntegrationRead,
   type RegistryActionReadMinimal,
+  type ResourceBinding,
   type SkillReadMinimal,
 } from "@/client"
 import {
@@ -82,7 +82,6 @@ import {
 } from "@/components/agents/agent-preset-resources-panel"
 import { AgentPresetVersionSelect } from "@/components/agents/agent-preset-version-select"
 import { AgentChannelsPanel } from "@/components/agents/external-channels/agent-channels-panel"
-import { resourceToolCount } from "@/components/agents/resource-binding-controls"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   ChatHistoryDropdown,
@@ -2435,7 +2434,8 @@ function AgentPresetRail({
     savedSkillIds,
     savedNamespaces: preset?.namespaces,
     savedSkillActions: preset?.tool_policy?.skill_actions,
-    savedSkillResourceBindings: preset?.skill_resource_bindings,
+    savedResourceBindings: preset?.resource_bindings,
+    savedResourceToolCount: preset?.tool_policy?.resource_tool_count,
     maxTools: preset?.tool_policy?.max_tools,
   })
   const { groups: channelTools, failedPlugins: failedChannelPlugins } =
@@ -2557,8 +2557,9 @@ function AgentPresetRail({
                       savedSkillIds={savedSkillIds}
                       maxTools={preset?.tool_policy?.max_tools}
                       savedSkillActions={preset?.tool_policy?.skill_actions}
-                      savedSkillResourceBindings={
-                        preset?.skill_resource_bindings
+                      savedResourceBindings={preset?.resource_bindings}
+                      savedResourceToolCount={
+                        preset?.tool_policy?.resource_tool_count
                       }
                       savedNamespaces={preset?.namespaces}
                       form={form}
@@ -2972,9 +2973,20 @@ function describeOutput(
   }
 }
 
+/** Order-insensitive identity of a binding list. */
+function resourceBindingKey(bindings: ResourceBinding[]): string {
+  return bindings
+    .map(
+      (binding) => `${binding.kind}:${binding.resource_id}:${binding.access}`
+    )
+    .sort()
+    .join(",")
+}
+
 /**
  * Tool limit and skill-provided tools for the current draft: saved values while
  * skills and namespace filters are unchanged, a server preview otherwise.
+ * Resource tools are always counted by the server preview.
  */
 function useLiveToolPolicy({
   workspaceId,
@@ -2982,7 +2994,8 @@ function useLiveToolPolicy({
   savedSkillIds,
   savedNamespaces,
   savedSkillActions,
-  savedSkillResourceBindings,
+  savedResourceBindings,
+  savedResourceToolCount,
   maxTools,
 }: {
   workspaceId: string
@@ -2990,8 +3003,8 @@ function useLiveToolPolicy({
   savedSkillIds?: string[]
   savedNamespaces?: string[] | null
   savedSkillActions?: string[] | null
-  /** Resources the saved skills declare; unsaved skills are not counted. */
-  savedSkillResourceBindings?: AgentPresetSkillResourceBindingRead[]
+  savedResourceBindings?: ResourceBinding[]
+  savedResourceToolCount?: number
   maxTools?: number | null
 }): {
   skillActions?: string[] | null
@@ -3026,6 +3039,19 @@ function useLiveToolPolicy({
   const policyChanged = skillsChanged || namespacesChanged
   const previewEnabled =
     savedSkillIds === undefined || (policyChanged && skillIds.length > 0)
+  const boundResources = (resourceBindings ?? []).map((binding) => ({
+    kind: binding.kind,
+    resource_id: binding.resourceId,
+    access: binding.access,
+  }))
+  const resourcesChanged =
+    savedSkillIds === undefined ||
+    resourceBindingKey(boundResources) !==
+      resourceBindingKey(savedResourceBindings ?? [])
+  // Direct and skill-declared resources both generate tools.
+  const countsResources = boundResources.length > 0 || skillIds.length > 0
+  const previewCountsResources =
+    countsResources && (resourcesChanged || skillsChanged)
   const { data: preview, isError: previewFailed } =
     useAgentPresetToolPolicyPreview(
       workspaceId,
@@ -3035,8 +3061,9 @@ function useLiveToolPolicy({
         mcp_integrations: selectedMcpIntegrations,
         skill_ids: skillIds,
         tool_approvals: {},
+        resource_bindings: boundResources,
       },
-      { enabled: previewEnabled }
+      { enabled: previewEnabled || previewCountsResources }
     )
   let skillActions = savedSkillActions
   if (policyChanged) {
@@ -3048,14 +3075,11 @@ function useLiveToolPolicy({
     maxTools:
       maxTools ??
       (savedSkillIds === undefined ? preview?.max_tools : undefined),
-    resourceToolCount: resourceToolCount([
-      ...(resourceBindings ?? []),
-      ...(savedSkillResourceBindings ?? []).map((binding) => ({
-        kind: binding.kind,
-        resourceId: binding.resource_id,
-        access: binding.access,
-      })),
-    ]),
+    resourceToolCount: !countsResources
+      ? 0
+      : previewCountsResources
+        ? (preview?.resource_tool_count ?? savedResourceToolCount ?? 0)
+        : (savedResourceToolCount ?? 0),
   }
 }
 
@@ -3064,7 +3088,8 @@ export function AgentPresetConfigurationPanel({
   workspaceId,
   savedSkillIds,
   savedNamespaces,
-  savedSkillResourceBindings,
+  savedResourceBindings,
+  savedResourceToolCount,
   form,
   isSaving,
   registryActions,
@@ -3081,7 +3106,8 @@ export function AgentPresetConfigurationPanel({
   workspaceId: string
   savedSkillIds?: string[]
   savedNamespaces?: string[] | null
-  savedSkillResourceBindings?: AgentPresetSkillResourceBindingRead[]
+  savedResourceBindings?: ResourceBinding[]
+  savedResourceToolCount?: number
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   registryActions?: RegistryActionReadMinimal[]
@@ -3101,7 +3127,8 @@ export function AgentPresetConfigurationPanel({
     savedSkillIds,
     savedNamespaces,
     savedSkillActions,
-    savedSkillResourceBindings,
+    savedResourceBindings,
+    savedResourceToolCount,
     maxTools,
   })
   return (

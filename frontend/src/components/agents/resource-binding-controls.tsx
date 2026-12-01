@@ -140,8 +140,6 @@ export const RESOURCE_KIND_UI: Record<
     addLabel: string
     icon: LucideIcon
     Picker: ComponentType<ResourcePickerProps>
-    /** Tools a binding generates at each access, as the server counts them. */
-    toolCounts: Record<ResourceAccess, number>
   }
 > = {
   table: {
@@ -149,38 +147,13 @@ export const RESOURCE_KIND_UI: Record<
     addLabel: "Add table",
     icon: Table2,
     Picker: TablePicker,
-    toolCounts: { read: 2, write: 4 },
   },
   case: {
     title: "Cases",
     addLabel: "Add case",
     icon: LayersIcon,
     Picker: CasePicker,
-    toolCounts: { read: 2, write: 4 },
   },
-}
-
-/** A binding as the tool count needs it. */
-export type CountedResourceBinding = {
-  kind: ResourceKind
-  resourceId: string
-  access: ResourceAccess
-}
-
-/**
- * Tools the bindings add toward the preset's tool limit; a resource bound
- * more than once counts once, at its widest access.
- */
-export function resourceToolCount(bindings: CountedResourceBinding[]): number {
-  const widest = new Map<string, CountedResourceBinding>()
-  for (const binding of bindings) {
-    const key = `${binding.kind}:${binding.resourceId}`
-    if (!widest.has(key) || binding.access === "write") widest.set(key, binding)
-  }
-  let count = 0
-  for (const binding of widest.values())
-    count += RESOURCE_KIND_UI[binding.kind].toolCounts[binding.access]
-  return count
 }
 
 /** Read or Read & write select for one bound resource. */

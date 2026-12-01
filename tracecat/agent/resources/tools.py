@@ -35,6 +35,11 @@ from tracecat.db.engine import get_async_session_context_manager
 from tracecat.identifiers import WorkspaceID
 from tracecat.logger import logger
 
+_TEMPLATE_OPENER = "${{"
+_LITERAL_ARGUMENTS_NOTE = (
+    f"Arguments are literal values; '{_TEMPLATE_OPENER}' expressions are rejected."
+)
+
 
 async def _load(
     workspace_id: WorkspaceID, keys: Sequence[tuple[ResourceKind, uuid.UUID]]
@@ -62,7 +67,9 @@ def _describe(
                 code=e.code,
             )
             continue
-        description = f"{operation.summary}. {resource.description}"
+        # Before the resource text, which may be truncated.
+        note = f" {_LITERAL_ARGUMENTS_NOTE}" if arguments.model_fields else ""
+        description = f"{operation.summary}.{note} {resource.description}"
         definitions[name] = MCPToolDefinition(
             name=name,
             description=sanitize_tool_description(description),
@@ -104,6 +111,11 @@ async def build_resource_tools(
             )
         for name, operation in resource_tool_names(binding, resource).items():
             if not has_scope(scopes, f"action:{operation.action}:execute"):
+                logger.warning(
+                    "Dropping resource tool the invoker cannot execute",
+                    tool_name=name,
+                    action=operation.action,
+                )
                 continue
             grants[name] = ResourceToolGrant(
                 kind=binding.kind,
@@ -129,9 +141,6 @@ async def list_resource_tools(claims: MCPTokenClaims) -> list[MCPToolDefinition]
         dataclasses.replace(definition, name=action_name_to_mcp_tool_name(name))
         for name, definition in _describe(grants, loaded).items()
     ]
-
-
-_TEMPLATE_OPENER = "${{"
 
 
 def _has_template_opener(value: Any) -> bool:

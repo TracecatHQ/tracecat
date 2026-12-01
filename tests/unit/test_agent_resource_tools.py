@@ -4,6 +4,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, get_type_hints
+from unittest.mock import MagicMock
 
 import pytest
 from pydantic import TypeAdapter
@@ -47,6 +48,7 @@ from tracecat.cases.schemas import CaseCreate
 from tracecat.cases.service import CasesService
 from tracecat.db.models import Table, Workspace
 from tracecat.exceptions import TracecatNotFoundError
+from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.tables.common import column_json_schema
 from tracecat.tables.enums import SqlType
@@ -685,10 +687,14 @@ def test_stale_resource_rules_match_bound_resources_by_id_hash() -> None:
 
 @pytest.mark.anyio
 async def test_only_actions_the_invoker_can_execute_are_granted(
-    tables: TablesService, svc_workspace: Workspace
+    tables: TablesService,
+    svc_workspace: Workspace,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     table = await _alerts(tables)
 
+    warning = MagicMock()
+    monkeypatch.setattr(tools.logger, "warning", warning)
     build = await build_resource_tools(
         [_table_binding(table, ResourceAccess.WRITE)],
         workspace_id=svc_workspace.id,
@@ -697,6 +703,12 @@ async def test_only_actions_the_invoker_can_execute_are_granted(
 
     assert set(_names(build)) == {"search_rows"}
     assert set(build.definitions) == set(build.grants)
+    dropped = {call.kwargs["action"] for call in warning.call_args_list}
+    assert dropped == {
+        "core.table.lookup_many",
+        "core.table.insert_row",
+        "core.table.update_row",
+    }
 
 
 @pytest.mark.anyio
@@ -721,3 +733,68 @@ def test_non_nullable_json_column_excludes_null() -> None:
     assert column_json_schema(SqlType.JSONB, options=None, nullable=True) == {}
     schema = column_json_schema(SqlType.JSONB, options=None, nullable=False)
     assert "null" not in schema["type"]
+
+
+@pytest.mark.parametrize(
+    ("name", "namespace"),
+    [
+        ("resource.table.alerts_1a2b3c4d.insert_row", ReservedToolNamespace.RESOURCE),
+        (
+            "resource__table__alerts_1a2b3c4d__insert_row",
+            ReservedToolNamespace.RESOURCE,
+        ),
+        (
+            "mcp__tracecat-registry__resource__case__c_1a2b3c4d__get",
+            ReservedToolNamespace.RESOURCE,
+        ),
+        ("mcp.tracecat_registry.internal.tasks.list", ReservedToolNamespace.INTERNAL),
+        ("core.table.insert_row", None),
+        ("mcp__linear__resource", None),
+        ("resource", None),
+    ],
+)
+def test_reserved_namespace_reads_every_routed_spelling(
+    name: str, namespace: ReservedToolNamespace | None
+) -> None:
+    assert reserved_tool_namespace(name) is namespace
+
+
+@pytest.mark.anyio
+async def test_descriptions_say_template_expressions_are_rejected(
+    session: AsyncSession,
+    tables: TablesService,
+    svc_admin_role: Role,
+    svc_workspace: Workspace,
+) -> None:
+    table = await _alerts(tables)
+    case = await CasesService(session=session, role=svc_admin_role).create_case(
+        CaseCreate(
+            summary="Phishing report",
+            description="Reported by a user",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    build = await build_resource_tools(
+        [
+            _table_binding(table, ResourceAccess.READ),
+            ResourceBinding(
+                kind=ResourceKind.CASE, resource_id=case.id, access=ResourceAccess.READ
+            ),
+        ],
+        workspace_id=svc_workspace.id,
+        scopes=_ALL_SCOPES,
+    )
+
+    notes = {
+        build.grants[name].operation: "${{" in definition.description
+        for name, definition in build.definitions.items()
+    }
+    # Tools without arguments have nothing to warn about.
+    assert notes == {
+        "search_rows": True,
+        "lookup_rows": True,
+        "get": False,
+        "list_comments": False,
+    }

@@ -23,11 +23,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from tracecat import config
+from tracecat.agent.resources.policy import check_can_declare
 from tracecat.agent.skill.bindings import SkillBindingService
 from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.frontmatter import (
     MAX_SKILL_TOOLS,
     SkillFrontmatter,
+    SkillMetadata,
     normalize_skill_markdown,
     parse_skill_markdown,
     split_skill_markdown_frontmatter,
@@ -1549,6 +1551,14 @@ class SkillService(SkillBindingService):
         await self._lock_projected_mcp_integrations(validation.tool_projection)
         manifest_name = validation.name
         await self.validate_publication_names({skill.id: manifest_name})
+        if validation.resources is not None:
+            await check_can_declare(
+                self.session,
+                self.role,
+                self.workspace_id,
+                validation.resources,
+                previous=await self._head_resources(skill),
+            )
         sorted_file_refs = sorted(file_refs, key=lambda item: item[0])
         manifest_payload = [
             {
@@ -1611,6 +1621,18 @@ class SkillService(SkillBindingService):
         self.session.add(skill)
         await self.session.flush()
         return version
+
+    async def _head_resources(self, skill: Skill) -> SkillResources:
+        """Resources the skill's current version declares."""
+        if skill.current_version_id is None:
+            return SkillResources()
+        stored = await self.session.scalar(
+            select(SkillVersion.resources).where(
+                SkillVersion.workspace_id == self.workspace_id,
+                SkillVersion.id == skill.current_version_id,
+            )
+        )
+        return SkillResources.model_validate(stored or {})
 
     async def _create_version_from_blob_refs(
         self,
@@ -3216,7 +3238,11 @@ class SkillService(SkillBindingService):
         # canonical fields have already been persisted by the original publisher.
         validation = ManifestValidationResult(
             frontmatter=SkillFrontmatter.model_construct(
-                name=version.name, description=version.description
+                name=version.name,
+                description=version.description,
+                metadata=SkillMetadata.model_construct(
+                    resources=SkillResources.model_validate(version.resources or {})
+                ),
             ),
             tool_projection=SkillToolProjection(
                 registry_tool_ids=tuple(tool.tool_id for tool in version.tools),

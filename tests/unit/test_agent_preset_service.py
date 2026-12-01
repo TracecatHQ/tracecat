@@ -55,6 +55,9 @@ from tracecat.agent.types import AgentConfig
 from tracecat.audit.enums import AuditEventStatus
 from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
+from tracecat.cases.schemas import CaseCreate
+from tracecat.cases.service import CasesService
 from tracecat.db.models import (
     AgentCatalog,
     AgentChannelBot,
@@ -5369,3 +5372,158 @@ async def test_create_preset_drops_rules_for_unbound_resources(
         )
     )
     assert preset.tool_approvals == {"core.http_request": True}
+
+
+async def _publish_skill_markdown(
+    skills: SkillService, skill_id: uuid.UUID, content: str
+) -> None:
+    draft = await skills.get_draft(skill_id)
+    assert draft is not None
+    await skills.patch_draft(
+        skill_id=skill_id,
+        params=SkillDraftPatch(
+            base_revision=draft.draft_revision,
+            operations=[SkillDraftUpsertTextFileOp(path="SKILL.md", content=content)],
+        ),
+    )
+    await skills.publish_skill(skill_id)
+
+
+def _table_skill_markdown(name: str, table: str, access: str) -> str:
+    return (
+        f"---\nname: {name}\nmetadata:\n  resources:\n    tables:\n"
+        f"      - name: {table}\n        access: {access}\n---\nUse the table.\n"
+    )
+
+
+@pytest.mark.anyio
+async def test_publishing_a_skill_needs_scopes_for_new_declarations(
+    session: AsyncSession, svc_admin_role: Role
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    admin = SkillService(session, role=svc_admin_role)
+    skill = await admin.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        admin, skill.id, _table_skill_markdown("alert-skill", "Alerts", "read")
+    )
+    read_only = _without_scopes(svc_admin_role, "table:")
+    assert read_only.scopes is not None
+    reader = SkillService(
+        session,
+        role=read_only.model_copy(update={"scopes": read_only.scopes | {"table:read"}}),
+    )
+
+    # Unchanged declarations republish for any editor.
+    await _publish_skill_markdown(
+        reader, skill.id, _table_skill_markdown("alert-skill", "Alerts", "read")
+    )
+    # Upgrading to write, under any spelling of the name, needs table:update.
+    with pytest.raises(ScopeDeniedError) as denied:
+        await _publish_skill_markdown(
+            reader, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+        )
+    assert denied.value.missing_scopes == ["table:update"]
+
+    # Tables that do not exist bind nothing, so they are not checked.
+    await _publish_skill_markdown(
+        reader, skill.id, _table_skill_markdown("alert-skill", "missing", "write")
+    )
+
+
+@pytest.mark.anyio
+async def test_restoring_a_skill_version_keeps_and_checks_its_resources(
+    session: AsyncSession, svc_admin_role: Role
+) -> None:
+    await _resource_table(session, svc_admin_role, "alerts")
+    admin = SkillService(session, role=svc_admin_role)
+    skill = await admin.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        admin, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+    )
+    written = await admin.get_skill(skill.id)
+    assert written is not None and written.current_version_id is not None
+    write_version_id = written.current_version_id
+    await _publish_skill_markdown(
+        admin, skill.id, _table_skill_markdown("alert-skill", "alerts", "read")
+    )
+
+    no_tables = SkillService(session, role=_without_scopes(svc_admin_role, "table:"))
+    with pytest.raises(ScopeDeniedError):
+        await no_tables.restore_version(skill_id=skill.id, version_id=write_version_id)
+
+    await admin.restore_version(skill_id=skill.id, version_id=write_version_id)
+    restored = await admin.get_skill(skill.id)
+    assert restored is not None
+    resources = await session.scalar(
+        select(SkillVersion.resources).where(
+            SkillVersion.id == restored.current_version_id
+        )
+    )
+    assert resources == {
+        "tables": [{"name": "alerts", "access": "write"}],
+        "cases": [],
+    }
+
+
+@pytest.mark.anyio
+async def test_restoring_a_preset_version_needs_scopes_for_its_bindings(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    case = await CasesService(session=session, role=svc_admin_role).create_case(
+        CaseCreate(
+            summary="Phishing report",
+            description="Reported by a user",
+            status=CaseStatus.NEW,
+            priority=CasePriority.MEDIUM,
+            severity=CaseSeverity.LOW,
+        )
+    )
+    write_case = ResourceBinding(
+        kind=ResourceKind.CASE, resource_id=case.id, access=ResourceAccess.WRITE
+    )
+    admin = AgentPresetService(session=session, role=svc_admin_role)
+    preset = await admin.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"resource_bindings": [write_case]}
+        )
+    )
+    with_binding = await admin.get_current_version_for_preset(preset)
+    preset = await admin.update_preset(preset, AgentPresetUpdate(resource_bindings=[]))
+
+    case_reader = _without_scopes(svc_admin_role, "case:update")
+    with pytest.raises(ScopeDeniedError) as denied:
+        await AgentPresetService(session=session, role=case_reader).restore_version(
+            preset, with_binding
+        )
+    assert denied.value.missing_scopes == ["case:update"]
+
+    preset = await admin.restore_version(preset, with_binding)
+    assert await admin.resources.for_version(preset.current_version_id) == [write_case]
+
+
+@pytest.mark.anyio
+async def test_tool_policy_preview_counts_direct_and_skill_resource_tools(
+    session: AsyncSession, svc_admin_role: Role
+) -> None:
+    alerts = await _resource_table(session, svc_admin_role, "alerts")
+    await _resource_table(session, svc_admin_role, "assets")
+    skill = await _resource_skill(session, svc_admin_role, "asset-skill", ["assets"])
+    service = AgentPresetService(session=session, role=svc_admin_role)
+
+    preview = await service.preview_tool_policy(
+        AgentPresetToolPolicyPreview(
+            skill_ids=[skill.id],
+            resource_bindings=[
+                ResourceBinding(
+                    kind=ResourceKind.TABLE,
+                    resource_id=alerts.id,
+                    access=ResourceAccess.WRITE,
+                )
+            ],
+        )
+    )
+
+    # Four tools for write on alerts, two for the skill's read on assets.
+    assert preview.resource_tool_count == 6

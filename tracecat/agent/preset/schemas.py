@@ -447,6 +447,10 @@ class AgentPresetToolPolicyRead(Schema):
     has_approvals: bool = False
     blocked_tools: list[PresetToolSourceRead] = Field(default_factory=list)
     internet_sources: list[PresetToolSourceRead] = Field(default_factory=list)
+    resource_tool_count: int = Field(
+        default=0,
+        description="Tools generated for bound tables and cases, including skills'.",
+    )
 
 
 class AgentPresetChannelTool(Schema):
@@ -491,6 +495,7 @@ class AgentPresetToolPolicyPreview(Schema):
     mcp_integrations: list[str] = Field(default_factory=list)
     skill_ids: list[uuid.UUID] = Field(default_factory=list)
     tool_approvals: dict[str, bool] = Field(default_factory=dict)
+    resource_bindings: list[ResourceBinding] = Field(default_factory=list)
 
 
 class AgentPresetRead(AgentPresetExecutionConfig):

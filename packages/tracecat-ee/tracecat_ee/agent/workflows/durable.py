@@ -74,7 +74,6 @@ with workflow.unsafe.imports_passed_through():
         REGISTRY_MCP_SERVER_NAME,
         action_name_to_mcp_tool_name,
         normalize_mcp_tool_name,
-        reserved_tool_namespace,
     )
     from tracecat.agent.parsers import resolve_agent_output
     from tracecat.agent.preset.activities import (
@@ -139,6 +138,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.dsl.workflow_logging import WorkflowRuntimeLogger
     from tracecat.executor.activities import ExecutorActivities
     from tracecat.logger import logger
+    from tracecat.registry.constants import reserved_tool_namespace
     from tracecat.registry.lock.types import RegistryLock
     from tracecat.runtime.errors import RuntimeErrorClassification
     from tracecat.temporal.error_chain import iter_error_chain

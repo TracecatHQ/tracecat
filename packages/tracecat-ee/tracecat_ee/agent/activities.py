@@ -9,6 +9,7 @@ from pydantic import (
     UUID4,
     BaseModel,
     Field,
+    PrivateAttr,
 )
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -49,10 +50,7 @@ from tracecat.agent.mcp.stdio_runner import (
 from tracecat.agent.mcp.utils import (
     MCP_TOOL_NAME_RE,
     REGISTRY_MCP_SERVER_NAME,
-    ReservedToolNamespace,
-    canonical_reserved_tool_namespace,
     normalize_mcp_tool_name,
-    reserved_tool_namespace,
 )
 from tracecat.agent.preset.tool_policy import PresetToolPolicyService
 from tracecat.agent.resources.exceptions import ResourceToolError
@@ -65,6 +63,7 @@ from tracecat.agent.stream.connector import AgentStream
 from tracecat.agent.tokens import InternalToolContext, UserMCPServerClaim
 from tracecat.agent.tools import build_agent_tools
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.common import all_activities
 from tracecat.contexts import ctx_role
 from tracecat.exceptions import (
@@ -75,6 +74,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.logger import logger
+from tracecat.registry.constants import ReservedToolNamespace, reserved_tool_namespace
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.runtime.errors import (
@@ -157,10 +157,16 @@ class BuildToolDefsResult(BaseModel):
     Mint these as ``resource_grants``, never as allowed actions.
     """
 
+    _allowed_actions: list[str] | None = PrivateAttr(default=None)
+
     def allowed_actions(self) -> list[str]:
         """Tool names a token may run as actions: everything but resource tools."""
-        grants = self.resource_grants or {}
-        return [name for name in self.tool_definitions if name not in grants]
+        if self._allowed_actions is None:
+            grants = self.resource_grants or {}
+            self._allowed_actions = [
+                name for name in self.tool_definitions if name not in grants
+            ]
+        return self._allowed_actions
 
 
 class BuildAgentToolDefsArgs(BaseModel):
@@ -418,9 +424,10 @@ async def _resource_tool_scope(
         )
     try:
         # The tools run as a service principal; grant only actions the invoker
-        # could execute itself.
+        # could execute itself. Roles from older histories carry no scopes.
+        scopes = backfill_legacy_role_scopes(role).scopes or frozenset()
         build = await build_resource_tools(
-            bindings, workspace_id=role.workspace_id, scopes=role.scopes or frozenset()
+            bindings, workspace_id=role.workspace_id, scopes=scopes
         )
     except ResourceToolError as e:
         raise_application_error_from_classification(
@@ -533,8 +540,7 @@ class AgentActivities:
             if reserved := frozenset(
                 tool.name
                 for tool in result.tools
-                if canonical_reserved_tool_namespace(tool.name)
-                is ReservedToolNamespace.RESOURCE
+                if reserved_tool_namespace(tool.name) is ReservedToolNamespace.RESOURCE
             ):
                 raise AgentToolResolutionError(failed_custom_actions=reserved)
         except ValueError as e:
