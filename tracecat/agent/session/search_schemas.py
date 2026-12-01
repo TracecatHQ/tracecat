@@ -14,6 +14,29 @@ from tracecat.agent.session.types import (
     AgentSessionItemType,
     AgentSessionStatusGroup,
 )
+from tracecat.triggers.enums import TriggerKind
+
+
+class TriggerSummary(BaseModel):
+    """Summary of the trigger that started an ``agent_preset`` session.
+
+    ``id``, ``name``, and ``kind`` are populated only when the trigger exists
+    in the caller's workspace and the caller can read it; otherwise all three
+    are ``None``.
+    """
+
+    id: uuid.UUID | None = Field(
+        default=None,
+        description="Trigger ID, or None if the trigger cannot be read in this workspace",
+    )
+    name: str | None = Field(
+        default=None,
+        description="Trigger name, or None if the trigger cannot be read in this workspace",
+    )
+    kind: TriggerKind | None = Field(
+        default=None,
+        description="Trigger kind, or None if the trigger cannot be read in this workspace",
+    )
 
 
 class WorkflowSummary(BaseModel):
@@ -56,6 +79,14 @@ class AgentSessionSearchItem(BaseModel):
     updated_at: datetime = Field(..., description="Last update timestamp")
     workflow: WorkflowSummary | None = Field(
         default=None, description="Associated workflow"
+    )
+    trigger: TriggerSummary | None = Field(
+        default=None,
+        description=(
+            "Trigger that started the agent_preset session when the caller has "
+            "trigger:read; id, name, and kind are set only when the caller can "
+            "read that trigger in this workspace and are None otherwise"
+        ),
     )
     created_by: UserSummary | None = Field(
         default=None,

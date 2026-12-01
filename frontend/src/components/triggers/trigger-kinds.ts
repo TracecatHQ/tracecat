@@ -1,10 +1,3 @@
-import {
-  CalendarClockIcon,
-  DatabaseIcon,
-  SquarePlay,
-  Table2Icon,
-  WebhookIcon,
-} from "lucide-react"
 import type { TriggerKind, TriggerRead } from "@/client"
 import {
   CaseTriggerTriggerDetails,
@@ -23,6 +16,7 @@ import {
   TableTriggerDetails,
 } from "@/components/triggers/table/table-trigger-details"
 import { TableTriggerForm } from "@/components/triggers/table/table-trigger-form"
+import { TRIGGER_KIND_ICONS } from "@/components/triggers/trigger-kind-icons"
 import type {
   ShownTriggerKind,
   TriggerKindDefinition,
@@ -44,7 +38,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     kind: "schedule",
     label: "Schedule",
     description: "Runs a workflow on a cron expression or a fixed interval.",
-    icon: CalendarClockIcon,
+    icon: TRIGGER_KIND_ICONS.schedule,
     entitlement: null,
     // As the API checks them: creating reads the schedule back and binds the
     // workflow, so it also needs schedule:read and workflow:execute. The form
@@ -75,7 +69,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     kind: "webhook",
     label: "Webhook",
     description: "Runs a workflow for each request to its webhook URL.",
-    icon: WebhookIcon,
+    icon: TRIGGER_KIND_ICONS.webhook,
     entitlement: null,
     // As the API checks them: a webhook is changed with workflow:update, as
     // on the workflow page, and creating binds the workflow, so it needs
@@ -104,7 +98,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     // kind column names what fires it, as for the other kinds.
     label: "Case event",
     description: "Runs workflows or agents when selected case events occur.",
-    icon: SquarePlay,
+    icon: TRIGGER_KIND_ICONS.case_trigger,
     entitlement: "case_addons",
     // As the API checks them: a case trigger is changed with workflow:update,
     // as on the workflow page, and creating binds the workflow, so it needs
@@ -134,7 +128,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     kind: "object_storage",
     label: "Object storage",
     description: "Runs when a new object lands in a storage bucket.",
-    icon: DatabaseIcon,
+    icon: TRIGGER_KIND_ICONS.object_storage,
     entitlement: "object_triggers",
     scopes: { create: [], update: [], delete: [] },
     namePlaceholder: "New uploads",
@@ -158,7 +152,7 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     kind: "table",
     label: "Table",
     description: "Runs for each inserted or updated table row that matches.",
-    icon: Table2Icon,
+    icon: TRIGGER_KIND_ICONS.table,
     entitlement: "table_triggers",
     // Not offered at all until the plan has it.
     hiddenWhenLocked: true,

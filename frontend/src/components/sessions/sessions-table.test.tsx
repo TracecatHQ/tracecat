@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import {
   agentChannelBotsListBotChannels,
   type ChannelBotChannel,
@@ -61,6 +61,7 @@ function sessionItem(
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     parent_workflow: null,
+    trigger: null,
     created_by: null,
     statusGroup: "completed",
     derivedStatus: "COMPLETED",
@@ -73,7 +74,13 @@ function sessionItem(
   }
 }
 
-function renderRows(sessions: SessionListItem[]) {
+function renderRows(
+  sessions: SessionListItem[],
+  options?: {
+    columns?: typeof SESSION_COLUMN_IDS
+    onSelect?: (id: string) => void
+  }
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -81,13 +88,13 @@ function renderRows(sessions: SessionListItem[]) {
     <QueryClientProvider client={queryClient}>
       <SessionsTable
         sessions={sessions}
-        columns={SESSION_COLUMN_IDS}
+        columns={options?.columns ?? SESSION_COLUMN_IDS}
         selectedId={null}
         deletingId={null}
         hasMore={false}
         isLoadingMore={false}
         onLoadMore={() => {}}
-        onSelect={() => {}}
+        onSelect={options?.onSelect ?? (() => {})}
       />
     </QueryClientProvider>
   )
@@ -191,6 +198,85 @@ describe("SessionsTable source", () => {
     expect(screen.getByText("Chat")).toBeInTheDocument()
     // Only the workflow column header, not a "Workflow" source badge.
     expect(screen.getAllByText("Workflow")).toHaveLength(1)
+  })
+
+  it("labels a trigger-started preset session as Trigger with a link and keeps test chats as Test", () => {
+    mockPreview = false
+    const onSelect = jest.fn()
+    renderRows(
+      [
+        {
+          ...sessionItem("triggered", null),
+          title: "Triage alert 4412",
+          entity_type: "agent_preset",
+          trigger: {
+            id: "00000000-0000-4000-8000-000000000099",
+            name: "hourly-triage",
+            kind: "schedule",
+          },
+        },
+        {
+          ...sessionItem("manual-test", null),
+          title: "trying a new prompt",
+          entity_type: "agent_preset",
+          trigger: null,
+        },
+      ],
+      { onSelect }
+    )
+
+    const link = screen.getByRole("link", { name: /Trigger.*hourly-triage/ })
+    expect(link).toHaveAttribute(
+      "href",
+      "/workspaces/workspace-test/triggers/00000000-0000-4000-8000-000000000099"
+    )
+    expect(screen.getByText("hourly-triage")).toHaveClass("truncate")
+    expect(screen.getByText("Test")).toBeInTheDocument()
+
+    // Clicking the trigger link must not open the session side pane.
+    fireEvent.click(link)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it("renders a deleted or unreadable trigger as an unlinked Trigger badge", () => {
+    mockPreview = false
+    renderRows([
+      {
+        ...sessionItem("deleted-trigger", null),
+        entity_type: "agent_preset",
+        trigger: {
+          id: null,
+          name: null,
+          kind: null,
+        },
+      },
+    ])
+
+    const badge = screen.getByText("Trigger")
+    expect(badge).toBeInTheDocument()
+    expect(badge.closest("a")).toBeNull()
+    expect(screen.queryByText("Test")).not.toBeInTheDocument()
+  })
+
+  it("respects saved-view column settings when source is hidden", () => {
+    mockPreview = false
+    renderRows(
+      [
+        {
+          ...sessionItem("triggered", null),
+          entity_type: "agent_preset",
+          trigger: {
+            id: "00000000-0000-4000-8000-000000000099",
+            name: "hourly-triage",
+            kind: "schedule",
+          },
+        },
+      ],
+      { columns: ["workflow", "updated_at"] }
+    )
+
+    expect(screen.queryByText("hourly-triage")).not.toBeInTheDocument()
+    expect(screen.queryByText("Source")).not.toBeInTheDocument()
   })
 })
 

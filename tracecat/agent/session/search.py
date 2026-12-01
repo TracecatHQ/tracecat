@@ -20,6 +20,7 @@ from tracecat.agent.channel_bots.channel_threads import channel_threads_by_sessi
 from tracecat.agent.common.stream_types import HarnessType
 from tracecat.agent.session.search_schemas import (
     AgentSessionSearchItem,
+    TriggerSummary,
     UserSummary,
     WorkflowSummary,
 )
@@ -39,6 +40,7 @@ from tracecat.db.models import (
     AgentSessionHistory,
     Approval,
     CaseAgentSessionInteraction,
+    Trigger,
     User,
     Workflow,
 )
@@ -46,6 +48,10 @@ from tracecat.dsl.client import get_temporal_client
 from tracecat.identifiers.workflow import exec_id_to_parts
 from tracecat.logger import logger
 from tracecat.pagination import BaseCursorPaginator, CursorPaginatedResponse
+from tracecat.tiers.access import is_org_entitled
+from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.enums import TriggerKind
+from tracecat.triggers.handlers import get_handler
 
 # The error signal is fully persisted (AgentSession.last_error), so Temporal is
 # only consulted to tell a genuinely-running run from one whose worker died.
@@ -287,6 +293,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
                 AgentSession.entity_id,
                 AgentSession.curr_run_id,
                 AgentSession.source_wf_exec_id,
+                AgentSession.trigger_chain,
                 AgentSession.backend_id,
                 AgentSession.last_error,
                 AgentSession.created_at,
@@ -936,6 +943,97 @@ class AgentSessionSearchService(BaseCursorPaginator):
             if version_id in versions
         }
 
+    async def _triggers_by_session(
+        self, sessions: Sequence[AgentSession]
+    ) -> dict[uuid.UUID, TriggerSummary]:
+        """The trigger that started each trigger-started preset session.
+
+        Batched into one query for the page. Requires ``trigger:read`` (without
+        it, returns empty so callers get ``None``). For triggers that exist in
+        this workspace and pass their kind's read scope and entitlement, returns
+        ``id``, ``name``, and ``kind``; otherwise (deleted, not in this
+        workspace, or unreadable kind) returns an empty ``TriggerSummary()``
+        with ``id``, ``name``, and ``kind`` all ``None``.
+        """
+        scopes = self.role.scopes or frozenset()
+        if not has_scope(scopes, "trigger:read"):
+            return {}
+
+        trigger_id_by_session: dict[uuid.UUID, uuid.UUID] = {}
+        for session in sessions:
+            if (
+                session.entity_type == AgentSessionEntity.AGENT_PRESET
+                and session.created_by is None
+                and session.trigger_chain
+            ):
+                trigger_id_by_session[session.id] = session.trigger_chain[-1]
+
+        if not trigger_id_by_session:
+            return {}
+
+        rows = (
+            (
+                await self.session.execute(
+                    select(Trigger.id, Trigger.name, Trigger.kind).where(
+                        Trigger.workspace_id == self.workspace_id,
+                        Trigger.id.in_(set(trigger_id_by_session.values())),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        found: dict[uuid.UUID, tuple[str, str]] = {
+            trigger_id: (name, raw_kind) for trigger_id, name, raw_kind in rows
+        }
+
+        readable_kinds: dict[str, TriggerKind | None] = {}
+        entitlement_cache: dict[Entitlement, bool] = {}
+        for _, raw_kind in found.values():
+            if raw_kind in readable_kinds:
+                continue
+            try:
+                kind = TriggerKind(raw_kind)
+            except ValueError:
+                readable_kinds[raw_kind] = None
+                continue
+            handler = get_handler(kind)
+            if handler.read_scope is not None and not has_scope(
+                scopes, handler.read_scope
+            ):
+                readable_kinds[raw_kind] = None
+                continue
+            if handler.entitlement is not None:
+                if self.role.organization_id is None:
+                    readable_kinds[raw_kind] = None
+                    continue
+                entitled = entitlement_cache.get(handler.entitlement)
+                if entitled is None:
+                    entitled = await is_org_entitled(
+                        self.session, self.role.organization_id, handler.entitlement
+                    )
+                    entitlement_cache[handler.entitlement] = entitled
+                if not entitled:
+                    readable_kinds[raw_kind] = None
+                    continue
+            readable_kinds[raw_kind] = kind
+
+        summaries: dict[uuid.UUID, TriggerSummary] = {}
+        for session_id, trigger_id in trigger_id_by_session.items():
+            row = found.get(trigger_id)
+            if row is None:
+                # Trigger was deleted or is outside this workspace: never expose its ID.
+                summaries[session_id] = TriggerSummary()
+                continue
+            name, raw_kind = row
+            kind = readable_kinds.get(raw_kind)
+            if kind is None:
+                # Trigger kind is unreadable by this caller: never expose its ID or name.
+                summaries[session_id] = TriggerSummary()
+                continue
+            summaries[session_id] = TriggerSummary(id=trigger_id, name=name, kind=kind)
+        return summaries
+
     async def _enrich_sessions(
         self,
         sessions: Sequence[AgentSession],
@@ -1000,6 +1098,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
         channel_threads = await channel_threads_by_session(
             self.session, self.role, sessions
         )
+        triggers_by_session = await self._triggers_by_session(sessions)
 
         if workflow_ids:
             workflow_stmt = select(Workflow).where(
@@ -1151,6 +1250,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
                     created_at=session.created_at,
                     updated_at=session.updated_at,
                     workflow=workflow_summary,
+                    trigger=triggers_by_session.get(session.id),
                     created_by=created_by,
                     source_id=session.id,  # Always use parent session ID
                     source_type="agent_session",

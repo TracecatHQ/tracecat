@@ -6281,6 +6281,18 @@ export const $AgentSessionSearchItem = {
       ],
       description: "Associated workflow",
     },
+    trigger: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerSummary",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Trigger that started the agent_preset session when the caller has trigger:read; id, name, and kind are set only when the caller can read that trigger in this workspace and are None otherwise",
+    },
     created_by: {
       anyOf: [
         {
@@ -47705,6 +47717,57 @@ export const $TriggerStoppedEventsPage = {
   required: ["items"],
   title: "TriggerStoppedEventsPage",
   description: "A page of a trigger's stopped events, newest first.",
+} as const
+
+export const $TriggerSummary = {
+  properties: {
+    id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description:
+        "Trigger ID, or None if the trigger cannot be read in this workspace",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description:
+        "Trigger name, or None if the trigger cannot be read in this workspace",
+    },
+    kind: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerKind",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Trigger kind, or None if the trigger cannot be read in this workspace",
+    },
+  },
+  type: "object",
+  title: "TriggerSummary",
+  description: `Summary of the trigger that started an \`\`agent_preset\`\` session.
+
+\`\`id\`\`, \`\`name\`\`, and \`\`kind\`\` are populated only when the trigger exists
+in the caller's workspace and the caller can read it; otherwise all three
+are \`\`None\`\`.`,
 } as const
 
 export const $TriggerTargetType = {
