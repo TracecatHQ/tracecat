@@ -16,6 +16,7 @@ from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.database import TEST_DB_CONFIG
+from tests.support.managed_resources import mark_managed
 from tracecat import config
 from tracecat.agent.channels.schemas import (
     AgentChannelTokenCreate,
@@ -100,6 +101,7 @@ from tracecat.storage.blob import ensure_bucket_exists
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
+from tracecat.workspace_sync.enums import SyncResourceType
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -5055,6 +5057,118 @@ async def test_detaching_a_skill_keeps_rules_for_resources_bound_directly(
     assert preset.tool_approvals == {alerts_tool.name: True}
     read = await service.build_preset_read(preset)
     assert read.tool_approvals == {alerts_tool.name: True}
+
+
+async def _skill_tool_names(
+    service: AgentPresetService, preset: AgentPreset
+) -> dict[tuple[str | None, str], str]:
+    read = await service.build_preset_read(preset)
+    return {
+        (binding.name, tool.operation): tool.name
+        for binding in read.skill_resource_bindings
+        for tool in binding.tools
+    }
+
+
+@pytest.mark.anyio
+async def test_skill_dropping_a_resource_wipes_its_rules_on_following_presets(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    skills = SkillService(session, role=svc_admin_role)
+    await _resource_table(session, svc_admin_role, "alerts")
+    assets = await _resource_table(session, svc_admin_role, "assets")
+    skill = await skills.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        skills,
+        skill.id,
+        "---\nname: alert-skill\nmetadata:\n  resources:\n    tables:\n"
+        "      - name: alerts\n        access: write\n"
+        "      - name: assets\n        access: write\n---\nUse the tables.\n",
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={
+                "resource_bindings": [
+                    ResourceBinding(
+                        kind=ResourceKind.TABLE,
+                        resource_id=assets.id,
+                        access=ResourceAccess.READ,
+                    )
+                ],
+                "skills": [AgentPresetSkillBindingBase(skill_id=skill.id)],
+            }
+        )
+    )
+    tools = await _skill_tool_names(service, preset)
+    rules = {
+        tools["alerts", "insert_row"]: True,
+        tools["assets", "search_rows"]: True,
+        tools["assets", "insert_row"]: True,
+        "core.http_request": True,
+    }
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+    assert preset.tool_approvals == rules
+    kept = {tools["assets", "search_rows"]: True, "core.http_request": True}
+
+    await _publish_skill_markdown(
+        skills, skill.id, "---\nname: alert-skill\n---\nNo tables.\n"
+    )
+    await session.refresh(preset)
+    # The direct read binding keeps its rule; the skill's write rules go.
+    assert preset.tool_approvals == kept
+
+    await _publish_skill_markdown(
+        skills, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+    )
+    await session.refresh(preset)
+    assert preset.tool_approvals == kept
+
+
+@pytest.mark.anyio
+async def test_skill_downgrading_a_resource_wipes_write_rules_on_managed_presets(
+    session: AsyncSession,
+    svc_admin_role: Role,
+    agent_preset_create_params: AgentPresetCreate,
+) -> None:
+    service = AgentPresetService(session=session, role=svc_admin_role)
+    skills = SkillService(session, role=svc_admin_role)
+    await _resource_table(session, svc_admin_role, "alerts")
+    skill = await skills.create_skill(SkillCreate(name="alert-skill"))
+    await _publish_skill_markdown(
+        skills, skill.id, _table_skill_markdown("alert-skill", "alerts", "write")
+    )
+    preset = await service.create_preset(
+        agent_preset_create_params.model_copy(
+            update={"skills": [AgentPresetSkillBindingBase(skill_id=skill.id)]}
+        )
+    )
+    tools = await _skill_tool_names(service, preset)
+    rules = {
+        tools["alerts", "search_rows"]: True,
+        tools["alerts", "insert_row"]: True,
+    }
+    preset = await service.update_preset(
+        preset, AgentPresetUpdate(tool_approvals=rules)
+    )
+    version_id = preset.current_version_id
+    await mark_managed(
+        session, svc_admin_role, SyncResourceType.AGENT_PRESET, preset.id
+    )
+
+    await _publish_skill_markdown(
+        skills, skill.id, _table_skill_markdown("alert-skill", "alerts", "read")
+    )
+    await session.refresh(preset)
+    assert preset.tool_approvals == {tools["alerts", "search_rows"]: True}
+    # Versions are immutable snapshots.
+    assert preset.current_version_id == version_id
+    version = await service.get_current_version_for_preset(preset)
+    assert version.tool_approvals == rules
 
 
 @pytest.mark.anyio

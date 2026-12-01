@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from tracecat import config
+from tracecat.agent.preset.resources import PresetResourceBindingService
 from tracecat.agent.resources.kinds import resolve_skill_resources
 from tracecat.agent.resources.policy import check_can_bind, newly_granted
 from tracecat.agent.skill.bindings import SkillBindingService
@@ -82,6 +83,7 @@ from tracecat.agent.skill.validation import (
 from tracecat.authz.controls import require_scope
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
+    AgentPreset,
     AgentPresetSkill,
     AgentPresetVersionSkill,
     MCPIntegration,
@@ -1552,23 +1554,22 @@ class SkillService(SkillBindingService):
         await self._lock_projected_mcp_integrations(validation.tool_projection)
         manifest_name = validation.name
         await self.validate_publication_names({skill.id: manifest_name})
-        if validation.resources is not None:
-            # Presets follow skill heads, so new declarations bind for every user.
+        dropped_resources = False
+        previous_resources = await self._head_resources(skill)
+        if validation.resources is not None or previous_resources != SkillResources():
             resolved, _ = await resolve_skill_resources(
                 self.session,
                 self.workspace_id,
                 {
-                    "declared": validation.resources,
-                    "previous": await self._head_resources(skill),
+                    "declared": validation.resources or SkillResources(),
+                    "previous": previous_resources,
                 },
             )
-            check_can_bind(
-                self.role,
-                newly_granted(
-                    [binding for owner, binding in resolved if owner == "declared"],
-                    [binding for owner, binding in resolved if owner == "previous"],
-                ),
-            )
+            declared = [binding for owner, binding in resolved if owner == "declared"]
+            previous = [binding for owner, binding in resolved if owner == "previous"]
+            # Presets follow skill heads, so new declarations bind for every user.
+            check_can_bind(self.role, newly_granted(declared, previous))
+            dropped_resources = bool(newly_granted(previous, declared))
         sorted_file_refs = sorted(file_refs, key=lambda item: item[0])
         manifest_payload = [
             {
@@ -1630,7 +1631,70 @@ class SkillService(SkillBindingService):
         skill.description = validation.description
         self.session.add(skill)
         await self.session.flush()
+        if dropped_resources:
+            await self._prune_following_preset_rules(skill.id)
         return version
+
+    async def _prune_following_preset_rules(self, skill_id: uuid.UUID) -> None:
+        """Drop resource tool rules a skill's new head no longer generates from
+        the heads of presets that attach it.
+
+        Otherwise a stored rule revives when the skill declares the resource
+        again. Preset versions are immutable and keep theirs.
+        """
+        # Skills are locked first, then presets in ID order, matching preset saves.
+        presets = (
+            await self.session.scalars(
+                with_deleted(
+                    select(AgentPreset)
+                    .where(
+                        AgentPreset.workspace_id == self.workspace_id,
+                        AgentPreset.id.in_(
+                            select(AgentPresetSkill.preset_id).where(
+                                AgentPresetSkill.workspace_id == self.workspace_id,
+                                AgentPresetSkill.skill_id == skill_id,
+                            )
+                        ),
+                    )
+                    .order_by(AgentPreset.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+        ).all()
+        presets = [preset for preset in presets if preset.tool_approvals]
+        if not presets:
+            return
+        head_rows = await self.session.execute(
+            select(AgentPresetSkill.preset_id, Skill.current_version_id)
+            .join(
+                Skill,
+                sa.and_(
+                    Skill.id == AgentPresetSkill.skill_id,
+                    Skill.workspace_id == AgentPresetSkill.workspace_id,
+                ),
+            )
+            .where(
+                AgentPresetSkill.workspace_id == self.workspace_id,
+                AgentPresetSkill.preset_id.in_([preset.id for preset in presets]),
+                Skill.current_version_id.is_not(None),
+            )
+        )
+        heads: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for preset_id, version_id in head_rows.tuples():
+            if version_id is not None:
+                heads.setdefault(preset_id, []).append(version_id)
+        resources = PresetResourceBindingService(self.session, role=self.role)
+        for preset in presets:
+            approvals = preset.tool_approvals or {}
+            pruned = await resources.without_stale_rules(
+                approvals,
+                await resources.for_version(preset.current_version_id),
+                heads.get(preset.id, []),
+            )
+            if pruned != approvals:
+                preset.tool_approvals = pruned
+        await self.session.flush()
 
     async def _head_resources(self, skill: Skill) -> SkillResources:
         """Resources the skill's current version declares."""
