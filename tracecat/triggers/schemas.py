@@ -40,6 +40,7 @@ from tracecat.query.filters import Filter
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     EventSourceKind,
+    ProvisioningStatus,
     SubscriptionStatus,
     TableTriggerOperation,
     TriggerKind,
@@ -193,6 +194,17 @@ class EventSourceRead(Schema):
     name: str
     config: EventSourceConfig
     status: TriggerStatus
+    provisioning_status: ProvisioningStatus = Field(
+        default=ProvisioningStatus.READY,
+        description="Provisioning state of any platform-managed external"
+        " resource (pending, ready, failed, deleting). Bring-your-own sources"
+        " are always ready.",
+    )
+    provisioning_error: str | None = Field(
+        default=None,
+        description="Last provisioning or teardown error, if any."
+        " Null for callers without trigger:update.",
+    )
     subscription_status: SubscriptionStatus
     subscription_ref: str | None = Field(
         description="The provider's subscription ID, e.g. the SNS subscription ARN."

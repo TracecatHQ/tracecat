@@ -108,7 +108,7 @@ def parse_s3_message(
 
     Args:
         message: The notification text.
-        account: The account that owns the topic, stored on each event.
+        account: The customer's AWS account ID, stored on each event.
         received_at: When the delivery arrived.
         source_config: The source's stored config, read for the bucket pin.
 

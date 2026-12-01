@@ -19,7 +19,12 @@ from tracecat.db.models import (
 from tracecat.pagination import CursorPaginationParams
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.dispatch_types import Target
-from tracecat.triggers.enums import EventSourceKind, TriggerKind, TriggerStatus
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    ProvisioningStatus,
+    TriggerKind,
+    TriggerStatus,
+)
 from tracecat.triggers.handlers.base import (
     OUTBOX_TARGET_COLUMNS,
     BaseTriggerHandler,
@@ -224,6 +229,8 @@ class ObjectStorageTriggerHandler(BaseTriggerHandler):
                 EventOutbox.kind == TriggerKind.OBJECT_STORAGE.value,
                 Trigger.kind == TriggerKind.OBJECT_STORAGE.value,
                 EventSource.status == TriggerStatus.ONLINE.value,
+                EventSource.deleted_at.is_(None),
+                EventSource.provisioning_status == ProvisioningStatus.READY.value,
                 Trigger.status == TriggerStatus.ONLINE.value,
                 TriggerBinding.status == TriggerStatus.ONLINE.value,
                 func.starts_with(

@@ -10749,6 +10749,8 @@ def _stored_source(params: Any, source_id: uuid.UUID) -> SimpleNamespace:
             mode="json", exclude={"kind"}, exclude_none=True
         ),
         status="online",
+        provisioning_status="ready",
+        provisioning_error=None,
         subscription_status="confirmed",
         subscription_ref=None,
         endpoint_token="t" * 43,

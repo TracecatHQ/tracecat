@@ -19,7 +19,12 @@ from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import EventOutbox, EventSource, Workspace
 from tracecat.tiers.access import is_org_entitled
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
-from tracecat.triggers.enums import EventSourceKind, TriggerKind, TriggerStatus
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    ProvisioningStatus,
+    TriggerKind,
+    TriggerStatus,
+)
 from tracecat.triggers.ingest.rate_limit import check_source_rate
 from tracecat.triggers.ingest.types import (
     IngestError,
@@ -52,11 +57,14 @@ async def load_source(
             EventSource.config[pin_key].astext,
             EventSource.config,
             EventSource.status,
+            EventSource.provisioning_status,
         )
         .join(Workspace, Workspace.id == EventSource.workspace_id)
         .where(
             EventSource.endpoint_token == endpoint_token,
             EventSource.kind == kind.value,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
     )
     # Public route: no caller role, so the token lookup bypasses RLS, the
@@ -65,7 +73,15 @@ async def load_source(
         row = (await session.execute(stmt)).tuples().one_or_none()
         if row is None:
             raise IngestError(IngestErrorCode.SOURCE_NOT_FOUND, "Not found")
-        source_id, workspace_id, organization_id, pin_value, config, status = row
+        (
+            source_id,
+            workspace_id,
+            organization_id,
+            pin_value,
+            config,
+            status,
+            provisioning_status,
+        ) = row
         if not await is_org_entitled(session, organization_id, TRIGGERS_ENTITLEMENT):
             raise IngestError(
                 IngestErrorCode.NOT_ENTITLED,
@@ -76,6 +92,7 @@ async def load_source(
         workspace_id=workspace_id,
         organization_id=organization_id,
         status=TriggerStatus(status),
+        provisioning_status=ProvisioningStatus(provisioning_status),
         pin_key=pin_key,
         pin_value=pin_value,
         config=config,
@@ -83,11 +100,13 @@ async def load_source(
 
 
 def require_online(source: IngestSource) -> None:
-    """Refuse events for a source that is offline.
+    """Refuse events for a source that is offline or not yet provisioned.
 
     Raises:
         IngestError: ``SOURCE_OFFLINE``.
     """
+    if source.provisioning_status != ProvisioningStatus.READY:
+        raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready")
     if source.status != TriggerStatus.ONLINE:
         # Refused with a 4xx, which the provider treats as final: SNS moves
         # the message to the subscription's dead-letter queue instead of
@@ -154,10 +173,16 @@ async def _queue_events(source: IngestSource, events: list[ParsedObjectEvent]) -
     # older config (the old topic, or no bucket pin) is queued after the
     # update commits.
     still_pinned = (
-        select(EventSource.status, EventSource.config == dict(source.config))
+        select(
+            EventSource.status,
+            EventSource.provisioning_status,
+            EventSource.config == dict(source.config),
+        )
         .where(
             EventSource.id == source.id,
             EventSource.workspace_id == source.workspace_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
             EventSource.config[source.pin_key].astext == source.pin_value,
         )
         .with_for_update(read=True)
@@ -185,7 +210,11 @@ async def _queue_events(source: IngestSource, events: list[ParsedObjectEvent]) -
             raise IngestError(
                 IngestErrorCode.TOPIC_MISMATCH, "Source no longer accepts this topic"
             )
-        status, same_config = row
+        status, provisioning_status, same_config = row
+        if provisioning_status != ProvisioningStatus.READY.value:
+            raise IngestError(
+                IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready"
+            )
         if status != TriggerStatus.ONLINE.value:
             raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
         if not same_config:

@@ -6840,6 +6840,14 @@ export type EventSourceRead = {
   name: string
   config: AwsSnsSourceConfig
   status: TriggerStatus
+  /**
+   * Provisioning state of any platform-managed external resource (pending, ready, failed, deleting). Bring-your-own sources are always ready.
+   */
+  provisioning_status?: ProvisioningStatus
+  /**
+   * Last provisioning or teardown error, if any. Null for callers without trigger:update.
+   */
+  provisioning_error?: string | null
   subscription_status: SubscriptionStatus
   /**
    * The provider's subscription ID, e.g. the SNS subscription ARN. Null for callers without trigger:update.
@@ -10542,6 +10550,15 @@ export type ProviderScopes = {
    */
   default: Array<string>
 }
+
+/**
+ * Lifecycle state of an event source's platform-managed external resource.
+ *
+ * Bring-your-own sources (``aws_sns``) have no platform-managed resource and
+ * stay ``ready``. Managed sources start ``pending``, transition to ``ready``
+ * or ``failed``, and move to ``deleting`` during asynchronous teardown.
+ */
+export type ProvisioningStatus = "pending" | "ready" | "failed" | "deleting"
 
 export type PullDiagnostic = {
   workflow_path: string
@@ -22343,6 +22360,13 @@ export type TriggersUpdateEventSourceData = {
 
 export type TriggersUpdateEventSourceResponse = EventSourceRead
 
+export type TriggersDeleteEventSourceData = {
+  sourceId: string
+  workspaceId: string
+}
+
+export type TriggersDeleteEventSourceResponse = void
+
 export type TriggersListTriggersData = {
   agentPresetId?: string | null
   cursor?: string | null
@@ -32630,6 +32654,27 @@ export type $OpenApiTs = {
          * See detail.code
          */
         400: unknown
+        /**
+         * See detail.code
+         */
+        404: unknown
+        /**
+         * See detail.code
+         */
+        409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: TriggersDeleteEventSourceData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
         /**
          * See detail.code
          */

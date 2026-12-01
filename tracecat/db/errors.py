@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from asyncpg import (
     CharacterNotInRepertoireError,
     DataError,
+    ForeignKeyViolationError,
     InvalidTextRepresentationError,
     StringDataRightTruncationError,
     UniqueViolationError,
@@ -10,6 +11,7 @@ from asyncpg import (
 )
 from psycopg.errors import (
     CharacterNotInRepertoire,
+    ForeignKeyViolation,
     InvalidTextRepresentation,
     StringDataRightTruncation,
     UniqueViolation,
@@ -63,6 +65,20 @@ def is_unique_violation(error: BaseException, *constraint_names: str) -> bool:
         if isinstance(item, UniqueViolationError):
             name = item.as_dict().get("constraint_name")
         elif isinstance(item, UniqueViolation):
+            name = item.diag.constraint_name
+        else:
+            continue
+        if name in constraint_names:
+            return True
+    return False
+
+
+def is_foreign_key_violation(error: BaseException, *constraint_names: str) -> bool:
+    """Match only foreign-key violations with one of the specified constraint names."""
+    for item in _exception_chain(error):
+        if isinstance(item, ForeignKeyViolationError):
+            name = item.as_dict().get("constraint_name")
+        elif isinstance(item, ForeignKeyViolation):
             name = item.diag.constraint_name
         else:
             continue

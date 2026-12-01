@@ -12,6 +12,7 @@ import secrets
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -31,9 +32,10 @@ from sqlalchemy.orm import InstrumentedAttribute
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
-from tracecat.db.errors import is_unique_violation
+from tracecat.db.errors import is_foreign_key_violation, is_unique_violation
 from tracecat.db.models import (
     AgentPreset,
+    EventOutbox,
     EventSource,
     Trigger,
     TriggerBinding,
@@ -48,6 +50,7 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     BindingChange,
     EventSourceKind,
+    ProvisioningStatus,
     SubscriptionStatus,
     TriggerErrorCode,
     TriggerKind,
@@ -101,6 +104,9 @@ _UQ_ENDPOINT_TOKEN = "uq_event_source_endpoint_token"
 _UQ_SNS_TOPIC = "uq_event_source_aws_sns_topic"
 _UQ_BINDING_WORKFLOW = "uq_trigger_binding_trigger_id_workflow_id"
 _UQ_BINDING_AGENT = "uq_trigger_binding_trigger_id_agent_preset_id"
+_FK_OBJECT_STORAGE_SOURCE = (
+    "fk_object_storage_trigger_source_id_workspace_id_event_source"
+)
 
 # Derived from the registered handlers so each kind owns its fixed-target
 # message in ``handlers/<kind>.py``, while binding-hook tests can override
@@ -130,6 +136,36 @@ def _source_identity(config: EventSourceConfig) -> tuple[str, ...]:
             return (topic_arn,)
 
 
+def _initial_provisioning_status(kind: EventSourceKind) -> ProvisioningStatus:
+    """Starting provisioning state when a source of ``kind`` is created."""
+    match kind:
+        case EventSourceKind.AWS_SNS:
+            return ProvisioningStatus.READY
+
+
+def _requires_async_teardown(kind: EventSourceKind) -> bool:
+    """Whether deleting a source of ``kind`` requires async external teardown.
+
+    Bring-your-own sources (``aws_sns``) own no platform resources and are
+    hard-deleted immediately. Platform-managed source kinds return ``True`` so
+    ``delete_event_source`` marks them ``deleting`` + ``deleted_at`` for the
+    background reconciler.
+    """
+    match kind:
+        case EventSourceKind.AWS_SNS:
+            return False
+
+
+def _bound_triggers_conflict(count: int) -> TriggerError:
+    noun = "trigger" if count == 1 else "triggers"
+    verb = "uses" if count == 1 else "use"
+    return TriggerError(
+        TriggerErrorCode.CONFLICT,
+        f"Cannot delete this event source while {count} {noun} {verb} it."
+        " Delete or repoint those triggers first.",
+    )
+
+
 def _stored_source_config(config: EventSourceConfig) -> dict[str, Any]:
     """The ``event_source.config`` JSON: unset optional fields are left out,
     so a source without a pin stores what it did before pins existed."""
@@ -139,10 +175,11 @@ def _stored_source_config(config: EventSourceConfig) -> dict[str, Any]:
 def read_event_source(source: EventSource, role: Role) -> EventSourceRead:
     """Build the API view of a source.
 
-    The endpoint URL and the subscription ref go only to callers who may
-    change the source: anyone holding the URL can reach the ingest endpoint
-    (it is never rotated), and an SNS subscription ARN is enough to
-    unsubscribe a subscription confirmed without authentication.
+    The endpoint URL, the subscription ref, and provisioning errors go only to
+    callers who may change the source: anyone holding the URL can reach the
+    ingest endpoint (it is never rotated), an SNS subscription ARN is enough to
+    unsubscribe a subscription confirmed without authentication, and
+    provisioning errors may carry operational details.
     """
     kind = EventSourceKind(source.kind)
     can_manage = has_scope(role.scopes or frozenset(), "trigger:update")
@@ -152,6 +189,8 @@ def read_event_source(source: EventSource, role: Role) -> EventSourceRead:
         name=source.name,
         config=_source_config(source),
         status=TriggerStatus(source.status),
+        provisioning_status=ProvisioningStatus(source.provisioning_status),
+        provisioning_error=source.provisioning_error if can_manage else None,
         subscription_status=SubscriptionStatus(source.subscription_status),
         subscription_ref=source.subscription_ref if can_manage else None,
         endpoint_url=(
@@ -176,7 +215,9 @@ class TriggersService(BaseWorkspaceService):
     ) -> CursorPaginatedResponse[EventSourceRead]:
         """List event sources, newest first."""
         statement = select(EventSource).where(
-            EventSource.workspace_id == self.workspace_id
+            EventSource.workspace_id == self.workspace_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
         result = await paginate(
             self.session,
@@ -202,6 +243,8 @@ class TriggersService(BaseWorkspaceService):
             select(EventSource).where(
                 EventSource.workspace_id == self.workspace_id,
                 EventSource.id == source_id,
+                EventSource.deleted_at.is_(None),
+                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
             )
         )
         if source is None:
@@ -222,6 +265,7 @@ class TriggersService(BaseWorkspaceService):
             name=params.name,
             config=_stored_source_config(params.config),
             status=params.status.value,
+            provisioning_status=_initial_provisioning_status(params.config.kind).value,
             subscription_status=SubscriptionStatus.PENDING.value,
             # 256 random bits. The token routes ingest and is never rotated,
             # since the customer's subscription is bound to the URL.
@@ -284,6 +328,79 @@ class TriggersService(BaseWorkspaceService):
         await self._commit_source()
         await self.session.refresh(source)
         return source
+
+    @audit_log(
+        resource_type="event_source", action="delete", resource_id_attr="source_id"
+    )
+    async def delete_event_source(self, source_id: uuid.UUID) -> None:
+        """Delete an event source and discard its queued and stopped outbox rows.
+
+        Refused while any trigger references the source. Clears every
+        ``event_outbox`` row for the source (both queued rows with
+        ``next_attempt_at IS NOT NULL`` and stopped rows with
+        ``next_attempt_at IS NULL``) in the same transaction. Bring-your-own
+        sources are hard-deleted immediately; managed kinds with external
+        resources transition to ``deleting`` with ``deleted_at`` set for
+        asynchronous teardown.
+
+        Raises:
+            TriggerError: ``not_found`` if the workspace has no such live
+                source, or ``conflict`` if one or more triggers still use it.
+        """
+        await self._lock_config()
+        source = await self.session.scalar(
+            select(EventSource)
+            .where(
+                EventSource.workspace_id == self.workspace_id,
+                EventSource.id == source_id,
+                EventSource.deleted_at.is_(None),
+                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
+            )
+            .with_for_update()
+        )
+        if source is None:
+            raise _not_found("Event source")
+        bound_count = (
+            await self.session.scalar(
+                select(func.count())
+                .select_from(Trigger)
+                .where(
+                    Trigger.workspace_id == self.workspace_id,
+                    _source_filter(source.id),
+                )
+            )
+            or 0
+        )
+        if bound_count > 0:
+            raise _bound_triggers_conflict(bound_count)
+
+        # Clear all outbox rows for this source (both queued and stopped) in
+        # the same transaction so neither immediate delete nor async teardown
+        # leaves stale events behind.
+        await self.session.execute(
+            delete(EventOutbox).where(
+                EventOutbox.workspace_id == self.workspace_id,
+                EventOutbox.source_id == source.id,
+            )
+        )
+        if _requires_async_teardown(EventSourceKind(source.kind)):
+            source.status = TriggerStatus.OFFLINE.value
+            source.provisioning_status = ProvisioningStatus.DELETING.value
+            source.provisioning_error = None
+            source.deleted_at = datetime.now(UTC)
+        else:
+            await self.session.delete(source)
+        try:
+            await self.session.commit()
+        except IntegrityError as e:
+            await self.session.rollback()
+            if is_foreign_key_violation(e, _FK_OBJECT_STORAGE_SOURCE):
+                raise TriggerError(
+                    TriggerErrorCode.CONFLICT,
+                    "Cannot delete this event source while triggers still use it."
+                    " Delete or repoint those triggers first.",
+                ) from e
+            raise
 
     async def _commit_source(self) -> None:
         try:

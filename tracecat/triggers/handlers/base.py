@@ -38,6 +38,7 @@ from tracecat.triggers.dispatch_types import (
 )
 from tracecat.triggers.enums import (
     EventSourceKind,
+    ProvisioningStatus,
     TriggerErrorCode,
     TriggerKind,
     TriggerTargetType,
@@ -319,10 +320,17 @@ async def check_source(
             )
         return
     source = await ctx.session.scalar(
-        select(EventSource).where(
+        select(EventSource)
+        .where(
             EventSource.workspace_id == ctx.workspace_id,
             EventSource.id == source_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
+        # Share-lock the source until this transaction commits, so a concurrent
+        # delete_event_source (which locks FOR UPDATE) cannot slip past the
+        # bound-trigger check.
+        .with_for_update(read=True)
     )
     if source is None:
         raise not_found("Event source")

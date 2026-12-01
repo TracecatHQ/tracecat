@@ -33,7 +33,6 @@ from tests.database import TEST_DB_CONFIG
 from tracecat.db.models import (
     AgentPreset,
     Base,
-    EventSource,
     ObjectStorageTrigger,
     Organization,
     Trigger,
@@ -134,14 +133,19 @@ def _model_drift(engine: Engine) -> list[Any]:
         ]
 
 
-# ``event_outbox`` columns later revisions changed (1fc19228fcb7,
-# 98a1dd3d1cb8), so this revision's schema differs from the models there.
+# ``event_outbox`` and ``event_source`` columns/indexes later revisions changed
+# (1fc19228fcb7, 98a1dd3d1cb8, a4c8e2f7d103), so this revision's schema differs
+# from the models there.
 _LATER_OUTBOX_COLUMNS = frozenset({"trigger_id", "source_id", "chain"})
-_LATER_OUTBOX_KEYS = frozenset(
+_LATER_SOURCE_COLUMNS = frozenset(
+    {"provisioning_status", "provisioning_error", "deleted_at"}
+)
+_LATER_KEYS = frozenset(
     {
         "fk_event_outbox_trigger_id_workspace_id_trigger",
         "ck_event_outbox_source_or_trigger",
         "ix_event_outbox_trigger_id",
+        "ix_event_source_provisioning_work",
     }
 )
 
@@ -152,10 +156,12 @@ def _changed_later(diff: Any) -> bool:
     match first:
         case ("add_column", _, "event_outbox", column):
             return column.name in _LATER_OUTBOX_COLUMNS
+        case ("add_column", _, "event_source", column):
+            return column.name in _LATER_SOURCE_COLUMNS
         case ("modify_nullable", _, "event_outbox", column, *_):
             return column in _LATER_OUTBOX_COLUMNS
         case ("add_fk" | "add_index" | "add_constraint", item):
-            return item.name in _LATER_OUTBOX_KEYS
+            return item.name in _LATER_KEYS
     return False
 
 
@@ -201,15 +207,37 @@ def _workspaces(engine: Engine) -> tuple[uuid.UUID, uuid.UUID]:
     return ws, other_ws
 
 
-def _source(ws: uuid.UUID, topic: str = "t") -> EventSource:
-    return EventSource(
-        id=uuid.uuid4(),
-        workspace_id=ws,
-        kind="aws_sns",
-        name="bucket",
-        config={"topic_arn": f"arn:aws:sns:us-east-1:123456789012:{topic}"},
-        endpoint_token=uuid.uuid4().hex,
-    )
+# ``event_source`` as this revision created it. The model also maps lifecycle
+# columns added by a later revision (a4c8e2f7d103), which the ORM would insert
+# and select here, so these tests write and read source rows with Core.
+_SOURCE = table(
+    "event_source",
+    column("id"),
+    column("workspace_id"),
+    column("surrogate_id"),
+    column("kind"),
+    column("name"),
+    column("config", JSONB),
+    column("status"),
+    column("subscription_status"),
+    column("subscription_ref"),
+    column("endpoint_token"),
+)
+
+
+def _source(ws: uuid.UUID, topic: str = "t") -> dict[str, Any]:
+    """An event_source row to insert; ``_add`` sets its ``surrogate_id``."""
+    return {
+        "_table": _SOURCE,
+        "id": uuid.uuid4(),
+        "workspace_id": ws,
+        "kind": "aws_sns",
+        "name": "bucket",
+        "config": {"topic_arn": f"arn:aws:sns:us-east-1:123456789012:{topic}"},
+        "status": "offline",
+        "subscription_status": "pending",
+        "endpoint_token": uuid.uuid4().hex,
+    }
 
 
 def _trigger(ws: uuid.UUID) -> Trigger:
@@ -241,6 +269,7 @@ _OUTBOX = table(
 def _event(ws: uuid.UUID, source_id: uuid.UUID, key: str) -> dict[str, Any]:
     """An outbox row to insert; ``_add`` sets its ``id``."""
     return {
+        "_table": _OUTBOX,
         "kind": "object_storage",
         "workspace_id": ws,
         "source_id": source_id,
@@ -251,10 +280,19 @@ def _event(ws: uuid.UUID, source_id: uuid.UUID, key: str) -> dict[str, Any]:
 
 def _write(db: Session, row: Base | dict[str, Any]) -> None:
     if isinstance(row, dict):
-        values = {k: v for k, v in row.items() if k != "id"}
-        row["id"] = db.execute(
-            insert(_OUTBOX).values(**values).returning(_OUTBOX.c.id)
-        ).scalar_one()
+        tbl = row["_table"]
+        if tbl is _SOURCE:
+            values = {
+                k: v for k, v in row.items() if k not in ("_table", "surrogate_id")
+            }
+            row["surrogate_id"] = db.execute(
+                insert(_SOURCE).values(**values).returning(_SOURCE.c.surrogate_id)
+            ).scalar_one()
+        else:
+            values = {k: v for k, v in row.items() if k not in ("_table", "id")}
+            row["id"] = db.execute(
+                insert(_OUTBOX).values(**values).returning(_OUTBOX.c.id)
+            ).scalar_one()
     else:
         db.add(row)
         db.flush()
@@ -312,7 +350,7 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
     _add(engine, foreign_trigger)
     _refused(
         engine,
-        _settings(foreign_trigger, source.id),
+        _settings(foreign_trigger, source["id"]),
         "fk_object_storage_trigger_source_id_workspace_id_event_source",
     )
     # The source is in other_ws, so only the trigger key can refuse this row.
@@ -321,7 +359,9 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
     _refused(
         engine,
         ObjectStorageTrigger(
-            trigger_id=trigger.id, workspace_id=other_ws, source_id=foreign_source.id
+            trigger_id=trigger.id,
+            workspace_id=other_ws,
+            source_id=foreign_source["id"],
         ),
         "fk_object_storage_trigger_trigger_id_workspace_id_trigger",
     )
@@ -363,7 +403,7 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
     )
     _refused(
         engine,
-        _event(other_ws, source.id, "k" * 64),
+        _event(other_ws, source["id"], "k" * 64),
         "fk_event_outbox_source_id_workspace_id_event_source",
     )
 
@@ -371,11 +411,11 @@ def test_children_stay_in_their_parents_workspace(engine: Engine) -> None:
 def test_settings_follow_their_trigger_and_hold_their_source(engine: Engine) -> None:
     ws, _ = _workspaces(engine)
     source, trigger = _source(ws), _trigger(ws)
-    _add(engine, source, trigger, _settings(trigger, source.id))
+    _add(engine, source, trigger, _settings(trigger, source["id"]))
 
     # A source with triggers is not deleted out from under them.
     with pytest.raises(IntegrityError) as exc, Session(engine) as db, db.begin():
-        db.execute(delete(EventSource).where(EventSource.id == source.id))
+        db.execute(delete(_SOURCE).where(_SOURCE.c.id == source["id"]))
     assert (
         _violated(exc)
         == "fk_object_storage_trigger_source_id_workspace_id_event_source"
@@ -385,7 +425,14 @@ def test_settings_follow_their_trigger_and_hold_their_source(engine: Engine) -> 
         db.execute(delete(Trigger).where(Trigger.id == trigger.id))
     with Session(engine) as db:
         assert db.get(ObjectStorageTrigger, trigger.id) is None
-        assert db.get(EventSource, source.surrogate_id) is not None
+        assert (
+            db.scalar(
+                select(_SOURCE.c.id).where(
+                    _SOURCE.c.surrogate_id == source["surrogate_id"]
+                )
+            )
+            is not None
+        )
 
 
 def test_deleting_a_workspace_removes_everything(engine: Engine) -> None:
@@ -395,8 +442,8 @@ def test_deleting_a_workspace_removes_everything(engine: Engine) -> None:
         engine,
         source,
         trigger,
-        _settings(trigger, source.id),
-        _event(ws, source.id, "c" * 64),
+        _settings(trigger, source["id"]),
+        _event(ws, source["id"], "c" * 64),
     )
 
     with Session(engine) as db, db.begin():
@@ -406,8 +453,8 @@ def test_deleting_a_workspace_removes_everything(engine: Engine) -> None:
         assert (
             db.scalar(
                 select(func.count())
-                .select_from(EventSource)
-                .where(EventSource.workspace_id == ws)
+                .select_from(_SOURCE)
+                .where(_SOURCE.c.workspace_id == ws)
             )
             == 0
         )
@@ -465,14 +512,17 @@ def test_outbox_rows_are_unique_per_source_and_default_ready(engine: Engine) -> 
     ws, other_ws = _workspaces(engine)
     source, other_source = _source(ws), _source(other_ws)
     key = "a" * 64
-    first, second = _event(ws, source.id, key), _event(other_ws, other_source.id, key)
+    first, second = (
+        _event(ws, source["id"], key),
+        _event(other_ws, other_source["id"], key),
+    )
     # Another workspace subscribed to the same feed gets its own row.
     _add(engine, source, other_source, first, second)
     assert second["id"] > first["id"]
 
     _refused(
         engine,
-        _event(ws, source.id, key),
+        _event(ws, source["id"], key),
         "uq_event_outbox_source_id_occurrence_key",
     )
 
@@ -501,7 +551,7 @@ def test_outbox_rows_are_unique_per_source_and_default_ready(engine: Engine) -> 
 
     # Deleting a source drops its queued events.
     with Session(engine) as db, db.begin():
-        db.execute(delete(EventSource).where(EventSource.id == other_source.id))
+        db.execute(delete(_SOURCE).where(_SOURCE.c.id == other_source["id"]))
     with Session(engine) as db:
         assert (
             db.scalar(select(_OUTBOX.c.id).where(_OUTBOX.c.id == second["id"])) is None

@@ -1198,6 +1198,8 @@ import type {
   TriggersCreateTriggerResponse,
   TriggersCreateWebhookData,
   TriggersCreateWebhookResponse,
+  TriggersDeleteEventSourceData,
+  TriggersDeleteEventSourceResponse,
   TriggersDeleteTriggerBindingData,
   TriggersDeleteTriggerBindingResponse,
   TriggersDeleteTriggerData,
@@ -17862,6 +17864,35 @@ export const triggersUpdateEventSource = (
     mediaType: "application/json",
     errors: {
       400: "See detail.code",
+      404: "See detail.code",
+      409: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Event Source
+ * Delete an event source and discard its queued and stopped events.
+ *
+ * Refused with 409 while any trigger still references the source.
+ * @param data The data for the request.
+ * @param data.sourceId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const triggersDeleteEventSource = (
+  data: TriggersDeleteEventSourceData
+): CancelablePromise<TriggersDeleteEventSourceResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/event-sources/{source_id}",
+    path: {
+      source_id: data.sourceId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
       404: "See detail.code",
       409: "See detail.code",
       422: "Validation Error",

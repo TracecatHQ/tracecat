@@ -19,7 +19,9 @@ class ObjectCreatedEvent(BaseModel):
 
     type: Literal["object.created"] = "object.created"
     provider: Literal["aws"] = "aws"
-    account: str = Field(description="Account that owns the SNS topic")
+    account: str = Field(
+        description="Customer AWS account ID (from source settings when set, otherwise the SNS topic owner's account)"
+    )
     region: str
     bucket: str
     key: str = Field(description="Object key, URL-decoded")

@@ -16,6 +16,7 @@ import {
   triggersCreateEventSource,
   triggersCreateTrigger,
   triggersCreateTriggerBinding,
+  triggersDeleteEventSource,
   triggersDeleteTrigger,
   triggersDeleteTriggerBinding,
   triggersGetEventSource,
@@ -397,6 +398,13 @@ export function useTriggerMutations(workspaceId: string) {
     meta,
   })
 
+  const deleteEventSource = useMutation<void, TracecatApiError, string>({
+    mutationFn: async (sourceId) =>
+      await triggersDeleteEventSource({ workspaceId, sourceId }),
+    onSuccess: invalidateSources,
+    meta,
+  })
+
   return {
     createTrigger,
     updateTrigger,
@@ -406,5 +414,6 @@ export function useTriggerMutations(workspaceId: string) {
     deleteBinding,
     createEventSource,
     updateEventSource,
+    deleteEventSource,
   }
 }

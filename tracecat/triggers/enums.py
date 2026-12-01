@@ -40,6 +40,20 @@ class SubscriptionStatus(StrEnum):
     CONFIRMED = "confirmed"
 
 
+class ProvisioningStatus(StrEnum):
+    """Lifecycle state of an event source's platform-managed external resource.
+
+    Bring-your-own sources (``aws_sns``) have no platform-managed resource and
+    stay ``ready``. Managed sources start ``pending``, transition to ``ready``
+    or ``failed``, and move to ``deleting`` during asynchronous teardown.
+    """
+
+    PENDING = "pending"
+    READY = "ready"
+    FAILED = "failed"
+    DELETING = "deleting"
+
+
 class TriggerTargetType(StrEnum):
     """What a trigger binding starts."""
 
