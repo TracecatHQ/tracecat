@@ -137,6 +137,47 @@ run "managed_sns_enabled_attaches_scoped_iam_policy" {
   }
 }
 
+run "managed_sns_endpoint_follows_public_api_url_override" {
+  command = plan
+
+  plan_options {
+    target = [aws_iam_policy.managed_sns_access]
+  }
+
+  variables {
+    managed_sns_enabled = true
+    extra_environment = {
+      TRACECAT__PUBLIC_API_URL = "https://events.example.com/api//"
+    }
+  }
+
+  assert {
+    condition = anytrue([
+      for stmt in jsondecode(aws_iam_policy.managed_sns_access[0].policy).Statement :
+      stmt.Action == ["sns:Subscribe"] &&
+      try(stmt.Condition.StringLike["sns:Endpoint"], "") == "https://events.example.com/api/ingest/sns/*"
+    ])
+    error_message = "sns:Endpoint condition must derive from the effective TRACECAT__PUBLIC_API_URL override without duplicate slashes."
+  }
+}
+
+run "reject_wildcard_public_api_url_override" {
+  command = plan
+
+  plan_options {
+    target = [aws_iam_policy.managed_sns_access]
+  }
+
+  variables {
+    managed_sns_enabled = true
+    extra_environment = {
+      TRACECAT__PUBLIC_API_URL = "https://*.example.com/api"
+    }
+  }
+
+  expect_failures = [aws_iam_policy.managed_sns_access]
+}
+
 run "managed_sns_default_env_values_are_safe" {
   command = apply
 

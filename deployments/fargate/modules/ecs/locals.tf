@@ -101,6 +101,16 @@ locals {
     TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE = var.managed_sns_max_sources_per_workspace
   }
 
+  # Match the effective TRACECAT__PUBLIC_API_URL seen by api/background-worker
+  # (where var.extra_environment is merged last) and strip trailing slashes as
+  # event_source_endpoint_url() does in tracecat/triggers/types.py.
+  managed_sns_public_api_url_override = try(trimspace(var.extra_environment["TRACECAT__PUBLIC_API_URL"]), "")
+  managed_sns_effective_public_api_url = replace(
+    local.managed_sns_public_api_url_override != "" ? local.managed_sns_public_api_url_override : local.public_api_url,
+    "/\\/+$/",
+    "",
+  )
+
   api_env = [
     for k, v in merge(
       local.tracecat_common_env,

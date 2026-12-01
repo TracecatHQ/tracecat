@@ -258,12 +258,19 @@ resource "aws_iam_policy" "managed_sns_access" {
             "sns:Protocol" = "https"
           }
           StringLike = {
-            "sns:Endpoint" = "${local.public_api_url}/ingest/sns/*"
+            "sns:Endpoint" = "${local.managed_sns_effective_public_api_url}/ingest/sns/*"
           }
         }
       },
     ]
   })
+
+  lifecycle {
+    precondition {
+      condition     = startswith(local.managed_sns_effective_public_api_url, "https://") && !can(regex("[*?\\s]", local.managed_sns_effective_public_api_url))
+      error_message = "Effective TRACECAT__PUBLIC_API_URL for managed SNS must be an https:// URL without wildcards or whitespace."
+    }
+  }
 }
 
 resource "aws_iam_policy" "ui_secrets_access" {
