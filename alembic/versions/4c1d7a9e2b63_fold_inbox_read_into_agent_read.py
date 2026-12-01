@@ -9,7 +9,7 @@ The `inbox:read` scope row and its links stay so the previous app version
 keeps working during rollout. Drop them in a later contract migration.
 
 Revision ID: 4c1d7a9e2b63
-Revises: 9ee742b54399
+Revises: 7d4e2b9a6c15
 Create Date: 2026-12-01 02:40:00.000000
 """
 
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "4c1d7a9e2b63"
-down_revision: str | None = "9ee742b54399"
+down_revision: str | None = "7d4e2b9a6c15"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
