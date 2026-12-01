@@ -32,6 +32,7 @@ from tracecat.agent.session.activities import (
     LoadSessionMessagesResult,
     LoadSessionResult,
 )
+from tracecat.agent.tokens import verify_mcp_token
 from tracecat.agent.worker import (
     get_activities as get_agent_worker_activities,
 )
@@ -184,12 +185,17 @@ def create_mock_finalize_slackbot_activity(
     return mock_finalize_slackbot_activity
 
 
-def create_mock_run_agent_activity(*, output: str) -> Callable[..., Any]:
+def create_mock_run_agent_activity(
+    *,
+    output: str,
+    captured_inputs: list[AgentExecutorInput] | None = None,
+) -> Callable[..., Any]:
     @activity.defn(name="run_agent_activity")
     async def mock_run_agent_activity(
         input: AgentExecutorInput,
     ) -> AgentExecutorResult:
-        del input
+        if captured_inputs is not None:
+            captured_inputs.append(input)
         activity.heartbeat("Mock agent running")
         return AgentExecutorResult(success=True, output=output)
 
@@ -436,3 +442,72 @@ class TestDSLAgentWiring:
         assert len(captured_inputs) == 1
         assert captured_inputs[0].session_id == session_id
         assert captured_inputs[0].require_existing is True
+
+    @pytest.mark.anyio
+    @pytest.mark.integration
+    async def test_dsl_workflow_passes_action_environment_to_agent_tools(
+        self,
+        test_role: Role,
+        temporal_client: Client,
+        test_worker_factory: Callable[..., Worker],
+        agent_worker_factory: Callable[..., Worker],
+    ) -> None:
+        captured_inputs: list[AgentExecutorInput] = []
+        agent_activities = list(get_agent_worker_activities())
+        for replacement in (
+            create_mock_create_session_activity(),
+            create_mock_load_session_activity(),
+            create_mock_load_session_messages_activity(),
+            create_mock_build_tool_definitions_activity(),
+        ):
+            agent_activities = _replace_activity(agent_activities, replacement)
+        agent_activities.append(
+            create_mock_run_agent_activity(
+                output="dsl-agent-environment",
+                captured_inputs=captured_inputs,
+            )
+        )
+
+        dsl = DSLInput(
+            title="DSL agent environment wiring",
+            description="Verify ai.agent tools use the action environment",
+            entrypoint=DSLEntrypoint(ref="agent"),
+            actions=[
+                ActionStatement(
+                    ref="agent",
+                    action="ai.agent",
+                    environment="environment_a",
+                    args={
+                        "user_prompt": "Investigate this alert",
+                        "model_name": "gpt-4o-mini",
+                        "model_provider": "openai",
+                    },
+                )
+            ],
+            returns="${{ ACTIONS.agent.result }}",
+        )
+        wf_id = WorkflowUUID.new_uuid4()
+
+        async with test_worker_factory(
+            temporal_client,
+            activities=list(get_dsl_worker_activities()),
+        ):
+            async with agent_worker_factory(
+                temporal_client,
+                task_queue=config.TRACECAT__AGENT_QUEUE,
+                activities=agent_activities,
+            ):
+                result = await temporal_client.execute_workflow(
+                    DSLWorkflow.run,
+                    DSLRunArgs(dsl=dsl, role=test_role, wf_id=wf_id),
+                    id=generate_exec_id(wf_id),
+                    task_queue=config.TEMPORAL__CLUSTER_QUEUE,
+                    retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                    execution_timeout=timedelta(seconds=60),
+                )
+
+        data = await to_data(result)
+        assert data["output"] == "dsl-agent-environment"
+        assert len(captured_inputs) == 1
+        claims = verify_mcp_token(captured_inputs[0].mcp_auth_token)
+        assert claims.environment == "environment_a"
