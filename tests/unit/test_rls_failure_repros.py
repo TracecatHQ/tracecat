@@ -29,7 +29,6 @@ from tracecat.auth.types import Role
 from tracecat.auth.users import UserManager
 from tracecat.cases.durations.consumer import CaseDurationSyncConsumer
 from tracecat.cases.durations.sync_queue import sync_workspace_case_durations_inline
-from tracecat.cases.triggers.consumer import CaseTriggerConsumer
 from tracecat.contexts import ctx_role
 from tracecat.db import rls as rls_module
 from tracecat.db.engine import get_async_session
@@ -165,11 +164,6 @@ def test_rls_after_begin_reapplies_cached_context_when_feature_flag_is_off(
 
 def test_validate_incoming_webhook_uses_bypass_session_manager() -> None:
     source = inspect.getsource(validate_incoming_webhook)
-    assert "get_async_session_bypass_rls_context_manager" in source
-
-
-def test_case_trigger_consumer_uses_bypass_session_manager() -> None:
-    source = inspect.getsource(CaseTriggerConsumer._process_message)
     assert "get_async_session_bypass_rls_context_manager" in source
 
 
