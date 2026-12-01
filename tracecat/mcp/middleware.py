@@ -253,7 +253,7 @@ async def _resolve_oauth_client_name(
     return client.client_name if client is not None else None
 
 
-def get_mcp_client_id(context: MiddlewareContext) -> str:  # type: ignore[type-arg]
+def get_mcp_client_id(context: MiddlewareContext[Any]) -> str:
     """Return the rate-limit bucket key for the caller of an MCP request.
 
     Signed-in callers (OAuth or personal access token) are keyed by their email,
@@ -290,8 +290,8 @@ class MCPRateLimitingMiddleware(RateLimitingMiddleware):
 
     async def on_request(
         self,
-        context: MiddlewareContext,  # type: ignore[type-arg]
-        call_next: CallNext,  # type: ignore[type-arg]
+        context: MiddlewareContext[Any],
+        call_next: CallNext[Any, Any],
     ) -> Any:
         client_id = get_mcp_client_id(context)
         if not await self.limiters[client_id].consume():
