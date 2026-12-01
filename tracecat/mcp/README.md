@@ -159,7 +159,10 @@ a `webhook` trigger needs `workflow:read` (its `url` holds the webhook secret, a
 in `get_webhook`), and a `case_trigger` trigger needs `workflow:read` too (as in
 `get_case_trigger`). A `table` trigger needs `table:read`; it fires once per
 inserted or updated row of its table that matches its `filter` (the table
-query filter language over column names). Its table is fixed after create, and
+query filter language over column names), delivering `{"operation": "insert" | "update", "row": {...}, "previous": {...} | null}`
+to each target. `previous` is the pre-write row on updates, and `null` on
+inserts and on an upsert that updates a row another write inserted at the same
+moment. Its table is fixed after create, and
 `filter_error` is set when a column the filter uses was deleted or no longer
 fits, in which case it matches no rows. Forms are not triggers and `list_triggers` does not list
 them; `list_forms` does. `list_triggers` also filters by `status` and by

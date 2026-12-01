@@ -1287,7 +1287,12 @@ async def _table_trigger(
     return Bound(workspace_id=workspace_id, trigger=trigger)
 
 
-_TABLE_ROW = {"id": str(uuid.uuid4()), "severity": "high", "title": "x"}
+_TABLE_ROW_ID = str(uuid.uuid4())
+_TABLE_ROW = {
+    "operation": "update",
+    "row": {"id": _TABLE_ROW_ID, "severity": "high", "status": "closed"},
+    "previous": {"id": _TABLE_ROW_ID, "severity": "high", "status": "open"},
+}
 
 
 async def _enqueue_table_row(
@@ -1298,8 +1303,8 @@ async def _enqueue_table_row(
     occurrence_key: str | None = None,
     payload: dict[str, Any] | None = None,
 ) -> EventOutbox:
-    """A table event as the table write path will queue it: no source, one
-    row per matched trigger, and the row as written."""
+    """A table event as the table write path queues it: no source, one
+    row per matched trigger, carrying the operation, row and previous values."""
     row = EventOutbox(
         workspace_id=workspace_id,
         kind="table",
@@ -1353,6 +1358,31 @@ async def test_a_table_row_starts_the_bindings_of_its_trigger(
     again = await TriggerOutboxDispatcher().dispatch_batch()
     assert again.claimed == 0
     assert len(starts.workflow.await_args_list) == 1
+
+
+async def test_a_pre_deploy_flat_table_outbox_row_delivers_as_stored(
+    outbox: AsyncSession, svc_workspace: Workspace, starts: Starts
+) -> None:
+    """Rows queued in the old flat shape before deploy still dispatch cleanly."""
+    fx = await _table_trigger(outbox, svc_workspace.id)
+    await _bind_workflow(outbox, fx)
+    await _bind_agent(outbox, fx)
+    legacy = {"id": str(uuid.uuid4()), "severity": "high", "title": "legacy"}
+    row = await _enqueue_table_row(
+        outbox, svc_workspace.id, fx.trigger.id, payload=legacy
+    )
+    await outbox.commit()
+
+    result = await TriggerOutboxDispatcher().dispatch_batch()
+
+    assert (result.claimed, result.delivered, result.retrying) == (1, 1, 0)
+    assert await _row(outbox, row.id) is None
+    (wf_call,) = starts.workflow.await_args_list
+    assert wf_call.kwargs["payload"] == legacy
+    (agent_call,) = starts.agent.await_args_list
+    assert agent_call.kwargs["text"] == build_agent_message(
+        "Summarize the new file.", legacy, AGENT_TABLE_ROW_NOTICE
+    )
 
 
 async def test_a_change_matching_two_triggers_starts_each_once(

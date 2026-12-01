@@ -433,9 +433,7 @@ class BaseTablesService(BaseWorkspaceService):
         )
         visible = visible_column_names([column.name for column in table.columns])
         old_rows = (
-            select(sa.column("id"), *(sa.column(name) for name in compared))
-            .select_from(table_obj)
-            .where(target)
+            select(*self._visible_columns(table)).select_from(table_obj).where(target)
         )
         return queue_trigger_events(
             write,
@@ -1458,7 +1456,7 @@ class BaseTablesService(BaseWorkspaceService):
             ).returning(*self._visible_columns(table))
             if plan is not None:
                 old_rows = (
-                    select(sa.column("id"), *(sa.column(name) for name in compared))
+                    select(*self._visible_columns(table))
                     .select_from(table_obj)
                     .where(target)
                 )
