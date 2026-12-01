@@ -157,7 +157,50 @@ example-repo/
   ![GitLab repository tree with tracecat.json and folders for workflows, tables, variables, secret metadata, case fields, and case tags](/img/manage-platform/git-sync-repo-tree.png)
 </Frame>
 
-Exports also include agent presets, skills, case dropdowns, and case durations when the workspace has them. Tracecat excludes schedules.
+Exports also include agent presets, skills, case dropdowns, case durations, and response actions when the workspace has them. Tracecat excludes schedules.
+
+### Response actions
+
+Tracecat writes one file per [response action](/automations/cases/response-actions) under `response_actions/`, named after its title in lowercase kebab case.
+
+```yaml response_actions/isolate-endpoint.yml
+version: 1
+type: response_action
+id: 0b8d7e31-4a2f-4d0c-9c65-7f3a1e52d840
+title: Isolate endpoint
+description: Network-isolate the host on the case.
+workflow_alias: isolate_endpoint
+args:
+  severity: high
+icon: lucide:shield-check
+icon_color: "#ef4444"
+```
+
+```yaml response_actions/lookup-ip-address.yml
+version: 1
+type: response_action
+id: 6f1c2a54-9b0e-4c57-8a3d-2e7f41c0b9d2
+title: Lookup IP address
+action: tools.virustotal.lookup_ip_address
+args:
+  ip_address: ${{ TRIGGER.ip_address }}
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `title`, `description` | Display text. Optional. |
+| `workflow_alias` | Alias of the workflow to run. A push writes this when the workflow has an alias. |
+| `workflow_id` | The `id` in the workflow's `definition.yml`. A push writes this when the workflow has no alias. |
+| `action` | Registry action to run, such as a Python UDF or YAML template. |
+| `args` | Saved inputs. Optional. |
+| `icon`, `icon_color` | Workflows only. `icon_color` applies to `lucide:` icons. |
+
+- Set exactly one of `workflow_alias`, `workflow_id`, or `action`.
+- A pull imports response actions after workflows. The preview fails when a response action names a workflow that is in neither the commit nor the workspace.
+- A pull updates the existing response action for the same workflow or action in place.
+- `Push` on the `Response actions` page exports every response action and the workflows they run.
+- Tracecat keeps case tasks and run history out of the repository.
 
 ### File names and identity
 

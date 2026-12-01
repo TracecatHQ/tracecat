@@ -1,0 +1,260 @@
+import uuid
+
+import pytest
+import yaml
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.auth.types import Role
+from tracecat.db.models import ResponseAction, Workflow
+from tracecat.exceptions import TracecatValidationError
+from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.workspace_sync.adapters.base import SyncMappingService
+from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapter
+from tracecat.workspace_sync.schemas import (
+    MANIFEST_FILENAME,
+    RESPONSE_ACTION_ROOT,
+    ResponseActionResourceSpec,
+    WorkspaceManifest,
+    WorkspaceSpec,
+)
+from tracecat.workspace_sync.serialization import canonical_json_text
+from tracecat.workspace_sync.service import WorkspaceSyncService
+
+pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
+
+ACTION_NAME = "core.transform.reshape"
+
+
+class _SyncService(SyncMappingService):
+    service_name = "workspace_sync_test"
+
+
+async def _workflow(
+    session: AsyncSession, role: Role, title: str, alias: str | None = None
+) -> Workflow:
+    workflow = Workflow(
+        title=title,
+        description="",
+        status="offline",
+        workspace_id=role.workspace_id,
+        alias=alias,
+    )
+    session.add(workflow)
+    await session.flush()
+    return workflow
+
+
+async def _response_actions(session: AsyncSession, role: Role) -> list[ResponseAction]:
+    return list(
+        await session.scalars(
+            select(ResponseAction)
+            .where(ResponseAction.workspace_id == role.workspace_id)
+            .order_by(ResponseAction.created_at)
+        )
+    )
+
+
+def test_spec_requires_a_uuid_id_and_exactly_one_target() -> None:
+    spec = ResponseActionResourceSpec(
+        id="0B8D7E31-4A2F-4D0C-9C65-7F3A1E52D840", action=ACTION_NAME
+    )
+    assert spec.id == "0b8d7e31-4a2f-4d0c-9c65-7f3a1e52d840"
+
+    with pytest.raises(ValidationError, match="UUID"):
+        ResponseActionResourceSpec(id="isolate-endpoint", action=ACTION_NAME)
+    with pytest.raises(ValidationError, match="exactly one"):
+        ResponseActionResourceSpec(id=str(uuid.uuid4()))
+    with pytest.raises(ValidationError, match="exactly one"):
+        ResponseActionResourceSpec(
+            id=str(uuid.uuid4()), workflow_alias="isolate", workflow_id="wf_abc"
+        )
+    with pytest.raises(ValidationError, match="workflows only"):
+        ResponseActionResourceSpec(
+            id=str(uuid.uuid4()), action=ACTION_NAME, icon="lucide:shield"
+        )
+
+
+async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    with_alias = await _workflow(session, svc_role, "Isolate endpoint", "isolate")
+    without_alias = await _workflow(session, svc_role, "Reset credentials")
+    isolate = ResponseAction(
+        workspace_id=svc_role.workspace_id,
+        kind="workflow",
+        workflow_id=with_alias.id,
+        title="Contain Host",
+        description="Network-isolate the host.",
+        args={"severity": "high"},
+        icon="lucide:shield-check",
+        icon_color="#ef4444",
+    )
+    reset = ResponseAction(
+        workspace_id=svc_role.workspace_id,
+        kind="workflow",
+        workflow_id=without_alias.id,
+    )
+    reshape = ResponseAction(
+        workspace_id=svc_role.workspace_id,
+        kind="action",
+        action_name=ACTION_NAME,
+        title="Reshape",
+        args={"value": "${{ TRIGGER.case_id }}"},
+    )
+    session.add_all([isolate, reset, reshape])
+    await session.flush()
+
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    projection = await service.project_workspace(
+        resource_ids={ResponseActionAdapter.resource_type: set()},
+        create_missing_mappings=False,
+    )
+
+    files = {
+        path: yaml.safe_load(content)
+        for path, content in projection.files.items()
+        if path.startswith(f"{RESPONSE_ACTION_ROOT}/")
+    }
+    assert files == {
+        f"{RESPONSE_ACTION_ROOT}/contain-host.yml": {
+            "version": 1,
+            "type": "response_action",
+            "id": str(isolate.id),
+            "title": "Contain Host",
+            "description": "Network-isolate the host.",
+            "workflow_alias": "isolate",
+            "args": {"severity": "high"},
+            "icon": "lucide:shield-check",
+            "icon_color": "#ef4444",
+        },
+        f"{RESPONSE_ACTION_ROOT}/reset-credentials.yml": {
+            "version": 1,
+            "type": "response_action",
+            "id": str(reset.id),
+            "title": "Reset credentials",
+            "workflow_id": WorkflowUUID.new(without_alias.id).short(),
+        },
+        f"{RESPONSE_ACTION_ROOT}/reshape.yml": {
+            "version": 1,
+            "type": "response_action",
+            "id": str(reshape.id),
+            "title": "Reshape",
+            "action": ACTION_NAME,
+            "args": {"value": "${{ TRIGGER.case_id }}"},
+        },
+    }
+
+
+async def test_parse_and_import_creates_then_updates_in_place(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint", "isolate")
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    workflow_ra_id, action_ra_id = str(uuid.uuid4()), str(uuid.uuid4())
+    files = {
+        MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+        f"{RESPONSE_ACTION_ROOT}/isolate.yml": yaml.safe_dump(
+            {
+                "version": 1,
+                "type": "response_action",
+                "id": workflow_ra_id,
+                "title": "Contain host",
+                "workflow_alias": "isolate",
+                "icon": "logo:tools.slack",
+            }
+        ),
+        f"{RESPONSE_ACTION_ROOT}/reshape.yml": yaml.safe_dump(
+            {
+                "version": 1,
+                "type": "response_action",
+                "id": action_ra_id,
+                "title": "Reshape",
+                "action": ACTION_NAME,
+                "args": {"value": 1},
+            }
+        ),
+    }
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    snapshot, diagnostics = await service.parse_files(files, commit_sha="a" * 40)
+    assert diagnostics == []
+    assert (
+        await adapter.workflow_reference_diagnostics(
+            sync, snapshot.spec, paths=snapshot.paths
+        )
+        == []
+    )
+
+    imported = await adapter.import_specs(sync, snapshot.spec)
+    rows = {row.id: row for row in await _response_actions(session, svc_role)}
+    by_source = {item.source_id: rows[item.local_id] for item in imported}
+    assert by_source[workflow_ra_id].workflow_id == workflow.id
+    assert by_source[workflow_ra_id].title == "Contain host"
+    assert by_source[workflow_ra_id].icon == "logo:tools.slack"
+    assert by_source[action_ra_id].action_name == ACTION_NAME
+    assert by_source[action_ra_id].args == {"value": 1}
+
+    # The same target under the same id updates the row; the workflow's own
+    # title is stored as no override
+    await adapter.import_specs(
+        sync,
+        WorkspaceSpec(
+            response_actions={
+                workflow_ra_id: ResponseActionResourceSpec(
+                    id=workflow_ra_id,
+                    title="Isolate endpoint",
+                    workflow_alias="isolate",
+                )
+            }
+        ),
+    )
+    rows_after = await _response_actions(session, svc_role)
+    assert len(rows_after) == 2
+    updated = next(row for row in rows_after if row.workflow_id == workflow.id)
+    assert (updated.title, updated.icon) == (None, None)
+
+
+async def test_missing_workflow_blocks_the_pull(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    source_id = str(uuid.uuid4())
+    spec = WorkspaceSpec(
+        response_actions={
+            source_id: ResponseActionResourceSpec(
+                id=source_id, title="Isolate", workflow_alias="missing"
+            )
+        }
+    )
+    paths = {adapter.resource_type: {source_id: "response_actions/isolate.yml"}}
+
+    diagnostics = await adapter.workflow_reference_diagnostics(sync, spec, paths=paths)
+
+    assert [(d.workflow_path, d.error_type) for d in diagnostics] == [
+        ("response_actions/isolate.yml", "dependency")
+    ]
+    with pytest.raises(TracecatValidationError):
+        await adapter.import_specs(sync, spec)
+
+
+async def test_referenced_workflow_ids_cover_the_selected_response_actions(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    first = await _workflow(session, svc_role, "Isolate endpoint")
+    second = await _workflow(session, svc_role, "Reset credentials")
+    rows = [
+        ResponseAction(
+            workspace_id=svc_role.workspace_id, kind="workflow", workflow_id=wf.id
+        )
+        for wf in (first, second)
+    ]
+    session.add_all(rows)
+    await session.flush()
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+
+    assert await adapter.referenced_workflow_ids(sync, {rows[0].id}) == {first.id}
+    assert await adapter.referenced_workflow_ids(sync, set()) == {first.id, second.id}

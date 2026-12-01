@@ -372,7 +372,16 @@ function TablesActions() {
 
 function ResponseActionsHeaderActions() {
   const canManage = useScopeCheck("workflow:update") === true
-  return canManage ? <CreateResponseActionButton /> : null
+  return (
+    <>
+      <WorkspaceResourceSyncActions
+        label="response actions"
+        branchSlug="response-actions"
+        resources={["response_action"]}
+      />
+      {canManage ? <CreateResponseActionButton /> : null}
+    </>
+  )
 }
 
 function IntegrationsActions() {

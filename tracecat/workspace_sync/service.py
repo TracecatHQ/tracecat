@@ -84,6 +84,7 @@ from tracecat.workspace_sync.adapters import (
     CASE_TAG_RESOURCE_ADAPTER,
     NON_WORKFLOW_RESOURCE_ADAPTERS,
     RESOURCE_ADAPTERS_BY_TYPE,
+    RESPONSE_ACTION_RESOURCE_ADAPTER,
     SECRET_METADATA_RESOURCE_ADAPTER,
     WORKFLOW_RESOURCE_ADAPTER,
     WORKSPACE_RESOURCE_ADAPTERS,
@@ -1036,6 +1037,22 @@ class WorkspaceSyncService(SyncMappingService):
             resource_ids=resource_ids,
         )
         full_workspace_export = selection is None
+        if (
+            validate_export
+            and selection is not None
+            and SyncResourceType.RESPONSE_ACTION in selection
+        ):
+            # A push of response actions carries the workflows they run. Read
+            # paths (pull previews) project the response actions alone.
+            referenced = await RESPONSE_ACTION_RESOURCE_ADAPTER.referenced_workflow_ids(
+                self, selection[SyncResourceType.RESPONSE_ACTION]
+            )
+            selected_workflows = selection.get(SyncResourceType.WORKFLOW)
+            # An empty workflow selection already means every workflow
+            if referenced and selected_workflows is None:
+                selection[SyncResourceType.WORKFLOW] = referenced
+            elif referenced and selected_workflows:
+                selected_workflows.update(referenced)
         entitled_non_workflow_types = await self._entitled_non_workflow_types(
             full_workspace_export=full_workspace_export,
             selection=selection,
@@ -1697,6 +1714,11 @@ class WorkspaceSyncService(SyncMappingService):
                 self, correlated_mcp.presets, paths=paths
             )
         )
+        response_action_diagnostics = (
+            await RESPONSE_ACTION_RESOURCE_ADAPTER.workflow_reference_diagnostics(
+                self, snapshot.spec, paths=paths
+            )
+        )
         requested_library_skills = normalize_library_slugs(
             slug
             for spec in correlated_mcp.presets.values()
@@ -1722,6 +1744,7 @@ class WorkspaceSyncService(SyncMappingService):
                 *correlated_mcp.diagnostics,
                 *correlated_stores.diagnostics,
                 *library_diagnostics,
+                *response_action_diagnostics,
             ],
             catalog_mapping_requirements=correlated.requirements,
             mcp_integration_mapping_requirements=correlated_mcp.requirements,
@@ -1958,6 +1981,7 @@ class WorkspaceSyncService(SyncMappingService):
                                 mapping_provider=self._mapping_provider,
                                 mapping_namespace=self._mapping_namespace,
                             ).import_non_workflow_resources(import_spec)
+                        imported_before_workflows = len(imported_resources)
                         await workflow_importer.import_workflows(
                             workflows_to_import,
                             sync_schedules=sync_schedules,
@@ -1989,6 +2013,32 @@ class WorkspaceSyncService(SyncMappingService):
                                 ),
                             ]
                         )
+                        if has_non_workflow_resources:
+                            # Response actions reference workflows: import them
+                            # once the workflows and their mappings exist.
+                            imported_resources.extend(
+                                await WorkspaceResourceImportService(
+                                    session=self.session,
+                                    role=self.role,
+                                    mapping_provider=self._mapping_provider,
+                                    mapping_namespace=self._mapping_namespace,
+                                ).import_post_workflow_resources(import_spec)
+                            )
+                            await self._upsert_mappings(
+                                [
+                                    SyncMappingTarget(
+                                        resource_type=imported.resource_type.value,
+                                        source_id=imported.source_id,
+                                        source_path=paths[imported.resource_type][
+                                            imported.source_id
+                                        ],
+                                        local_id=imported.local_id,
+                                    )
+                                    for imported in imported_resources[
+                                        imported_before_workflows:
+                                    ]
+                                ]
+                            )
                 if commit:
                     await self.session.commit()
         except WorkflowImportError as e:

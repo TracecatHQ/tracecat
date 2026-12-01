@@ -13395,6 +13395,7 @@ export type SyncResourceType =
   | "case_duration"
   | "variable"
   | "secret_metadata"
+  | "response_action"
 
 export type SyncStage =
   | "fetching"

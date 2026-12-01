@@ -65,6 +65,12 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     root: "case_durations",
     summary: "Start and end anchors",
   },
+  response_action: {
+    label: "Response actions",
+    abbr: "RA",
+    root: "response_actions",
+    summary: "Target, inputs and icon",
+  },
   variable: {
     label: "Variables",
     abbr: "VR",
