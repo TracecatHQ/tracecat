@@ -143,14 +143,13 @@ function splitTagExclusion(
 ): { excludedTags: string[]; rest: Filter_Output | null } | null {
   const excludedTags = excludedTagsFromFilter(filter)
   if (excludedTags) return { excludedTags, rest: null }
-  if (!filter || !("and" in filter)) return null
+  if (!filter || !("and" in filter) || filter.and.length < 2) return null
   const lastTags = excludedTagsFromFilter(filter.and.at(-1))
   if (!lastTags) return null
-  const others = filter.and.slice(0, -1)
-  if (others.length === 0) return { excludedTags: lastTags, rest: null }
+  // Keep the outer AND even with one branch so merging restores the same tree.
   return {
     excludedTags: lastTags,
-    rest: others.length === 1 ? others[0] : { and: others },
+    rest: { and: filter.and.slice(0, -1) },
   }
 }
 

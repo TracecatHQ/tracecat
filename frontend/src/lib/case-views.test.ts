@@ -156,7 +156,7 @@ describe("viewToFilters", () => {
 
     expect(filters.tagFilter).toEqual(["noisy-alert"])
     expect(filters.tagMode).toBe("exclude")
-    expect(extraQuery).toEqual({ filters: advanced })
+    expect(extraQuery).toEqual({ filters: { and: [advanced] } })
     // Saving again stores the same tree instead of nesting the exclusion.
     expect(
       viewQueriesEqual(
@@ -413,6 +413,30 @@ describe("mergeViewQuery", () => {
     expect(
       mergeViewQuery(extraQuery, filtersToViewQuery(filters)).filters
     ).toEqual(saved)
+  })
+
+  it("preserves a saved nested AND when loading a tag exclusion", () => {
+    const advanced = {
+      and: [
+        { field: "priority", op: "eq" as const, value: "high" },
+        { field: "payload.source", op: "eq" as const, value: "edr" },
+      ],
+    }
+    const exclusion = {
+      not: { field: "tags", op: "in" as const, value: ["noisy-alert"] },
+    }
+    const query = {
+      hierarchy: "top_level" as const,
+      filters: { and: [advanced, exclusion] },
+    }
+    const { filters, extraQuery, savedQuery } = viewToFilters(
+      makeView({ query })
+    )
+    const reloaded = mergeViewQuery(extraQuery, filtersToViewQuery(filters))
+
+    expect(filters.tagFilter).toEqual(["noisy-alert"])
+    expect(reloaded.filters).toEqual(query.filters)
+    expect(viewQueriesEqual(reloaded, savedQuery)).toBe(true)
   })
 
   it("keeps a view's custom window when the filter bar sets no date", () => {
