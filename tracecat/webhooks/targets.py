@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import orjson
 from sqlalchemy import delete, func, insert, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -270,7 +271,8 @@ def _insert_chunks(events: Sequence[WebhookEvent]) -> list[list[WebhookEvent]]:
     chunk_bytes = 0
     total_bytes = 0
     for event in events:
-        size = len(store_webhook_event(event)["event"])
+        # Bytes as stored: the JSON text, encoded, inside its JSONB string.
+        size = len(orjson.dumps(store_webhook_event(event)))
         if size > MAX_EVENT_BYTES:
             raise WebhookEventsTooLargeError(
                 f"An event of the request holds {size} bytes; at most"

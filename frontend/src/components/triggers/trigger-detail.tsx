@@ -260,7 +260,10 @@ function TriggerDetailBody({
                   it and the trigger are online.
                 </p>
               </div>
-              {canUpdate === true && !fixedTargets ? (
+              {canUpdate === true &&
+              !fixedTargets &&
+              (trigger.kind !== "webhook" ||
+                hasEntitlement("trigger_targets")) ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -317,7 +320,10 @@ function TriggerDetailBody({
         </TabsContent>
         {hasOutbox ? (
           <TabsContent value="stopped-events" className="mt-0">
-            <TriggerStoppedEventsPanel events={stoppedEvents} />
+            <TriggerStoppedEventsPanel
+              events={stoppedEvents}
+              kind={trigger.kind === "webhook" ? "webhook" : "object_storage"}
+            />
           </TabsContent>
         ) : null}
       </Tabs>

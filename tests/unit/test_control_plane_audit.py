@@ -607,7 +607,11 @@ async def _key(mp: pytest.MonkeyPatch, role: Role, action: str):
         "get_webhook",
         AsyncMock(
             return_value=SimpleNamespace(
-                id=webhook_id, api_key=existing, awaitable=True, trigger_id=None
+                id=webhook_id,
+                api_key=existing,
+                status="online",
+                awaitable=True,
+                trigger_id=None,
             )
         ),
     )

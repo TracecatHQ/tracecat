@@ -217,21 +217,25 @@ function RunRow({
 }
 
 /**
- * An object storage trigger's events that stopped retrying. The page reads
- * the list on load for its tab's count and passes it in.
+ * A trigger's events that stopped retrying (object storage events, or
+ * requests to a webhook with wait mode off). The page reads the list on load
+ * for its tab's count and passes it in.
  */
 export function TriggerStoppedEventsPanel({
   events,
+  kind = "object_storage",
 }: {
   events: TriggerPagedList<TriggerStoppedEventRead>
+  /** Which kind's events these are; the description differs. */
+  kind?: "object_storage" | "webhook"
 }) {
   return (
     <section className="space-y-3">
       <div>
         <p className="text-xs text-muted-foreground">
-          Events from this trigger's source and key prefix whose targets failed
-          to start 8 times in a row. They are no longer retried. An error can
-          name another trigger's targets on the same source.
+          {kind === "webhook"
+            ? "Requests to this webhook whose targets failed to start 8 times in a row. They are no longer retried."
+            : "Events from this trigger's source and key prefix whose targets failed to start 8 times in a row. They are no longer retried. An error can name another trigger's targets on the same source."}
         </p>
       </div>
       <PagedList

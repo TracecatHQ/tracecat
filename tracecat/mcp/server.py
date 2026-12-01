@@ -7382,7 +7382,8 @@ async def create_trigger(
     `workflow:update` and `workflow:execute`, and fails if the webhook already
     is a trigger. `awaitable` is wait mode, on by default: the webhook starts
     its own workflow only and its `/wait` and `/draft` URLs work. With it off
-    (needs the `trigger_targets` plan feature), each request starts every
+    (needs the `trigger_targets` plan feature; a managed workflow's webhook
+    keeps it on), each request starts every
     online target, and `/wait` and `/draft` answer 409; add targets with
     `create_trigger_binding`. Manage its API key with the workflow's webhook.
 
@@ -7454,8 +7455,9 @@ async def update_trigger(
     sets the methods, allowlisted_cidrs, include_headers and awaitable it
     names (the rest keep their values), and its `workflow_id` must stay the
     same. Turning `awaitable` (wait mode) off needs the `trigger_targets` plan
-    feature; turning it back on needs the webhook's own workflow to be its
-    only target, so remove the others first. A
+    feature and is refused for a managed workflow's webhook; turning it back
+    on needs the webhook's own workflow to be its only target, so remove the
+    others first. A
     `case_trigger` trigger is written through its case trigger (as
     `update_case_trigger` does) the same way, with `event_types` and
     `tag_filters`; any change needs `workflow:update` on top of
