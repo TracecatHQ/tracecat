@@ -136,6 +136,9 @@ class TriggerHandler(Protocol):
     def read_scope(self) -> str | None: ...
 
     @property
+    def receive_scope(self) -> str | None: ...
+
+    @property
     def source_kinds(self) -> frozenset[EventSourceKind]: ...
 
     @property
@@ -184,6 +187,9 @@ class BaseTriggerHandler:
 
     entitlement: Entitlement | None = None
     read_scope: str | None = None
+    # A scope a live binding also needs, on top of ``read_scope``, when the
+    # kind's events carry data its settings do not (case content).
+    receive_scope: str | None = None
     source_kinds: frozenset[EventSourceKind] = frozenset()
     fixed_target_message: str | None = None
     agent_event_notice: str | None = None
