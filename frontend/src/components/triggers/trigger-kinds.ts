@@ -2,6 +2,7 @@ import {
   CalendarClockIcon,
   DatabaseIcon,
   SquarePlay,
+  Table2Icon,
   WebhookIcon,
 } from "lucide-react"
 import type { TriggerKind, TriggerRead } from "@/client"
@@ -17,6 +18,11 @@ import {
   ScheduleTriggerDetails,
 } from "@/components/triggers/schedule/schedule-trigger-details"
 import { ScheduleTriggerForm } from "@/components/triggers/schedule/schedule-trigger-form"
+import {
+  describeTableTrigger,
+  TableTriggerDetails,
+} from "@/components/triggers/table/table-trigger-details"
+import { TableTriggerForm } from "@/components/triggers/table/table-trigger-form"
 import type {
   ShownTriggerKind,
   TriggerKindDefinition,
@@ -145,6 +151,31 @@ export const TRIGGER_KINDS: Record<ShownTriggerKind, TriggerKindDefinition> = {
     sourceColumn: "Event source · key prefix",
     CreateForm: ObjectStorageTriggerForm,
     Details: ObjectStorageTriggerDetails,
+  },
+  table: {
+    kind: "table",
+    label: "Table",
+    description: "Runs for each inserted or updated table row that matches.",
+    icon: Table2Icon,
+    entitlement: "table_triggers",
+    // Not offered at all until the plan has it.
+    hiddenWhenLocked: true,
+    // As the API checks them: a table trigger's settings and events are the
+    // table's rows and columns, so creating and changing it (read back after)
+    // need table:read, which also lists the tables to pick from.
+    scopes: {
+      create: ["table:read"],
+      update: ["table:read"],
+      delete: [],
+    },
+    namePlaceholder: "New high severity alerts",
+    createdHint: "Add a target, then put the trigger online.",
+    deleteDescription:
+      "Its targets are removed too. The table and its rows stay as they are.",
+    describeSource: describeTableTrigger,
+    sourceColumn: "Table · fires on",
+    CreateForm: TableTriggerForm,
+    Details: TableTriggerDetails,
   },
 }
 

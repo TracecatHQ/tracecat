@@ -174,6 +174,9 @@ export function CreateTriggerDialog({
             <div className="space-y-2">
               {TRIGGER_KIND_LIST.map((option) => {
                 const access = kindAccess(option.entitlement)
+                if (option.hiddenWhenLocked && access !== "enabled") {
+                  return null
+                }
                 const permitted =
                   hasScopes(option.scopes.create) === true ||
                   (option.targetsEntitlement !== undefined &&
