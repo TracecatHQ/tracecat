@@ -389,6 +389,43 @@ def test_run_sync_loop_death_raises_retryable_error_and_restarts() -> None:
     assert not next_loop.is_closed()
 
 
+def test_drain_and_close_loop_cancels_callback_queued_after_loop_stopped() -> None:
+    """Work submitted after loop.stop() but before drain cancels instead of hanging."""
+    loop = asyncio.new_event_loop()
+    try:
+
+        async def never_finishes() -> None:
+            await asyncio.Event().wait()
+
+        # Enqueue on a stopped (not yet closed) loop, mirroring the window
+        # between run_forever() exiting and _thread_main detaching _loop.
+        future = asyncio.run_coroutine_threadsafe(never_finishes(), loop)
+        action._SharedIOLoop._drain_and_close_loop(loop)
+
+        assert loop.is_closed()
+        assert future.cancelled()
+    finally:
+        if not loop.is_closed():
+            loop.close()
+
+
+def test_storage_client_cache_fork_reset_clears_entries_and_recreates_lock() -> None:
+    """Fork reset drops inherited parent client entries and installs a fresh RLock."""
+    old_lock = blob_module._STORAGE_CLIENTS_LOCK
+    dummy_loop = asyncio.new_event_loop()
+    try:
+        blob_module._STORAGE_CLIENTS[dummy_loop] = blob_module._StorageClientEntry()
+        blob_module._STORAGE_CLIENT_CLOSE_HOOK_LOOPS.add(dummy_loop)
+
+        blob_module._reset_storage_client_cache_after_fork()
+
+        assert blob_module._STORAGE_CLIENTS_LOCK is not old_lock
+        assert len(blob_module._STORAGE_CLIENTS) == 0
+        assert len(blob_module._STORAGE_CLIENT_CLOSE_HOOK_LOOPS) == 0
+    finally:
+        dummy_loop.close()
+
+
 @pytest.mark.anyio
 async def test_materialize_collection_values_yields_cooperatively_on_inline_handles(
     monkeypatch: pytest.MonkeyPatch,

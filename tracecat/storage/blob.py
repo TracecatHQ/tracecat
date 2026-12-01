@@ -165,6 +165,17 @@ _STORAGE_CLIENT_CLOSE_HOOK_LOOPS: weakref.WeakSet[asyncio.AbstractEventLoop] = (
 _STORAGE_CLIENTS_LOCK = threading.RLock()
 
 
+def _reset_storage_client_cache_after_fork() -> None:
+    global _STORAGE_CLIENTS_LOCK
+    _STORAGE_CLIENTS_LOCK = threading.RLock()
+    _STORAGE_CLIENTS.clear()
+    _STORAGE_CLIENT_CLOSE_HOOK_LOOPS.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_storage_client_cache_after_fork)
+
+
 def _create_storage_client_context() -> AbstractAsyncContextManager[S3Client]:
     session = aioboto3.Session()
     # Only override TLS verification when it is explicitly disabled. Passing

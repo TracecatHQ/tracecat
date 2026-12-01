@@ -190,6 +190,10 @@ class _SharedIOLoop:
     @staticmethod
     def _drain_and_close_loop(loop: asyncio.AbstractEventLoop) -> None:
         try:
+            # Flush any run_coroutine_threadsafe callbacks queued before _loop
+            # was detached so their tasks exist before we cancel pending work.
+            loop.call_soon(loop.stop)
+            loop.run_forever()
             pending = asyncio.all_tasks(loop)
             if pending:
                 for task in pending:
