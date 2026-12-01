@@ -17,7 +17,7 @@ module.exports = {
       { tsconfig: { allowJs: true, jsx: "react-jsx", module: "commonjs" } },
     ],
   },
-  testPathIgnorePatterns: ["/node_modules/", "/.next/", "/tests/smoke/"],
+  testPathIgnorePatterns: ["/node_modules/", "/.next/"],
   transformIgnorePatterns: [
     "/node_modules/(?!(\\.pnpm|yaml|ai|@ai-sdk|@shadcn|@workflow)/)",
   ],

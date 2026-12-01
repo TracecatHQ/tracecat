@@ -20,8 +20,6 @@
     "start": "next start",
     "typecheck": "tsc --noEmit --incremental",
     "test": "jest",
-    "test:frontend-smoke": "playwright test",
-    "test:frontend-smoke:report": "playwright show-report",
     "generate-client": "pnpm generate-client-ci",
     "generate-client-ci": "uv run --directory .. scripts/openapi/generate_openapi.py /tmp/tracecat-openapi.json && openapi-ts --input /tmp/tracecat-openapi.json --output ./src/client --client axios && rm /tmp/tracecat-openapi.json",
     "upgrade:next": "pnpm add next@14 react@18 react-dom@18 && pnpm add -D eslint-config-next@14 eslint@8"
@@ -145,7 +143,6 @@
     "@biomejs/cli-darwin-arm64": "2.2.4",
     "@hey-api/openapi-ts": "0.48.3",
     "@hookform/devtools": "4.4.0",
-    "@playwright/test": "1.58.2",
     "@shadcn/helpers": "0.2.0",
     "@tailwindcss/container-queries": "0.1.1",
     "@tailwindcss/typography": "0.5.19",
