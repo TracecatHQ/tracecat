@@ -6841,7 +6841,7 @@ export type EventSourceRead = {
    */
   provisioning_status?: ProvisioningStatus
   /**
-   * Last provisioning or teardown error, if any.
+   * Last provisioning or teardown error, if any. Null for callers without trigger:update.
    */
   provisioning_error?: string | null
   subscription_status: SubscriptionStatus

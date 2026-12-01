@@ -414,7 +414,7 @@ async def test_notification_account_prefers_source_config_over_topic_account(
         (ProvisioningStatus.PENDING, False, 409, "source_offline"),
         (ProvisioningStatus.FAILED, False, 409, "source_offline"),
         (ProvisioningStatus.DELETING, False, 404, "source_not_found"),
-        (ProvisioningStatus.DELETING, True, 404, "source_not_found"),
+        (ProvisioningStatus.READY, True, 404, "source_not_found"),
     ],
     ids=["pending", "failed", "deleting", "soft-deleted"],
 )

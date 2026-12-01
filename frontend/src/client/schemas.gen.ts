@@ -22143,7 +22143,8 @@ export const $EventSourceRead = {
         },
       ],
       title: "Provisioning Error",
-      description: "Last provisioning or teardown error, if any.",
+      description:
+        "Last provisioning or teardown error, if any. Null for callers without trigger:update.",
     },
     subscription_status: {
       $ref: "#/components/schemas/SubscriptionStatus",

@@ -202,7 +202,8 @@ class EventSourceRead(Schema):
     )
     provisioning_error: str | None = Field(
         default=None,
-        description="Last provisioning or teardown error, if any.",
+        description="Last provisioning or teardown error, if any."
+        " Null for callers without trigger:update.",
     )
     subscription_status: SubscriptionStatus
     subscription_ref: str | None = Field(
