@@ -42,7 +42,6 @@ import orjson
 import yaml
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
-from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from google.protobuf.json_format import MessageToDict
 from pydantic import (
     BaseModel,
@@ -252,10 +251,10 @@ from tracecat.mcp.middleware import (
     MCPErrorHandlingMiddleware,
     MCPInputSizeLimitMiddleware,
     MCPLoggingMiddleware,
+    MCPRateLimitingMiddleware,
     MCPRequestAuditMiddleware,
     MCPTimeoutMiddleware,
     ToolRefusalLogFilter,
-    get_mcp_client_id,
 )
 from tracecat.mcp.schemas import (
     JsonPatchOperation,
@@ -2793,10 +2792,9 @@ mcp = FastMCP(
 # ---------------------------------------------------------------------------
 
 mcp.add_middleware(
-    RateLimitingMiddleware(
+    MCPRateLimitingMiddleware(
         max_requests_per_second=TRACECAT_MCP__RATE_LIMIT_RPS,
         burst_capacity=TRACECAT_MCP__RATE_LIMIT_BURST,
-        get_client_id=get_mcp_client_id,
     )
 )
 mcp.add_middleware(MCPInputSizeLimitMiddleware())
