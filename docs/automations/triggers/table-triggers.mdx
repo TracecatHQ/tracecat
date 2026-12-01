@@ -79,7 +79,7 @@ Each event has three fields:
 | `row` | The row as written, with `id`, `created_at`, `updated_at`, and every user column. |
 | `previous` | The row before the write on an update (same columns and formatting as `row`), or `null` on an insert. Also `null` on an update when two upserts create the same key at the same moment: the second one updates a row it never read. |
 
-In a workflow, read fields from `TRIGGER`: `${{ TRIGGER.operation }}`, `${{ TRIGGER.row.status }}`, and `${{ TRIGGER.previous.status }}`. A field of a `null` `previous` reads as `None`, so a comparison with it does not fail the run. Check the operation when the trigger fires on both inserts and updates:
+In a workflow, read fields from `TRIGGER`: `${{ TRIGGER.operation }}`, `${{ TRIGGER.row.status }}`, and `${{ TRIGGER.previous.status }}`. A field of a `null` `previous` reads as `None`: `==` and `!=` work with it, but `<` and `>` fail the run, and `&&` does not stop that because it evaluates both sides. Check the operation when the trigger fires on both inserts and updates:
 
 ```yaml
 run_if: ${{ TRIGGER.operation == "update" && TRIGGER.previous.status != TRIGGER.row.status }}
