@@ -32,13 +32,13 @@ _DEFAULT_EXTENSION_DIRECTORY = "/usr/local/lib/duckdb/extensions"
 _ADDRESS_SPACE_PER_THREAD = 512 * 1024 * 1024
 
 # DuckDB 2.0 starts an async I/O pool (``async_threads``, 4 x CPU count by
-# default) at connect, alongside the worker pool. Under the sandbox's RLIMIT_NPROC (64 tasks
-# by default) that leaves no room for the threads httpfs starts, so thread
-# creation fails with "Resource temporarily unavailable". Size both pools from
-# the task cap; the remainder covers httpfs threads and the Python process.
+# default) at connect, alongside the worker pool. Under the sandbox's
+# RLIMIT_NPROC (64 tasks by default) that leaves no room for the threads httpfs
+# starts, so thread creation fails with "Resource temporarily unavailable". Size
+# both pools from the task cap; the remainder covers httpfs and Python threads.
 _TASKS_PER_ASYNC_THREAD = 16
 _TASKS_PER_THREAD = 4
-_DEFAULT_ASYNC_THREADS = 32
+_MAX_ASYNC_THREADS = 32
 
 # Share of the sandbox memory budget (TRACECAT__SANDBOX_MEMORY_MB) DuckDB may
 # use before spilling to disk. The jail hides its memory cgroup, so DuckDB would
@@ -122,11 +122,10 @@ def _thread_limit() -> int | None:
     tasks, _ = resource.getrlimit(resource.RLIMIT_NPROC)
     # A loose task cap (e.g. Docker's default ulimit) must not override DuckDB's
     # own cgroup-aware CPU detection.
-    if (
-        tasks != resource.RLIM_INFINITY
-        and (by_tasks := tasks // _TASKS_PER_THREAD) < cpus
-    ):
-        caps.append(max(1, by_tasks))
+    if tasks != resource.RLIM_INFINITY:
+        by_tasks = max(1, tasks // _TASKS_PER_THREAD)
+        if by_tasks < cpus:
+            caps.append(by_tasks)
     if not caps:
         return None
     return min(*caps, cpus)
@@ -140,7 +139,7 @@ def _async_thread_limit() -> int | None:
     if soft_limit == resource.RLIM_INFINITY:
         return None
     by_task_cap = max(1, soft_limit // _TASKS_PER_ASYNC_THREAD)
-    return min(by_task_cap, _DEFAULT_ASYNC_THREADS)
+    return min(by_task_cap, _MAX_ASYNC_THREADS)
 
 
 def _memory_limit() -> str | None:
@@ -159,8 +158,9 @@ def _connect() -> duckdb.DuckDBPyConnection:
 
     Loads extensions from the preinstalled directory (see ``_extension_directory``)
     instead of autoinstalling over the network when that directory is available.
-    Caps the thread pool to the address-space and task limits (see ``_thread_limit``) and
-    the async I/O pool to the task limit (see ``_async_thread_limit``). Inside a
+    Caps the thread pool to the address-space and task limits (see
+    ``_thread_limit``) and the async I/O pool to the task limit (see
+    ``_async_thread_limit``). Inside a
     sandbox, limits memory to the sandbox budget (see ``_memory_limit``) so
     large queries spill to disk instead of being OOM-killed.
     """

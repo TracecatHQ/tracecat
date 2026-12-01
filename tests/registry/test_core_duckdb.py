@@ -198,11 +198,11 @@ def test_thread_limit_scales_with_address_space_cap(
 @pytest.mark.parametrize(
     ("address_space_mib", "nproc", "cpus", "expected"),
     [
-        (None, 64, 128, 16),
-        (None, 64, 8, None),
-        (None, 96374, 14, None),
-        (None, 8, 16, 2),
-        (2048, 64, 128, 4),
+        pytest.param(None, 64, 128, 16, id="task-cap-binds"),
+        pytest.param(None, 64, 8, None, id="cpus-below-task-cap"),
+        pytest.param(None, 96374, 14, None, id="docker-default-ulimit"),
+        pytest.param(None, 8, 16, 2, id="tight-task-cap"),
+        pytest.param(2048, 64, 128, 4, id="address-space-cap-tighter"),
     ],
 )
 def test_thread_limit_respects_task_cap(
@@ -214,7 +214,9 @@ def test_thread_limit_respects_task_cap(
 ) -> None:
     resource = duckdb_action.resource
     infinity = resource.RLIM_INFINITY
-    address_space = infinity if address_space_mib is None else address_space_mib << 20
+    address_space = (
+        infinity if address_space_mib is None else address_space_mib * 1024 * 1024
+    )
 
     def getrlimit(which: int) -> tuple[int, int]:
         if which == resource.RLIMIT_NPROC:

@@ -78,6 +78,7 @@ RUN python -m compileall -q -j0 --invalidation-mode checked-hash \
 # The legacy DuckDB CLI only installs its version's extensions and is then
 # removed; the CLI wrapper and init script stay on DUCKDB_VERSION. Its json
 # extension is skipped because the legacy Python package links json statically.
+# The init script fixes CLI thread pools to fit the sandbox's 64-task cap.
 RUN set -eu; \
     arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     case "${arch}" in \
