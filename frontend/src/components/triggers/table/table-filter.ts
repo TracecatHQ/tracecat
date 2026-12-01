@@ -245,6 +245,14 @@ function rowFromNode(node: AnyFilter): ConditionDraft | null {
     return null
   }
   const scalars = Array.isArray(node.value) ? node.value : [node.value]
+  // The value inputs are one line each (and list entries one per line), so a
+  // text value with a line break can't survive an edit: keep such a filter
+  // as stored. Browsers turn "\r" and "\r\n" into "\n" in a textarea too.
+  if (
+    scalars.some((value) => typeof value === "string" && /[\r\n]/.test(value))
+  ) {
+    return null
+  }
   const stored = new Map<string, AnyScalar>()
   for (const scalar of scalars) {
     if (scalar !== null && scalar !== undefined) {
@@ -253,14 +261,9 @@ function rowFromNode(node: AnyFilter): ConditionDraft | null {
   }
   const row = { ...emptyCondition(), field: node.field, op: node.op, stored }
   if (Array.isArray(node.value)) {
-    // A text list is edited one value per line, so a value that is empty or
-    // holds a line break can't survive an edit: keep such a filter as stored.
-    // A textarea turns "\r" and "\r\n" into "\n" too.
-    const lineSafe = node.value.every(
-      (value) =>
-        typeof value !== "string" || (value !== "" && !/[\r\n]/.test(value))
-    )
-    if (!lineSafe) {
+    // An empty line is dropped from a text list, so an empty value can't
+    // survive an edit either.
+    if (node.value.some((value) => value === "")) {
       return null
     }
     return { ...row, values: node.value.map(toText), storedList: node.value }
@@ -288,8 +291,8 @@ function listValues(condition: ConditionDraft): string[] {
 
 /**
  * The builder state for a stored filter, or `null` when the builder can't
- * edit its shape (nested groups, a `not` other than "is not empty", or a
- * list value that is empty or holds a line break).
+ * edit its shape (nested groups, a `not` other than "is not empty", a text
+ * value with a line break, or an empty list value).
  */
 export function draftFromFilter(
   filter: AnyFilter | null | undefined

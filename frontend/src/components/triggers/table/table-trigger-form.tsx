@@ -327,9 +327,9 @@ function FilterField({
       <div className="space-y-2 rounded-md border px-3 py-2">
         <p className="font-mono text-xs">{describeFilter(storedFilter)}</p>
         <p className="text-xs text-muted-foreground">
-          This form can&apos;t edit this filter: it has nested groups, or a list
-          value that is empty or spans lines. It stays as it is unless you
-          replace it.
+          This form can&apos;t edit this filter: it has nested groups, a text
+          value that spans lines, or an empty value in a list. It stays as it is
+          unless you replace it.
         </p>
         <Button
           type="button"
