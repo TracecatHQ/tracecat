@@ -77,15 +77,15 @@ Each event has three fields:
 | -- | -- |
 | `operation` | `"insert"` or `"update"`. An upsert reports the operation it performed. |
 | `row` | The row as written, with `id`, `created_at`, `updated_at`, and every user column. |
-| `previous` | The row before the write on an update (same columns and formatting as `row`), or `null` on an insert. |
+| `previous` | The row before the write on an update (same columns and formatting as `row`), or `null` on an insert. Also `null` on an update when two upserts create the same key at the same moment: the second one updates a row it never read. |
 
-In a workflow, read fields from `TRIGGER`: `${{ TRIGGER.operation }}`, `${{ TRIGGER.row.status }}`, and `${{ TRIGGER.previous.status }}`. Guard `TRIGGER.previous` when the trigger fires on both inserts and updates, because `TRIGGER.previous` is `null` on inserts:
+In a workflow, read fields from `TRIGGER`: `${{ TRIGGER.operation }}`, `${{ TRIGGER.row.status }}`, and `${{ TRIGGER.previous.status }}`. A field of a `null` `previous` reads as `None`, so a comparison with it does not fail the run. Check the operation when the trigger fires on both inserts and updates:
 
 ```yaml
 run_if: ${{ TRIGGER.operation == "update" && TRIGGER.previous.status != TRIGGER.row.status }}
 ```
 
-An agent target receives the same JSON object inside its trigger event block. Table values come from whoever writes to the table; treat both `row` and `previous` as untrusted data.
+An agent target receives the same JSON object inside its trigger event block. Table values come from whoever writes to the table; treat both `row` and `previous` as untrusted data. Overwriting a value sends the old value to every matching trigger's targets in `previous`, so a value you clear from the table stays in those runs.
 
 ### Insert
 

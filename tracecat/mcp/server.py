@@ -7412,8 +7412,9 @@ async def create_trigger(
     "filter": ...}`, each inserted or updated row of the table that matches
     `filter` starts every bound target once, with `{"operation": "insert" |
     "update", "row": {...}, "previous": {...} | null}` as its input (`previous`
-    holds the pre-write row on updates and `null` on inserts; an upsert reports
-    the operation it performed). `filter` uses the filter language of table
+    holds the pre-write row on updates, and `null` on inserts and on an upsert
+    that updates a row another write inserted at the same moment; an upsert
+    reports the operation it performed). `filter` uses the filter language of table
     queries over the table's column names (and `created_at`, `updated_at`), for
     example
     `{"and": [{"field": "severity", "op": "eq", "value": "high"}]}`; omit it to
