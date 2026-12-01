@@ -25,7 +25,7 @@ from tracecat.agent.common.types import MCPServerConfig
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.auth.types import Role
 from tracecat.common import is_iterable
-from tracecat.concurrency import cooperative
+from tracecat.concurrency import cooperative_every
 from tracecat.contexts import ctx_role
 from tracecat.dsl.common import (
     MAX_LOOP_ITERATIONS,
@@ -108,6 +108,7 @@ from tracecat.validation.schemas import ValidationDetail
 
 _RUN_SYNC_POLL_INTERVAL_SECONDS = 0.5
 _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS = 30.0
+_COLLECTION_LOOP_YIELD_EVERY = 64
 
 
 class SubflowDefinitionNotFoundError(UserError):
@@ -581,7 +582,9 @@ async def _store_collection_as_refs(prefix: str, items: list[Any]) -> Collection
     """Store collection items as StoredObject handles and persist refs in chunks."""
     storage = get_object_storage()
     refs: list[dict[str, Any]] = []
-    async for i, item in cooperative(enumerate(items)):
+    async for i, item in cooperative_every(
+        enumerate(items), every=_COLLECTION_LOOP_YIELD_EVERY
+    ):
         stored = await storage.store(collection_item_key(prefix, i), item)
         refs.append(_dump_chunk_ref(stored))
     return await store_collection(prefix, refs, element_kind="stored_object")
@@ -1047,7 +1050,9 @@ class DSLActivities:
         storage = get_object_storage()
         if config.TRACECAT__RESULT_EXTERNALIZATION_ENABLED:
             refs: list[dict[str, Any]] = []
-            async for i, obj in cooperative(enumerate(input.collection)):
+            async for i, obj in cooperative_every(
+                enumerate(input.collection), every=_COLLECTION_LOOP_YIELD_EVERY
+            ):
                 with activity_error_boundary(_materialization_error_classification):
                     value = await storage.retrieve(obj)
                 with activity_error_boundary(_result_persistence_error_classification):
@@ -1064,7 +1069,9 @@ class DSLActivities:
 
         values: list[Any] = []
         with activity_error_boundary(_materialization_error_classification):
-            async for obj in cooperative(input.collection):
+            async for obj in cooperative_every(
+                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
+            ):
                 values.append(await storage.retrieve(obj))
         return InlineObject(data=values, typename="list")
 
@@ -1084,7 +1091,9 @@ class DSLActivities:
         storage = get_object_storage()
         values: list[Any] = []
         with activity_error_boundary(_materialization_error_classification):
-            async for obj in cooperative(input.collection):
+            async for obj in cooperative_every(
+                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
+            ):
                 values.append(await storage.retrieve(obj))
 
         if input.drop_nulls:

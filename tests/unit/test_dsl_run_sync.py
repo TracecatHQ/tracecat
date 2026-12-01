@@ -263,12 +263,13 @@ async def test_store_collection_as_refs_yields_cooperatively(
 
     ticker = asyncio.create_task(concurrent_ticker())
     try:
-        await action._store_collection_as_refs("prefix", list(range(50)))
+        item_count = action._COLLECTION_LOOP_YIELD_EVERY * 10
+        await action._store_collection_as_refs("prefix", list(range(item_count)))
     finally:
         done = True
         await ticker
 
-    assert ticks_during_store >= 25
+    assert ticks_during_store >= 5
 
 
 def test_storage_client_pool_size_and_idempotent_retry_policy() -> None:
