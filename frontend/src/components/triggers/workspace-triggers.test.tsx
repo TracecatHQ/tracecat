@@ -7,6 +7,7 @@ import {
   triggersCreateEventSource,
   triggersCreateTrigger,
   triggersCreateTriggerBinding,
+  triggersDeleteEventSource,
   triggersGetEventSource,
   triggersGetTrigger,
   triggersGetWebhook,
@@ -18,12 +19,14 @@ import {
 } from "@/client"
 import { AddTargetDialog } from "@/components/triggers/add-target-dialog"
 import { CreateTriggerDialog } from "@/components/triggers/create-trigger-dialog"
+import { EventSourcePanel } from "@/components/triggers/object-storage/event-source-panel"
 import {
   describeEventSource,
   EVENT_SOURCE_PROVIDER_LIST,
   getEventSourceProvider,
   shellQuote,
 } from "@/components/triggers/object-storage/event-source-providers"
+import { EventSourcesButton } from "@/components/triggers/object-storage/event-sources-dialog"
 import { describeSchedule } from "@/components/triggers/schedule/schedule-trigger-details"
 import { TriggerDetail } from "@/components/triggers/trigger-detail"
 import { describeWebhook } from "@/components/triggers/webhook/webhook-trigger-details"
@@ -40,6 +43,7 @@ jest.mock("@/client", () => ({
   triggersCreateEventSource: jest.fn(),
   triggersCreateTrigger: jest.fn(),
   triggersCreateTriggerBinding: jest.fn(),
+  triggersDeleteEventSource: jest.fn(),
   triggersGetEventSource: jest.fn(),
   triggersGetTrigger: jest.fn(),
   triggersGetWebhook: jest.fn(),
@@ -108,6 +112,8 @@ const SOURCE: EventSourceRead = {
     topic_arn: "arn:aws:sns:us-east-1:123456789012:uploads",
   },
   status: "online",
+  provisioning_status: "ready",
+  provisioning_error: null,
   subscription_status: "pending",
   subscription_ref: null,
   endpoint_url: "https://tracecat.example.com/api/ingest/sns/token",
@@ -1329,6 +1335,166 @@ describe("EventSourcePanel for an unknown provider", () => {
       await screen.findByText(/can't show setup steps for gcs_pubsub sources/)
     ).toBeInTheDocument()
     expect(screen.getByText("gcs_pubsub")).toBeInTheDocument()
+  })
+})
+
+describe("EventSourcePanel delete and provisioning status", () => {
+  it("confirms deletion with bound-trigger and queued-event warning, and deletes when allowed", async () => {
+    const user = userEvent.setup()
+    const onDeleted = jest.fn()
+    jest.mocked(triggersGetEventSource).mockResolvedValue(SOURCE)
+    jest.mocked(triggersDeleteEventSource).mockResolvedValue(undefined)
+
+    renderWithClient(
+      <EventSourcePanel
+        workspaceId="workspace-1"
+        sourceId={SOURCE.id}
+        onDeleted={onDeleted}
+      />
+    )
+
+    const deleteButton = await screen.findByRole("button", {
+      name: `Delete ${SOURCE.name}`,
+    })
+    await user.click(deleteButton)
+
+    expect(
+      await screen.findByText(`Delete ${SOURCE.name}?`)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Queued and stopped events for this source will be discarded/
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/can't delete a source while any trigger uses it/)
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Delete" }))
+
+    await waitFor(() =>
+      expect(triggersDeleteEventSource).toHaveBeenCalledWith({
+        workspaceId: "workspace-1",
+        sourceId: SOURCE.id,
+      })
+    )
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+    expect(toast).toHaveBeenCalledWith({ title: "Event source deleted" })
+  })
+
+  it("shows the API conflict message when bound triggers block deletion", async () => {
+    const user = userEvent.setup()
+    const onDeleted = jest.fn()
+    jest.mocked(triggersGetEventSource).mockResolvedValue(SOURCE)
+    jest.mocked(triggersDeleteEventSource).mockRejectedValue(
+      Object.assign(new Error("Conflict"), {
+        status: 409,
+        body: {
+          detail: {
+            code: "conflict",
+            message:
+              "Cannot delete this event source while 1 trigger uses it. Delete or repoint those triggers first.",
+          },
+        },
+      })
+    )
+
+    renderWithClient(
+      <EventSourcePanel
+        workspaceId="workspace-1"
+        sourceId={SOURCE.id}
+        onDeleted={onDeleted}
+      />
+    )
+
+    await user.click(
+      await screen.findByRole("button", { name: `Delete ${SOURCE.name}` })
+    )
+    await user.click(await screen.findByRole("button", { name: "Delete" }))
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Couldn't delete the event source",
+          description: expect.stringContaining("1 trigger uses it"),
+          variant: "destructive",
+        })
+      )
+    )
+    expect(onDeleted).not.toHaveBeenCalled()
+  })
+
+  it("hides the delete button without trigger:delete", async () => {
+    scopes = { "trigger:read": true, "trigger:update": true }
+    jest.mocked(triggersGetEventSource).mockResolvedValue(SOURCE)
+
+    renderWithClient(
+      <EventSourcePanel workspaceId="workspace-1" sourceId={SOURCE.id} />
+    )
+
+    expect(await screen.findByText(SOURCE.name)).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: `Delete ${SOURCE.name}` })
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows non-ready provisioning status and provisioning error", async () => {
+    jest.mocked(triggersGetEventSource).mockResolvedValue({
+      ...SOURCE,
+      provisioning_status: "failed",
+      provisioning_error: "Region is not enabled for this account",
+    })
+
+    renderWithClient(
+      <EventSourcePanel workspaceId="workspace-1" sourceId={SOURCE.id} />
+    )
+
+    expect(await screen.findByText("Provisioning failed")).toBeInTheDocument()
+    expect(
+      screen.getByText("Region is not enabled for this account")
+    ).toBeInTheDocument()
+  })
+})
+
+describe("EventSourcesButton and EventSourcesDialog", () => {
+  it("stays closed without fetching, lists sources on open, and deletes an unbound source", async () => {
+    const user = userEvent.setup()
+    jest
+      .mocked(triggersListEventSources)
+      .mockResolvedValue({ items: [SOURCE], has_more: false })
+    jest.mocked(triggersGetEventSource).mockResolvedValue(SOURCE)
+    jest.mocked(triggersDeleteEventSource).mockResolvedValue(undefined)
+
+    renderWithClient(<EventSourcesButton />)
+
+    const triggerButton = screen.getByRole("button", { name: "Event sources" })
+    expect(triggersListEventSources).not.toHaveBeenCalled()
+
+    await user.click(triggerButton)
+    const sourceRow = await screen.findByRole("button", {
+      name: new RegExp(SOURCE.name),
+    })
+    await user.click(sourceRow)
+
+    const deleteButton = await screen.findByRole("button", {
+      name: `Delete ${SOURCE.name}`,
+    })
+    // Refetch after delete returns empty list.
+    jest
+      .mocked(triggersListEventSources)
+      .mockResolvedValue({ items: [], has_more: false })
+    await user.click(deleteButton)
+    await user.click(await screen.findByRole("button", { name: "Delete" }))
+
+    expect(await screen.findByText(/No event sources yet/)).toBeInTheDocument()
+  })
+
+  it("is hidden without the object_triggers entitlement", () => {
+    entitled = false
+    renderWithClient(<EventSourcesButton />)
+    expect(
+      screen.queryByRole("button", { name: "Event sources" })
+    ).not.toBeInTheDocument()
   })
 })
 

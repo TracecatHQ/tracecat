@@ -13,17 +13,22 @@ from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.db.models import (
     AgentPreset,
+    EventOutbox,
+    EventSource,
     ObjectStorageTrigger,
     Trigger,
     TriggerBinding,
     Workflow,
     Workspace,
 )
+from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams, PaginationError
+from tracecat.triggers import service as triggers_service
 from tracecat.triggers.enums import (
     EventSourceKind,
+    ProvisioningStatus,
     SubscriptionStatus,
     TriggerErrorCode,
     TriggerKind,
@@ -152,6 +157,8 @@ async def test_create_event_source_gives_a_stable_unguessable_url(
     read = read_event_source(source, service.role)
 
     assert read.status is TriggerStatus.OFFLINE
+    assert read.provisioning_status is ProvisioningStatus.READY
+    assert read.provisioning_error is None
     assert read.subscription_status is SubscriptionStatus.PENDING
     assert read.config == _sns()
     assert len(source.endpoint_token) >= 43
@@ -304,6 +311,214 @@ async def test_list_event_sources_pages_newest_first(service: TriggersService) -
 
     assert [s.name for s in first.items] == ["s2", "s1"]
     assert [s.name for s in second.items] == ["s0"]
+
+
+async def test_delete_event_source_refused_while_triggers_are_bound(
+    service: TriggersService,
+    session: AsyncSession,
+) -> None:
+    source = await service.create_event_source(
+        EventSourceCreate(name="bucket", config=_sns())
+    )
+    other_source = await service.create_event_source(
+        EventSourceCreate(name="other-bucket", config=_sns(f"{TOPIC}-other"))
+    )
+    trigger_1 = await service.create_trigger(
+        TriggerCreate(
+            name="uploads-1",
+            config=ObjectStorageTriggerConfig(
+                kind=TriggerKind.OBJECT_STORAGE, source_id=source.id, key_prefix="a/"
+            ),
+        )
+    )
+    trigger_2 = await service.create_trigger(
+        TriggerCreate(
+            name="uploads-2",
+            config=ObjectStorageTriggerConfig(
+                kind=TriggerKind.OBJECT_STORAGE, source_id=source.id, key_prefix="b/"
+            ),
+        )
+    )
+
+    with pytest.raises(TriggerError) as exc:
+        await service.delete_event_source(source.id)
+    assert exc.value.code is TriggerErrorCode.CONFLICT
+    assert "2 triggers use it" in str(exc.value)
+
+    # Removing one trigger still leaves one bound.
+    await service.delete_trigger(trigger_1.id)
+    with pytest.raises(TriggerError) as exc:
+        await service.delete_event_source(source.id)
+    assert exc.value.code is TriggerErrorCode.CONFLICT
+    assert "1 trigger uses it" in str(exc.value)
+
+    # Repointing the last trigger frees the source for deletion.
+    await service.update_trigger(
+        trigger_2.id,
+        TriggerUpdate(
+            config=ObjectStorageTriggerConfig(
+                kind=TriggerKind.OBJECT_STORAGE,
+                source_id=other_source.id,
+                key_prefix="b/",
+            )
+        ),
+    )
+    await service.delete_event_source(source.id)
+
+    with pytest.raises(TriggerError) as exc:
+        await service.get_event_source(source.id)
+    assert exc.value.code is TriggerErrorCode.NOT_FOUND
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == source.id))
+        )
+        is None
+    )
+    # Hard delete for aws_sns lets the workspace register the same topic again.
+    recreated = await service.create_event_source(
+        EventSourceCreate(name="bucket-again", config=_sns())
+    )
+    assert recreated.id != source.id
+
+
+async def test_delete_event_source_clears_queued_and_stopped_outbox_rows(
+    service: TriggersService,
+    session: AsyncSession,
+) -> None:
+    source = await service.create_event_source(
+        EventSourceCreate(name="bucket", config=_sns())
+    )
+    survivor = await service.create_event_source(
+        EventSourceCreate(name="survivor", config=_sns(f"{TOPIC}-survivor"))
+    )
+    queued_row = EventOutbox(
+        workspace_id=source.workspace_id,
+        kind=TriggerKind.OBJECT_STORAGE.value,
+        source_id=source.id,
+        occurrence_key="1" * 64,
+        payload={"bucket": "b", "key": "queued.json"},
+    )
+    stopped_row = EventOutbox(
+        workspace_id=source.workspace_id,
+        kind=TriggerKind.OBJECT_STORAGE.value,
+        source_id=source.id,
+        occurrence_key="2" * 64,
+        payload={"bucket": "b", "key": "stopped.json"},
+        next_attempt_at=None,
+        attempts=5,
+        last_error="exhausted",
+    )
+    survivor_row = EventOutbox(
+        workspace_id=survivor.workspace_id,
+        kind=TriggerKind.OBJECT_STORAGE.value,
+        source_id=survivor.id,
+        occurrence_key="3" * 64,
+        payload={"bucket": "b", "key": "keep.json"},
+    )
+    session.add_all([queued_row, stopped_row, survivor_row])
+    await session.commit()
+
+    await service.delete_event_source(source.id)
+
+    remaining = (
+        await session.scalars(
+            select(EventOutbox.occurrence_key).where(
+                EventOutbox.workspace_id == source.workspace_id
+            )
+        )
+    ).all()
+    assert remaining == ["3" * 64]
+
+
+async def test_delete_event_source_async_teardown_soft_deletes_and_clears_outbox(
+    service: TriggersService,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = await service.create_event_source(
+        EventSourceCreate(
+            name="managed-like", config=_sns(), status=TriggerStatus.ONLINE
+        )
+    )
+    source_id = source.id
+    session.add_all(
+        [
+            EventOutbox(
+                workspace_id=source.workspace_id,
+                kind=TriggerKind.OBJECT_STORAGE.value,
+                source_id=source_id,
+                occurrence_key="a" * 64,
+                payload={"bucket": "b", "key": "queued.json"},
+            ),
+            EventOutbox(
+                workspace_id=source.workspace_id,
+                kind=TriggerKind.OBJECT_STORAGE.value,
+                source_id=source_id,
+                occurrence_key="b" * 64,
+                payload={"bucket": "b", "key": "stopped.json"},
+                next_attempt_at=None,
+                attempts=5,
+                last_error="exhausted",
+            ),
+        ]
+    )
+    await session.commit()
+
+    monkeypatch.setattr(triggers_service, "_requires_async_teardown", lambda _: True)
+    await service.delete_event_source(source_id)
+
+    # Hidden from normal reads, lists, deletes, and trigger creation.
+    assert (await service.list_event_sources(PageParams())).items == []
+    with pytest.raises(TriggerError) as exc:
+        await service.get_event_source(source_id)
+    assert exc.value.code is TriggerErrorCode.NOT_FOUND
+    with pytest.raises(TriggerError) as exc:
+        await service.delete_event_source(source_id)
+    assert exc.value.code is TriggerErrorCode.NOT_FOUND
+    with pytest.raises(TriggerError) as exc:
+        await service.create_trigger(
+            TriggerCreate(
+                name="late",
+                config=ObjectStorageTriggerConfig(
+                    kind=TriggerKind.OBJECT_STORAGE, source_id=source_id
+                ),
+            )
+        )
+    assert exc.value.code is TriggerErrorCode.NOT_FOUND
+
+    # Outbox rows are gone, while the tombstone remains for the async reconciler.
+    assert (
+        await session.scalars(
+            select(EventOutbox.id).where(EventOutbox.source_id == source_id)
+        )
+    ).all() == []
+    tombstone = await session.scalar(
+        with_deleted(select(EventSource).where(EventSource.id == source_id))
+    )
+    assert tombstone is not None
+    assert tombstone.deleted_at is not None
+    assert tombstone.status == TriggerStatus.OFFLINE.value
+    assert tombstone.provisioning_status == ProvisioningStatus.DELETING.value
+    assert tombstone.provisioning_error is None
+
+
+async def test_delete_event_source_is_workspace_scoped_and_checks_existence(
+    service: TriggersService, other_service: TriggersService
+) -> None:
+    source = await service.create_event_source(
+        EventSourceCreate(name="mine", config=_sns())
+    )
+
+    with pytest.raises(TriggerError) as exc:
+        await other_service.delete_event_source(source.id)
+    assert exc.value.code is TriggerErrorCode.NOT_FOUND
+
+    with pytest.raises(TriggerError) as exc:
+        await service.delete_event_source(uuid.uuid4())
+    assert exc.value.code is TriggerErrorCode.NOT_FOUND
+
+    # Original source is untouched.
+    assert (await service.get_event_source(source.id)).id == source.id
 
 
 # ----- Triggers -----

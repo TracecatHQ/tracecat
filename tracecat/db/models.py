@@ -103,7 +103,11 @@ from tracecat.managed_resources.enums import (
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.tiers.types import EntitlementsDict
-from tracecat.triggers.enums import SubscriptionStatus, TriggerStatus
+from tracecat.triggers.enums import (
+    ProvisioningStatus,
+    SubscriptionStatus,
+    TriggerStatus,
+)
 from tracecat.workspaces.schemas import WorkspaceSettings
 
 _UNSET = object()
@@ -2261,7 +2265,7 @@ class FormFile(WorkspaceModel):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
-class EventSource(WorkspaceModel):
+class EventSource(SoftDeleteMixin, WorkspaceModel):
     """A configured inbound feed of events, such as a customer's SNS topic.
 
     ``kind`` says how events arrive and are verified; ``config`` holds that
@@ -2269,6 +2273,12 @@ class EventSource(WorkspaceModel):
     ``{"topic_arn": ...}``, the only topic the source accepts. Several triggers
     can read one source, so a feed needs one subscription however many
     triggers use it.
+
+    ``provisioning_status`` and ``provisioning_error`` track the lifecycle of
+    platform-managed external resources (such as managed SNS topics), while
+    ``deleted_at`` (via ``SoftDeleteMixin``) enables asynchronous teardown for
+    managed kinds. Bring-your-own ``aws_sns`` sources always stay ``ready`` and
+    are hard-deleted immediately.
     """
 
     __tablename__ = "event_source"
@@ -2282,6 +2292,13 @@ class EventSource(WorkspaceModel):
             text("(config ->> 'topic_arn')"),
             unique=True,
             postgresql_where=text("kind = 'aws_sns'"),
+        ),
+        # Reconciler work queue: only sources needing provisioning or teardown.
+        Index(
+            "ix_event_source_provisioning_work",
+            "provisioning_status",
+            "updated_at",
+            postgresql_where=text("provisioning_status IN ('pending', 'deleting')"),
         ),
     )
 
@@ -2299,6 +2316,22 @@ class EventSource(WorkspaceModel):
     )
     status: Mapped[str] = mapped_column(
         String(16), default=TriggerStatus.OFFLINE.value, nullable=False
+    )
+    provisioning_status: Mapped[str] = mapped_column(
+        String(16),
+        default=ProvisioningStatus.READY.value,
+        server_default=ProvisioningStatus.READY.value,
+        nullable=False,
+        doc=(
+            "Lifecycle state of any platform-managed external resource "
+            "(pending, ready, failed, deleting). Bring-your-own sources stay ready."
+        ),
+    )
+    provisioning_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        default=None,
+        doc="Last error from provisioning or tearing down an external resource.",
     )
     subscription_status: Mapped[str] = mapped_column(
         String(16), default=SubscriptionStatus.PENDING.value, nullable=False

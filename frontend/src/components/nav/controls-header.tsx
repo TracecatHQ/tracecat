@@ -112,6 +112,7 @@ import { TableSearchBadge } from "@/components/tables/table-search-badge"
 import { TableSearchProvider } from "@/components/tables/table-search-context"
 import { CreateTagDialog } from "@/components/tags/create-tag-dialog"
 import { CreateTriggerButton } from "@/components/triggers/create-trigger-dialog"
+import { EventSourcesButton } from "@/components/triggers/object-storage/event-sources-dialog"
 import { CreateTunnelButton } from "@/components/tunnels/workspace-tunnels"
 import { useQueryClient } from "@/lib/query"
 import { groupLibraryProviders } from "@/lib/skill-library"
@@ -2858,7 +2859,12 @@ function getPageConfig(
     }
     return {
       title: "Triggers",
-      actions: <CreateTriggerButton />,
+      actions: (
+        <>
+          <EventSourcesButton />
+          <CreateTriggerButton />
+        </>
+      ),
     }
   }
 

@@ -22127,6 +22127,24 @@ export const $EventSourceRead = {
     status: {
       $ref: "#/components/schemas/TriggerStatus",
     },
+    provisioning_status: {
+      $ref: "#/components/schemas/ProvisioningStatus",
+      description:
+        "Provisioning state of any platform-managed external resource (pending, ready, failed, deleting). Bring-your-own sources are always ready.",
+      default: "ready",
+    },
+    provisioning_error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provisioning Error",
+      description: "Last provisioning or teardown error, if any.",
+    },
     subscription_status: {
       $ref: "#/components/schemas/SubscriptionStatus",
     },
@@ -34013,6 +34031,17 @@ export const $ProviderScopes = {
   required: ["default"],
   title: "ProviderScopes",
   description: "Scope metadata for a provider.",
+} as const
+
+export const $ProvisioningStatus = {
+  type: "string",
+  enum: ["pending", "ready", "failed", "deleting"],
+  title: "ProvisioningStatus",
+  description: `Lifecycle state of an event source's platform-managed external resource.
+
+Bring-your-own sources (\`\`aws_sns\`\`) have no platform-managed resource and
+stay \`\`ready\`\`. Managed sources start \`\`pending\`\`, transition to \`\`ready\`\`
+or \`\`failed\`\`, and move to \`\`deleting\`\` during asynchronous teardown.`,
 } as const
 
 export const $PullDiagnostic = {

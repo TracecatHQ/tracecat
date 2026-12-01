@@ -42,6 +42,7 @@ from tracecat.triggers.dispatch import _matching_targets
 from tracecat.triggers.dispatch_types import WorkflowTarget
 from tracecat.triggers.enums import (
     EventSourceKind,
+    ProvisioningStatus,
     SubscriptionStatus,
     TriggerKind,
     TriggerStatus,
@@ -366,6 +367,80 @@ async def test_valid_notification_queues_one_row(
     assert row.payload["event_id"] == expected_key
     assert row.payload["occurred_at"].startswith("2026-11-27T10:00:00")
     assert "received_at" in row.payload
+
+
+@pytest.mark.parametrize(
+    ("configured_account", "expected_account"),
+    [
+        ("999988887777", "999988887777"),
+        ("  999988887777  ", "999988887777"),
+        ("", "123456789012"),
+        ("   ", "123456789012"),
+        (None, "123456789012"),
+    ],
+    ids=["configured", "configured-trimmed", "empty", "blank", "none"],
+)
+async def test_notification_account_prefers_source_config_over_topic_account(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    configured_account: str | None,
+    expected_account: str,
+) -> None:
+    """Platform-owned topics store the customer's AWS account ID in
+    config['aws_account_id']; bring-your-own sources omit it and fall back to
+    the topic ARN's account."""
+    config_data: dict[str, Any] = {"topic_arn": TOPIC}
+    if configured_account is not None:
+        config_data["aws_account_id"] = configured_account
+    source.config = config_data
+    await session.commit()
+
+    response = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+
+    assert response.status_code == 200, response.text
+    rows = await _outbox(session, source)
+    assert len(rows) == 1
+    assert rows[0].payload["account"] == expected_account
+
+
+@pytest.mark.parametrize(
+    ("provisioning_status", "deleted", "expected_http", "expected_code"),
+    [
+        (ProvisioningStatus.PENDING, False, 409, "source_offline"),
+        (ProvisioningStatus.FAILED, False, 409, "source_offline"),
+        (ProvisioningStatus.DELETING, False, 404, "source_not_found"),
+        (ProvisioningStatus.DELETING, True, 404, "source_not_found"),
+    ],
+    ids=["pending", "failed", "deleting", "soft-deleted"],
+)
+async def test_notification_refused_for_unready_or_deleting_source(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    provisioning_status: ProvisioningStatus,
+    deleted: bool,
+    expected_http: int,
+    expected_code: str,
+) -> None:
+    source.provisioning_status = provisioning_status.value
+    if deleted:
+        source.deleted_at = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    await session.commit()
+
+    response = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+
+    assert response.status_code == expected_http
+    assert _code(response) == expected_code
+    assert await _outbox(session, source) == []
 
 
 async def test_notification_with_subject_verifies(

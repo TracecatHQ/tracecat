@@ -1,7 +1,6 @@
 """Workspace routes for event sources, triggers and trigger bindings.
 
 ``TriggerError`` becomes its HTTP response in ``trigger_error_handler``.
-Nothing here has a delete for event sources: that would drop queued events.
 """
 
 import uuid
@@ -106,6 +105,25 @@ async def update_event_source(
     service = TriggersService(session, role)
     source = await service.update_event_source(source_id, params)
     return read_event_source(source, role)
+
+
+@event_sources_router.delete(
+    "/{source_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_errors(404, 409),
+)
+@require_scope("trigger:delete")
+async def delete_event_source(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    source_id: uuid.UUID,
+) -> None:
+    """Delete an event source and discard its queued and stopped events.
+
+    Refused with 409 while any trigger still references the source.
+    """
+    await TriggersService(session, role).delete_event_source(source_id)
 
 
 # ----- Triggers -----

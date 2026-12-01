@@ -25,7 +25,11 @@ from sqlalchemy import func, update
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.models import EventSource
 from tracecat.logger import logger
-from tracecat.triggers.enums import EventSourceKind, SubscriptionStatus
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    ProvisioningStatus,
+    SubscriptionStatus,
+)
 from tracecat.triggers.ingest.aws_sns.confirm import confirm_subscription
 from tracecat.triggers.ingest.aws_sns.rate_limit import check_confirmation_rate
 from tracecat.triggers.ingest.aws_sns.schemas import SnsEnvelope, SnsMessageType
@@ -47,6 +51,22 @@ from tracecat.triggers.ingest.types import (
 
 # The source config key that holds the pinned topic ARN.
 TOPIC_ARN_KEY = "topic_arn"
+# The source config key that holds the customer's AWS account ID when the
+# topic is owned by the platform rather than the customer.
+AWS_ACCOUNT_ID_KEY = "aws_account_id"
+
+
+def _event_account(source: IngestSource, topic: SnsTopic) -> str:
+    """Return the customer's AWS account ID for emitted events.
+
+    Platform-owned topics live in Tracecat's AWS account and store the
+    customer's account ID in ``config["aws_account_id"]``. Bring-your-own
+    sources omit that key and fall back to the SNS topic's account.
+    """
+    configured = source.config.get(AWS_ACCOUNT_ID_KEY)
+    if isinstance(configured, str) and (cleaned := configured.strip()):
+        return cleaned
+    return topic.account
 
 
 def parse_envelope(
@@ -91,7 +111,7 @@ async def _handle_notification(
     require_online(source)
     parsed = parse_s3_message(
         envelope.message,
-        account=topic.account,
+        account=_event_account(source, topic),
         received_at=received_at,
         source_config=source.config,
     )
@@ -112,6 +132,8 @@ async def _handle_subscription_confirmation(
         .where(
             EventSource.id == source.id,
             EventSource.workspace_id == source.workspace_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
             # Only while the source is still pinned to the confirmed topic.
             EventSource.config[TOPIC_ARN_KEY].astext == topic.arn,
         )
@@ -144,6 +166,8 @@ async def _handle_unsubscribe_confirmation(
         .where(
             EventSource.id == source.id,
             EventSource.workspace_id == source.workspace_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
             EventSource.config[TOPIC_ARN_KEY].astext == topic.arn,
             EventSource.subscription_ref.is_not(None),
             func.strpos(envelope.message, EventSource.subscription_ref) > 0,

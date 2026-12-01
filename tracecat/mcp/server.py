@@ -7044,7 +7044,8 @@ async def list_event_sources(
         cursor: `next_cursor` from a previous page.
 
     Returns JSON with `items` (id, kind, name, config, status,
-    subscription_status, subscription_ref, endpoint_url) and the cursor fields.
+    provisioning_status, provisioning_error, subscription_status,
+    subscription_ref, endpoint_url) and the cursor fields.
     """
     async with _triggers_service(
         workspace_id, "list event sources", "trigger:read", event_sources=True
@@ -7131,12 +7132,13 @@ async def update_event_source(
 ) -> EventSourceRead:
     """Rename an event source, change its feed, or take it online or offline.
 
-    There is no delete: take a source offline instead. Changing where events
-    come from (for `aws_sns`, the topic ARN) resets the subscription to pending;
-    setting or clearing the `bucket` pin does not. Turning a source online, or
-    changing the config of a source that stays or becomes online, also needs
-    `workflow:execute` or `agent:execute` for the targets its online triggers
-    run.
+    Event sources cannot be deleted over MCP: take a source offline here, or
+    delete it through the UI or API once no triggers reference it. Changing
+    where events come from (for `aws_sns`, the topic ARN) resets the
+    subscription to pending; setting or clearing the `bucket` pin does not.
+    Turning a source online, or changing the config of a source that stays or
+    becomes online, also needs `workflow:execute` or `agent:execute` for the
+    targets its online triggers run.
     The kind cannot change. The endpoint URL never changes.
 
     Args:

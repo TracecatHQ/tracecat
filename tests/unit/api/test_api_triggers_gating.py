@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from tests._route_utils import EffectiveRoute, iter_effective_api_routes
 from tracecat.api.app import app as api_app
 from tracecat.auth.types import Role
+from tracecat.authz.scopes import VIEWER_SCOPES
+from tracecat.contexts import ctx_role
 from tracecat.triggers.dependencies import require_event_sources_enabled
 from tracecat.triggers.enums import TriggerErrorCode
 from tracecat.triggers.exceptions import TriggerError, trigger_error_handler
@@ -41,6 +43,7 @@ def test_the_api_serves_the_trigger_routes() -> None:
         ("POST", sources),
         ("GET", f"{sources}/{{source_id}}"),
         ("PATCH", f"{sources}/{{source_id}}"),
+        ("DELETE", f"{sources}/{{source_id}}"),
         ("GET", triggers),
         ("POST", triggers),
         ("GET", f"{triggers}/{{trigger_id}}"),
@@ -149,6 +152,8 @@ async def test_event_source_api_saves_and_shows_the_bucket_pin(
                 mode="json", exclude={"kind"}, exclude_none=True
             ),
             status="online",
+            provisioning_status="ready",
+            provisioning_error=None,
             subscription_status="pending",
             subscription_ref=None,
             endpoint_token="t" * 43,
@@ -182,6 +187,56 @@ async def test_event_source_api_saves_and_shows_the_bucket_pin(
 
     assert created.status_code == 201, created.text
     assert created.json()["config"]["bucket"] == "uploads-bucket"
+    assert created.json()["provisioning_status"] == "ready"
+    assert created.json()["provisioning_error"] is None
     assert saved[0].config.bucket == "uploads-bucket"
     assert refused.status_code == 422
     assert len(saved) == 1
+
+
+@pytest.mark.anyio
+async def test_delete_event_source_checks_scope_and_returns_status(
+    client: TestClient, test_admin_role: Role
+) -> None:
+    """DELETE /event-sources/{id} requires trigger:delete, answers 204 on
+    success, and surfaces TriggerError(CONFLICT) as 409."""
+    source_id = uuid.uuid4()
+    path = f"/workspaces/{test_admin_role.workspace_id}/event-sources/{source_id}"
+    entitled = AsyncMock(return_value=True)
+
+    # Viewer lacks trigger:delete -> 403 insufficient_scope.
+    viewer = test_admin_role.model_copy(update={"scopes": VIEWER_SCOPES})
+    token = ctx_role.set(viewer)
+    try:
+        with patch("tracecat.tiers.access.is_org_entitled", new=entitled):
+            forbidden = client.delete(path)
+    finally:
+        ctx_role.reset(token)
+
+    assert forbidden.status_code == 403
+    assert forbidden.json()["error"]["code"] == "insufficient_scope"
+    assert "trigger:delete" in forbidden.json()["error"]["missing_scopes"]
+
+    # Admin with trigger:delete -> 204 when service succeeds, 409 on conflict.
+    delete_ok = AsyncMock(return_value=None)
+    with (
+        patch("tracecat.tiers.access.is_org_entitled", new=entitled),
+        patch.object(TriggersService, "delete_event_source", new=delete_ok),
+    ):
+        ok = client.delete(path)
+    assert ok.status_code == 204
+    delete_ok.assert_awaited_once_with(source_id)
+
+    delete_conflict = AsyncMock(
+        side_effect=TriggerError(
+            TriggerErrorCode.CONFLICT,
+            "Cannot delete this event source while 1 trigger uses it.",
+        )
+    )
+    with (
+        patch("tracecat.tiers.access.is_org_entitled", new=entitled),
+        patch.object(TriggersService, "delete_event_source", new=delete_conflict),
+    ):
+        conflict = client.delete(path)
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "conflict"

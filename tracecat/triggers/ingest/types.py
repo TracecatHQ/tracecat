@@ -10,7 +10,7 @@ from typing import Any
 
 from tracecat.exceptions import TracecatException
 from tracecat.identifiers import OrganizationID, WorkspaceID
-from tracecat.triggers.enums import TriggerStatus
+from tracecat.triggers.enums import ProvisioningStatus, TriggerStatus
 
 
 class IngestErrorCode(StrEnum):
@@ -72,6 +72,7 @@ class IngestSource:
     # The JSONB column as stored; each layer reads only its own keys, so it
     # stays a plain mapping rather than a per-kind model.
     config: Mapping[str, Any]
+    provisioning_status: ProvisioningStatus = ProvisioningStatus.READY
 
 
 @dataclass(frozen=True, slots=True)

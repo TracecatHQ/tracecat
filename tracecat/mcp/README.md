@@ -239,7 +239,7 @@ schedule (kind `schedule`), a workflow's webhook (kind `webhook`) or a
 workflow's case trigger (kind `case_trigger`). A binding starts a workflow or an agent preset for
 each matching event. Each `config` is discriminated by `kind`. There are no
 delete tools: take a source, trigger or binding offline instead. The API
-deletes triggers and bindings.
+deletes event sources, triggers and bindings.
 
 A `schedule` trigger is the same schedule a workflow's `schedules` holds, so a
 schedule made either way shows in both. Creating one needs `schedule:create`,
