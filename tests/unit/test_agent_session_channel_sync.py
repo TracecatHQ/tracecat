@@ -19,7 +19,7 @@ from tracecat.agent.backends.default import DefaultBackend
 from tracecat.agent.backends.types import SessionWorkflowContext
 from tracecat.agent.channel_bots import channel_threads
 from tracecat.agent.channel_bots.messages import ChannelMessage, ChannelMessageSender
-from tracecat.agent.channel_bots.schemas import ChannelBotProvider, InboxChannelThread
+from tracecat.agent.channel_bots.schemas import ChannelBotProvider, SessionChannelThread
 from tracecat.agent.channel_notifier import (
     ChannelDestination,
     ChannelDestinationNotRoutable,
@@ -566,7 +566,7 @@ async def test_a_linked_session_names_its_thread_channel(
 
     result = await get_channel_sync(svc, web.id)
 
-    assert result.thread == InboxChannelThread(
+    assert result.thread == SessionChannelThread(
         bot_id=bot.id,
         provider=ChannelBotProvider.SLACK,
         provider_channel_id="C1",

@@ -357,7 +357,7 @@ class ChannelBotOAuthResult(BaseModel):
     message: str | None = Field(default=None)
 
 
-class InboxChannelThread(BaseModel):
+class SessionChannelThread(BaseModel):
     """The provider channel a session's linked thread is in."""
 
     bot_id: uuid.UUID = Field(..., description="Channel bot the thread is linked on")

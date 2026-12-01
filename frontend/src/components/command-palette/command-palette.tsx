@@ -218,11 +218,11 @@ function CommandPaletteContent({ onClose }: { onClose: () => void }) {
           visible: canViewWorkflows,
         },
         {
-          title: "Inbox",
-          href: `${basePath}/inbox`,
+          title: "Sessions",
+          href: `${basePath}/sessions`,
           icon: ListChecksIcon,
           keywords: ["approvals"],
-          visible: can("inbox:read"),
+          visible: can("agent:read"),
         },
         {
           title: "Members",

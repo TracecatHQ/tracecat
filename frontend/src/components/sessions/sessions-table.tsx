@@ -1,0 +1,535 @@
+"use client"
+
+import { format } from "date-fns"
+import {
+  AnvilIcon,
+  CheckCircle2Icon,
+  CirclePauseIcon,
+  FlaskConicalIcon,
+  LayersIcon,
+  LoaderCircleIcon,
+  MessageSquareIcon,
+  Trash2Icon,
+  WorkflowIcon,
+  XCircleIcon,
+} from "lucide-react"
+import { useState } from "react"
+import type { AgentSessionStatusGroup, SessionChannelThread } from "@/client"
+import { SlackChannelBadge } from "@/components/agents/agent-slack-badges"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import UserAvatar from "@/components/user-avatar"
+import { useChannelThreadChannel } from "@/hooks/use-agent-channel-bots"
+import type { SessionListItem } from "@/lib/agents"
+import { getDisplayName as getUserDisplayName } from "@/lib/auth"
+import type { SessionColumnId } from "@/lib/sessions"
+import { cn } from "@/lib/utils"
+import { useWorkspaceId } from "@/providers/workspace-id"
+
+/** Where a session was started from, as shown in the Source column. */
+export type SourceType = "workflow" | "case" | "chat" | "test" | "assistant"
+
+interface SourceConfig {
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+}
+
+/** Label and icon of each session source. */
+export const SOURCE_CONFIGS: Record<SourceType, SourceConfig> = {
+  workflow: {
+    label: "Workflow",
+    icon: WorkflowIcon,
+  },
+  case: {
+    label: "Case",
+    icon: LayersIcon,
+  },
+  chat: {
+    label: "Chat",
+    icon: MessageSquareIcon,
+  },
+  test: {
+    label: "Test",
+    icon: FlaskConicalIcon,
+  },
+  assistant: {
+    label: "Build",
+    icon: AnvilIcon,
+  },
+}
+
+interface StatusGroupConfig {
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+  iconColor: string
+}
+
+/** Label, icon, and color of each session display status. */
+export const SESSION_STATUS_CONFIG: Record<
+  AgentSessionStatusGroup,
+  StatusGroupConfig
+> = {
+  approval_required: {
+    label: "Approval required",
+    icon: CirclePauseIcon,
+    iconColor: "text-primary",
+  },
+  running: {
+    label: "In progress",
+    icon: LoaderCircleIcon,
+    iconColor: "text-muted-foreground",
+  },
+  error: {
+    label: "Error",
+    icon: XCircleIcon,
+    iconColor: "text-red-600",
+  },
+  completed: {
+    label: "Completed",
+    icon: CheckCircle2Icon,
+    iconColor: "text-green-600",
+  },
+}
+
+const COLUMN_LABELS: Record<SessionColumnId, string> = {
+  source: "Source",
+  created_by: "Created by",
+  created_at: "Created",
+  updated_at: "Updated",
+}
+
+const COLUMN_WIDTHS: Record<SessionColumnId, string> = {
+  source: "7rem",
+  created_by: "10rem",
+  created_at: "8rem",
+  updated_at: "8rem",
+}
+
+// The title column keeps a min width so it cannot be crushed to nothing. With
+// the fixed columns this gives the grid a natural minimum width, which the
+// outer wrapper scrolls horizontally once the side pane narrows the inset.
+function gridStyle(columns: SessionColumnId[], showActions: boolean) {
+  const tracks = [
+    "1.25rem",
+    "minmax(12rem,1fr)",
+    ...columns.map((column) => COLUMN_WIDTHS[column]),
+    ...(showActions ? ["2rem"] : []),
+  ]
+  return {
+    gridTemplateColumns: tracks.join(" "),
+    minWidth: `${14 + columns.length * 8.5}rem`,
+  }
+}
+
+/** Map a session entity type to the source shown in the list. */
+export function getSourceType(entityType: string): SourceType {
+  switch (entityType) {
+    case "workflow":
+      return "workflow"
+    case "case":
+      return "case"
+    case "agent_preset":
+      return "test"
+    case "agent_preset_builder":
+      return "assistant"
+    // Workspace chat, approval continuations, and channel threads are all chats;
+    // the default covers any future entity type.
+    case "copilot":
+    case "approval":
+    case "external_channel":
+      return "chat"
+    default:
+      return "chat"
+  }
+}
+
+function getDisplayName(session: SessionListItem): string {
+  return (
+    session.parent_workflow?.alias ||
+    session.parent_workflow?.title ||
+    session.title
+  )
+}
+
+/** Non-sortable column header. Used for columns with no server-side order. */
+function PlainHead({
+  label,
+  className,
+}: {
+  label: string
+  className?: string
+}) {
+  return (
+    <span
+      className={cn("text-xs font-medium text-muted-foreground", className)}
+    >
+      {label}
+    </span>
+  )
+}
+
+function formatTimestamp(date: Date): string {
+  const now = new Date()
+  if (date.getFullYear() === now.getFullYear()) {
+    return format(date, "MMM d, HH:mm")
+  }
+  return format(date, "MMM d, yyyy")
+}
+
+function TimestampCell({ value, label }: { value: string; label: string }) {
+  const date = new Date(value)
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="text-xs text-muted-foreground">
+            {formatTimestamp(date)}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>
+          {label}: {date.toLocaleString()}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+/** The Slack channel a session's thread is in; nothing until its name is known. */
+function ThreadChannelBadge({
+  channelThread,
+}: {
+  channelThread: SessionChannelThread
+}) {
+  const workspaceId = useWorkspaceId()
+  const channel = useChannelThreadChannel(workspaceId, channelThread)
+  if (channelThread.provider !== "slack" || !channel) return null
+  // Capped at half the title cell so the title keeps room at the grid's min width.
+  return (
+    <SlackChannelBadge
+      channel={channel}
+      className="max-w-[min(160px,50%)] shrink-0"
+    />
+  )
+}
+
+/** The colored icon for a session's display status. */
+export function SessionStatusIcon({
+  status,
+  className,
+}: {
+  status: AgentSessionStatusGroup
+  className?: string
+}) {
+  const config = SESSION_STATUS_CONFIG[status]
+  const Icon = config.icon
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            role="img"
+            aria-label={config.label}
+            className="flex size-5 shrink-0 items-center justify-center"
+          >
+            <Icon
+              className={cn(
+                "size-4",
+                config.iconColor,
+                status === "running" && "animate-spin",
+                className
+              )}
+            />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{config.label}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+interface SessionRowProps {
+  session: SessionListItem
+  columns: SessionColumnId[]
+  isSelected: boolean
+  isDeleting: boolean
+  showActions: boolean
+  onSelect: (id: string) => void
+  onRequestDelete?: (id: string) => void
+}
+
+function SessionRow({
+  session,
+  columns,
+  isSelected,
+  isDeleting,
+  showActions,
+  onSelect,
+  onRequestDelete,
+}: SessionRowProps) {
+  const sourceConfig = SOURCE_CONFIGS[getSourceType(session.entity_type)]
+  const SourceIcon = sourceConfig.icon
+
+  function renderCell(column: SessionColumnId) {
+    switch (column) {
+      case "source":
+        return (
+          <Badge
+            key={column}
+            variant="secondary"
+            className="h-5 w-fit gap-1 px-1.5 py-0 text-[10px] font-normal"
+          >
+            <SourceIcon className="size-3" />
+            {sourceConfig.label}
+          </Badge>
+        )
+      case "created_by":
+        return (
+          <div key={column} className="flex min-w-0 items-center gap-1.5">
+            {session.created_by ? (
+              <>
+                <UserAvatar
+                  email={session.created_by.email}
+                  firstName={session.created_by.first_name}
+                  className="size-5 shrink-0"
+                  fallbackClassName="text-[9px]"
+                />
+                <span className="truncate text-xs text-muted-foreground">
+                  {getUserDisplayName(session.created_by)}
+                </span>
+              </>
+            ) : (
+              <span className="text-xs text-muted-foreground">—</span>
+            )}
+          </div>
+        )
+      case "created_at":
+        return (
+          <TimestampCell
+            key={column}
+            value={session.created_at}
+            label="Created"
+          />
+        )
+      case "updated_at":
+        return (
+          <TimestampCell
+            key={column}
+            value={session.updated_at}
+            label="Updated"
+          />
+        )
+    }
+  }
+
+  return (
+    <div
+      onClick={() => onSelect(session.id)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) {
+          return
+        }
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault()
+          onSelect(session.id)
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      data-status={session.statusGroup}
+      style={gridStyle(columns, showActions)}
+      className={cn(
+        "group/row grid cursor-pointer items-center gap-2 border-b border-border/50 py-2 pl-4 pr-3 transition-colors",
+        "hover:bg-muted/50",
+        isSelected && "bg-muted hover:bg-muted"
+      )}
+    >
+      <SessionStatusIcon status={session.statusGroup} />
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate text-xs">{getDisplayName(session)}</span>
+        {session.channelThread ? (
+          <ThreadChannelBadge channelThread={session.channelThread} />
+        ) : null}
+      </div>
+      {columns.map(renderCell)}
+      {showActions && (
+        <div className="flex justify-end">
+          {onRequestDelete && session.pendingApprovalCount > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onRequestDelete(session.id)
+              }}
+              disabled={isDeleting}
+              className={cn(
+                "flex size-6 items-center justify-center rounded text-muted-foreground transition-colors",
+                "opacity-0 group-hover/row:opacity-100",
+                "hover:bg-destructive/10 hover:text-destructive",
+                isDeleting && "cursor-not-allowed opacity-50"
+              )}
+              aria-label="Delete approval"
+            >
+              <Trash2Icon className="size-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface SessionsTableProps {
+  sessions: SessionListItem[]
+  /** Optional columns to show after the title, in display order. */
+  columns: SessionColumnId[]
+  selectedId: string | null
+  deletingId: string | null
+  hasMore: boolean
+  isLoadingMore: boolean
+  onLoadMore: () => void
+  onSelect: (id: string) => void
+  onDelete?: (id: string) => void
+}
+
+/**
+ * One flat list of sessions in the order the server returned them, each with
+ * a colored status icon.
+ *
+ * Sorting and filtering happen server-side, so the order holds across every
+ * page, not just the rows already loaded. Rows open the session's side pane;
+ * sessions waiting on an approval can be dismissed inline.
+ */
+export function SessionsTable({
+  sessions,
+  columns,
+  selectedId,
+  deletingId,
+  hasMore,
+  isLoadingMore,
+  onLoadMore,
+  onSelect,
+  onDelete,
+}: SessionsTableProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const showActions = Boolean(onDelete)
+  const style = gridStyle(columns, showActions)
+
+  return (
+    // Horizontal scroll lives on the outer column so the header and the
+    // vertically scrolling body move together.
+    <div className="flex h-full flex-col overflow-x-auto">
+      <div
+        style={style}
+        className="grid shrink-0 items-center gap-2 border-b py-1.5 pl-4 pr-3"
+      >
+        <span>
+          <span className="sr-only">Status</span>
+        </span>
+        <PlainHead label="Title" />
+        {columns.map((column) => (
+          <PlainHead key={column} label={COLUMN_LABELS[column]} />
+        ))}
+        {showActions && <span />}
+      </div>
+
+      <ScrollArea
+        className="min-h-0 flex-1"
+        style={{ minWidth: style.minWidth }}
+      >
+        {sessions.length === 0 && (
+          <div className="flex h-32 items-center justify-center">
+            <span className="text-sm text-muted-foreground">
+              No sessions match
+            </span>
+          </div>
+        )}
+        {sessions.map((session) => (
+          <SessionRow
+            key={session.id}
+            session={session}
+            columns={columns}
+            isSelected={selectedId === session.id}
+            isDeleting={deletingId === session.id}
+            showActions={showActions}
+            onSelect={onSelect}
+            onRequestDelete={
+              onDelete && session.statusGroup === "approval_required"
+                ? setConfirmDeleteId
+                : undefined
+            }
+          />
+        ))}
+        {hasMore && (
+          <button
+            type="button"
+            onClick={onLoadMore}
+            disabled={isLoadingMore}
+            className={cn(
+              "flex w-full items-center justify-center gap-1.5 border-b border-border/50 py-2 text-xs text-muted-foreground transition-colors",
+              "hover:bg-muted/50 hover:text-foreground",
+              isLoadingMore && "cursor-not-allowed opacity-50"
+            )}
+          >
+            {isLoadingMore ? (
+              <>
+                <LoaderCircleIcon className="size-3.5 animate-spin" />
+                Loading…
+              </>
+            ) : (
+              "Show more"
+            )}
+          </button>
+        )}
+      </ScrollArea>
+
+      <AlertDialog
+        open={confirmDeleteId !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmDeleteId(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete approval</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will deny all pending tool calls and remove this approval
+              from the sessions list.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (confirmDeleteId) {
+                  onDelete?.(confirmDeleteId)
+                }
+                setConfirmDeleteId(null)
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}

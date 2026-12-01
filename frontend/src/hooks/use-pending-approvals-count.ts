@@ -1,6 +1,6 @@
 "use client"
 
-import { inboxGetPendingCount } from "@/client"
+import { agentSessionsGetPendingSessionCount } from "@/client"
 import { useQuery } from "@/lib/query"
 
 export function usePendingApprovalsCount(
@@ -9,7 +9,7 @@ export function usePendingApprovalsCount(
 ) {
   return useQuery({
     queryKey: ["pending-approvals-count", workspaceId],
-    queryFn: () => inboxGetPendingCount({ workspaceId }),
+    queryFn: () => agentSessionsGetPendingSessionCount({ workspaceId }),
     select: (data) => data.count,
     enabled: enabled && Boolean(workspaceId),
     staleTime: 10_000,

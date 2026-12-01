@@ -1,6 +1,5 @@
 "use client"
 
-import * as AccordionPrimitive from "@radix-ui/react-accordion"
 import { Cross2Icon } from "@radix-ui/react-icons"
 import { format, sub } from "date-fns"
 import {
@@ -11,12 +10,10 @@ import {
   ChevronDown,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleHelpIcon,
   CirclePauseIcon,
   ClipboardListIcon,
   Clock3Icon,
   FlagTriangleRightIcon,
-  Minus,
   SignalIcon,
   TrafficConeIcon,
   UserIcon,
@@ -25,11 +22,14 @@ import {
 import { type ComponentType, useEffect, useMemo, useState } from "react"
 import type { DateRange } from "react-day-picker"
 import type {
+  RelativeTimeFilter,
   TriggerType,
   WorkflowExecutionReadMinimal,
   WorkflowExecutionRelationFilter,
+  WorkflowRunReadMinimal,
+  WorkflowRunViewQuery,
+  WorkflowRunViewRead,
 } from "@/client"
-import { WorkflowExecutionStatusIcon } from "@/components/executions/nav"
 import {
   type FilterMode,
   FilterMultiSelect,
@@ -62,9 +62,39 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import {
-  groupWorkflowRunsByStatus,
+  type ListColumnOption,
+  ListColumnPicker,
+  type ListSortOption,
+  ListSortSelect,
+} from "@/components/views/list-controls"
+import {
+  SavedViewActions,
+  SavedViewEditorPanel,
+  SavedViewMenu,
+  useSavedViewEditor,
+} from "@/components/views/saved-view-switcher"
+import {
+  normalizeRunColumns,
+  RUN_COLUMN_IDS,
+  type RunColumnId,
+} from "@/components/workflow-runs/workflow-run-item"
+import { useLocalStorage } from "@/hooks/use-local-storage"
+import {
+  type ActiveSavedView,
+  type SavedViewLists,
+  type SavedViewPayload,
+  useActiveSavedView,
+  useSavedViewControls,
+  useSavedViews,
+} from "@/hooks/use-saved-views"
+import {
   useWorkflowExecutionResetPoints,
   useWorkflowRunMutations,
   useWorkflowRuns,
@@ -80,73 +110,17 @@ import { WorkflowRunItem } from "./workflow-run-item"
 type RunStatus = WorkflowExecutionReadMinimal["status"]
 type GroupStatus = RunStatus | "UNKNOWN"
 
-function isRunStatus(status: GroupStatus): status is RunStatus {
+function _isRunStatus(status: GroupStatus): status is RunStatus {
   return status !== "UNKNOWN"
 }
 
-const STATUS_GROUPS: Array<{
-  key: GroupStatus
-  label: string
-  iconClassName: string
-  panelClassName: string
-}> = [
-  {
-    key: "RUNNING",
-    label: "Running",
-    iconClassName: "text-blue-600",
-    panelClassName:
-      "data-[state=open]:border-l-blue-600 data-[state=open]:bg-blue-600/[0.03] dark:data-[state=open]:bg-blue-600/[0.08]",
-  },
-  {
-    key: "FAILED",
-    label: "Failed",
-    iconClassName: "text-rose-600",
-    panelClassName:
-      "data-[state=open]:border-l-rose-600 data-[state=open]:bg-rose-600/[0.03] dark:data-[state=open]:bg-rose-600/[0.08]",
-  },
-  {
-    key: "CANCELED",
-    label: "Canceled",
-    iconClassName: "text-orange-600",
-    panelClassName:
-      "data-[state=open]:border-l-orange-600 data-[state=open]:bg-orange-600/[0.03] dark:data-[state=open]:bg-orange-600/[0.08]",
-  },
-  {
-    key: "TERMINATED",
-    label: "Terminated",
-    iconClassName: "text-rose-600",
-    panelClassName:
-      "data-[state=open]:border-l-rose-600 data-[state=open]:bg-rose-600/[0.03] dark:data-[state=open]:bg-rose-600/[0.08]",
-  },
-  {
-    key: "TIMED_OUT",
-    label: "Timed out",
-    iconClassName: "text-amber-600",
-    panelClassName:
-      "data-[state=open]:border-l-amber-600 data-[state=open]:bg-amber-600/[0.03] dark:data-[state=open]:bg-amber-600/[0.08]",
-  },
-  {
-    key: "COMPLETED",
-    label: "Completed",
-    iconClassName: "text-emerald-600",
-    panelClassName:
-      "data-[state=open]:border-l-emerald-600 data-[state=open]:bg-emerald-600/[0.03] dark:data-[state=open]:bg-emerald-600/[0.08]",
-  },
-  {
-    key: "CONTINUED_AS_NEW",
-    label: "Continued as new",
-    iconClassName: "text-violet-600",
-    panelClassName:
-      "data-[state=open]:border-l-violet-600 data-[state=open]:bg-violet-600/[0.03] dark:data-[state=open]:bg-violet-600/[0.08]",
-  },
-  {
-    key: "UNKNOWN",
-    label: "Unknown",
-    iconClassName: "text-muted-foreground",
-    panelClassName:
-      "data-[state=open]:border-l-muted-foreground data-[state=open]:bg-muted/50",
-  },
-]
+/** Fields the runs list can be sorted by, within the loaded page. */
+type RunSortField = "start_time" | "close_time"
+
+const DEFAULT_RUN_SORT: { field: RunSortField; direction: "asc" | "desc" } = {
+  field: "start_time",
+  direction: "desc",
+}
 
 const RELATION_OPTIONS: Array<{
   value: WorkflowExecutionRelationFilter
@@ -286,6 +260,93 @@ const RELATIVE_TIME_UNIT_OPTIONS: RelativeTimeUnit[] = [
   "weeks",
   "months",
 ]
+
+const RUN_SORT_OPTIONS: ListSortOption<RunSortField>[] = [
+  {
+    value: "start_time",
+    label: "Start time",
+    icon: <FlagTriangleRightIcon className="size-3.5" />,
+  },
+  {
+    value: "close_time",
+    label: "End time",
+    icon: <CheckCircleIcon className="size-3.5" />,
+  },
+]
+
+const RUN_COLUMN_OPTIONS: Array<ListColumnOption & { id: RunColumnId }> = [
+  {
+    id: "alias",
+    label: "Alias",
+    icon: <ClipboardListIcon className="size-3.5" />,
+  },
+  {
+    id: "trigger",
+    label: "Trigger",
+    icon: <WebhookIcon className="size-3.5" />,
+  },
+  {
+    id: "start_time",
+    label: "Start time",
+    icon: <FlagTriangleRightIcon className="size-3.5" />,
+  },
+  {
+    id: "close_time",
+    label: "End time",
+    icon: <CheckCircleIcon className="size-3.5" />,
+  },
+  {
+    id: "duration",
+    label: "Duration",
+    icon: <Clock3Icon className="size-3.5" />,
+  },
+]
+
+const RELATIVE_PRESET_PATTERN =
+  /^(before|after):(\d+)(minutes|hours|days|weeks|months)$/
+
+/** Store a time filter in a view: relative windows as a preset, fixed bounds as dates. */
+function timeFilterToView(value: TimeFilterState): RelativeTimeFilter | null {
+  if (!isTimeFilterActive(value)) return null
+  if (value.operator !== "between" && value.mode === "relative") {
+    return {
+      preset: `${value.operator}:${value.relativeValue}${value.relativeUnit}`,
+    }
+  }
+  if (value.operator === "between") {
+    const range = normalizeTimeFilterForQuery(value)
+    return { start: range.from, end: range.to }
+  }
+  const anchor = value.from?.toISOString() ?? null
+  return value.operator === "after" ? { start: anchor } : { end: anchor }
+}
+
+/** Rebuild a time filter from a view's stored window. */
+function viewToTimeFilter(
+  filter: RelativeTimeFilter | null | undefined
+): TimeFilterState {
+  const state = createDefaultTimeFilterState()
+  const match = filter?.preset?.match(RELATIVE_PRESET_PATTERN)
+  if (match) {
+    return {
+      ...state,
+      operator: match[1] as TimeFilterOperator,
+      mode: "relative",
+      relativeValue: match[2],
+      relativeUnit: match[3] as RelativeTimeUnit,
+    }
+  }
+  if (filter?.start && filter.end) {
+    return { ...state, from: new Date(filter.start), to: new Date(filter.end) }
+  }
+  if (filter?.start) {
+    return { ...state, operator: "after", from: new Date(filter.start) }
+  }
+  if (filter?.end) {
+    return { ...state, operator: "before", from: new Date(filter.end) }
+  }
+  return state
+}
 
 function cloneTimeFilterState(value: TimeFilterState): TimeFilterState {
   return {
@@ -995,35 +1056,93 @@ function DurationFilterButton({
   )
 }
 
+/** The runs page: resolves the view named in the URL, then shows the list. */
 export function WorkflowRunsLayout() {
+  const workspaceId = useWorkspaceId()
+  const lists = useSavedViews<WorkflowRunViewRead>("runs", workspaceId)
+  const active = useActiveSavedView(lists)
+  // Wait for the view named in the URL, so the list never flashes unfiltered.
+  if (active.isLoading) {
+    return null
+  }
+  // Mount the list once per view, with the view's filters as its start state.
+  return (
+    <WorkflowRunsList
+      key={active.view?.id ?? "all"}
+      lists={lists}
+      active={active}
+    />
+  )
+}
+
+function WorkflowRunsList({
+  lists,
+  active,
+}: {
+  lists: SavedViewLists<WorkflowRunViewRead>
+  active: ActiveSavedView<WorkflowRunViewRead>
+}) {
+  const { view } = active
+  const viewQuery = view?.query
   const workspaceId = useWorkspaceId()
   const { members } = useWorkspaceMembers(workspaceId)
   const [limit, setLimit] = useState(50)
-  const [searchTerm, setSearchTerm] = useState("")
-  const [relation, setRelation] =
-    useState<WorkflowExecutionRelationFilter>("all")
-  const [statusFilter, setStatusFilter] = useState<RunStatus[]>([])
-  const [statusMode, setStatusMode] = useState<FilterMode>("include")
-  const [triggerFilter, setTriggerFilter] = useState<TriggerType[]>([])
-  const [userFilter, setUserFilter] = useState<string[]>([])
+  const [searchTerm, setSearchTerm] = useState(viewQuery?.search ?? "")
+  const [relation, setRelation] = useState<WorkflowExecutionRelationFilter>(
+    viewQuery?.relation ?? "all"
+  )
+  const [statusFilter, setStatusFilter] = useState<RunStatus[]>(
+    viewQuery?.status ?? []
+  )
+  const [statusMode, setStatusMode] = useState<FilterMode>(
+    viewQuery?.status_mode ?? "include"
+  )
+  const [triggerFilter, setTriggerFilter] = useState<TriggerType[]>(
+    viewQuery?.trigger ?? []
+  )
+  const [userFilter, setUserFilter] = useState<string[]>(
+    viewQuery?.user_id ? [viewQuery.user_id] : []
+  )
   const [startTimeFilter, setStartTimeFilter] = useState<TimeFilterState>(() =>
-    createDefaultTimeFilterState()
+    viewToTimeFilter(viewQuery?.start_time)
   )
   const [closeTimeFilter, setCloseTimeFilter] = useState<TimeFilterState>(() =>
-    createDefaultTimeFilterState()
+    viewToTimeFilter(viewQuery?.close_time)
   )
   const [durationMinSeconds, setDurationMinSeconds] = useState<number | null>(
-    null
+    viewQuery?.duration_gte_seconds ?? null
   )
   const [durationMaxSeconds, setDurationMaxSeconds] = useState<number | null>(
-    null
+    viewQuery?.duration_lte_seconds ?? null
   )
   const [selectedExecutionIds, setSelectedExecutionIds] = useState<Set<string>>(
     new Set()
   )
-  const [groupSelectionAnchorIndex, setGroupSelectionAnchorIndex] = useState<
-    number | null
-  >(null)
+  const [sortField, setSortField] = useState<RunSortField>(
+    view?.order_by ?? DEFAULT_RUN_SORT.field
+  )
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">(
+    view?.sort ?? DEFAULT_RUN_SORT.direction
+  )
+  // A view keeps its own columns; without one, the choice is the user's own.
+  const [personalColumns, setPersonalColumns] = useLocalStorage<string[]>(
+    "runs-columns",
+    [...RUN_COLUMN_IDS]
+  )
+  const [viewColumns, setViewColumns] = useState<RunColumnId[] | null>(
+    view?.columns ? normalizeRunColumns(view.columns) : null
+  )
+  const columns = viewColumns ?? normalizeRunColumns(personalColumns)
+  const toggleColumn = (column: RunColumnId) => {
+    const next = columns.includes(column)
+      ? columns.filter((id) => id !== column)
+      : normalizeRunColumns([...columns, column])
+    if (view) {
+      setViewColumns(next)
+    } else {
+      setPersonalColumns(next)
+    }
+  }
   const [resetDialogOpen, setResetDialogOpen] = useState(false)
   const [bulkCancelConfirmOpen, setBulkCancelConfirmOpen] = useState(false)
   const [bulkTerminateConfirmOpen, setBulkTerminateConfirmOpen] =
@@ -1086,14 +1205,25 @@ export function WorkflowRunsLayout() {
       enabled: resetDialogOpen && singleResetExecutionId !== null,
     })
 
-  const groupedRuns = useMemo(() => groupWorkflowRunsByStatus(runs), [runs])
-  const filteredGroups = useMemo(
-    () =>
-      STATUS_GROUPS.filter(
-        (group) => (groupedRuns[group.key]?.length ?? 0) > 0
-      ),
-    [groupedRuns]
-  )
+  // Temporal cannot order its results, so the sort applies to the loaded
+  // page only.
+  const sortedRuns = useMemo(() => {
+    const direction = sortDirection === "asc" ? 1 : -1
+    function timeOf(run: WorkflowRunReadMinimal): number | null {
+      const value = sortField === "start_time" ? run.start_time : run.close_time
+      return value ? new Date(value).getTime() : null
+    }
+    return [...runs].sort((a, b) => {
+      const left = timeOf(a)
+      const right = timeOf(b)
+      // Runs still open have no end time; keep them first.
+      if (left === null || right === null) {
+        if (left === right) return 0
+        return left === null ? -1 : 1
+      }
+      return (left - right) * direction
+    })
+  }, [runs, sortField, sortDirection])
   const userFilterOptions = useMemo(
     () =>
       (members ?? []).map((member) => ({
@@ -1145,7 +1275,6 @@ export function WorkflowRunsLayout() {
 
   useEffect(() => {
     setSelectedExecutionIds(new Set())
-    setGroupSelectionAnchorIndex(null)
   }, [
     searchTerm,
     relation,
@@ -1179,50 +1308,6 @@ export function WorkflowRunsLayout() {
       }
       return next
     })
-  }
-
-  const handleToggleGroupSelection = ({
-    groupIndex,
-    executionIds,
-    checked,
-    shiftKey,
-    additive,
-  }: {
-    groupIndex: number
-    executionIds: string[]
-    checked: boolean
-    shiftKey: boolean
-    additive: boolean
-  }) => {
-    const hasRangeSelection =
-      shiftKey &&
-      groupSelectionAnchorIndex !== null &&
-      groupSelectionAnchorIndex !== groupIndex
-
-    const selectionTargetIds = hasRangeSelection
-      ? filteredGroups
-          .slice(
-            Math.min(groupSelectionAnchorIndex, groupIndex),
-            Math.max(groupSelectionAnchorIndex, groupIndex) + 1
-          )
-          .flatMap((group) =>
-            (groupedRuns[group.key] ?? []).map((run) => run.id)
-          )
-      : executionIds
-
-    setSelectedExecutionIds((previous) => {
-      const shouldReplace = !additive
-      const next = shouldReplace ? new Set<string>() : new Set(previous)
-      for (const executionId of selectionTargetIds) {
-        if (checked) {
-          next.add(executionId)
-        } else {
-          next.delete(executionId)
-        }
-      }
-      return next
-    })
-    setGroupSelectionAnchorIndex(groupIndex)
   }
 
   const openSingleResetDialog = (executionId: string) => {
@@ -1332,6 +1417,83 @@ export function WorkflowRunsLayout() {
     }
   }
 
+  const current = useMemo<SavedViewPayload<WorkflowRunViewQuery>>(
+    () => ({
+      query: {
+        search: searchTerm.trim() || null,
+        relation: relation === "all" ? null : relation,
+        status: statusFilter.length > 0 ? statusFilter : null,
+        status_mode: statusMode === "include" ? null : statusMode,
+        trigger: triggerFilter.length > 0 ? triggerFilter : null,
+        user_id: userFilter[0] ?? null,
+        start_time: timeFilterToView(startTimeFilter),
+        close_time: timeFilterToView(closeTimeFilter),
+        duration_gte_seconds: durationMinSeconds,
+        duration_lte_seconds: durationMaxSeconds,
+      },
+      order_by: sortField,
+      sort: sortDirection,
+      columns,
+    }),
+    [
+      searchTerm,
+      relation,
+      statusFilter,
+      statusMode,
+      triggerFilter,
+      userFilter,
+      startTimeFilter,
+      closeTimeFilter,
+      durationMinSeconds,
+      durationMaxSeconds,
+      sortField,
+      sortDirection,
+      columns,
+    ]
+  )
+  const saved = useMemo<SavedViewPayload<WorkflowRunViewQuery> | null>(
+    () =>
+      view
+        ? {
+            query: view.query,
+            order_by: view.order_by ?? DEFAULT_RUN_SORT.field,
+            sort: view.sort ?? DEFAULT_RUN_SORT.direction,
+            columns: view.columns ? normalizeRunColumns(view.columns) : columns,
+          }
+        : null,
+    [view, columns]
+  )
+  const applyQuery = (query: WorkflowRunViewQuery | undefined) => {
+    setSearchTerm(query?.search ?? "")
+    setRelation(query?.relation ?? "all")
+    setStatusFilter(query?.status ?? [])
+    setStatusMode(query?.status_mode ?? "include")
+    setTriggerFilter(query?.trigger ?? [])
+    setUserFilter(query?.user_id ? [query.user_id] : [])
+    setStartTimeFilter(viewToTimeFilter(query?.start_time))
+    setCloseTimeFilter(viewToTimeFilter(query?.close_time))
+    setDurationMinSeconds(query?.duration_gte_seconds ?? null)
+    setDurationMaxSeconds(query?.duration_lte_seconds ?? null)
+  }
+  const controls = useSavedViewControls<
+    WorkflowRunViewQuery,
+    WorkflowRunViewRead
+  >({
+    resource: "runs",
+    workspaceId,
+    lists,
+    active,
+    current,
+    saved,
+    onReset: () => {
+      applyQuery(view?.query)
+      setSortField(view?.order_by ?? DEFAULT_RUN_SORT.field)
+      setSortDirection(view?.sort ?? DEFAULT_RUN_SORT.direction)
+      setViewColumns(view?.columns ? normalizeRunColumns(view.columns) : null)
+    },
+  })
+  const editor = useSavedViewEditor()
+
   const resetFilters = () => {
     setSearchTerm("")
     setRelation("all")
@@ -1361,6 +1523,14 @@ export function WorkflowRunsLayout() {
     <div className="flex size-full flex-col">
       <div className="shrink-0 border-b">
         <header className="flex h-10 items-center gap-3 border-b pl-3 pr-4">
+          <div className="flex shrink-0 items-center gap-1">
+            <SavedViewMenu
+              resource="runs"
+              workspaceId={workspaceId}
+              controls={controls}
+              editor={editor}
+            />
+          </div>
           <ListHeaderSearch
             placeholder="Search runs..."
             value={searchTerm}
@@ -1405,6 +1575,21 @@ export function WorkflowRunsLayout() {
             </div>
           )}
         </header>
+
+        {editor.mode && (
+          <SavedViewEditorPanel
+            key={
+              editor.mode.kind === "create"
+                ? "create"
+                : `${editor.mode.kind}-${editor.mode.view.id}`
+            }
+            resource="runs"
+            workspaceId={workspaceId}
+            controls={controls}
+            editor={editor}
+            mode={editor.mode}
+          />
+        )}
 
         <div className="flex flex-wrap items-center gap-2 py-2 pl-3 pr-4">
           {runs.length > 0 && (
@@ -1542,18 +1727,35 @@ export function WorkflowRunsLayout() {
             </>
           ) : null}
 
-          {hasFilters && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="flex h-6 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              Reset
-              <Cross2Icon className="size-3" />
-            </button>
-          )}
+          <div className="ml-auto flex items-center gap-1.5">
+            <ListColumnPicker
+              options={RUN_COLUMN_OPTIONS}
+              visibleColumnIds={columns}
+              onToggle={(id) => toggleColumn(id as RunColumnId)}
+            />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <div>
+                  <ListSortSelect
+                    options={RUN_SORT_OPTIONS}
+                    field={sortField}
+                    direction={sortDirection}
+                    onChange={(field, direction) => {
+                      setSortField(field)
+                      setSortDirection(direction)
+                    }}
+                  />
+                </div>
+              </TooltipTrigger>
+              <TooltipContent>Sorts the runs on this page</TooltipContent>
+            </Tooltip>
+            <SavedViewActions
+              controls={controls}
+              editor={editor}
+              hasFilters={hasFilters}
+              clearFilters={resetFilters}
+            />
 
-          <div className="ml-auto flex items-center">
             <Select
               value={`${limit}`}
               onValueChange={(value) => setLimit(Number(value))}
@@ -1580,151 +1782,25 @@ export function WorkflowRunsLayout() {
           <div className="flex h-full items-center justify-center">
             <CenteredSpinner />
           </div>
-        ) : filteredGroups.length === 0 ? (
+        ) : runs.length === 0 ? (
           <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             No runs found.
           </div>
         ) : (
-          <>
-            <AccordionPrimitive.Root
-              type="multiple"
-              defaultValue={filteredGroups.map((group) => group.key)}
-              className="w-full"
-            >
-              {filteredGroups.map((group, groupIndex) => {
-                const runsInGroup = groupedRuns[group.key] ?? []
-                const groupExecutionIds = runsInGroup.map((run) => run.id)
-                const selectedInGroupCount = runsInGroup.filter((run) =>
-                  selectedExecutionIds.has(run.id)
-                ).length
-                const allGroupSelected =
-                  runsInGroup.length > 0 &&
-                  selectedInGroupCount === runsInGroup.length
-                const someGroupSelected =
-                  selectedInGroupCount > 0 && !allGroupSelected
-                return (
-                  <AccordionPrimitive.Item
-                    value={group.key}
-                    key={group.key}
-                    className="group/accordion border-b border-border/50"
-                    data-status={group.key.toLowerCase()}
-                  >
-                    <AccordionPrimitive.Header className="flex">
-                      <AccordionPrimitive.Trigger
-                        className={cn(
-                          "flex w-full items-center gap-1 border-l-2 border-l-transparent py-1.5 pl-[10px] pr-3 text-left transition-colors",
-                          "hover:bg-muted/50",
-                          "[&[data-state=open]_.chevron]:rotate-90",
-                          "data-[state=open]:border-l-current",
-                          group.panelClassName
-                        )}
-                      >
-                        <div className="flex h-7 w-7 shrink-0 items-center justify-center">
-                          <ChevronRightIcon className="chevron size-4 text-muted-foreground transition-transform duration-200" />
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {isRunStatus(group.key) ? (
-                            <WorkflowExecutionStatusIcon
-                              status={group.key}
-                              className={cn("size-4", group.iconClassName)}
-                            />
-                          ) : (
-                            <CircleHelpIcon
-                              className={cn("size-4", group.iconClassName)}
-                            />
-                          )}
-                          <span className="text-xs font-medium">
-                            {group.label}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {runsInGroup.length}
-                          </span>
-                          <span
-                            role="checkbox"
-                            tabIndex={0}
-                            aria-checked={
-                              someGroupSelected ? "mixed" : allGroupSelected
-                            }
-                            aria-label={
-                              allGroupSelected
-                                ? `Deselect all ${group.label.toLowerCase()} runs`
-                                : `Select all ${group.label.toLowerCase()} runs`
-                            }
-                            className="ml-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors"
-                            onPointerDown={(event) => {
-                              event.preventDefault()
-                              event.stopPropagation()
-                            }}
-                            onClick={(event) => {
-                              event.preventDefault()
-                              event.stopPropagation()
-                              handleToggleGroupSelection({
-                                groupIndex,
-                                executionIds: groupExecutionIds,
-                                checked: !allGroupSelected,
-                                shiftKey: event.shiftKey,
-                                additive: event.ctrlKey || event.metaKey,
-                              })
-                            }}
-                            onKeyDown={(event) => {
-                              if (
-                                event.key !== "Enter" &&
-                                event.key !== " " &&
-                                event.key !== "Spacebar"
-                              ) {
-                                return
-                              }
-                              event.preventDefault()
-                              event.stopPropagation()
-                              handleToggleGroupSelection({
-                                groupIndex,
-                                executionIds: groupExecutionIds,
-                                checked: !allGroupSelected,
-                                shiftKey: event.shiftKey,
-                                additive: event.ctrlKey || event.metaKey,
-                              })
-                            }}
-                          >
-                            <span
-                              className={cn(
-                                "flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors",
-                                allGroupSelected || someGroupSelected
-                                  ? "border-primary bg-primary text-primary-foreground"
-                                  : "border-muted-foreground/40 bg-transparent"
-                              )}
-                            >
-                              {allGroupSelected ? (
-                                <Check className="size-3" aria-hidden />
-                              ) : someGroupSelected ? (
-                                <Minus className="size-3" aria-hidden />
-                              ) : null}
-                            </span>
-                          </span>
-                        </div>
-                      </AccordionPrimitive.Trigger>
-                    </AccordionPrimitive.Header>
-                    <AccordionPrimitive.Content className="overflow-hidden data-[state=closed]:animate-accordion-up data-[state=open]:animate-accordion-down">
-                      <div className="ml-[18px]">
-                        {runsInGroup.map((run) => (
-                          <WorkflowRunItem
-                            key={run.id}
-                            run={run}
-                            checked={selectedExecutionIds.has(run.id)}
-                            onCheckedChange={(checked) =>
-                              handleToggleRunSelection(run.id, checked)
-                            }
-                            onCancel={handleCancelRun}
-                            onTerminate={handleTerminateRun}
-                            onReset={openSingleResetDialog}
-                          />
-                        ))}
-                      </div>
-                    </AccordionPrimitive.Content>
-                  </AccordionPrimitive.Item>
-                )
-              })}
-            </AccordionPrimitive.Root>
-          </>
+          sortedRuns.map((run) => (
+            <WorkflowRunItem
+              key={run.id}
+              run={run}
+              checked={selectedExecutionIds.has(run.id)}
+              onCheckedChange={(checked) =>
+                handleToggleRunSelection(run.id, checked)
+              }
+              onCancel={handleCancelRun}
+              onTerminate={handleTerminateRun}
+              onReset={openSingleResetDialog}
+              columns={columns}
+            />
+          ))
         )}
       </div>
 

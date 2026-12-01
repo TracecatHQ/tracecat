@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat.agent.channel_bots.provider import get_channel_bot_admin
 from tracecat.agent.channel_bots.schemas import (
     ChannelBotProvider,
-    InboxChannelThread,
+    SessionChannelThread,
 )
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
@@ -25,7 +25,7 @@ async def channel_threads_by_session(
     session: AsyncSession,
     role: Role,
     sessions: Sequence[AgentSession],
-) -> dict[uuid.UUID, InboxChannelThread]:
+) -> dict[uuid.UUID, SessionChannelThread]:
     """The linked thread's channel by external-channel session ID, in one query."""
     session_ids = [
         s.id for s in sessions if s.entity_type == AgentSessionEntity.EXTERNAL_CHANNEL
@@ -37,7 +37,7 @@ async def channel_threads(
     session: AsyncSession,
     role: Role,
     session_ids: Sequence[uuid.UUID],
-) -> dict[uuid.UUID, InboxChannelThread]:
+) -> dict[uuid.UUID, SessionChannelThread]:
     """The linked thread's channel by session ID, for any session type; empty without
     the channel bots preview or `agent:read`, which the channel bot API requires."""
     if (
@@ -66,12 +66,12 @@ async def channel_threads(
         )
     )
     result = await session.execute(stmt)
-    threads: dict[uuid.UUID, InboxChannelThread] = {}
+    threads: dict[uuid.UUID, SessionChannelThread] = {}
     for session_id, bot_id, thread_id, provider_name, bot_user in result.tuples():
         provider = ChannelBotProvider(provider_name)
         channel_id = admin.thread_channel_id(provider, thread_id)
         if channel_id is not None:
-            threads[session_id] = InboxChannelThread(
+            threads[session_id] = SessionChannelThread(
                 bot_id=bot_id,
                 provider=provider,
                 provider_channel_id=channel_id,

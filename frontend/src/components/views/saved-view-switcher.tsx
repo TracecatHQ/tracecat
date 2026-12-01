@@ -1,0 +1,770 @@
+"use client"
+
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  CopyPlusIcon,
+  FunnelXIcon,
+  LayersIcon,
+  LayersPlusIcon,
+  LinkIcon,
+  LockIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  RotateCcwIcon,
+  SaveIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react"
+import { usePathname } from "next/navigation"
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useRef,
+  useState,
+} from "react"
+import type { ViewVisibility } from "@/client"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { Separator } from "@/components/ui/separator"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { toast } from "@/components/ui/use-toast"
+import { useAuth } from "@/hooks/use-auth"
+import {
+  type SavedViewControls,
+  type SavedViewRead,
+  type SavedViewResource,
+  useSavedViewMutations,
+} from "@/hooks/use-saved-views"
+import { cn } from "@/lib/utils"
+import { useHasScope } from "@/providers/scopes"
+
+const LOCKED_REASON = "Saved views are an Enterprise feature."
+
+const RESOURCE_COPY: Record<
+  SavedViewResource,
+  {
+    menuLabel: string
+    allLabel: string
+    unaffected: string
+    shareScope: string
+    shareBlocked: string
+  }
+> = {
+  sessions: {
+    menuLabel: "Session views",
+    allLabel: "All sessions",
+    unaffected: "Sessions are not affected.",
+    shareScope: "agent:update",
+    shareBlocked: "Sharing needs permission to update agents.",
+  },
+  runs: {
+    menuLabel: "Run views",
+    allLabel: "All runs",
+    unaffected: "Runs are not affected.",
+    shareScope: "workflow:update",
+    shareBlocked: "Sharing needs permission to update workflows.",
+  },
+}
+
+/** What the inline view form is doing, or null when it is closed. */
+export type SavedViewEditorMode =
+  | { kind: "create" }
+  | { kind: "duplicate"; view: SavedViewRead }
+  | { kind: "edit"; view: SavedViewRead }
+
+/** The open state of the inline view form, shared by tabs, form, and actions. */
+export interface SavedViewEditor {
+  mode: SavedViewEditorMode | null
+  open: (mode: SavedViewEditorMode) => void
+  close: () => void
+}
+
+/** Track the inline form that names, creates, and edits run and session views. */
+export function useSavedViewEditor(): SavedViewEditor {
+  const [mode, setMode] = useState<SavedViewEditorMode | null>(null)
+  return { mode, open: setMode, close: () => setMode(null) }
+}
+
+interface SavedViewMenuProps {
+  resource: SavedViewResource
+  workspaceId: string
+  controls: SavedViewControls
+  editor: SavedViewEditor
+}
+
+/**
+ * The views icon and "New view" button next to the page title.
+ *
+ * The menu lists every view the user can open. Right-clicking a saved view
+ * opens its actions: edit, duplicate, pin, copy link, and delete. Without the
+ * custom views entitlement, built-in views still open and pin, and the saved
+ * view controls show as locked.
+ */
+export function SavedViewMenu({
+  resource,
+  workspaceId,
+  controls,
+  editor,
+}: SavedViewMenuProps) {
+  const { active, lists: views } = controls
+  const copy = RESOURCE_COPY[resource]
+  const locked = !views.savedViewsEnabled
+  const { deleteView, pinView, unpinView } = useSavedViewMutations(
+    resource,
+    workspaceId
+  )
+  const pathname = usePathname()
+  const [open, setOpen] = useState(false)
+  // A form opened from the menu waits for the menu to close, because the
+  // menu returns focus to its button and would take it from the name field.
+  const pendingEditorRef = useRef<SavedViewEditorMode | null>(null)
+  // The dialog's open state is separate from its target, so the text stays
+  // filled in while the dialog animates closed.
+  const [deleteTarget, setDeleteTarget] = useState<SavedViewRead | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+
+  function select(viewId: string | null) {
+    setOpen(false)
+    editor.close()
+    if (viewId !== active.viewId) {
+      active.selectView(viewId)
+    }
+  }
+
+  function openEditor(mode: SavedViewEditorMode) {
+    pendingEditorRef.current = mode
+    setOpen(false)
+  }
+
+  function togglePin(target: SavedViewRead) {
+    if (target.pinned) {
+      unpinView.mutate(target)
+    } else {
+      pinView.mutate(target)
+    }
+  }
+
+  async function copyLink(target: SavedViewRead) {
+    setOpen(false)
+    const url = `${window.location.origin}${pathname}?view=${encodeURIComponent(target.id)}`
+    try {
+      await navigator.clipboard.writeText(url)
+      toast({ title: "Link copied" })
+    } catch {
+      toast({ title: "Could not copy the link", variant: "destructive" })
+    }
+  }
+
+  // Focus stays in the search field, so the context menu key and Shift+F10
+  // open the actions of the highlighted view instead.
+  function openHighlightedViewActions(event: KeyboardEvent<HTMLDivElement>) {
+    const isMenuKey =
+      event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")
+    if (!isMenuKey) return
+    if (!(event.target instanceof HTMLElement)) return
+    if (!event.target.hasAttribute("cmdk-input")) return
+    const item = event.currentTarget.querySelector<HTMLElement>(
+      '[cmdk-item][data-selected="true"][data-view-actions]'
+    )
+    if (!item) return
+    event.preventDefault()
+    const rect = item.getBoundingClientRect()
+    item.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + 16,
+        clientY: rect.bottom,
+      })
+    )
+  }
+
+  function renderItem(item: SavedViewRead) {
+    const isActive = active.viewId === item.id
+    const row = (
+      <CommandItem
+        key={item.id}
+        value={`${item.name} ${item.id}`}
+        onSelect={() => select(item.id)}
+        data-view-actions={item.kind === "custom" ? "" : undefined}
+        className="group flex items-center gap-2 text-xs"
+      >
+        <CheckIcon
+          className={cn("size-3.5 shrink-0", !isActive && "invisible")}
+        />
+        <span className="truncate">{item.name}</span>
+        <button
+          type="button"
+          aria-label={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+          title={item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+          className={cn(
+            "ml-auto rounded p-0.5 text-muted-foreground hover:text-foreground",
+            !item.pinned && "opacity-0 group-hover:opacity-100"
+          )}
+          onClick={(event) => {
+            event.stopPropagation()
+            togglePin(item)
+          }}
+        >
+          <PinIcon className={cn("size-3", item.pinned && "fill-current")} />
+        </button>
+      </CommandItem>
+    )
+    if (item.kind !== "custom") return row
+    // Duplicating saves the current filters, so it needs the view to be open.
+    const duplicateBlockedReason = isActive
+      ? null
+      : "Open this view to duplicate it."
+    return (
+      <ContextMenu key={item.id}>
+        <ContextMenuTrigger asChild>{row}</ContextMenuTrigger>
+        <ContextMenuContent className="w-48">
+          {item.can_edit && (
+            <ContextMenuItem
+              onSelect={() => openEditor({ kind: "edit", view: item })}
+              className="gap-2 text-xs"
+            >
+              <PencilIcon className="size-3.5" />
+              Edit...
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            disabled={duplicateBlockedReason !== null}
+            title={duplicateBlockedReason ?? undefined}
+            onSelect={() => openEditor({ kind: "duplicate", view: item })}
+            className="gap-2 text-xs"
+          >
+            <LayersPlusIcon className="size-3.5" />
+            Duplicate...
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() => togglePin(item)}
+            className="gap-2 text-xs"
+          >
+            {item.pinned ? (
+              <PinOffIcon className="size-3.5" />
+            ) : (
+              <PinIcon className="size-3.5" />
+            )}
+            {item.pinned ? "Unpin from sidebar" : "Pin to sidebar"}
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => void copyLink(item)}
+            className="gap-2 text-xs"
+          >
+            <LinkIcon className="size-3.5" />
+            Copy link
+          </ContextMenuItem>
+          {item.can_edit && (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem
+                onSelect={() => {
+                  setOpen(false)
+                  setDeleteTarget(item)
+                  setDeleteOpen(true)
+                }}
+                className="gap-2 text-xs text-destructive focus:text-destructive"
+              >
+                <Trash2Icon className="size-3.5" />
+                Delete
+              </ContextMenuItem>
+            </>
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
+    )
+  }
+
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={copy.menuLabel}
+                className={cn(
+                  "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                  active.viewId !== null && "bg-muted text-foreground"
+                )}
+              >
+                <LayersIcon className="size-3.5" />
+              </button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{copy.menuLabel}</TooltipContent>
+        </Tooltip>
+        <PopoverContent
+          className="w-64 p-0 shadow-sm"
+          align="start"
+          onCloseAutoFocus={(event) => {
+            const pending = pendingEditorRef.current
+            pendingEditorRef.current = null
+            if (pending) {
+              event.preventDefault()
+              editor.open(pending)
+            }
+          }}
+        >
+          <Command onKeyDown={openHighlightedViewActions}>
+            <CommandInput placeholder="Find a view..." className="text-xs" />
+            <CommandList className="max-h-[min(560px,calc(var(--radix-popover-content-available-height)-3rem))]">
+              <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
+                No matching views.
+              </CommandEmpty>
+              <CommandGroup heading="Built-in">
+                <CommandItem
+                  value={copy.allLabel}
+                  onSelect={() => select(null)}
+                  className="flex items-center gap-2 text-xs"
+                >
+                  <CheckIcon
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      active.viewId !== null && "invisible"
+                    )}
+                  />
+                  {copy.allLabel}
+                </CommandItem>
+                {views.builtins.map(renderItem)}
+              </CommandGroup>
+              {locked && (
+                <CommandGroup heading="Saved views">
+                  <CommandItem
+                    disabled
+                    value="saved views enterprise"
+                    className="flex items-center gap-2 text-xs"
+                  >
+                    <LockIcon className="size-3.5 shrink-0" />
+                    Saved views are an Enterprise feature
+                  </CommandItem>
+                </CommandGroup>
+              )}
+              {views.personal.length > 0 && (
+                <CommandGroup heading="My views">
+                  {views.personal.map(renderItem)}
+                </CommandGroup>
+              )}
+              {views.shared.length > 0 && (
+                <CommandGroup heading="Shared with workspace">
+                  {views.shared.map(renderItem)}
+                </CommandGroup>
+              )}
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="flex">
+            <button
+              type="button"
+              aria-label="New view"
+              disabled={locked}
+              onClick={() => editor.open({ kind: "create" })}
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+            >
+              {locked ? (
+                <LockIcon className="size-3.5" />
+              ) : (
+                <LayersPlusIcon className="size-3.5" />
+              )}
+            </button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          {locked ? LOCKED_REASON : "New view from the current filters"}
+        </TooltipContent>
+      </Tooltip>
+
+      {active.isMissing && (
+        <AlertTriangleIcon
+          role="img"
+          aria-label="This view is not available"
+          className="size-3.5 text-muted-foreground"
+        />
+      )}
+
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete view</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget?.visibility === "workspace"
+                ? `Delete "${deleteTarget?.name}" for everyone in the workspace? ${copy.unaffected}`
+                : `Delete "${deleteTarget?.name}"? ${copy.unaffected}`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={async () => {
+                if (!deleteTarget) return
+                await deleteView.mutateAsync(deleteTarget.id)
+                if (active.viewId === deleteTarget.id) {
+                  active.selectView(null)
+                }
+                setDeleteOpen(false)
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+interface SavedViewEditorPanelProps {
+  resource: SavedViewResource
+  workspaceId: string
+  controls: SavedViewControls
+  editor: SavedViewEditor
+  mode: SavedViewEditorMode
+}
+
+function initialName(mode: SavedViewEditorMode): string {
+  switch (mode.kind) {
+    case "edit":
+      return mode.view.name
+    case "duplicate":
+      return `${mode.view.name} (copy)`
+    default:
+      return ""
+  }
+}
+
+/**
+ * The inline form under the view tabs for naming a new view, or renaming and
+ * re-sharing an existing one.
+ */
+export function SavedViewEditorPanel({
+  resource,
+  workspaceId,
+  controls,
+  editor,
+  mode,
+}: SavedViewEditorPanelProps) {
+  const { user } = useAuth()
+  const copy = RESOURCE_COPY[resource]
+  const canShare = useHasScope(copy.shareScope) === true
+  const [name, setName] = useState(() => initialName(mode))
+  const [visibility, setVisibility] = useState<ViewVisibility>(
+    mode.kind === "edit" ? mode.view.visibility : "personal"
+  )
+  const isEdit = mode.kind === "edit"
+  const editView = isEdit ? mode.view : null
+  const { updateView } = useSavedViewMutations(resource, workspaceId)
+  const isPending = controls.isSaving || updateView.isPending
+
+  // Sharing needs the update scope. Only the owner can take a shared view back.
+  const canPickWorkspace = canShare || editView?.visibility === "workspace"
+  const canPickPersonal =
+    !editView ||
+    editView.visibility === "personal" ||
+    editView.owner_id === user?.id
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmed = name.trim()
+    if (!trimmed || isPending) return
+    if (editView) {
+      await updateView.mutateAsync({
+        viewId: editView.id,
+        requestBody: {
+          name: trimmed,
+          ...(visibility !== editView.visibility ? { visibility } : {}),
+        },
+      })
+    } else {
+      await controls.saveAsNew(trimmed, visibility)
+    }
+    editor.close()
+  }
+
+  return (
+    <form
+      aria-label={isEdit ? "Edit view" : "New view"}
+      onSubmit={handleSubmit}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault()
+          editor.close()
+        }
+      }}
+      className="flex items-start gap-3 border-b pb-3 pl-3 pr-4 pt-1.5"
+    >
+      <span className="flex size-7 shrink-0 items-center justify-center">
+        <LayersIcon className="size-4 text-muted-foreground" />
+      </span>
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <input
+          autoFocus
+          aria-label="View name"
+          maxLength={255}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="View name"
+          className="h-7 w-full min-w-0 bg-transparent p-0 text-sm outline-none placeholder:text-muted-foreground"
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          <fieldset className="flex items-center gap-0.5 rounded-md border border-input p-0.5">
+            <legend className="sr-only">Who can see this view</legend>
+            <VisibilityOption
+              label="Only me"
+              icon={<LockIcon className="size-3" />}
+              selected={visibility === "personal"}
+              disabledReason={
+                canPickPersonal
+                  ? null
+                  : "Only the owner can make a shared view personal."
+              }
+              onSelect={() => setVisibility("personal")}
+            />
+            <VisibilityOption
+              label="Workspace"
+              icon={<UsersIcon className="size-3" />}
+              selected={visibility === "workspace"}
+              disabledReason={canPickWorkspace ? null : copy.shareBlocked}
+              onSelect={() => setVisibility("workspace")}
+            />
+          </fieldset>
+          <span className="text-xs text-muted-foreground">
+            {isEdit
+              ? "Filters are saved from the filter bar."
+              : "Saves the current filters, sort, and columns."}
+          </span>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs"
+              onClick={editor.close}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-7 px-2.5 text-xs"
+              disabled={isPending || !name.trim()}
+            >
+              {isEdit ? "Save" : "Create view"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </form>
+  )
+}
+
+function VisibilityOption({
+  label,
+  icon,
+  selected,
+  disabledReason,
+  onSelect,
+}: {
+  label: string
+  icon: ReactNode
+  selected: boolean
+  disabledReason: string | null
+  onSelect: () => void
+}) {
+  const button = (
+    <button
+      type="button"
+      aria-pressed={selected}
+      disabled={disabledReason !== null}
+      onClick={onSelect}
+      className={cn(
+        "flex h-5 items-center gap-1 rounded px-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        selected
+          ? "bg-muted text-foreground"
+          : "text-muted-foreground hover:text-foreground"
+      )}
+    >
+      {icon}
+      {label}
+    </button>
+  )
+  if (disabledReason === null) return button
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span>{button}</span>
+      </TooltipTrigger>
+      <TooltipContent>{disabledReason}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+interface SavedViewActionsProps {
+  controls: SavedViewControls
+  editor: SavedViewEditor
+  hasFilters: boolean
+  clearFilters: () => void
+}
+
+/**
+ * The buttons at the end of the filter row.
+ *
+ * Clear shows whenever filters are applied, with or without a view open.
+ * Without a view, Save view follows it. With a changed view: Reset, Save as
+ * new, and Save when the user may edit it.
+ */
+export function SavedViewActions({
+  controls,
+  editor,
+  hasFilters,
+  clearFilters,
+}: SavedViewActionsProps) {
+  const { active, isModified, isSaving, lists } = controls
+  const view = active.view
+  const locked = !lists.savedViewsEnabled
+  const cannotSave = isSaving || locked
+  const blockedTitle = locked ? LOCKED_REASON : undefined
+
+  const showViewButtons = view ? isModified : hasFilters
+
+  return (
+    <>
+      {hasFilters && <ClearFiltersButton onClick={clearFilters} />}
+      {hasFilters && showViewButtons && (
+        <Separator orientation="vertical" className="mx-0.5 h-4" />
+      )}
+      {!view && hasFilters && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-6 px-2 text-xs"
+          disabled={cannotSave || editor.mode !== null}
+          title={blockedTitle}
+          onClick={() => editor.open({ kind: "create" })}
+        >
+          {locked && <LockIcon className="mr-1 size-3" />}
+          Save view
+        </Button>
+      )}
+      {view && isModified && (
+        <>
+          <ViewActionIconButton
+            label="Reset changes"
+            icon={<RotateCcwIcon className="size-3.5" />}
+            onClick={controls.reset}
+          />
+          <ViewActionIconButton
+            label="Save as new view"
+            icon={<CopyPlusIcon className="size-3.5" />}
+            variant={view.can_edit ? "ghost" : "outline"}
+            disabled={cannotSave || editor.mode !== null}
+            blockedReason={blockedTitle}
+            onClick={() => editor.open({ kind: "duplicate", view })}
+          />
+          {view.can_edit && (
+            <ViewActionIconButton
+              label="Save view"
+              icon={<SaveIcon className="size-3.5" />}
+              variant="outline"
+              disabled={cannotSave}
+              blockedReason={blockedTitle}
+              onClick={() => void controls.save()}
+            />
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+/** Icon button that clears the applied filters. */
+export function ClearFiltersButton({ onClick }: { onClick: () => void }) {
+  return (
+    <ViewActionIconButton
+      label="Clear filters"
+      icon={<FunnelXIcon className="size-3.5" />}
+      onClick={onClick}
+    />
+  )
+}
+
+function ViewActionIconButton({
+  label,
+  icon,
+  variant = "ghost",
+  disabled = false,
+  blockedReason,
+  onClick,
+}: {
+  label: string
+  icon: ReactNode
+  variant?: "ghost" | "outline"
+  disabled?: boolean
+  blockedReason?: string
+  onClick: () => void
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex">
+          <Button
+            size="icon"
+            variant={variant}
+            className="size-6"
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+          >
+            {icon}
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        {disabled && blockedReason ? blockedReason : label}
+      </TooltipContent>
+    </Tooltip>
+  )
+}

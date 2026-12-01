@@ -5175,7 +5175,7 @@ export const $AgentSessionChannelSyncRead = {
     thread: {
       anyOf: [
         {
-          $ref: "#/components/schemas/InboxChannelThread",
+          $ref: "#/components/schemas/SessionChannelThread",
         },
         {
           type: "null",
@@ -5386,7 +5386,7 @@ Determines the context and behavior of the session:
 - AGENT_PRESET_BUILDER: Builder chat for editing/configuring a preset
 - WORKSPACE_CHAT: Workspace-level chat assistant (wire value: copilot)
 - WORKFLOW: Workflow-initiated agent run (from action)
-- APPROVAL: Inbox approval continuation (hidden from main chat list)
+- APPROVAL: Approval continuation (hidden from main chat list)
 - EXTERNAL_CHANNEL: External channel session (e.g. Slack thread)`,
 } as const
 
@@ -5421,6 +5421,35 @@ export const $AgentSessionForkRequest = {
   type: "object",
   title: "AgentSessionForkRequest",
   description: "Request schema for forking an agent session.",
+} as const
+
+export const $AgentSessionItemStatus = {
+  type: "string",
+  enum: ["pending", "completed", "failed"],
+  title: "AgentSessionItemStatus",
+  description: "Status of a session search item.",
+} as const
+
+export const $AgentSessionItemType = {
+  type: "string",
+  enum: ["approval", "agent_run"],
+  title: "AgentSessionItemType",
+  description: "Types of session search items.",
+} as const
+
+export const $AgentSessionPendingCount = {
+  properties: {
+    count: {
+      type: "integer",
+      minimum: 0,
+      title: "Count",
+      description: "Number of sessions with a pending approval",
+    },
+  },
+  type: "object",
+  required: ["count"],
+  title: "AgentSessionPendingCount",
+  description: "Count of sessions waiting on an approval.",
 } as const
 
 export const $AgentSessionPendingRead = {
@@ -6194,6 +6223,141 @@ export const $AgentSessionReadWithMessages = {
   description: "Response schema for agent session with message history.",
 } as const
 
+export const $AgentSessionSearchItem = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "Session ID",
+    },
+    type: {
+      $ref: "#/components/schemas/AgentSessionItemType",
+      description: "Type of item",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "Display title",
+    },
+    preview: {
+      type: "string",
+      title: "Preview",
+      description: "Preview text",
+    },
+    status: {
+      $ref: "#/components/schemas/AgentSessionItemStatus",
+      description: "Item status",
+    },
+    status_group: {
+      $ref: "#/components/schemas/AgentSessionStatusGroup",
+      description: "Display status, as accepted by the status filter",
+    },
+    unread: {
+      type: "boolean",
+      title: "Unread",
+      description: "Whether the item is unread",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "Creation timestamp",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+      description: "Last update timestamp",
+    },
+    workflow: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowSummary",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Associated workflow",
+    },
+    created_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/UserSummary",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "User who created the source entity (None for automation-initiated items)",
+    },
+    source_id: {
+      type: "string",
+      format: "uuid",
+      title: "Source Id",
+      description: "ID of the source entity",
+    },
+    source_type: {
+      type: "string",
+      title: "Source Type",
+      description: "Type of source entity (e.g., agent_session)",
+    },
+    metadata: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Metadata",
+      description: "Type-specific metadata",
+    },
+    channel_thread: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SessionChannelThread",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The channel of the session's linked provider thread, if any",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "type",
+    "title",
+    "preview",
+    "status",
+    "status_group",
+    "unread",
+    "created_at",
+    "updated_at",
+    "source_id",
+    "source_type",
+  ],
+  title: "AgentSessionSearchItem",
+  description: "One session in a session search result.",
+} as const
+
+export const $AgentSessionStatusGroup = {
+  type: "string",
+  enum: ["approval_required", "running", "error", "completed"],
+  title: "AgentSessionStatusGroup",
+  description: `Display status of a listed session.
+
+Derived from approval state and live workflow execution status, so
+membership cannot be expressed as a pure SQL filter.`,
+} as const
+
 export const $AgentSessionUpdate = {
   properties: {
     title: {
@@ -6303,6 +6467,224 @@ export const $AgentSessionUpdate = {
   type: "object",
   title: "AgentSessionUpdate",
   description: "Request schema for updating an agent session.",
+} as const
+
+export const $AgentSessionViewOrder = {
+  type: "string",
+  enum: ["updated_at", "created_at"],
+} as const
+
+export const $AgentSessionViewQuery = {
+  properties: {
+    search: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 200,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Search",
+    },
+    status: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/AgentSessionStatusGroup",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+    },
+    entity_type: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionEntity",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "string",
+          const: "me",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+      description: "A user ID, or `me` for whoever opens the view.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+    },
+    updated: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    created: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "AgentSessionViewQuery",
+  description:
+    "The filters a session view applies to `/agent/sessions/search`.",
+} as const
+
+export const $AgentSessionViewRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+      description: "A UUID for saved views, or a built-in view ID.",
+    },
+    kind: {
+      $ref: "#/components/schemas/ViewKind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+    },
+    owner_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Owner Id",
+    },
+    query: {
+      $ref: "#/components/schemas/AgentSessionViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Columns",
+    },
+    can_edit: {
+      type: "boolean",
+      title: "Can Edit",
+      description:
+        "Whether the requesting user may rename, change, or delete it.",
+    },
+    pinned: {
+      type: "boolean",
+      title: "Pinned",
+      default: false,
+    },
+    pin_position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pin Position",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created At",
+    },
+    updated_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "name", "visibility", "query", "can_edit"],
+  title: "ViewRead[AgentSessionViewQuery, AgentSessionViewOrder]",
 } as const
 
 export const $AgentSettingsRead = {
@@ -17927,6 +18309,132 @@ export const $CursorPaginatedResponse_AgentPresetWorkflowReference_ = {
   title: "CursorPaginatedResponse[AgentPresetWorkflowReference]",
 } as const
 
+export const $CursorPaginatedResponse_AgentSessionSearchItem_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentSessionSearchItem",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[AgentSessionSearchItem]",
+} as const
+
+export const $CursorPaginatedResponse_AgentSessionViewRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentSessionViewRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[AgentSessionViewRead]",
+} as const
+
 export const $CursorPaginatedResponse_AgentTagRead_ = {
   properties: {
     items: {
@@ -18681,69 +19189,6 @@ export const $CursorPaginatedResponse_FormUserRead_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[FormUserRead]",
-} as const
-
-export const $CursorPaginatedResponse_InboxItemRead_ = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/InboxItemRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-      description: "Cursor for next page",
-    },
-    prev_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Prev Cursor",
-      description: "Cursor for previous page",
-    },
-    has_more: {
-      type: "boolean",
-      title: "Has More",
-      description: "Whether more items exist",
-      default: false,
-    },
-    has_previous: {
-      type: "boolean",
-      title: "Has Previous",
-      description: "Whether previous items exist",
-      default: false,
-    },
-    total_estimate: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Total Estimate",
-      description: "Estimated total count from table statistics",
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "CursorPaginatedResponse[InboxItemRead]",
 } as const
 
 export const $CursorPaginatedResponse_LibrarySkillRead_ = {
@@ -19563,6 +20008,69 @@ export const $CursorPaginatedResponse_WorkflowRunReadMinimal_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[WorkflowRunReadMinimal]",
+} as const
+
+export const $CursorPaginatedResponse_WorkflowRunViewRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/WorkflowRunViewRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[WorkflowRunViewRead]",
 } as const
 
 export const $CustomOAuthProviderCreate = {
@@ -20903,6 +21411,13 @@ export const $EffectiveEntitlements = {
         "Whether the organization may set its own logo, primary colors, and sign-in page terms notice",
       default: false,
     },
+    custom_views: {
+      type: "boolean",
+      title: "Custom views",
+      description:
+        "Whether users may save custom views of workflow runs and agent sessions",
+      default: false,
+    },
   },
   type: "object",
   title: "EffectiveEntitlements",
@@ -21087,6 +21602,7 @@ export const $Entitlement = {
     "trigger_targets",
     "table_triggers",
     "custom_branding",
+    "custom_views",
   ],
   title: "Entitlement",
   description: "Available feature entitlements.",
@@ -21207,6 +21723,12 @@ export const $EntitlementsDict = {
       title: "Custom branding",
       description:
         "Whether the organization may set its own logo, primary colors, and sign-in page terms notice",
+    },
+    custom_views: {
+      type: "boolean",
+      title: "Custom views",
+      description:
+        "Whether users may save custom views of workflow runs and agent sessions",
     },
   },
   type: "object",
@@ -25404,201 +25926,6 @@ export const $IPAllowlistCheckResult = {
   type: "object",
   required: ["allowed", "enforced"],
   title: "IPAllowlistCheckResult",
-} as const
-
-export const $InboxChannelThread = {
-  properties: {
-    bot_id: {
-      type: "string",
-      format: "uuid",
-      title: "Bot Id",
-      description: "Channel bot the thread is linked on",
-    },
-    provider: {
-      $ref: "#/components/schemas/ChannelBotProvider",
-      description: "The bot's provider",
-    },
-    provider_channel_id: {
-      type: "string",
-      title: "Provider Channel Id",
-      description: "The provider's channel ID",
-    },
-    provider_bot_user_id: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Provider Bot User Id",
-      description: "The bot's own provider user ID, as mentions name it",
-    },
-  },
-  type: "object",
-  required: ["bot_id", "provider", "provider_channel_id"],
-  title: "InboxChannelThread",
-  description: "The provider channel a session's linked thread is in.",
-} as const
-
-export const $InboxGroup = {
-  type: "string",
-  enum: ["review_required", "running", "error", "completed"],
-  title: "InboxGroup",
-  description: `Display groups for inbox items.
-
-Groups are derived from approval state and live workflow execution status,
-so membership cannot be expressed as a pure SQL filter.`,
-} as const
-
-export const $InboxItemRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-      description: "Unique inbox item ID",
-    },
-    type: {
-      $ref: "#/components/schemas/InboxItemType",
-      description: "Type of inbox item",
-    },
-    title: {
-      type: "string",
-      title: "Title",
-      description: "Display title",
-    },
-    preview: {
-      type: "string",
-      title: "Preview",
-      description: "Preview text",
-    },
-    status: {
-      $ref: "#/components/schemas/InboxItemStatus",
-      description: "Item status",
-    },
-    unread: {
-      type: "boolean",
-      title: "Unread",
-      description: "Whether the item is unread",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-      description: "Creation timestamp",
-    },
-    updated_at: {
-      type: "string",
-      format: "date-time",
-      title: "Updated At",
-      description: "Last update timestamp",
-    },
-    workflow: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/WorkflowSummary",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description: "Associated workflow",
-    },
-    created_by: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/UserSummary",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description:
-        "User who created the source entity (None for automation-initiated items)",
-    },
-    source_id: {
-      type: "string",
-      format: "uuid",
-      title: "Source Id",
-      description: "ID of the source entity",
-    },
-    source_type: {
-      type: "string",
-      title: "Source Type",
-      description: "Type of source entity (e.g., agent_session)",
-    },
-    metadata: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Metadata",
-      description: "Type-specific metadata",
-    },
-    channel_thread: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/InboxChannelThread",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description:
-        "The channel of the session's linked provider thread, if any",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "type",
-    "title",
-    "preview",
-    "status",
-    "unread",
-    "created_at",
-    "updated_at",
-    "source_id",
-    "source_type",
-  ],
-  title: "InboxItemRead",
-  description: "Read model for inbox items.",
-} as const
-
-export const $InboxItemStatus = {
-  type: "string",
-  enum: ["pending", "completed", "failed"],
-  title: "InboxItemStatus",
-  description: "Status of inbox items.",
-} as const
-
-export const $InboxItemType = {
-  type: "string",
-  enum: ["approval", "agent_run"],
-  title: "InboxItemType",
-  description: "Types of inbox items.",
-} as const
-
-export const $InboxPendingCount = {
-  properties: {
-    count: {
-      type: "integer",
-      minimum: 0,
-      title: "Count",
-      description: "Number of pending inbox items",
-    },
-  },
-  type: "object",
-  required: ["count"],
-  title: "InboxPendingCount",
-  description: "Count of pending inbox items that require attention.",
 } as const
 
 export const $InferredColumn = {
@@ -34950,6 +35277,53 @@ export const $RegistryStatusResponse = {
   description: "Registry health status.",
 } as const
 
+export const $RelativeTimeFilter = {
+  properties: {
+    preset: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 32,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Preset",
+      description: "A relative window owned by the UI, such as `1d` or `1w`.",
+    },
+    start: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Start",
+    },
+    end: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "End",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "RelativeTimeFilter",
+  description:
+    "A time window: a relative preset the UI resolves, or fixed bounds.",
+} as const
+
 export const $RelativeTimeUnit = {
   type: "string",
   enum: ["hour", "day", "week", "month"],
@@ -40187,6 +40561,42 @@ export const $ServiceAccountUpdate = {
   },
   type: "object",
   title: "ServiceAccountUpdate",
+} as const
+
+export const $SessionChannelThread = {
+  properties: {
+    bot_id: {
+      type: "string",
+      format: "uuid",
+      title: "Bot Id",
+      description: "Channel bot the thread is linked on",
+    },
+    provider: {
+      $ref: "#/components/schemas/ChannelBotProvider",
+      description: "The bot's provider",
+    },
+    provider_channel_id: {
+      type: "string",
+      title: "Provider Channel Id",
+      description: "The provider's channel ID",
+    },
+    provider_bot_user_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Bot User Id",
+      description: "The bot's own provider user ID, as mentions name it",
+    },
+  },
+  type: "object",
+  required: ["bot_id", "provider", "provider_channel_id"],
+  title: "SessionChannelThread",
+  description: "The provider channel a session's linked thread is in.",
 } as const
 
 export const $SessionMfaState = {
@@ -48179,7 +48589,7 @@ export const $UserSummary = {
   type: "object",
   required: ["id", "email"],
   title: "UserSummary",
-  description: "Summary of a user for inbox item context.",
+  description: "Summary of a user for session item context.",
 } as const
 
 export const $UserUpdate = {
@@ -48905,6 +49315,294 @@ export const $VertexAICatalogUpdate = {
   type: "object",
   required: ["model_provider", "vertex_model"],
   title: "VertexAICatalogUpdate",
+} as const
+
+export const $ViewColumns = {
+  items: {
+    type: "string",
+  },
+  type: "array",
+  maxItems: 100,
+} as const
+
+export const $ViewCreate_AgentSessionViewQuery_AgentSessionViewOrder_ = {
+  properties: {
+    name: {
+      $ref: "#/components/schemas/ViewName",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+      default: "personal",
+    },
+    query: {
+      $ref: "#/components/schemas/AgentSessionViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["name", "query"],
+  title: "ViewCreate[AgentSessionViewQuery, AgentSessionViewOrder]",
+} as const
+
+export const $ViewCreate_WorkflowRunViewQuery_WorkflowRunViewOrder_ = {
+  properties: {
+    name: {
+      $ref: "#/components/schemas/ViewName",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+      default: "personal",
+    },
+    query: {
+      $ref: "#/components/schemas/WorkflowRunViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["name", "query"],
+  title: "ViewCreate[WorkflowRunViewQuery, WorkflowRunViewOrder]",
+} as const
+
+export const $ViewKind = {
+  type: "string",
+  enum: ["builtin", "custom"],
+} as const
+
+export const $ViewName = {
+  type: "string",
+  maxLength: 255,
+  minLength: 1,
+} as const
+
+export const $ViewPinUpdate = {
+  properties: {
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 10000,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description: "Sidebar position. Omit to add the view at the end.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "ViewPinUpdate",
+  description: "Where to put a pinned view in the sidebar.",
+} as const
+
+export const $ViewSort = {
+  type: "string",
+  enum: ["asc", "desc"],
+} as const
+
+export const $ViewUpdate_AgentSessionViewQuery_AgentSessionViewOrder_ = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewName",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    visibility: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewVisibility",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    query: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewQuery",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "ViewUpdate[AgentSessionViewQuery, AgentSessionViewOrder]",
+} as const
+
+export const $ViewUpdate_WorkflowRunViewQuery_WorkflowRunViewOrder_ = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewName",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    visibility: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewVisibility",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    query: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewQuery",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "ViewUpdate[WorkflowRunViewQuery, WorkflowRunViewOrder]",
+} as const
+
+export const $ViewVisibility = {
+  type: "string",
+  enum: ["personal", "workspace"],
+  title: "ViewVisibility",
+  description: "Who can see a saved view.",
 } as const
 
 export const $WaitResultOutput = {
@@ -52562,6 +53260,270 @@ export const $WorkflowRunReadMinimal = {
   title: "WorkflowRunReadMinimal",
 } as const
 
+export const $WorkflowRunViewOrder = {
+  type: "string",
+  enum: ["start_time", "close_time"],
+} as const
+
+export const $WorkflowRunViewQuery = {
+  properties: {
+    search: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 200,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Search",
+    },
+    relation: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowExecutionRelationFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    status: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            enum: [
+              "RUNNING",
+              "COMPLETED",
+              "FAILED",
+              "CANCELED",
+              "TERMINATED",
+              "CONTINUED_AS_NEW",
+              "TIMED_OUT",
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+    },
+    status_mode: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowExecutionStatusFilterMode",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    trigger: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/TriggerType",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Trigger",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "string",
+          const: "me",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "Who started the run: a user ID, or `me` for whoever opens the view.",
+    },
+    start_time: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    close_time: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    duration_gte_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Gte Seconds",
+    },
+    duration_lte_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Lte Seconds",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "WorkflowRunViewQuery",
+  description:
+    "The filters a run view applies to `/workflow-executions/search`.",
+} as const
+
+export const $WorkflowRunViewRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+      description: "A UUID for saved views, or a built-in view ID.",
+    },
+    kind: {
+      $ref: "#/components/schemas/ViewKind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+    },
+    owner_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Owner Id",
+    },
+    query: {
+      $ref: "#/components/schemas/WorkflowRunViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Columns",
+    },
+    can_edit: {
+      type: "boolean",
+      title: "Can Edit",
+      description:
+        "Whether the requesting user may rename, change, or delete it.",
+    },
+    pinned: {
+      type: "boolean",
+      title: "Pinned",
+      default: false,
+    },
+    pin_position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pin Position",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created At",
+    },
+    updated_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "name", "visibility", "query", "can_edit"],
+  title: "ViewRead[WorkflowRunViewQuery, WorkflowRunViewOrder]",
+} as const
+
 export const $WorkflowSchedule = {
   properties: {
     status: {
@@ -52680,7 +53642,7 @@ export const $WorkflowSummary = {
   type: "object",
   required: ["id", "title"],
   title: "WorkflowSummary",
-  description: "Summary of a workflow for inbox item context.",
+  description: "Summary of a workflow for session item context.",
 } as const
 
 export const $WorkflowSyncPullRequest = {

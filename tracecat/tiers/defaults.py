@@ -62,7 +62,7 @@ def resolve_oss_default_entitlements(
     feature flags to their corresponding entitlement groups.
 
     Agent presets, skills, MCP catalog connectors, tool approvals, and the agent
-    inbox are open source; ``agent_addons`` only gates agent folders, tags, and
+    Sessions page are open source; ``agent_addons`` only gates agent folders, tags, and
     case agent runs. Agent channels (Slack and Microsoft Teams, including approvals
     from those channels) are closed source and gated by ``agent_channels``; the
     legacy ``agent-channels`` feature flag maps to it. Semantic table search is
@@ -104,6 +104,7 @@ def resolve_oss_default_entitlements(
             trigger_targets=False,
             table_triggers=False,
             custom_branding=False,
+            custom_views=False,
         )
 
     # Existing install path: map legacy feature flags to entitlement groups.
@@ -151,6 +152,7 @@ def resolve_oss_default_entitlements(
         trigger_targets=False,
         table_triggers=False,
         custom_branding=False,
+        custom_views=False,
     )
 
 

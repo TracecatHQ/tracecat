@@ -610,7 +610,7 @@ function useTargetOptions(workspaceId: string): FilterOption<TargetValue>[] {
 
 /**
  * A column heading that sorts the list by it, on the server, so every page
- * follows the order. As in the inbox's runs table.
+ * follows the order. As in the sessions table.
  */
 function SortableHead({
   label,

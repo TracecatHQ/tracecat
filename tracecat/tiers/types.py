@@ -156,6 +156,14 @@ class EntitlementsDict(TypedDict, total=False):
             " colors, and sign-in page terms notice",
         ),
     ]
+    custom_views: Annotated[
+        bool,
+        Field(
+            title="Custom views",
+            description="Whether users may save custom views of workflow runs and"
+            " agent sessions",
+        ),
+    ]
 
 
 @dataclass(frozen=True, slots=True)

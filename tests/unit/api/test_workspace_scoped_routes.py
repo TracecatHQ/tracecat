@@ -26,7 +26,6 @@ WORKSPACE_ROUTE_PREFIXES = [
     "/event-sources",
     "/folders",
     "/forms",
-    "/inbox",
     "/integrations",
     "/mcp-integrations",
     "/providers",

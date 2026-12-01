@@ -269,7 +269,7 @@ function WorkspaceChildren({ children }: { children: React.ReactNode }) {
 
   const isWorkflowBuilder = !!params?.workflowId
   const isCasesPage = Boolean(pathname?.match(/\/cases(\/|$)/))
-  const isInboxPage = pathname?.includes("/inbox")
+  const isSessionsPage = pathname?.includes("/sessions")
   const isTablesPage = Boolean(pathname?.match(/\/tables(\/|$)/))
   const isSettingsPage = pathname?.includes("/settings")
   const isOrganizationPage = pathname?.includes("/organization")
@@ -302,12 +302,12 @@ function WorkspaceChildren({ children }: { children: React.ReactNode }) {
     return <>{children}</>
   }
 
-  // Cases, Inbox, Tables and Forms layouts render their own inset and side
+  // Cases, Sessions, Tables and Forms layouts render their own inset and side
   // panels. The app sidebar stays here, outside the route loading boundary,
   // so it is not unmounted while those segments load.
   const routeOwnsInset =
     isCasesPage ||
-    isInboxPage ||
+    isSessionsPage ||
     isTablesPage ||
     Boolean(pathname?.match(/\/forms(\/|$)/))
 

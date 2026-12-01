@@ -256,7 +256,7 @@ export interface ChatSessionPaneProps {
    * Called before sending a message. If provided, receives the message text
    * and should handle sending it (e.g., to a forked session). Returns the
    * new session ID to switch to, or null to cancel.
-   * Used for inbox fork-on-send behavior.
+   * Used for approval fork-on-send behavior.
    */
   onBeforeSend?: (
     messageText: string,
@@ -539,7 +539,7 @@ export function ChatSessionPane({
     setMessages,
   })
 
-  // Another tab or the Inbox can decide an approval this pane shows as
+  // Another tab or the Sessions page can decide an approval this pane shows as
   // waiting. Poll the session while one waits and the pane is idle, so the
   // decision replaces the stale card through the adoption above.
   const awaitingApproval = useMemo(
@@ -815,7 +815,7 @@ export function ChatSessionPane({
   const handleSubmitApprovals = useCallback(
     async (decisionPayload: ApprovalDecision[]): Promise<string[]> => {
       if (cannotDecideApprovals || !decisionPayload.length) return []
-      // Another tab or the Inbox may have decided these since this pane last
+      // Another tab or the Sessions page may have decided these since this pane last
       // refreshed, so submit only the decisions the session still waits on.
       const pendingIds = await fetchPendingApprovalIds()
       const decisions = pendingIds

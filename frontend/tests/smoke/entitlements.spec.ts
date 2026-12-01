@@ -62,7 +62,7 @@ test.describe("entitlement gates", () => {
     await expect(page).not.toHaveURL(/\/chat(\/|$|\?)/)
   })
 
-  test("direct inbox route renders the entitlement empty state", async ({
+  test("direct sessions route renders the entitlement empty state", async ({
     page,
   }, testInfo) => {
     await skipIfEntitled(page.request, testInfo, "agent_addons")
@@ -70,7 +70,7 @@ test.describe("entitlement gates", () => {
     await page.goto("/workspaces")
     const workspaceId = await getWorkspaceId(page)
 
-    await page.goto(`/workspaces/${workspaceId}/inbox`, {
+    await page.goto(`/workspaces/${workspaceId}/sessions`, {
       waitUntil: "domcontentloaded",
     })
 

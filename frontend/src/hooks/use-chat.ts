@@ -699,12 +699,12 @@ export function invalidateChatTurnQueries(
       queryKey: sessionChannelSyncQueryKey(workspaceId, chatId),
     })
   }
-  // A completed turn can change a session's inbox status (e.g. an approval
-  // continuation moves a row from "Review required" to "Completed"). The inbox
+  // A completed turn can change a session's session status (e.g. an approval
+  // continuation moves a row from "Approval required" to "Completed"). The sessions list
   // detail pane derives its status/approval state from these queries, so refresh
   // them here too. Both are already polled, so this just makes the update
-  // prompt; it is a no-op when no inbox view is mounted to observe them.
-  queryClient.invalidateQueries({ queryKey: ["inbox-items"] })
+  // prompt; it is a no-op when no sessions list is mounted to observe them.
+  queryClient.invalidateQueries({ queryKey: ["agent-sessions-search"] })
   queryClient.invalidateQueries({
     queryKey: ["pending-approvals-count", workspaceId],
   })

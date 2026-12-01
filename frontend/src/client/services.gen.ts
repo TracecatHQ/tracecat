@@ -297,6 +297,8 @@ import type {
   AgentSessionsForkSessionResponse,
   AgentSessionsGetCurrentRetitleJobData,
   AgentSessionsGetCurrentRetitleJobResponse,
+  AgentSessionsGetPendingSessionCountData,
+  AgentSessionsGetPendingSessionCountResponse,
   AgentSessionsGetRetitleJobData,
   AgentSessionsGetRetitleJobResponse,
   AgentSessionsGetSessionChannelSyncData,
@@ -315,6 +317,8 @@ import type {
   AgentSessionsListSessionsResponse,
   AgentSessionsRemoveSessionArtifactData,
   AgentSessionsRemoveSessionArtifactResponse,
+  AgentSessionsSearchSessionsData,
+  AgentSessionsSearchSessionsResponse,
   AgentSessionsSendMessageData,
   AgentSessionsSendMessageResponse,
   AgentSessionsStreamSessionEventsData,
@@ -325,6 +329,26 @@ import type {
   AgentSessionsUpdateSessionChannelSyncResponse,
   AgentSessionsUpdateSessionData,
   AgentSessionsUpdateSessionResponse,
+  AgentSessionViewsCreateAgentSessionViewData,
+  AgentSessionViewsCreateAgentSessionViewResponse,
+  AgentSessionViewsDeleteAgentSessionViewData,
+  AgentSessionViewsDeleteAgentSessionViewResponse,
+  AgentSessionViewsGetAgentSessionViewData,
+  AgentSessionViewsGetAgentSessionViewResponse,
+  AgentSessionViewsListAgentSessionViewsData,
+  AgentSessionViewsListAgentSessionViewsResponse,
+  AgentSessionViewsListBuiltinAgentSessionViewsData,
+  AgentSessionViewsListBuiltinAgentSessionViewsResponse,
+  AgentSessionViewsPinAgentSessionViewData,
+  AgentSessionViewsPinAgentSessionViewResponse,
+  AgentSessionViewsPinBuiltinAgentSessionViewData,
+  AgentSessionViewsPinBuiltinAgentSessionViewResponse,
+  AgentSessionViewsUnpinAgentSessionViewData,
+  AgentSessionViewsUnpinAgentSessionViewResponse,
+  AgentSessionViewsUnpinBuiltinAgentSessionViewData,
+  AgentSessionViewsUnpinBuiltinAgentSessionViewResponse,
+  AgentSessionViewsUpdateAgentSessionViewData,
+  AgentSessionViewsUpdateAgentSessionViewResponse,
   AgentSetDefaultModelData,
   AgentSetDefaultModelResponse,
   AgentSetDefaultModelSelectionData,
@@ -666,10 +690,6 @@ import type {
   GraphGetGraphResponse,
   GraphPreviewAutoLayoutData,
   GraphPreviewAutoLayoutResponse,
-  InboxGetPendingCountData,
-  InboxGetPendingCountResponse,
-  InboxListItemsData,
-  InboxListItemsResponse,
   InfoGetAppVersionResponse,
   IntegrationsConnectProviderData,
   IntegrationsConnectProviderResponse,
@@ -1315,6 +1335,20 @@ import type {
   WorkflowExecutionsSearchWorkflowExecutionsResponse,
   WorkflowExecutionsTerminateWorkflowExecutionData,
   WorkflowExecutionsTerminateWorkflowExecutionResponse,
+  WorkflowRunViewsCreateWorkflowRunViewData,
+  WorkflowRunViewsCreateWorkflowRunViewResponse,
+  WorkflowRunViewsDeleteWorkflowRunViewData,
+  WorkflowRunViewsDeleteWorkflowRunViewResponse,
+  WorkflowRunViewsGetWorkflowRunViewData,
+  WorkflowRunViewsGetWorkflowRunViewResponse,
+  WorkflowRunViewsListWorkflowRunViewsData,
+  WorkflowRunViewsListWorkflowRunViewsResponse,
+  WorkflowRunViewsPinWorkflowRunViewData,
+  WorkflowRunViewsPinWorkflowRunViewResponse,
+  WorkflowRunViewsUnpinWorkflowRunViewData,
+  WorkflowRunViewsUnpinWorkflowRunViewResponse,
+  WorkflowRunViewsUpdateWorkflowRunViewData,
+  WorkflowRunViewsUpdateWorkflowRunViewResponse,
   WorkflowsAddTagData,
   WorkflowsAddTagResponse,
   WorkflowsApplySyncOperationData,
@@ -5576,6 +5610,270 @@ export const agentPresetsRemovePresetTag = (
 }
 
 /**
+ * List Builtin Agent Session Views
+ * List the session views every workspace has, such as Approval required.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns AgentSessionViewRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsListBuiltinAgentSessionViews = (
+  data: AgentSessionViewsListBuiltinAgentSessionViewsData
+): CancelablePromise<AgentSessionViewsListBuiltinAgentSessionViewsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/session-views/builtins",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Pin Builtin Agent Session View
+ * Show a built-in session view in your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionViewRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsPinBuiltinAgentSessionView = (
+  data: AgentSessionViewsPinBuiltinAgentSessionViewData
+): CancelablePromise<AgentSessionViewsPinBuiltinAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/agent/session-views/builtins/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Unpin Builtin Agent Session View
+ * Remove a built-in session view from your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsUnpinBuiltinAgentSessionView = (
+  data: AgentSessionViewsUnpinBuiltinAgentSessionViewData
+): CancelablePromise<AgentSessionViewsUnpinBuiltinAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/session-views/builtins/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Agent Session Views
+ * List saved views: shared ones and the requesting user's personal ones.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor Continuation cursor
+ * @param data.pinned Only views the requesting user pinned, in pin order
+ * @returns CursorPaginatedResponse_AgentSessionViewRead_ Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsListAgentSessionViews = (
+  data: AgentSessionViewsListAgentSessionViewsData
+): CancelablePromise<AgentSessionViewsListAgentSessionViewsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/session-views",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      pinned: data.pinned,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Agent Session View
+ * Save a view. Sharing it with the workspace requires agent:update.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionViewRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsCreateAgentSessionView = (
+  data: AgentSessionViewsCreateAgentSessionViewData
+): CancelablePromise<AgentSessionViewsCreateAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/agent/session-views",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Agent Session View
+ * Get a saved view.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns AgentSessionViewRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsGetAgentSessionView = (
+  data: AgentSessionViewsGetAgentSessionViewData
+): CancelablePromise<AgentSessionViewsGetAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/session-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Agent Session View
+ * Change a view you own, or a shared view if you have agent:update.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionViewRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsUpdateAgentSessionView = (
+  data: AgentSessionViewsUpdateAgentSessionViewData
+): CancelablePromise<AgentSessionViewsUpdateAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/agent/session-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Agent Session View
+ * Delete a view you own, or a shared view if you have agent:update.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsDeleteAgentSessionView = (
+  data: AgentSessionViewsDeleteAgentSessionViewData
+): CancelablePromise<AgentSessionViewsDeleteAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/session-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Pin Agent Session View
+ * Show a saved view in your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns AgentSessionViewRead Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsPinAgentSessionView = (
+  data: AgentSessionViewsPinAgentSessionViewData
+): CancelablePromise<AgentSessionViewsPinAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/agent/session-views/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Unpin Agent Session View
+ * Remove a view from your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const agentSessionViewsUnpinAgentSessionView = (
+  data: AgentSessionViewsUnpinAgentSessionViewData
+): CancelablePromise<AgentSessionViewsUnpinAgentSessionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/agent/session-views/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * List Agent Backends
  * List enabled installed backends this organization may start sessions on.
  * @param data The data for the request.
@@ -5746,6 +6044,86 @@ export const agentSessionsListSessions = (
     },
     errors: {
       400: "Conflicting parent_session_id and forked_from_session_id filters",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Pending Session Count
+ * Get the number of sessions waiting on an approval.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns AgentSessionPendingCount Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsGetPendingSessionCount = (
+  data: AgentSessionsGetPendingSessionCountData
+): CancelablePromise<AgentSessionsGetPendingSessionCountResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/pending-count",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Search Sessions
+ * Search the sessions shown on the Sessions page, with cursor pagination.
+ *
+ * Filtering by case requires the case add-ons entitlement.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.reverse
+ * @param data.orderBy Column to order by. Defaults to created_at.
+ * @param data.sort Sort direction. Defaults to desc.
+ * @param data.search Case-insensitive search on session title
+ * @param data.caseId Only root sessions associated with this case
+ * @param data.status Only sessions in one of these statuses
+ * @param data.entityType Only sessions of this entity type
+ * @param data.createdBy Only sessions created by this user
+ * @param data.agentPresetId Only sessions that run this agent preset
+ * @param data.createdAfter Only sessions created at or after this time (ISO 8601)
+ * @param data.updatedAfter Only sessions updated at or after this time (ISO 8601)
+ * @param data.createdBefore Only sessions created at or before this time (ISO 8601)
+ * @param data.updatedBefore Only sessions updated at or before this time (ISO 8601)
+ * @returns CursorPaginatedResponse_AgentSessionSearchItem_ Successful Response
+ * @throws ApiError
+ */
+export const agentSessionsSearchSessions = (
+  data: AgentSessionsSearchSessionsData
+): CancelablePromise<AgentSessionsSearchSessionsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/agent/sessions/search",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      reverse: data.reverse,
+      order_by: data.orderBy,
+      sort: data.sort,
+      search: data.search,
+      case_id: data.caseId,
+      status: data.status,
+      entity_type: data.entityType,
+      created_by: data.createdBy,
+      agent_preset_id: data.agentPresetId,
+      created_after: data.createdAfter,
+      updated_after: data.updatedAfter,
+      created_before: data.createdBefore,
+      updated_before: data.updatedBefore,
+    },
+    errors: {
       422: "Validation Error",
     },
   })
@@ -10553,80 +10931,6 @@ export const graphPreviewAutoLayout = (
     path: {
       workspace_id: data.workspaceId,
       workflow_id: data.workflowId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Get Pending Count
- * Get the number of pending inbox items that require attention.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns InboxPendingCount Successful Response
- * @throws ApiError
- */
-export const inboxGetPendingCount = (
-  data: InboxGetPendingCountData
-): CancelablePromise<InboxGetPendingCountResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/inbox/items/pending-count",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * List Items
- * List inbox items with cursor-based pagination.
- *
- * Supports sorting by created_at or updated_at.
- * Default sort is by created_at descending.
- * Filtering by case requires the case add-ons entitlement.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.limit
- * @param data.cursor
- * @param data.reverse
- * @param data.orderBy Column name to order by (created_at, updated_at)
- * @param data.sort Sort direction (asc or desc)
- * @param data.search Case-insensitive search on item title
- * @param data.caseId Filter items to root sessions associated with this case
- * @param data.group Filter items to a single display group
- * @param data.entityType Filter items to a single entity type
- * @param data.createdAfter Only items created at or after this time (ISO 8601)
- * @param data.updatedAfter Only items updated at or after this time (ISO 8601)
- * @returns CursorPaginatedResponse_InboxItemRead_ Successful Response
- * @throws ApiError
- */
-export const inboxListItems = (
-  data: InboxListItemsData
-): CancelablePromise<InboxListItemsResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/inbox/items",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    query: {
-      limit: data.limit,
-      cursor: data.cursor,
-      reverse: data.reverse,
-      order_by: data.orderBy,
-      sort: data.sort,
-      search: data.search,
-      case_id: data.caseId,
-      group: data.group,
-      entity_type: data.entityType,
-      created_after: data.createdAfter,
-      updated_after: data.updatedAfter,
     },
     errors: {
       422: "Validation Error",
@@ -19151,6 +19455,194 @@ export const workflowExecutionsTerminateWorkflowExecution = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Workflow Run Views
+ * List saved views: shared ones and the requesting user's personal ones.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor Continuation cursor
+ * @param data.pinned Only views the requesting user pinned, in pin order
+ * @returns CursorPaginatedResponse_WorkflowRunViewRead_ Successful Response
+ * @throws ApiError
+ */
+export const workflowRunViewsListWorkflowRunViews = (
+  data: WorkflowRunViewsListWorkflowRunViewsData
+): CancelablePromise<WorkflowRunViewsListWorkflowRunViewsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflow-run-views",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      pinned: data.pinned,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Workflow Run View
+ * Save a view. Sharing it with the workspace requires workflow:update.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowRunViewRead Successful Response
+ * @throws ApiError
+ */
+export const workflowRunViewsCreateWorkflowRunView = (
+  data: WorkflowRunViewsCreateWorkflowRunViewData
+): CancelablePromise<WorkflowRunViewsCreateWorkflowRunViewResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-run-views",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Run View
+ * Get a saved view.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns WorkflowRunViewRead Successful Response
+ * @throws ApiError
+ */
+export const workflowRunViewsGetWorkflowRunView = (
+  data: WorkflowRunViewsGetWorkflowRunViewData
+): CancelablePromise<WorkflowRunViewsGetWorkflowRunViewResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflow-run-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Workflow Run View
+ * Change a view you own, or a shared view if you have workflow:update.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowRunViewRead Successful Response
+ * @throws ApiError
+ */
+export const workflowRunViewsUpdateWorkflowRunView = (
+  data: WorkflowRunViewsUpdateWorkflowRunViewData
+): CancelablePromise<WorkflowRunViewsUpdateWorkflowRunViewResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/workflow-run-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Workflow Run View
+ * Delete a view you own, or a shared view if you have workflow:update.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowRunViewsDeleteWorkflowRunView = (
+  data: WorkflowRunViewsDeleteWorkflowRunViewData
+): CancelablePromise<WorkflowRunViewsDeleteWorkflowRunViewResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/workflow-run-views/{view_id}",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Pin Workflow Run View
+ * Show a saved view in your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowRunViewRead Successful Response
+ * @throws ApiError
+ */
+export const workflowRunViewsPinWorkflowRunView = (
+  data: WorkflowRunViewsPinWorkflowRunViewData
+): CancelablePromise<WorkflowRunViewsPinWorkflowRunViewResponse> => {
+  return __request(OpenAPI, {
+    method: "PUT",
+    url: "/workspaces/{workspace_id}/workflow-run-views/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Unpin Workflow Run View
+ * Remove a view from your sidebar.
+ * @param data The data for the request.
+ * @param data.viewId
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowRunViewsUnpinWorkflowRunView = (
+  data: WorkflowRunViewsUnpinWorkflowRunViewData
+): CancelablePromise<WorkflowRunViewsUnpinWorkflowRunViewResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/workflow-run-views/{view_id}/pin",
+    path: {
+      view_id: data.viewId,
+      workspace_id: data.workspaceId,
+    },
     errors: {
       422: "Validation Error",
     },

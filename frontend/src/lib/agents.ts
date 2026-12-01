@@ -1,9 +1,10 @@
 import type { UIMessage } from "ai"
 import type {
   AgentSessionRead,
+  AgentSessionStatusGroup,
   ApprovalRead,
   ChatReadMinimal,
-  InboxChannelThread,
+  SessionChannelThread,
   UserSummary,
   WorkflowExecutionStatus,
 } from "@/client"
@@ -140,12 +141,12 @@ export type AgentSessionWithStatus = AgentSessionReadWithMeta & {
 }
 
 /**
- * Minimal inbox item type for the inbox list view.
- * This is a simpler type that works with the unified inbox API
- * while maintaining compatibility with inbox UI components.
+ * Minimal item type for the sessions list.
+ * This is a simpler type that works with the session search API
+ * while maintaining compatibility with sessions UI components.
  */
-export interface InboxSessionItem {
-  /** The agent session ID (source_id from inbox API) */
+export interface SessionListItem {
+  /** The agent session ID (source_id from the search API) */
   id: string
   title: string
   entity_type: string
@@ -166,7 +167,9 @@ export interface InboxSessionItem {
    */
   lastError: string | null
   /** The channel of the session's linked provider thread, if any. */
-  channelThread: InboxChannelThread | null
+  /** Display status, as accepted by the status filter. */
+  statusGroup: AgentSessionStatusGroup
+  channelThread: SessionChannelThread | null
   /** Tools the session was given. Only the case-scoped list returns them. */
   tools?: string[]
   /** MCP integration IDs the session was given. Case-scoped list only. */

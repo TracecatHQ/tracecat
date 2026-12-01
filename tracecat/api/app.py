@@ -21,6 +21,9 @@ from starlette.exceptions import HTTPException
 from temporalio.service import RPCError
 from tracecat_ee.admin.router import router as admin_router
 from tracecat_ee.agent.approvals.router import router as approvals_router
+from tracecat_ee.agent.session_views.router import (
+    router as agent_session_views_router,
+)
 from tracecat_ee.cases.views.router import router as case_views_router
 from tracecat_ee.scim.protocol import (
     is_scim_path,
@@ -42,6 +45,7 @@ from tracecat_ee.tunnels.gateways import (
 )
 from tracecat_ee.tunnels.router import gateway_router as tunnel_gateway_router
 from tracecat_ee.tunnels.router import router as tunnels_router
+from tracecat_ee.workflow_run_views.router import router as workflow_run_views_router
 
 from tracecat import __version__ as APP_VERSION
 from tracecat import config
@@ -78,6 +82,9 @@ from tracecat.agent.provider.router import router as agent_custom_provider_route
 from tracecat.agent.router import router as agent_router
 from tracecat.agent.router import workspace_router as agent_workspace_router
 from tracecat.agent.session.router import router as agent_session_router
+from tracecat.agent.session.views_router import (
+    router as agent_session_builtin_views_router,
+)
 from tracecat.agent.skill.folders.router import router as skill_folders_router
 from tracecat.agent.skill.library.router import router as skill_library_router
 from tracecat.agent.skill.router import router as agent_skill_router
@@ -187,7 +194,6 @@ from tracecat.forms.exceptions import FormError, form_error_handler
 from tracecat.forms.router import intake_router as forms_intake_router
 from tracecat.forms.router import router as forms_router
 from tracecat.forms.storage import run_file_expiry
-from tracecat.inbox.router import router as inbox_router
 from tracecat.integrations.router import (
     integrations_router,
     mcp_router,
@@ -891,7 +897,6 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(admin_maintenance_router, prefix="/admin")
     app.include_router(admin_registry_router, prefix="/admin")
     app.include_router(admin_slack_app_router, prefix="/admin")
-    _include_workspace_scoped_router(app, inbox_router)
     _include_workspace_scoped_router(app, editor_router)
     app.include_router(registry_repos_router)
     app.include_router(registry_actions_router)
@@ -913,6 +918,10 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, case_tags_router)
     _include_workspace_scoped_router(app, case_tag_definitions_router)
     _include_workspace_scoped_router(app, case_views_router)
+    # Built-in session views register first so `/builtins` is not read as an ID.
+    _include_workspace_scoped_router(app, agent_session_builtin_views_router)
+    _include_workspace_scoped_router(app, agent_session_views_router)
+    _include_workspace_scoped_router(app, workflow_run_views_router)
     _include_workspace_scoped_router(app, case_attachments_router)
     _include_workspace_scoped_router(app, case_dropdowns_router)
     _include_workspace_scoped_router(app, case_dropdown_values_router)

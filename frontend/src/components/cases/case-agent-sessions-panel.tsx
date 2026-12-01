@@ -20,8 +20,8 @@ import {
   type TranscriptOutlineEntry,
 } from "@/components/chat/transcript-outline"
 import { getIcon, getMcpProviderIconId, ProviderIcon } from "@/components/icons"
-import { InboxChat } from "@/components/inbox/inbox-chat"
 import { Spinner } from "@/components/loading/spinner"
+import { SessionChat } from "@/components/sessions/session-chat"
 import { UpdatedAtTimestamp } from "@/components/timestamps"
 import { Button } from "@/components/ui/button"
 import {
@@ -36,8 +36,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { useEntitlements } from "@/hooks/use-entitlements"
-import { useCaseAgentSessions } from "@/hooks/use-inbox"
-import { type InboxSessionItem, isLiveAgentStatus } from "@/lib/agents"
+import { useCaseAgentSessions } from "@/hooks/use-sessions"
+import { isLiveAgentStatus, type SessionListItem } from "@/lib/agents"
 import { useQuery } from "@/lib/query"
 import { cn, reconstructActionType } from "@/lib/utils"
 
@@ -66,7 +66,7 @@ type McpIntegrationMeta = { name: string; slug: string }
  * so ten actions from one integration do not repeat its logo.
  */
 function getSessionToolIcons(
-  session: InboxSessionItem,
+  session: SessionListItem,
   mcpIntegrationMap: Map<string, McpIntegrationMeta>
 ): SessionToolIcon[] {
   const icons = new Map<string, SessionToolIcon>()
@@ -94,7 +94,7 @@ function getSessionToolIcons(
   return [...icons.values()]
 }
 
-function getSessionTitle(session: InboxSessionItem): string {
+function getSessionTitle(session: SessionListItem): string {
   return (
     session.parent_workflow?.alias ||
     session.parent_workflow?.title ||
@@ -111,7 +111,7 @@ function PanelMessage({ children }: { children: React.ReactNode }) {
 }
 
 interface CaseAgentSessionRowProps {
-  session: InboxSessionItem
+  session: SessionListItem
   selected: boolean
   expanded: boolean
   /** The selected session's transcript outline; empty for other rows. */
@@ -299,10 +299,10 @@ export function CaseAgentSessionsPanel({
   workspaceId,
   embedded = false,
 }: CaseAgentSessionsPanelProps) {
-  const canReadInbox = useScopeCheck("inbox:read")
+  const canReadSessions = useScopeCheck("agent:read")
   const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
   const entitled = hasEntitlement("case_addons")
-  const enabled = canReadInbox === true && entitled
+  const enabled = canReadSessions === true && entitled
 
   const { sessions, isLoading, error, hasMore, isLoadingMore, loadMore } =
     useCaseAgentSessions({ caseId, workspaceId, enabled })
@@ -403,13 +403,13 @@ export function CaseAgentSessionsPanel({
     () =>
       selectedSession ? (
         <TranscriptOutlineContext.Provider value={handleOutline}>
-          <InboxChat session={selectedSession} />
+          <SessionChat session={selectedSession} />
         </TranscriptOutlineContext.Provider>
       ) : null,
     [handleOutline, selectedSession]
   )
 
-  if (entitlementsLoading || canReadInbox === undefined || isLoading) {
+  if (entitlementsLoading || canReadSessions === undefined || isLoading) {
     return (
       <div className="p-4" aria-busy="true">
         <Skeleton className="h-5 w-48" />
@@ -423,7 +423,7 @@ export function CaseAgentSessionsPanel({
       </PanelMessage>
     )
   }
-  if (!canReadInbox) {
+  if (!canReadSessions) {
     return (
       <PanelMessage>
         Your role cannot view agent sessions in this workspace.

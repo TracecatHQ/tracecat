@@ -53,7 +53,6 @@ VIEWER_SCOPES: frozenset[str] = frozenset(
         "form:read",
         "form:submit",
         "form:submission:read",
-        "inbox:read",
         "workflow:read",
         "integration:read",
         "case:read",
@@ -197,7 +196,6 @@ ORG_OWNER_SCOPES: frozenset[str] = frozenset(
         "workspace:service_account:update",
         "workspace:service_account:disable",
         # Full resource control
-        "inbox:read",
         "form:read",
         "form:create",
         "form:update",
@@ -313,7 +311,6 @@ ORG_ADMIN_SCOPES: frozenset[str] = frozenset(
         "workspace:service_account:update",
         "workspace:service_account:disable",
         # Full resource control
-        "inbox:read",
         "form:read",
         "form:create",
         "form:update",
@@ -454,7 +451,6 @@ WORKSPACE_OPERATIONAL_SCOPES: frozenset[str] = frozenset(
         "form:update",
         "form:submission:read",
         "form:submission:delete",
-        "inbox:read",
         "workflow:read",
         "workspace_sync:push",
         "workspace_sync:pull",

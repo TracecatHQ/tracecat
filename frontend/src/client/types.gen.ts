@@ -1420,7 +1420,7 @@ export type AgentSessionChannelSyncRead = {
   /**
    * The linked thread's channel; None without a thread or channel bot reads
    */
-  thread?: InboxChannelThread | null
+  thread?: SessionChannelThread | null
 }
 
 /**
@@ -1497,7 +1497,7 @@ export type AgentSessionCreate = {
  * - AGENT_PRESET_BUILDER: Builder chat for editing/configuring a preset
  * - WORKSPACE_CHAT: Workspace-level chat assistant (wire value: copilot)
  * - WORKFLOW: Workflow-initiated agent run (from action)
- * - APPROVAL: Inbox approval continuation (hidden from main chat list)
+ * - APPROVAL: Approval continuation (hidden from main chat list)
  * - EXTERNAL_CHANNEL: External channel session (e.g. Slack thread)
  */
 export type AgentSessionEntity =
@@ -1521,6 +1521,26 @@ export type AgentSessionForkRequest = {
    * Session that spawned this forked child
    */
   spawned_by_session_id?: string | null
+}
+
+/**
+ * Status of a session search item.
+ */
+export type AgentSessionItemStatus = "pending" | "completed" | "failed"
+
+/**
+ * Types of session search items.
+ */
+export type AgentSessionItemType = "approval" | "agent_run"
+
+/**
+ * Count of sessions waiting on an approval.
+ */
+export type AgentSessionPendingCount = {
+  /**
+   * Number of sessions with a pending approval
+   */
+  count: number
 }
 
 /**
@@ -1669,6 +1689,86 @@ export type AgentSessionReadWithMessages = {
 }
 
 /**
+ * One session in a session search result.
+ */
+export type AgentSessionSearchItem = {
+  /**
+   * Session ID
+   */
+  id: string
+  /**
+   * Type of item
+   */
+  type: AgentSessionItemType
+  /**
+   * Display title
+   */
+  title: string
+  /**
+   * Preview text
+   */
+  preview: string
+  /**
+   * Item status
+   */
+  status: AgentSessionItemStatus
+  /**
+   * Display status, as accepted by the status filter
+   */
+  status_group: AgentSessionStatusGroup
+  /**
+   * Whether the item is unread
+   */
+  unread: boolean
+  /**
+   * Creation timestamp
+   */
+  created_at: string
+  /**
+   * Last update timestamp
+   */
+  updated_at: string
+  /**
+   * Associated workflow
+   */
+  workflow?: WorkflowSummary | null
+  /**
+   * User who created the source entity (None for automation-initiated items)
+   */
+  created_by?: UserSummary | null
+  /**
+   * ID of the source entity
+   */
+  source_id: string
+  /**
+   * Type of source entity (e.g., agent_session)
+   */
+  source_type: string
+  /**
+   * Type-specific metadata
+   */
+  metadata?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * The channel of the session's linked provider thread, if any
+   */
+  channel_thread?: SessionChannelThread | null
+}
+
+/**
+ * Display status of a listed session.
+ *
+ * Derived from approval state and live workflow execution status, so
+ * membership cannot be expressed as a pure SQL filter.
+ */
+export type AgentSessionStatusGroup =
+  | "approval_required"
+  | "running"
+  | "error"
+  | "completed"
+
+/**
  * Request schema for updating an agent session.
  */
 export type AgentSessionUpdate = {
@@ -1700,6 +1800,47 @@ export type AgentSessionUpdate = {
    * Immutable execution harness
    */
   harness_type?: string | null
+}
+
+export type AgentSessionViewOrder = "updated_at" | "created_at"
+
+/**
+ * The filters a session view applies to `/agent/sessions/search`.
+ */
+export type AgentSessionViewQuery = {
+  search?: string | null
+  status?: Array<AgentSessionStatusGroup> | null
+  entity_type?: AgentSessionEntity | null
+  /**
+   * A user ID, or `me` for whoever opens the view.
+   */
+  created_by?: string | "me" | null
+  agent_preset_id?: string | null
+  updated?: RelativeTimeFilter | null
+  created?: RelativeTimeFilter | null
+}
+
+export type AgentSessionViewRead = {
+  /**
+   * A UUID for saved views, or a built-in view ID.
+   */
+  id: string
+  kind: ViewKind
+  name: string
+  visibility: ViewVisibility
+  owner_id?: string | null
+  query: AgentSessionViewQuery
+  order_by?: AgentSessionViewOrder | null
+  sort?: ViewSort | null
+  columns?: Array<string> | null
+  /**
+   * Whether the requesting user may rename, change, or delete it.
+   */
+  can_edit: boolean
+  pinned?: boolean
+  pin_position?: number | null
+  created_at?: string | null
+  updated_at?: string | null
 }
 
 export type AgentSettingsRead = {
@@ -5237,6 +5378,54 @@ export type CursorPaginatedResponse_AgentPresetWorkflowReference_ = {
   total_estimate?: number | null
 }
 
+export type CursorPaginatedResponse_AgentSessionSearchItem_ = {
+  items: Array<AgentSessionSearchItem>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
+export type CursorPaginatedResponse_AgentSessionViewRead_ = {
+  items: Array<AgentSessionViewRead>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
 export type CursorPaginatedResponse_AgentTagRead_ = {
   items: Array<AgentTagRead>
   /**
@@ -5503,30 +5692,6 @@ export type CursorPaginatedResponse_FormSubmissionRead_ = {
 
 export type CursorPaginatedResponse_FormUserRead_ = {
   items: Array<FormUserRead>
-  /**
-   * Cursor for next page
-   */
-  next_cursor?: string | null
-  /**
-   * Cursor for previous page
-   */
-  prev_cursor?: string | null
-  /**
-   * Whether more items exist
-   */
-  has_more?: boolean
-  /**
-   * Whether previous items exist
-   */
-  has_previous?: boolean
-  /**
-   * Estimated total count from table statistics
-   */
-  total_estimate?: number | null
-}
-
-export type CursorPaginatedResponse_InboxItemRead_ = {
-  items: Array<InboxItemRead>
   /**
    * Cursor for next page
    */
@@ -5839,6 +6004,30 @@ export type CursorPaginatedResponse_WorkflowReadMinimal_ = {
 
 export type CursorPaginatedResponse_WorkflowRunReadMinimal_ = {
   items: Array<WorkflowRunReadMinimal>
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+}
+
+export type CursorPaginatedResponse_WorkflowRunViewRead_ = {
+  items: Array<WorkflowRunViewRead>
   /**
    * Cursor for next page
    */
@@ -6359,6 +6548,10 @@ export type EffectiveEntitlements = {
    * Whether the organization may set its own logo, primary colors, and sign-in page terms notice
    */
   custom_branding?: boolean
+  /**
+   * Whether users may save custom views of workflow runs and agent sessions
+   */
+  custom_views?: boolean
 }
 
 /**
@@ -6454,6 +6647,7 @@ export type Entitlement =
   | "trigger_targets"
   | "table_triggers"
   | "custom_branding"
+  | "custom_views"
 
 /**
  * TypedDict for tier entitlements stored in JSONB.
@@ -6541,6 +6735,10 @@ export type EntitlementsDict = {
    * Whether the organization may set its own logo, primary colors, and sign-in page terms notice
    */
   custom_branding?: boolean
+  /**
+   * Whether users may save custom views of workflow runs and agent sessions
+   */
+  custom_views?: boolean
 }
 
 export type ErrorModel = {
@@ -7907,120 +8105,6 @@ export type IPAllowlistCheckResult = {
   matched_cidr?: string | null
   matched_allowlist?: string | null
   enforced: boolean
-}
-
-/**
- * The provider channel a session's linked thread is in.
- */
-export type InboxChannelThread = {
-  /**
-   * Channel bot the thread is linked on
-   */
-  bot_id: string
-  /**
-   * The bot's provider
-   */
-  provider: ChannelBotProvider
-  /**
-   * The provider's channel ID
-   */
-  provider_channel_id: string
-  /**
-   * The bot's own provider user ID, as mentions name it
-   */
-  provider_bot_user_id?: string | null
-}
-
-/**
- * Display groups for inbox items.
- *
- * Groups are derived from approval state and live workflow execution status,
- * so membership cannot be expressed as a pure SQL filter.
- */
-export type InboxGroup = "review_required" | "running" | "error" | "completed"
-
-/**
- * Read model for inbox items.
- */
-export type InboxItemRead = {
-  /**
-   * Unique inbox item ID
-   */
-  id: string
-  /**
-   * Type of inbox item
-   */
-  type: InboxItemType
-  /**
-   * Display title
-   */
-  title: string
-  /**
-   * Preview text
-   */
-  preview: string
-  /**
-   * Item status
-   */
-  status: InboxItemStatus
-  /**
-   * Whether the item is unread
-   */
-  unread: boolean
-  /**
-   * Creation timestamp
-   */
-  created_at: string
-  /**
-   * Last update timestamp
-   */
-  updated_at: string
-  /**
-   * Associated workflow
-   */
-  workflow?: WorkflowSummary | null
-  /**
-   * User who created the source entity (None for automation-initiated items)
-   */
-  created_by?: UserSummary | null
-  /**
-   * ID of the source entity
-   */
-  source_id: string
-  /**
-   * Type of source entity (e.g., agent_session)
-   */
-  source_type: string
-  /**
-   * Type-specific metadata
-   */
-  metadata?: {
-    [key: string]: unknown
-  } | null
-  /**
-   * The channel of the session's linked provider thread, if any
-   */
-  channel_thread?: InboxChannelThread | null
-}
-
-/**
- * Status of inbox items.
- */
-export type InboxItemStatus = "pending" | "completed" | "failed"
-
-/**
- * Types of inbox items.
- */
-export type InboxItemType = "approval" | "agent_run"
-
-/**
- * Count of pending inbox items that require attention.
- */
-export type InboxPendingCount = {
-  /**
-   * Number of pending inbox items
-   */
-  count: number
 }
 
 /**
@@ -10868,6 +10952,18 @@ export type RegistryStatusResponse = {
 }
 
 /**
+ * A time window: a relative preset the UI resolves, or fixed bounds.
+ */
+export type RelativeTimeFilter = {
+  /**
+   * A relative window owned by the UI, such as `1d` or `1w`.
+   */
+  preset?: string | null
+  start?: string | null
+  end?: string | null
+}
+
+/**
  * Calendar units a relative time window can count back in.
  */
 export type RelativeTimeUnit = "hour" | "day" | "week" | "month"
@@ -12476,6 +12572,28 @@ export type ServiceAccountUpdate = {
   name?: string | null
   description?: string | null
   scope_ids?: Array<string> | null
+}
+
+/**
+ * The provider channel a session's linked thread is in.
+ */
+export type SessionChannelThread = {
+  /**
+   * Channel bot the thread is linked on
+   */
+  bot_id: string
+  /**
+   * The bot's provider
+   */
+  provider: ChannelBotProvider
+  /**
+   * The provider's channel ID
+   */
+  provider_channel_id: string
+  /**
+   * The bot's own provider user ID, as mentions name it
+   */
+  provider_bot_user_id?: string | null
 }
 
 export type SessionMfaState =
@@ -14894,7 +15012,7 @@ export type UserSelfUpdate = {
 }
 
 /**
- * Summary of a user for inbox item context.
+ * Summary of a user for session item context.
  */
 export type UserSummary = {
   /**
@@ -15088,6 +15206,65 @@ export type VertexAICatalogUpdate = {
   model_provider: "vertex_ai"
   vertex_model: string
 }
+
+export type ViewColumns = Array<string>
+
+export type ViewCreate_AgentSessionViewQuery_AgentSessionViewOrder_ = {
+  name: ViewName
+  visibility?: ViewVisibility
+  query: AgentSessionViewQuery
+  order_by?: AgentSessionViewOrder | null
+  sort?: ViewSort | null
+  columns?: ViewColumns | null
+}
+
+export type ViewCreate_WorkflowRunViewQuery_WorkflowRunViewOrder_ = {
+  name: ViewName
+  visibility?: ViewVisibility
+  query: WorkflowRunViewQuery
+  order_by?: WorkflowRunViewOrder | null
+  sort?: ViewSort | null
+  columns?: ViewColumns | null
+}
+
+export type ViewKind = "builtin" | "custom"
+
+export type ViewName = string
+
+/**
+ * Where to put a pinned view in the sidebar.
+ */
+export type ViewPinUpdate = {
+  /**
+   * Sidebar position. Omit to add the view at the end.
+   */
+  position?: number | null
+}
+
+export type ViewSort = "asc" | "desc"
+
+export type ViewUpdate_AgentSessionViewQuery_AgentSessionViewOrder_ = {
+  name?: ViewName | null
+  visibility?: ViewVisibility | null
+  query?: AgentSessionViewQuery | null
+  order_by?: AgentSessionViewOrder | null
+  sort?: ViewSort | null
+  columns?: ViewColumns | null
+}
+
+export type ViewUpdate_WorkflowRunViewQuery_WorkflowRunViewOrder_ = {
+  name?: ViewName | null
+  visibility?: ViewVisibility | null
+  query?: WorkflowRunViewQuery | null
+  order_by?: WorkflowRunViewOrder | null
+  sort?: ViewSort | null
+  columns?: ViewColumns | null
+}
+
+/**
+ * Who can see a saved view.
+ */
+export type ViewVisibility = "personal" | "workspace"
 
 export type WaitResultOutput =
   | WebhookStoredObjectInlineResponse
@@ -16172,6 +16349,58 @@ export type WorkflowRunReadMinimal = {
   workflow_alias?: string | null
 }
 
+export type WorkflowRunViewOrder = "start_time" | "close_time"
+
+/**
+ * The filters a run view applies to `/workflow-executions/search`.
+ */
+export type WorkflowRunViewQuery = {
+  search?: string | null
+  relation?: WorkflowExecutionRelationFilter | null
+  status?: Array<
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED"
+    | "CANCELED"
+    | "TERMINATED"
+    | "CONTINUED_AS_NEW"
+    | "TIMED_OUT"
+  > | null
+  status_mode?: WorkflowExecutionStatusFilterMode | null
+  trigger?: Array<TriggerType> | null
+  /**
+   * Who started the run: a user ID, or `me` for whoever opens the view.
+   */
+  user_id?: string | "me" | null
+  start_time?: RelativeTimeFilter | null
+  close_time?: RelativeTimeFilter | null
+  duration_gte_seconds?: number | null
+  duration_lte_seconds?: number | null
+}
+
+export type WorkflowRunViewRead = {
+  /**
+   * A UUID for saved views, or a built-in view ID.
+   */
+  id: string
+  kind: ViewKind
+  name: string
+  visibility: ViewVisibility
+  owner_id?: string | null
+  query: WorkflowRunViewQuery
+  order_by?: WorkflowRunViewOrder | null
+  sort?: ViewSort | null
+  columns?: Array<string> | null
+  /**
+   * Whether the requesting user may rename, change, or delete it.
+   */
+  can_edit: boolean
+  pinned?: boolean
+  pin_position?: number | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
 export type WorkflowSchedule = {
   status?: "online" | "offline"
   inputs?: {
@@ -16186,7 +16415,7 @@ export type WorkflowSchedule = {
 }
 
 /**
- * Summary of a workflow for inbox item context.
+ * Summary of a workflow for session item context.
  */
 export type WorkflowSummary = {
   /**
@@ -18052,6 +18281,91 @@ export type AgentPresetsRemovePresetTagData = {
 
 export type AgentPresetsRemovePresetTagResponse = void
 
+export type AgentSessionViewsListBuiltinAgentSessionViewsData = {
+  workspaceId: string
+}
+
+export type AgentSessionViewsListBuiltinAgentSessionViewsResponse =
+  Array<AgentSessionViewRead>
+
+export type AgentSessionViewsPinBuiltinAgentSessionViewData = {
+  requestBody: ViewPinUpdate
+  viewId: string
+  workspaceId: string
+}
+
+export type AgentSessionViewsPinBuiltinAgentSessionViewResponse =
+  AgentSessionViewRead
+
+export type AgentSessionViewsUnpinBuiltinAgentSessionViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type AgentSessionViewsUnpinBuiltinAgentSessionViewResponse = void
+
+export type AgentSessionViewsListAgentSessionViewsData = {
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  /**
+   * Only views the requesting user pinned, in pin order
+   */
+  pinned?: boolean
+  workspaceId: string
+}
+
+export type AgentSessionViewsListAgentSessionViewsResponse =
+  CursorPaginatedResponse_AgentSessionViewRead_
+
+export type AgentSessionViewsCreateAgentSessionViewData = {
+  requestBody: ViewCreate_AgentSessionViewQuery_AgentSessionViewOrder_
+  workspaceId: string
+}
+
+export type AgentSessionViewsCreateAgentSessionViewResponse =
+  AgentSessionViewRead
+
+export type AgentSessionViewsGetAgentSessionViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type AgentSessionViewsGetAgentSessionViewResponse = AgentSessionViewRead
+
+export type AgentSessionViewsUpdateAgentSessionViewData = {
+  requestBody: ViewUpdate_AgentSessionViewQuery_AgentSessionViewOrder_
+  viewId: string
+  workspaceId: string
+}
+
+export type AgentSessionViewsUpdateAgentSessionViewResponse =
+  AgentSessionViewRead
+
+export type AgentSessionViewsDeleteAgentSessionViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type AgentSessionViewsDeleteAgentSessionViewResponse = void
+
+export type AgentSessionViewsPinAgentSessionViewData = {
+  requestBody: ViewPinUpdate
+  viewId: string
+  workspaceId: string
+}
+
+export type AgentSessionViewsPinAgentSessionViewResponse = AgentSessionViewRead
+
+export type AgentSessionViewsUnpinAgentSessionViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type AgentSessionViewsUnpinAgentSessionViewResponse = void
+
 export type AgentSessionsListAgentBackendsData = {
   workspaceId: string
 }
@@ -18132,6 +18446,71 @@ export type AgentSessionsListSessionsData = {
 export type AgentSessionsListSessionsResponse = Array<
   AgentSessionRead | ChatReadMinimal
 >
+
+export type AgentSessionsGetPendingSessionCountData = {
+  workspaceId: string
+}
+
+export type AgentSessionsGetPendingSessionCountResponse =
+  AgentSessionPendingCount
+
+export type AgentSessionsSearchSessionsData = {
+  /**
+   * Only sessions that run this agent preset
+   */
+  agentPresetId?: string | null
+  /**
+   * Only root sessions associated with this case
+   */
+  caseId?: string | null
+  /**
+   * Only sessions created at or after this time (ISO 8601)
+   */
+  createdAfter?: string | null
+  /**
+   * Only sessions created at or before this time (ISO 8601)
+   */
+  createdBefore?: string | null
+  /**
+   * Only sessions created by this user
+   */
+  createdBy?: string | null
+  cursor?: string | null
+  /**
+   * Only sessions of this entity type
+   */
+  entityType?: AgentSessionEntity | null
+  limit?: number
+  /**
+   * Column to order by. Defaults to created_at.
+   */
+  orderBy?: "created_at" | "updated_at" | null
+  reverse?: boolean
+  /**
+   * Case-insensitive search on session title
+   */
+  search?: string | null
+  /**
+   * Sort direction. Defaults to desc.
+   */
+  sort?: "asc" | "desc" | null
+  /**
+   * Only sessions in one of these statuses
+   */
+  status?: Array<AgentSessionStatusGroup> | null
+  /**
+   * Only sessions updated at or after this time (ISO 8601)
+   */
+  updatedAfter?: string | null
+  /**
+   * Only sessions updated at or before this time (ISO 8601)
+   */
+  updatedBefore?: string | null
+  workspaceId: string
+}
+
+export type AgentSessionsSearchSessionsResponse =
+  CursorPaginatedResponse_AgentSessionSearchItem_
 
 export type AgentSessionsGetSessionData = {
   sessionId: string
@@ -19772,53 +20151,6 @@ export type GraphPreviewAutoLayoutData = {
 }
 
 export type GraphPreviewAutoLayoutResponse = GraphResponse
-
-export type InboxGetPendingCountData = {
-  workspaceId: string
-}
-
-export type InboxGetPendingCountResponse = InboxPendingCount
-
-export type InboxListItemsData = {
-  /**
-   * Filter items to root sessions associated with this case
-   */
-  caseId?: string | null
-  /**
-   * Only items created at or after this time (ISO 8601)
-   */
-  createdAfter?: string | null
-  cursor?: string | null
-  /**
-   * Filter items to a single entity type
-   */
-  entityType?: AgentSessionEntity | null
-  /**
-   * Filter items to a single display group
-   */
-  group?: InboxGroup | null
-  limit?: number
-  /**
-   * Column name to order by (created_at, updated_at)
-   */
-  orderBy?: "created_at" | "updated_at" | null
-  reverse?: boolean
-  /**
-   * Case-insensitive search on item title
-   */
-  search?: string | null
-  /**
-   * Sort direction (asc or desc)
-   */
-  sort?: "asc" | "desc" | null
-  /**
-   * Only items updated at or after this time (ISO 8601)
-   */
-  updatedAfter?: string | null
-  workspaceId: string
-}
-
-export type InboxListItemsResponse = CursorPaginatedResponse_InboxItemRead_
 
 export type InfoGetAppVersionResponse = AppVersionRead
 
@@ -22279,6 +22611,66 @@ export type WorkflowExecutionsTerminateWorkflowExecutionData = {
 }
 
 export type WorkflowExecutionsTerminateWorkflowExecutionResponse = void
+
+export type WorkflowRunViewsListWorkflowRunViewsData = {
+  /**
+   * Continuation cursor
+   */
+  cursor?: string | null
+  limit?: number
+  /**
+   * Only views the requesting user pinned, in pin order
+   */
+  pinned?: boolean
+  workspaceId: string
+}
+
+export type WorkflowRunViewsListWorkflowRunViewsResponse =
+  CursorPaginatedResponse_WorkflowRunViewRead_
+
+export type WorkflowRunViewsCreateWorkflowRunViewData = {
+  requestBody: ViewCreate_WorkflowRunViewQuery_WorkflowRunViewOrder_
+  workspaceId: string
+}
+
+export type WorkflowRunViewsCreateWorkflowRunViewResponse = WorkflowRunViewRead
+
+export type WorkflowRunViewsGetWorkflowRunViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type WorkflowRunViewsGetWorkflowRunViewResponse = WorkflowRunViewRead
+
+export type WorkflowRunViewsUpdateWorkflowRunViewData = {
+  requestBody: ViewUpdate_WorkflowRunViewQuery_WorkflowRunViewOrder_
+  viewId: string
+  workspaceId: string
+}
+
+export type WorkflowRunViewsUpdateWorkflowRunViewResponse = WorkflowRunViewRead
+
+export type WorkflowRunViewsDeleteWorkflowRunViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type WorkflowRunViewsDeleteWorkflowRunViewResponse = void
+
+export type WorkflowRunViewsPinWorkflowRunViewData = {
+  requestBody: ViewPinUpdate
+  viewId: string
+  workspaceId: string
+}
+
+export type WorkflowRunViewsPinWorkflowRunViewResponse = WorkflowRunViewRead
+
+export type WorkflowRunViewsUnpinWorkflowRunViewData = {
+  viewId: string
+  workspaceId: string
+}
+
+export type WorkflowRunViewsUnpinWorkflowRunViewResponse = void
 
 export type WorkflowsListWorkflowsData = {
   cursor?: string | null
@@ -25087,6 +25479,146 @@ export type $OpenApiTs = {
       }
     }
   }
+  "/workspaces/{workspace_id}/agent/session-views/builtins": {
+    get: {
+      req: AgentSessionViewsListBuiltinAgentSessionViewsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Array<AgentSessionViewRead>
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/session-views/builtins/{view_id}/pin": {
+    put: {
+      req: AgentSessionViewsPinBuiltinAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentSessionViewsUnpinBuiltinAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/session-views": {
+    get: {
+      req: AgentSessionViewsListAgentSessionViewsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentSessionViewRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: AgentSessionViewsCreateAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: AgentSessionViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/session-views/{view_id}": {
+    get: {
+      req: AgentSessionViewsGetAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: AgentSessionViewsUpdateAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentSessionViewsDeleteAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/session-views/{view_id}/pin": {
+    put: {
+      req: AgentSessionViewsPinAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: AgentSessionViewsUnpinAgentSessionViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
   "/workspaces/{workspace_id}/agent/sessions/backends": {
     get: {
       req: AgentSessionsListAgentBackendsData
@@ -25196,6 +25728,36 @@ export type $OpenApiTs = {
          * Conflicting parent_session_id and forked_from_session_id filters
          */
         400: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/pending-count": {
+    get: {
+      req: AgentSessionsGetPendingSessionCountData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: AgentSessionPendingCount
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/agent/sessions/search": {
+    get: {
+      req: AgentSessionsSearchSessionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_AgentSessionSearchItem_
         /**
          * Validation Error
          */
@@ -27805,36 +28367,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: GraphResponse
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/inbox/items/pending-count": {
-    get: {
-      req: InboxGetPendingCountData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: InboxPendingCount
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/inbox/items": {
-    get: {
-      req: InboxListItemsData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: CursorPaginatedResponse_InboxItemRead_
         /**
          * Validation Error
          */
@@ -32789,6 +33321,103 @@ export type $OpenApiTs = {
   "/workspaces/{workspace_id}/workflow-executions/{execution_id}/terminate": {
     post: {
       req: WorkflowExecutionsTerminateWorkflowExecutionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-run-views": {
+    get: {
+      req: WorkflowRunViewsListWorkflowRunViewsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CursorPaginatedResponse_WorkflowRunViewRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: WorkflowRunViewsCreateWorkflowRunViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: WorkflowRunViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-run-views/{view_id}": {
+    get: {
+      req: WorkflowRunViewsGetWorkflowRunViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRunViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: WorkflowRunViewsUpdateWorkflowRunViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRunViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: WorkflowRunViewsDeleteWorkflowRunViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflow-run-views/{view_id}/pin": {
+    put: {
+      req: WorkflowRunViewsPinWorkflowRunViewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowRunViewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: WorkflowRunViewsUnpinWorkflowRunViewData
       res: {
         /**
          * Successful Response

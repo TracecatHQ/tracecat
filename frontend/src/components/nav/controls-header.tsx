@@ -2870,9 +2870,9 @@ function getPageConfig(
     }
   }
 
-  if (pagePath.startsWith("/inbox")) {
+  if (pagePath.startsWith("/sessions")) {
     return {
-      title: "Inbox",
+      title: "Sessions",
     }
   }
 

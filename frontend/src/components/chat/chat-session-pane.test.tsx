@@ -1181,7 +1181,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     renderServerBackedPane()
     const first = within(await screen.findByTestId("approval-card-first"))
 
-    // The Inbox decided the batch before this tab refreshed.
+    // The Sessions page decided the batch before this tab refreshed.
     fetchSession.mockResolvedValue(serverChat(RESOLVED))
     fireEvent.click(first.getByRole("button", { name: "Approve" }))
     fireEvent.click(approvalSubmit())
@@ -1227,7 +1227,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
     renderServerBackedPane()
     await waitFor(() => expect(approveButton("first")).toBeEnabled())
 
-    // The Inbox approves only the first call; the others still wait. Only the
+    // The Sessions page approves only the first call; the others still wait. Only the
     // approval payload changes, so the transcript's shape is the same.
     fetchSession.mockResolvedValue(
       serverChat(pausedWith((id) => (id === "first" ? "approved" : "pending")))
@@ -1283,7 +1283,7 @@ describe("ChatSessionPane approvals decided elsewhere", () => {
       expect(card("first").getByRole("button", { name: "Deny" })).toBeEnabled()
     )
 
-    // This tab denies the first call and approves the second, but the Inbox
+    // This tab denies the first call and approves the second, but the Sessions page
     // already approved the first.
     fireEvent.click(card("first").getByRole("button", { name: "Deny" }))
     fireEvent.click(card("second").getByRole("button", { name: "Approve" }))
