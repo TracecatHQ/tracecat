@@ -961,7 +961,6 @@ class AgentSessionSearchService(BaseCursorPaginator):
         for session in sessions:
             if (
                 session.entity_type == AgentSessionEntity.AGENT_PRESET
-                and session.source_wf_exec_id is None
                 and session.created_by is None
                 and session.trigger_chain
             ):

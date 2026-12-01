@@ -467,3 +467,64 @@ async def test_list_items_other_workspace_trigger_never_leaks_name(
     assert by_id[local_session.id].trigger == TriggerSummary(
         id=foreign_trigger.id, name=None, kind=None
     )
+
+
+async def test_list_items_preserves_trigger_after_workflow_continuation(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    workspace_id = svc_role.workspace_id
+    assert workspace_id is not None
+    preset = await _make_preset(session, workspace_id)
+    user = User(
+        id=uuid.uuid4(),
+        email=f"cont-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="synthetic",
+        settings={},
+    )
+    workflow = Workflow(
+        workspace_id=workspace_id,
+        title="Follow-up workflow",
+        description="",
+        alias="follow-up-wf",
+    )
+    session.add_all([user, workflow])
+    await session.flush()
+
+    schedule = await _make_trigger(
+        session, workspace_id, name="hourly-triage", kind=TriggerKind.SCHEDULE
+    )
+    wf_exec_id = generate_exec_id(WorkflowUUID.new(workflow.id))
+
+    # Trigger-started preset session later continued by a workflow (sets
+    # source_wf_exec_id while keeping entity_type="agent_preset", created_by=None).
+    continued_trigger_session = await _make_session(
+        session,
+        workspace_id,
+        title="Triage alert 4412",
+        entity_id=preset.id,
+        agent_preset_id=preset.id,
+        created_by=None,
+        trigger_chain=[schedule.id],
+        source_wf_exec_id=wf_exec_id,
+    )
+    # User test chat later continued by a triggered workflow must stay "Test".
+    continued_test_chat = await _make_session(
+        session,
+        workspace_id,
+        title="trying a new prompt",
+        entity_id=preset.id,
+        agent_preset_id=preset.id,
+        created_by=user.id,
+        trigger_chain=[schedule.id],
+        source_wf_exec_id=wf_exec_id,
+    )
+    await session.commit()
+
+    role = _role_with_scopes(svc_role, ADMIN_SCOPES)
+    page = await AgentSessionSearchService(session, role).list_items(limit=20)
+    by_id = {item.id: item for item in page.items}
+
+    assert by_id[continued_trigger_session.id].trigger == TriggerSummary(
+        id=schedule.id, name="hourly-triage", kind=TriggerKind.SCHEDULE
+    )
+    assert by_id[continued_test_chat.id].trigger is None
