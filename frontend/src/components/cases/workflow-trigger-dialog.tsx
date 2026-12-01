@@ -68,6 +68,12 @@ export function WorkflowTriggerDialog({
     setGroupCaseFields,
   } = useWorkflowTriggerInputs(caseData, taskId)
 
+  // Without an input schema the saved defaults still seed the trigger payload.
+  const schemalessInputs = useMemo(
+    () => ({ ...(defaultTriggerValues ?? {}), ...fallbackInputs }),
+    [defaultTriggerValues, fallbackInputs]
+  )
+
   const { data: selectedWorkflowDetail } = useQuery<
     WorkflowWithSchema | null,
     ApiError
@@ -165,14 +171,14 @@ export function WorkflowTriggerDialog({
     if (!workflowId) return
     await createExecution({
       workflow_id: workflowId,
-      inputs: withTaskContextInputs(fallbackInputs),
+      inputs: withTaskContextInputs(schemalessInputs),
       case_task_id: taskId ?? null,
     })
     showExecutionStartedToast()
     onOpenChange(false)
   }, [
     createExecution,
-    fallbackInputs,
+    schemalessInputs,
     onOpenChange,
     showExecutionStartedToast,
     withTaskContextInputs,
@@ -230,7 +236,7 @@ export function WorkflowTriggerDialog({
                 </div>
                 <TooltipProvider>
                   <JsonViewWithControls
-                    src={fallbackInputs}
+                    src={schemalessInputs}
                     showControls={false}
                     defaultExpanded
                   />

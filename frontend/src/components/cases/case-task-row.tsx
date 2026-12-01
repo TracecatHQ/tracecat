@@ -663,7 +663,10 @@ function CaseTaskReadRow({
           workflowId={resolvedResponseAction.workflow_id ?? null}
           workflowTitle={resolvedResponseAction.title}
           taskId={task.id}
-          defaultTriggerValues={task.default_trigger_values}
+          defaultTriggerValues={{
+            ...(resolvedResponseAction.args ?? {}),
+            ...(task.default_trigger_values ?? {}),
+          }}
           open={runDialogOpen}
           onOpenChange={setRunDialogOpen}
         />

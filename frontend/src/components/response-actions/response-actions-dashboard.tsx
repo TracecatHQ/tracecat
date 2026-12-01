@@ -173,6 +173,13 @@ export function ResponseActionsDashboard() {
 
   const hasFilters = debouncedSearch.trim() !== "" || kindFilter !== "all"
 
+  let countLabel = "response actions"
+  if (hasNextPage) {
+    countLabel = "loaded"
+  } else if (responseActions.length === 1) {
+    countLabel = "response action"
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CatalogHeader
@@ -181,7 +188,7 @@ export function ResponseActionsDashboard() {
         searchPlaceholder="Search response actions..."
         selectFilters={selectFilters}
         displayCount={responseActions.length}
-        countLabel={hasNextPage ? "loaded" : "response actions"}
+        countLabel={countLabel}
         actions={
           <ListSortSelect
             value={sort}
