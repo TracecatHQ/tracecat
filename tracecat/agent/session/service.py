@@ -195,6 +195,7 @@ from tracecat.db.models import (
     Workflow,
 )
 from tracecat.exceptions import (
+    EntitlementRequired,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatServiceError,
@@ -2899,20 +2900,18 @@ class AgentSessionService(BaseWorkspaceService):
             TracecatConflictError: If every attempt's start was lost, or the
                 start kept racing a concurrent one.
         """
-        agent_session, backend = await self._message_session(session_id, request_id)
-        # No connection is held while Temporal answers.
-        await self.session.commit()
-        admitted = False
-        for _ in range(_MESSAGE_ADMISSION_TRIES):
-            # Checked before admission: an accepted retry is never refused.
+        agent_session, backend, refusal = await self._load_message_target(
+            session_id, request_id
+        )
+        for attempt in range(_MESSAGE_ADMISSION_TRIES):
+            # Looked up before any refusal: an accepted retry is never refused.
             run = await self._message_run(backend, session_id, request_id)
             if isinstance(run, RunStarted):
                 return run
+            if refusal is not None:
+                raise refusal
             run_id = run
-            if not admitted:
-                await self._admit_message(agent_session)
-                await self.session.commit()
-                admitted = True
+            if attempt == 0:
                 # Spares building the config when the lock would refuse anyway. Our
                 # own reservation's ID was just read as missing, so it is not running.
                 curr_run_id = agent_session.curr_run_id
@@ -2987,18 +2986,18 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None,
     ) -> MessageResult | TurnLifecycle:
         """Steer the session's running turn, or return the lifecycle seen if none."""
-        agent_session, backend = await self._message_session(session_id, request_id)
-        # No connection is held while Temporal answers.
-        await self.session.commit()
+        agent_session, backend, refusal = await self._load_message_target(
+            session_id, request_id
+        )
         # Re-read even after a start saw another run: this message's own run may
         # have started and finished since, and must not be delivered twice.
         message_run = await self._message_run(backend, session_id, request_id)
         if isinstance(message_run, RunStarted):
             return message_run
-        await self._admit_message(agent_session)
+        if refusal is not None:
+            raise refusal
         # The loaded row may name a run that has since released the session.
-        await self.session.refresh(agent_session, ["curr_run_id"])
-        await self.session.commit()
+        await self._reload_current_run(agent_session)
         # A duplicate delivery may have reserved this message's run since the lookup.
         # The row proves only the reservation; never steer into it.
         if agent_session.curr_run_id == message_run:
@@ -3028,10 +3027,19 @@ class AgentSessionService(BaseWorkspaceService):
             RunSteered(run_id=curr_run_id) if steered else RunBusy(run_id=curr_run_id)
         )
 
-    async def _message_session(
+    async def _load_message_target(
         self, session_id: uuid.UUID, request_id: str
-    ) -> tuple[AgentSession, AgentBackend[Any, Any]]:
-        """Resolve the session and backend a message targets."""
+    ) -> tuple[
+        AgentSession,
+        AgentBackend[Any, Any],
+        SessionAwaitingApprovalsError | EntitlementRequired | None,
+    ]:
+        """Load a message's session, its backend, and any refusal of a new message.
+
+        Returns the refusal for the caller to raise after its run lookup, so an
+        accepted retry is never refused. Commits, so Temporal is never awaited
+        mid-transaction.
+        """
         # Every blank ID would share one run and read as a retry.
         if not request_id.strip():
             raise TracecatValidationError("request_id must not be blank")
@@ -3042,7 +3050,18 @@ class AgentSessionService(BaseWorkspaceService):
         backend = get_agent_backend(
             agent_session.backend_id, harness_type=agent_session.harness_type
         )
-        return agent_session, backend
+        try:
+            await self._admit_message(agent_session)
+            refusal = None
+        except (SessionAwaitingApprovalsError, EntitlementRequired) as e:
+            refusal = e
+        await self.session.commit()
+        return agent_session, backend, refusal
+
+    async def _reload_current_run(self, agent_session: AgentSession) -> None:
+        """Re-read the session's current run, then commit to end the transaction."""
+        await self.session.refresh(agent_session, ["curr_run_id"])
+        await self.session.commit()
 
     @staticmethod
     async def _message_run(

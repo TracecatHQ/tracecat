@@ -66,7 +66,11 @@ from tracecat.agent.session.types import TurnLifecycle, TurnLifecycleResult
 from tracecat.agent.types import AgentConfig
 from tracecat.db.models import AgentSession
 from tracecat.dsl._converter import get_data_converter
-from tracecat.exceptions import TracecatConflictError, TracecatValidationError
+from tracecat.exceptions import (
+    EntitlementRequired,
+    TracecatConflictError,
+    TracecatValidationError,
+)
 
 pytestmark = [pytest.mark.anyio, pytest.mark.dbtest]
 
@@ -85,9 +89,9 @@ class FakeTemporal:
     fault: Literal["lost", "ack_lost", "rejected"] | None = None
     # Runs as a start arrives, before Temporal handles it.
     on_start: Callable[[StartWorkflowExecutionRequest], Awaitable[None]] | None = None
-    # Whether `db` held a transaction at each describe.
+    # Whether `db` had a transaction open at each describe.
     db: AsyncSession | None = None
-    held: list[bool] = field(default_factory=list)
+    in_transaction_at_describe: list[bool] = field(default_factory=list)
 
     async def rpc(self, rpc: str, req: Message, *_args, **_kwargs) -> Message:
         match req:
@@ -111,7 +115,7 @@ class FakeTemporal:
                 return StartWorkflowExecutionResponse(run_id=f"run-{len(self.starts)}")
             case DescribeWorkflowExecutionRequest():
                 if self.db is not None:
-                    self.held.append(self.db.in_transaction())
+                    self.in_transaction_at_describe.append(self.db.in_transaction())
                 if (found := self.executions.get(req.execution.workflow_id)) is None:
                     raise not_found()
                 workflow_type, status = found
@@ -657,17 +661,23 @@ async def test_a_message_holds_no_transaction_while_temporal_answers(
             async with channel_service(db, context) as service:
                 first = await service.send_message(**message(session_id))
                 assert isinstance(first, RunStarted)
-                fake.db, fake.held = db, []
+                fake.db, fake.in_transaction_at_describe = db, []
                 busy = await service.send_message(**message(session_id, "slack:Ev2"))
 
     assert busy == RunBusy(run_id=first.run_id)
     # Start then steer: each reads the message's run, then the running one.
-    assert fake.held == [False] * 4
+    assert fake.in_transaction_at_describe
+    assert not any(fake.in_transaction_at_describe)
 
 
 @pytest.mark.parametrize("verb", ["start_message", "steer_message"])
-async def test_awaiting_approvals_refuses_new_messages_but_not_accepted_retries(
-    connection: AsyncConnection, verb: str
+@pytest.mark.parametrize(
+    "refusal", [SessionAwaitingApprovalsError, EntitlementRequired]
+)
+async def test_a_refusal_stops_new_messages_but_not_accepted_retries(
+    connection: AsyncConnection,
+    verb: str,
+    refusal: type[SessionAwaitingApprovalsError | EntitlementRequired],
 ) -> None:
     fake = FakeTemporal()
     async with AsyncSession(connection, expire_on_commit=False) as db:
@@ -676,16 +686,27 @@ async def test_awaiting_approvals_refuses_new_messages_but_not_accepted_retries(
         with temporal(fake):
             async with channel_service(db, context) as service:
                 first = await service.start_message(**message(session_id))
-                fake.db, fake.held = db, []
-                with patch.object(
-                    service, "has_pending_approvals", AsyncMock(return_value=True)
-                ):
+                fake.db, fake.in_transaction_at_describe = db, []
+                refusing = (
+                    patch.object(
+                        service, "has_pending_approvals", AsyncMock(return_value=True)
+                    )
+                    if refusal is SessionAwaitingApprovalsError
+                    else patch(
+                        "tracecat.agent.session.service.require_session_backend_entitlement",
+                        AsyncMock(
+                            side_effect=EntitlementRequired("agent_runtime_preview")
+                        ),
+                    )
+                )
+                with refusing:
                     retried = await getattr(service, verb)(**message(session_id))
-                    with pytest.raises(SessionAwaitingApprovalsError):
+                    with pytest.raises(refusal):
                         await getattr(service, verb)(**message(session_id, "slack:Ev2"))
 
     assert retried == first
-    assert fake.held and not any(fake.held)
+    assert fake.in_transaction_at_describe
+    assert not any(fake.in_transaction_at_describe)
 
 
 async def test_stop_targets_only_the_expected_run(
