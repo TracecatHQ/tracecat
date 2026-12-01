@@ -1,7 +1,7 @@
 """add agent preset version resources
 
 Revision ID: a13ab93d3aee
-Revises: 9ee742b54399
+Revises: 9d3f6a1b2c57
 Create Date: 2026-11-30 00:00:00.000000
 
 Additive only: creates ``agent_preset_version_resource`` (tables and cases an
@@ -27,7 +27,7 @@ from tracecat.db.tenant_rls import (
 
 # revision identifiers, used by Alembic.
 revision: str = "a13ab93d3aee"
-down_revision: str | None = "9ee742b54399"
+down_revision: str | None = "9d3f6a1b2c57"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
