@@ -6,7 +6,7 @@ resource "aws_ecs_task_definition" "background_worker_task_definition" {
   cpu                      = var.background_worker_cpu
   memory                   = var.background_worker_memory
   execution_role_arn       = aws_iam_role.worker_execution.arn
-  task_role_arn            = aws_iam_role.api_worker_task.arn
+  task_role_arn            = var.managed_sns_enabled ? aws_iam_role.api_managed_sns_task[0].arn : aws_iam_role.api_worker_task.arn
 
   runtime_platform {
     operating_system_family = "LINUX"

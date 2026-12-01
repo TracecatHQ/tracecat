@@ -2,6 +2,7 @@ import base64
 import binascii
 import logging
 import os
+import re
 import uuid
 from enum import StrEnum
 from ipaddress import IPv4Network, IPv6Network, ip_network
@@ -1716,6 +1717,81 @@ TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE = max(
 Past the cap, ingest answers 503 so SNS retries later. It is the loop guard for
 a workflow that writes under the prefix it watches.
 """
+
+# === Managed SNS event sources === #
+# Matches AWS_REGION_PATTERN in tracecat/secrets/schemas.py and the region part
+# of SNS_TOPIC_ARN_PATTERN in tracecat/triggers/schemas.py.
+_AWS_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d$")
+# Standard SNS topic names allow 1..256 ASCII letters, digits, hyphens, and
+# underscores. Requiring 6..64 characters prevents overly broad IAM ARN prefixes
+# (such as a single character), leaves room for a generated suffix, and blocks
+# ARN wildcards or delimiters (`*`, `:`, `/`).
+_MANAGED_SNS_TOPIC_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$")
+
+
+def _parse_managed_sns_allowed_regions() -> tuple[str, ...]:
+    raw_value = os.environ.get("TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", "")
+    if not raw_value.strip():
+        return ()
+    regions: list[str] = []
+    for value in raw_value.split(","):
+        region = value.strip().lower()
+        if not region:
+            continue
+        if not _AWS_REGION_RE.fullmatch(region):
+            raise ValueError(
+                "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS contains an invalid AWS "
+                f"region: {value.strip()!r}"
+            )
+        if region not in regions:
+            regions.append(region)
+    return tuple(regions)
+
+
+def _parse_managed_sns_topic_prefix() -> str:
+    raw_value = os.environ.get("TRACECAT__MANAGED_SNS_TOPIC_PREFIX")
+    if raw_value is None or not raw_value.strip():
+        return "tracecat-ingest-"
+    prefix = raw_value.strip()
+    if not _MANAGED_SNS_TOPIC_PREFIX_RE.fullmatch(prefix):
+        raise ValueError(
+            "TRACECAT__MANAGED_SNS_TOPIC_PREFIX must be 6 to 64 ASCII letters, "
+            "digits, hyphens, or underscores starting with a letter or digit "
+            f"(got {prefix!r})"
+        )
+    return prefix
+
+
+TRACECAT__MANAGED_SNS_ENABLED = env_bool("TRACECAT__MANAGED_SNS_ENABLED", default=False)
+"""Enable platform-owned SNS topics for managed object storage event sources.
+
+Defaults to false. Deployment wiring only until runtime provisioning lands.
+"""
+
+TRACECAT__MANAGED_SNS_ALLOWED_REGIONS: tuple[str, ...] = (
+    _parse_managed_sns_allowed_regions()
+)
+"""Comma-separated AWS regions where Tracecat may provision managed SNS topics.
+
+Empty (the default) allows no regions. Bring-your-own SNS topics (`aws_sns`) are
+unaffected.
+"""
+
+TRACECAT__MANAGED_SNS_TOPIC_PREFIX: str = _parse_managed_sns_topic_prefix()
+"""Name prefix for platform-owned SNS topics. Defaults to ``tracecat-ingest-``.
+
+Must match the topic ARN prefix granted to the API and background worker IAM role.
+"""
+
+TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE: int = int(
+    (os.environ.get("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE") or "").strip()
+    or 25
+)
+"""Maximum managed SNS event sources one workspace may hold at once. Defaults to 25."""
+if TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE < 1:
+    raise ValueError(
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE must be at least 1"
+    )
 
 TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = os.environ.get(
     "TRACECAT__CASE_DURATION_SYNC_STREAM_KEY", "case-duration-sync"

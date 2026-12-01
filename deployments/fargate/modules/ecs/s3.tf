@@ -92,7 +92,7 @@ resource "aws_s3_bucket_policy" "attachments" {
         Sid    = "AllowECSTaskAccess"
         Effect = "Allow"
         Principal = {
-          AWS = [aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn]
+          AWS = concat([aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn], aws_iam_role.api_managed_sns_task[*].arn)
         }
         Action = [
           "s3:GetObject",
@@ -218,7 +218,7 @@ resource "aws_s3_bucket_policy" "registry" {
         Sid    = "AllowECSTaskAccess"
         Effect = "Allow"
         Principal = {
-          AWS = [aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn]
+          AWS = concat([aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn], aws_iam_role.api_managed_sns_task[*].arn)
         }
         Action = [
           "s3:GetObject",
@@ -387,7 +387,7 @@ resource "aws_s3_bucket_policy" "skills" {
         Sid    = "AllowECSTaskAccess"
         Effect = "Allow"
         Principal = {
-          AWS = [aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn]
+          AWS = concat([aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn], aws_iam_role.api_managed_sns_task[*].arn)
         }
         Action = [
           "s3:GetObject",
@@ -495,7 +495,7 @@ resource "aws_s3_bucket_policy" "workflow" {
         Sid    = "AllowECSTaskAccess"
         Effect = "Allow"
         Principal = {
-          AWS = [aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn]
+          AWS = concat([aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn], aws_iam_role.api_managed_sns_task[*].arn)
         }
         Action = [
           "s3:GetObject",
@@ -577,7 +577,7 @@ resource "aws_s3_bucket_policy" "agent" {
         Sid    = "AllowECSTaskAccess"
         Effect = "Allow"
         Principal = {
-          AWS = [aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn]
+          AWS = concat([aws_iam_role.api_worker_task.arn, aws_iam_role.executor_task.arn], aws_iam_role.api_managed_sns_task[*].arn)
         }
         Action = [
           "s3:GetObject",
