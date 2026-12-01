@@ -27,7 +27,7 @@ with workflow.unsafe.imports_passed_through():
         case_agent_session_backfill_activity,
     )
     from tracecat.db.engine import verify_rls_enforceable_login
-    from tracecat.dsl.action import DSLActivities
+    from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
     from tracecat.dsl.client import get_temporal_client
     from tracecat.dsl.init_activities import (
         resolve_run_limits_activity,
@@ -198,8 +198,11 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 logger.info("Worker shutdown requested")
             logger.info("Temporal Worker context exited")
     finally:
-        await close_storage_client_cache()
-        shutdown_platform_tracing()
+        try:
+            await asyncio.to_thread(shutdown_run_sync_loop)
+        finally:
+            await close_storage_client_cache()
+            shutdown_platform_tracing()
 
 
 if __name__ == "__main__":

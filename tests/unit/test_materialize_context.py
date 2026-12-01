@@ -27,10 +27,7 @@ from tracecat.temporal.errors import extract_error_classification
 
 
 def _close_run_sync_runner() -> None:
-    runner = getattr(action._thread_local, "runner", None)
-    if runner is not None:
-        runner.close()
-        delattr(action._thread_local, "runner")
+    action.shutdown_run_sync_loop()
 
 
 def test_run_sync_reuses_storage_client_until_runner_closes(
