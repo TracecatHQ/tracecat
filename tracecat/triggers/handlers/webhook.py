@@ -405,22 +405,53 @@ class WebhookTriggerHandler(BaseTriggerHandler):
             .order_by(EventOutbox.id, TriggerBinding.id)
         )
         rows = (await session.execute(stmt)).tuples().all()
-        entitled: dict[uuid.UUID, bool] = {}
-        for organization_id in {row[-2] for row in rows}:
-            entitled[organization_id] = await is_org_entitled(
-                session, organization_id, Entitlement.TRIGGER_TARGETS
+        return build_outbox_targets(await _entitled_rows(session, rows))
+
+    async def match_trigger_targets(
+        self, session: AsyncSession, workspace_id: uuid.UUID, trigger_id: uuid.UUID
+    ) -> list[Target]:
+        """The targets a webhook trigger's events start now, read by trigger.
+
+        The same rules as ``match_outbox_rows`` (online ``webhook`` trigger,
+        online bindings, decision 2a), without reading any outbox row. The
+        request path uses it, so its targets never depend on a row the
+        dispatcher may already have delivered and deleted.
+        """
+        stmt = (
+            select(
+                # build_outbox_targets keys targets by row; one shared key.
+                literal(0),
+                *OUTBOX_TARGET_COLUMNS[1:],
+                Workspace.organization_id,
+                Webhook.workflow_id,
             )
-        kept = [
-            row[:-2]
-            for row in rows
-            if entitled[row[-2]]
-            or (
-                row[2] == TriggerTargetType.WORKFLOW.value
-                and row[3] is not None
-                and row[3] == row[-1]
+            .select_from(Trigger)
+            .join(
+                Webhook,
+                and_(
+                    Webhook.trigger_id == Trigger.id,
+                    Webhook.workspace_id == Trigger.workspace_id,
+                ),
             )
-        ]
-        return build_outbox_targets(kept)
+            .join(
+                TriggerBinding,
+                and_(
+                    TriggerBinding.trigger_id == Trigger.id,
+                    TriggerBinding.workspace_id == Trigger.workspace_id,
+                ),
+            )
+            .join(Workspace, Workspace.id == Trigger.workspace_id)
+            .where(
+                Trigger.workspace_id == workspace_id,
+                Trigger.id == trigger_id,
+                Trigger.kind == TriggerKind.WEBHOOK.value,
+                Trigger.status == TriggerStatus.ONLINE.value,
+                TriggerBinding.status == TriggerStatus.ONLINE.value,
+            )
+            .order_by(TriggerBinding.id)
+        )
+        rows = (await session.execute(stmt)).tuples().all()
+        return build_outbox_targets(await _entitled_rows(session, rows)).get(0, [])
 
     def workflow_payload(
         self, payload: dict[str, Any], published: PublishedWorkflow
@@ -433,6 +464,30 @@ class WebhookTriggerHandler(BaseTriggerHandler):
     def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The request body only (``webhook_agent_event``)."""
         return webhook_agent_event(load_webhook_event(payload))
+
+
+async def _entitled_rows(session: AsyncSession, rows: Sequence[Any]) -> list[Any]:
+    """Target rows less those decision 2a skips, as ``OUTBOX_TARGET_COLUMNS``.
+
+    Each row ends with the organization ID and the webhook's own workflow ID.
+    An organization without ``trigger_targets`` keeps only its webhooks' own
+    workflows.
+    """
+    entitled: dict[uuid.UUID, bool] = {}
+    for organization_id in {row[-2] for row in rows}:
+        entitled[organization_id] = await is_org_entitled(
+            session, organization_id, Entitlement.TRIGGER_TARGETS
+        )
+    return [
+        row[:-2]
+        for row in rows
+        if entitled[row[-2]]
+        or (
+            row[2] == TriggerTargetType.WORKFLOW.value
+            and row[3] is not None
+            and row[3] == row[-1]
+        )
+    ]
 
 
 async def check_targets_change(

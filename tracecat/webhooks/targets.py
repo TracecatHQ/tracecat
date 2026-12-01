@@ -153,7 +153,7 @@ async def start_webhook_targets(
     role = trigger_service_role(workspace_id, organization_id)
     async with get_async_session_bypass_rls_context_manager() as session:
         recorded = await _record(session, workspace_id, trigger_id, chunks)
-        context = await _load_context(session, recorded, role)
+        context = await _load_context(session, recorded, role, trigger_id)
 
     deadline = asyncio.get_running_loop().time() + START_TIMEOUT_SECONDS
     slots = asyncio.Semaphore(MAX_CONCURRENT_STARTS)
@@ -297,20 +297,25 @@ def _insert_chunks(events: Sequence[WebhookEvent]) -> list[list[WebhookEvent]]:
 
 
 async def _load_context(
-    session: AsyncSession, recorded: Sequence[_RecordedEvent], role: Role
+    session: AsyncSession,
+    recorded: Sequence[_RecordedEvent],
+    role: Role,
+    trigger_id: uuid.UUID,
 ) -> _Context:
     """Read the targets, published workflows and presets the starts need.
 
-    Every event of a request is for the same trigger at the same moment, so
-    the targets are matched once, on the first row, and shared: no query or
-    row set grows with the number of events.
+    Every event of a request is for the same trigger, so the targets are
+    matched once, by the trigger, and shared: no query or row set grows with
+    the number of events. They never depend on a row the dispatcher may
+    already have delivered and deleted (a request that stalled past its
+    lease), so no event is finished without its targets.
     """
-    all_targets: list[Target] = []
-    if recorded:
-        first = recorded[0].id
-        all_targets = (await _HANDLER.match_outbox_rows(session, [first])).get(
-            first, []
-        )
+    workspace_id = role.workspace_id
+    if workspace_id is None:
+        raise ValueError("A webhook start needs a workspace role")
+    all_targets = await _HANDLER.match_trigger_targets(
+        session, workspace_id, trigger_id
+    )
     return _Context(
         targets={event.id: all_targets for event in recorded},
         workflows=await published_workflows(

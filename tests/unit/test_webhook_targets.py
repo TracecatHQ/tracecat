@@ -7,6 +7,7 @@ record each start; the run IDs they receive are what makes starts idempotent.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
@@ -637,6 +638,66 @@ async def test_a_failed_start_is_queued_and_the_dispatcher_finishes_it(
     assert second_agent.kwargs["text"] == first_agent.kwargs["text"]
 
 
+async def test_a_stalled_request_finishes_events_the_dispatcher_has_not(
+    outbox: AsyncSession,
+    triggers: TriggersService,
+    svc_workspace: Workspace,
+    plan: Plan,
+    starts: Starts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Thermos r6: the request stalls past its lease after recording; the
+    dispatcher delivers the first event (and deletes its row) before the
+    request matches targets. The second event must still start, not be
+    deleted unstarted."""
+    setup = await _webhook_with_targets(outbox, triggers, plan)
+    real_record = targets._record
+
+    async def _record_then_stall(*args: Any) -> list[Any]:
+        recorded = await real_record(*args)
+        # The lease runs out while the request stalls...
+        await outbox.execute(
+            update(EventOutbox)
+            .where(EventOutbox.id.in_([event.id for event in recorded]))
+            .values(next_attempt_at=func.now() - timedelta(seconds=1))
+        )
+        await outbox.commit()
+        leases = dict(
+            (
+                await outbox.execute(
+                    select(EventOutbox.id, EventOutbox.next_attempt_at).where(
+                        EventOutbox.id.in_([event.id for event in recorded])
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        # ...and the dispatcher delivers the first event only.
+        result = await TriggerOutboxDispatcher().dispatch_batch(limit=1)
+        assert result.delivered == 1
+        return [
+            dataclasses.replace(event, lease_until=leases[event.id])
+            for event in recorded
+        ]
+
+    monkeypatch.setattr(targets, "_record", _record_then_stall)
+
+    response = await start_webhook_targets(
+        workspace_id=svc_workspace.id,
+        organization_id=svc_workspace.organization_id,
+        trigger_id=setup.trigger_id,
+        events=[WebhookEvent(body={"n": 1}), WebhookEvent(body={"n": 2})],
+    )
+
+    # Both events reached every target: the dispatcher's three starts for the
+    # first, the request's three for each (the first one's rejected again).
+    assert len(response["runs"]) == 6
+    exec_ids = {c.kwargs["wf_exec_id"] for c in starts.workflow.await_args_list}
+    assert len(exec_ids) == 4
+    assert await _outbox_rows(outbox) == []
+
+
 async def test_a_crash_after_the_row_is_written_is_finished_by_the_dispatcher(
     outbox: AsyncSession,
     triggers: TriggersService,
@@ -759,14 +820,20 @@ async def test_targets_are_matched_once_per_request(
 ) -> None:
     """Every event of a request shares one match, so nothing grows with N x M."""
     setup = await _webhook_with_targets(outbox, triggers, plan)
-    calls: list[int] = []
-    real_match = WebhookTriggerHandler.match_outbox_rows
+    calls: list[uuid.UUID] = []
+    real_match = WebhookTriggerHandler.match_trigger_targets
 
-    async def _match(self: Any, session: Any, row_ids: Any) -> Any:
-        calls.append(len(row_ids))
-        return await real_match(self, session, row_ids)
+    async def _match(
+        self: Any, session: Any, workspace_id: uuid.UUID, trigger_id: uuid.UUID
+    ) -> Any:
+        calls.append(trigger_id)
+        return await real_match(self, session, workspace_id, trigger_id)
 
-    monkeypatch.setattr(WebhookTriggerHandler, "match_outbox_rows", _match)
+    async def _no_row_match(*_: Any) -> Any:
+        raise AssertionError("the request matches by trigger, not by row")
+
+    monkeypatch.setattr(WebhookTriggerHandler, "match_trigger_targets", _match)
+    monkeypatch.setattr(WebhookTriggerHandler, "match_outbox_rows", _no_row_match)
 
     response = await start_webhook_targets(
         workspace_id=svc_workspace.id,
@@ -775,7 +842,7 @@ async def test_targets_are_matched_once_per_request(
         events=[WebhookEvent(body={"n": n}) for n in range(5)],
     )
 
-    assert calls == [1]
+    assert calls == [setup.trigger_id]
     assert len(response["runs"]) == 15
     assert len({c.kwargs["wf_exec_id"] for c in starts.workflow.await_args_list}) == 10
 

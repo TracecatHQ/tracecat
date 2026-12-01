@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentPreset, Webhook, Workflow
+from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.tiers.enums import Entitlement
@@ -41,6 +42,7 @@ from tracecat.triggers.service import TriggersService
 from tracecat.webhooks import service as webhook_service
 from tracecat.webhooks.schemas import WebhookUpdate
 from tracecat.workflow.management import router as workflow_router
+from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.store.import_service import WorkflowImportService
 from tracecat.workflow.store.schemas import RemoteWebhook
@@ -214,6 +216,30 @@ async def _first_publish(
     await service.publish_workflow(WorkflowUUID.new(hook.workflow_id))
 
 
+async def _first_definition(
+    session: AsyncSession, role: Role, admin: Role, hook: Hook
+) -> None:
+    """Every definition is made here: publish, Git sync, import, from a file."""
+    del admin
+    dsl = DSLInput.model_validate(
+        {
+            "title": "Intake",
+            "description": "",
+            "entrypoint": {"ref": "start"},
+            "actions": [
+                {
+                    "ref": "start",
+                    "action": "core.transform.reshape",
+                    "args": {"value": "ok"},
+                }
+            ],
+        }
+    )
+    await WorkflowDefinitionsService(
+        session=session, role=role
+    ).create_workflow_definition(WorkflowUUID.new(hook.workflow_id), dsl)
+
+
 # (path id, webhook starts offline, call)
 PATHS: list[tuple[str, bool, Callable[..., Awaitable[object]]]] = [
     ("webhook_page_turn_on", True, _webhook_update(status="online")),
@@ -236,6 +262,7 @@ PATHS: list[tuple[str, bool, Callable[..., Awaitable[object]]]] = [
         _sync(methods=["GET", "POST"], status="online"),
     ),
     ("first_publish", False, _first_publish),
+    ("first_definition", False, _first_definition),
 ]
 
 
