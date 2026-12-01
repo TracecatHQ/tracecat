@@ -212,6 +212,29 @@ describe("table trigger filters", () => {
     })
   })
 
+  it("reads a stored value for the column's current type", () => {
+    // `score` was an integer column when the filter was stored, then retyped.
+    const read = draftFromFilter({ field: "score", op: "eq", value: 1 })!
+    const asText = filterableColumns([
+      { id: "c2", name: "score", type: "TEXT" },
+    ])
+    const edited = {
+      ...read,
+      conditions: [{ ...read.conditions[0], op: "contains" as const }],
+    }
+    expect(filterFromDraft(edited, asText)).toEqual({
+      field: "score",
+      op: "contains",
+      value: "1",
+    })
+    // Unchanged on the same type, it goes back as stored.
+    expect(filterFromDraft(read, FILTER_COLUMNS)).toEqual({
+      field: "score",
+      op: "eq",
+      value: 1,
+    })
+  })
+
   it("reads a stored timestamp without an offset as UTC, as the API does", () => {
     // Checked on the text the browser parses, so the test machine's zone
     // doesn't matter.

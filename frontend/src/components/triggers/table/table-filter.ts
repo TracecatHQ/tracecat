@@ -411,6 +411,22 @@ function apiScalar(column: FilterColumn | undefined, text: string): AnyScalar {
   }
 }
 
+/**
+ * The value to send for typed text: the stored value it shows, if it has the
+ * type the column now takes, so an untouched value goes back exactly; else
+ * the text read for the column's type (after a column's type changed, a
+ * stored number must not go to a text column).
+ */
+function valueFor(
+  condition: ConditionDraft,
+  column: FilterColumn | undefined,
+  text: string
+): AnyScalar {
+  const typed = apiScalar(column, text)
+  const stored = condition.stored?.get(text)
+  return stored !== undefined && typeof stored === typeof typed ? stored : typed
+}
+
 /** Problems the form catches before asking the API, by condition key. */
 export type ConditionErrors = Record<string, string>
 
@@ -470,18 +486,15 @@ export function filterFromDraft(
         op: condition.op,
         value: isStoredList(condition)
           ? (condition.storedList ?? [])
-          : listValues(condition).map(
-              (value) =>
-                condition.stored?.get(value) ?? apiScalar(column, value)
+          : listValues(condition).map((value) =>
+              valueFor(condition, column, value)
             ),
       }
     }
     return {
       field: condition.field,
       op: condition.op,
-      value:
-        condition.stored?.get(condition.value) ??
-        apiScalar(column, condition.value),
+      value: valueFor(condition, column, condition.value),
     }
   })
   if (nodes.length === 0) {
