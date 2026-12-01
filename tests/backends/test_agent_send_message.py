@@ -71,6 +71,7 @@ from tracecat.exceptions import (
     TracecatConflictError,
     TracecatValidationError,
 )
+from tracecat.tiers.enums import Entitlement
 
 pytestmark = [pytest.mark.anyio, pytest.mark.dbtest]
 
@@ -191,8 +192,8 @@ async def channel_service(
 
     with (
         patch(
-            "tracecat.agent.session.service.require_session_backend_entitlement",
-            AsyncMock(),
+            "tracecat.agent.session.service.missing_backend_entitlement",
+            AsyncMock(return_value=None),
         ),
         patch.object(service, "has_pending_approvals", AsyncMock(return_value=False)),
         patch.object(service, "_build_agent_config", agent_config),
@@ -693,10 +694,8 @@ async def test_a_refusal_stops_new_messages_but_not_accepted_retries(
                     )
                     if refusal is SessionAwaitingApprovalsError
                     else patch(
-                        "tracecat.agent.session.service.require_session_backend_entitlement",
-                        AsyncMock(
-                            side_effect=EntitlementRequired("agent_runtime_preview")
-                        ),
+                        "tracecat.agent.session.service.missing_backend_entitlement",
+                        AsyncMock(return_value=Entitlement.AGENT_RUNTIME_PREVIEW),
                     )
                 )
                 with refusing:
@@ -1082,7 +1081,7 @@ async def test_a_message_never_steers_its_own_run(
             ):
                 holder = await service.send_message(**message(session_id))
                 assert isinstance(holder, RunStarted)
-                start, admit = service.start_message, service._admit_message
+                start, reload = service.start_message, service._reload_current_run
                 refused = False
 
                 async def holder_finishes_after_refusing(
@@ -1097,22 +1096,22 @@ async def test_a_message_never_steers_its_own_run(
                         await release(db, session_id)
                         raise
 
-                # Admission sits between A's run lookup and its re-read.
+                # Runs between A's run lookup and its re-read.
                 async def duplicate_starts_after_lookup(
                     agent_session: AgentSession,
                 ) -> None:
-                    await admit(agent_session)
                     if refused:
                         await other_service.start_message(
                             **message(session_id, "slack:Ev2")
                         )
+                    await reload(agent_session)
 
                 with (
                     patch.object(
                         service, "start_message", holder_finishes_after_refusing
                     ),
                     patch.object(
-                        service, "_admit_message", duplicate_starts_after_lookup
+                        service, "_reload_current_run", duplicate_starts_after_lookup
                     ),
                 ):
                     sent = await service.send_message(
@@ -1146,7 +1145,7 @@ async def test_a_message_whose_own_run_start_was_lost_is_not_reported_started(
             ):
                 holder = await service.send_message(**message(session_id))
                 assert isinstance(holder, RunStarted)
-                start, admit = service.start_message, service._admit_message
+                start, reload = service.start_message, service._reload_current_run
                 refused = False
 
                 async def holder_finishes_after_refusing(
@@ -1164,7 +1163,6 @@ async def test_a_message_whose_own_run_start_was_lost_is_not_reported_started(
                 async def duplicate_reserves_but_its_start_is_lost(
                     agent_session: AgentSession,
                 ) -> None:
-                    await admit(agent_session)
                     if refused and not duplicate:
                         fake.fault = "lost"
                         try:
@@ -1173,6 +1171,7 @@ async def test_a_message_whose_own_run_start_was_lost_is_not_reported_started(
                             )
                         except SessionDispatchUncertain:
                             duplicate.append("uncertain")
+                    await reload(agent_session)
 
                 with (
                     patch.object(
@@ -1180,7 +1179,7 @@ async def test_a_message_whose_own_run_start_was_lost_is_not_reported_started(
                     ),
                     patch.object(
                         service,
-                        "_admit_message",
+                        "_reload_current_run",
                         duplicate_reserves_but_its_start_is_lost,
                     ),
                     pytest.raises(SessionDispatchUncertain),
