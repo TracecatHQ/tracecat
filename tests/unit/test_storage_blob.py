@@ -1498,3 +1498,33 @@ class TestBucketLifecycle:
         await configure_bucket_lifecycle(bucket="test-bucket", expiration_days=0)
 
         mock_s3.delete_bucket_lifecycle.assert_called_once()
+
+
+def test_storage_clients_on_separate_loops_share_one_parsed_model(monkeypatch):
+    """Per-loop clients reuse one parsed S3 model instead of re-parsing ~10 MiB each."""
+    monkeypatch.setattr(
+        blob_module.config,
+        "TRACECAT__BLOB_STORAGE_ENDPOINT",
+        "http://127.0.0.1:1",
+        raising=False,
+    )
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    service_descriptions: list[object] = []
+
+    async def open_client() -> None:
+        async with blob_module._create_storage_client_context() as client:
+            service_descriptions.append(client.meta.service_model.metadata)
+
+    threads = [
+        threading.Thread(target=asyncio.run, args=(open_client(),)) for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(service_descriptions) == 8
+    assert len({id(description) for description in service_descriptions}) == 1
+    search_paths = blob_module._STORAGE_DATA_LOADER.search_paths
+    assert len(search_paths) == len(set(search_paths))
