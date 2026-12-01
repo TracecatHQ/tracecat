@@ -318,7 +318,9 @@ async def _workflow_graph(mp: pytest.MonkeyPatch, role: Role):
 async def _workflow_publish(mp: pytest.MonkeyPatch, role: Role):
     workflow_id = WorkflowUUID.new_uuid4()
     service = WorkflowsManagementService(cast(Any, _session()), role=role)
-    mp.setattr(service, "get_workflow", AsyncMock(return_value=SimpleNamespace()))
+    mp.setattr(
+        service, "get_workflow", AsyncMock(return_value=SimpleNamespace(version=1))
+    )
     mp.setattr(
         service,
         "build_dsl_from_workflow",

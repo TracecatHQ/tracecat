@@ -85,6 +85,7 @@ from tracecat.validation.schemas import (
     ValidationResultType,
 )
 from tracecat.validation.service import validate_dsl
+from tracecat.webhooks import service as webhook_service
 from tracecat.workflow.actions.schemas import (
     ActionControlFlow,
     ActionEdge,
@@ -1021,6 +1022,20 @@ class WorkflowsManagementService(BaseWorkspaceService):
         workflow = await self.get_workflow(workflow_id)
         if workflow is None:
             raise TracecatNotFoundError(f"Workflow {workflow_id} not found")
+        if not workflow.version:
+            # A webhook answers 404 until its own workflow is first published,
+            # so the first publish lets requests reach the webhook's other
+            # targets. No webhook row lock: a publish writes no webhook row,
+            # and taking it after the workflow could deadlock with a delete,
+            # which removes the webhook first. A concurrent change to the
+            # webhook runs this check itself.
+            webhook = await webhook_service.get_webhook(
+                self.session, self.workspace_id, WorkflowUUID.new(workflow.id)
+            )
+            if webhook is not None:
+                await webhook_service.authorize_webhook_reach(
+                    self.session, self.role, webhook, lock=False, only_if_online=True
+                )
 
         # Tier 1: build DSL from the current draft (structural validation).
         try:

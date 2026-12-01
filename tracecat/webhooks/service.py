@@ -248,22 +248,45 @@ async def _check_wait_mode_change(
         raise TracecatConflictError(WAIT_MODE_NEEDS_ONE_TARGET)
 
 
-async def check_can_run_other_targets(
-    session: AsyncSession, role: Role, webhook: Webhook
+async def authorize_webhook_reach(
+    session: AsyncSession,
+    role: Role,
+    webhook: Webhook,
+    *,
+    lock: bool = True,
+    only_if_online: bool = False,
 ) -> None:
-    """Require the right to run the webhook's other online targets.
+    """The one check for a change that lets requests reach a webhook's targets.
 
-    Turning a webhook on, or changing the settings of an online one, makes
-    its online bindings run on new requests, as the same change to its
-    trigger in the Triggers tab does (``TriggersService.update_trigger``).
-    Its own workflow is left out: the workflow page has always turned it on
-    with ``workflow:update`` alone. A webhook with wait mode on has no other
-    live target, so it is not queried.
+    Every write that can let a request through to a webhook that it would
+    not have reached before, and so start the webhook's other targets, calls
+    this first: turning the webhook on, loosening its methods, allowlist or
+    headers, creating, rotating or deleting its API key, a Git sync that
+    turns it on, and the first publish of its own workflow. The caller needs
+    the right to run each of the webhook's other online targets, as adding
+    or turning on those targets in the Triggers tab needs.
+
+    The webhook's own workflow is left out: the workflow page has always
+    turned it on with ``workflow:update`` alone. A webhook with wait mode on
+    has no other live target, so it is not queried and today's path is
+    unchanged.
+
+    Args:
+        lock: Re-read the webhook row ``FOR UPDATE`` first, the lock a wait
+            mode change and a target add take, so a concurrent change is
+            seen. Off only for a caller that already holds that lock, or that
+            writes no webhook row (a publish; see its comment).
+        only_if_online: Skip an offline webhook, which takes no requests;
+            turning it on checks again.
 
     Raises:
         ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
             for a bound target of that type.
     """
+    if lock:
+        await session.refresh(webhook, with_for_update=True)
+    if only_if_online and webhook.status != TriggerStatus.ONLINE:
+        return
     if webhook.awaitable is not False or webhook.trigger_id is None:
         return
     target_types = await session.scalars(
@@ -326,7 +349,8 @@ async def _write_webhook(
         params.model_fields_set - {"status"}
     )
     if role is not None and (goes_online or changes_online):
-        await check_can_run_other_targets(session, role, webhook)
+        # The caller holds the webhook row lock (``lock_webhook``).
+        await authorize_webhook_reach(session, role, webhook, lock=False)
     if isinstance(params, WebhookTriggerUpdate) and params.awaitable is not None:
         if role is None:
             raise TracecatAuthorizationError("A wait mode change needs a role")
