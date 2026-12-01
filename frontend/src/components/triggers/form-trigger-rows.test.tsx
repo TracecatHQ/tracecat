@@ -322,10 +322,13 @@ describe("Forms in the Triggers tab", () => {
 
     const row = await screen.findByRole("link", { name: /Report phishing/ })
     expect(
-      within(row).getByRole("img", {
-        name: /^Read-only\. Managed on the Forms page/,
-      })
+      within(row).getByRole("img", { name: "Read-only" })
     ).toBeInTheDocument()
+    // The note describes the row once, rather than repeating in its name.
+    expect(row).toHaveAccessibleDescription(
+      "Managed on the Forms page. An online form starts its workflow on each submission."
+    )
+    expect(row).not.toHaveAccessibleName(/Managed on the Forms page/)
     expect(screen.queryByText(/Forms are managed on the Forms page/)).toBeNull()
     expect(screen.queryByRole("tooltip")).toBeNull()
 
@@ -351,13 +354,23 @@ describe("Forms in the Triggers tab", () => {
 
     const row = await screen.findByRole("link", { name: /Report phishing/ })
     const otherRow = screen.getByRole("link", { name: /Access request/ })
-    await user.hover(within(otherRow).getByRole("img", { name: /^Read-only/ }))
+    const otherLock = within(otherRow).getByRole("img", { name: "Read-only" })
+    await user.hover(otherLock)
     await screen.findByRole("tooltip", {}, { timeout: 2000 })
 
     while (document.activeElement !== row) {
       await user.tab()
     }
-    await waitFor(() => expect(screen.getAllByRole("tooltip")).toHaveLength(1))
+    // The focused row's note is the one open; the hovered one closed.
+    const lock = within(row).getByRole("img", { name: "Read-only" })
+    await waitFor(() => {
+      expect(screen.getAllByRole("tooltip")).toHaveLength(1)
+      expect(lock).toHaveAttribute(
+        "aria-describedby",
+        screen.getByRole("tooltip").id
+      )
+    })
+    expect(otherLock).not.toHaveAttribute("aria-describedby")
   })
 
   it("doesn't open the form when the note is clicked", async () => {
@@ -381,7 +394,7 @@ describe("Forms in the Triggers tab", () => {
     )
 
     const row = await screen.findByRole("link", { name: /Report phishing/ })
-    await user.hover(within(row).getByRole("img", { name: /^Read-only/ }))
+    await user.hover(within(row).getByRole("img", { name: "Read-only" }))
     const tooltip = await screen.findByRole("tooltip", {}, { timeout: 2000 })
     await user.click(tooltip.parentElement as HTMLElement)
     expect(push).not.toHaveBeenCalled()

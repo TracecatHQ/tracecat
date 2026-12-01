@@ -2,7 +2,7 @@
 
 import { ClipboardListIcon, LockKeyholeIcon, WorkflowIcon } from "lucide-react"
 import Link from "next/link"
-import { useMemo, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import type { FormReadMinimal } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
@@ -92,17 +92,24 @@ export function FormTriggerRows({
   /** Off on the Form tab, where the source column takes its width. */
   kindColumn?: boolean
 }) {
+  // One copy of the note describes every row, so screen readers don't hear
+  // it in each row's name.
+  const noteId = useId()
   if (forms.length === 0 && !error) {
     return null
   }
   return (
     <>
+      <p id={noteId} hidden>
+        {READ_ONLY_NOTE}
+      </p>
       {forms.map((form) => (
         <FormTriggerRow
           key={form.id}
           workspaceId={workspaceId}
           form={form}
           kindColumn={kindColumn}
+          noteId={noteId}
         />
       ))}
       {error ? (
@@ -118,10 +125,13 @@ function FormTriggerRow({
   workspaceId,
   form,
   kindColumn,
+  noteId,
 }: {
   workspaceId: string
   form: FormReadMinimal
   kindColumn: boolean
+  /** The id of the hidden note that describes the row. */
+  noteId: string
 }) {
   // A focusable lock would nest a control in the link, so the tooltip also
   // opens while the row itself has keyboard focus.
@@ -136,6 +146,7 @@ function FormTriggerRow({
     <Link
       href={`/workspaces/${workspaceId}/forms/${form.id}`}
       className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
+      aria-describedby={noteId}
       onFocus={openOnFocus}
       onBlur={() => setNoteOpen(false)}
     >
@@ -146,7 +157,7 @@ function FormTriggerRow({
           <TooltipTrigger asChild>
             <span
               role="img"
-              aria-label={`Read-only. ${READ_ONLY_NOTE}`}
+              aria-label="Read-only"
               className="inline-flex shrink-0 text-muted-foreground"
             >
               <LockKeyholeIcon className="size-3" />
