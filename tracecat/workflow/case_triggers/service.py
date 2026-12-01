@@ -26,11 +26,12 @@ from collections.abc import Iterable
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from tracecat.audit.logger import AuditEventDetails, audit_log
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import check_scopes, require_scope
+from tracecat.cases.enums import CaseEventType
 from tracecat.db.models import (
     CaseTag,
     CaseTrigger,
@@ -50,6 +51,7 @@ from tracecat.managed_resources.guard import ensure_unmanaged
 from tracecat.service import BaseWorkspaceService, requires_entitlement
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.triggers.types import EXECUTE_SCOPE_BY_TARGET
 from tracecat.workflow.case_triggers.schemas import CaseTriggerConfig, CaseTriggerUpdate
 from tracecat.workspace_sync.enums import SyncResourceType
 
@@ -278,6 +280,7 @@ class CaseTriggersService(BaseWorkspaceService):
             params,
             create_missing_tags=create_missing_tags,
             commit=commit,
+            check_targets=True,
         )
 
     async def sync_case_trigger(
@@ -288,12 +291,17 @@ class CaseTriggersService(BaseWorkspaceService):
         create_missing_tags: bool = False,
         commit: bool = True,
     ) -> CaseTrigger:
-        """Apply case-trigger config from sync without checking entitlements."""
+        """Apply case-trigger config from sync without checking entitlements.
+
+        The repository is the source of truth, so neither are the rights to
+        run the trigger's other targets checked.
+        """
         return await self._upsert_case_trigger(
             workflow_id,
             params,
             create_missing_tags=create_missing_tags,
             commit=commit,
+            check_targets=False,
         )
 
     async def _upsert_case_trigger(
@@ -303,6 +311,7 @@ class CaseTriggersService(BaseWorkspaceService):
         *,
         create_missing_tags: bool = False,
         commit: bool = True,
+        check_targets: bool = True,
     ) -> CaseTrigger:
         await self._lock_workflow(workflow_id)
         try:
@@ -318,6 +327,7 @@ class CaseTriggersService(BaseWorkspaceService):
                 ),
                 create_missing_tags=create_missing_tags,
                 commit=commit,
+                check_targets=check_targets,
             )
         except TracecatNotFoundError:
             resolved_tags = await self._resolve_tag_filters(
@@ -364,6 +374,7 @@ class CaseTriggersService(BaseWorkspaceService):
             params,
             create_missing_tags=create_missing_tags,
             commit=commit,
+            check_targets=True,
         )
 
     async def _update_case_trigger(
@@ -375,12 +386,19 @@ class CaseTriggersService(BaseWorkspaceService):
         commit: bool = True,
         trigger_name: str | None = None,
         as_trigger: bool = False,
+        check_targets: bool = True,
     ) -> CaseTrigger:
         """Apply ``params`` and keep the case trigger's trigger row in step.
 
         A case trigger that is online after the update (or ``as_trigger``, a
         create from the Triggers tab) gets a trigger row if it has none. One
         that has a row gets its status, name and timestamp written with it.
+
+        Args:
+            check_targets: Require the rights to put the trigger's other
+                online targets to work (``_check_can_run_other_targets``) when
+                the update puts it online or changes what an online one
+                matches. On by default; only Git sync turns it off.
         """
         title = await self._lock_workflow(workflow_id)
         updates = params.model_dump(exclude_unset=True)
@@ -420,6 +438,13 @@ class CaseTriggersService(BaseWorkspaceService):
             )
         if status == "online":
             await self._ensure_workflow_has_runnable_definition(workflow_id)
+        makes_live = status == "online" and (
+            case_trigger.status != "online"
+            or "event_types" in updates
+            or "tag_filters" in updates
+        )
+        if check_targets and makes_live:
+            await self._check_can_run_other_targets(case_trigger)
 
         case_trigger.status = status
         case_trigger.event_types = list(event_types) if event_types is not None else []
@@ -439,6 +464,45 @@ class CaseTriggersService(BaseWorkspaceService):
         else:
             await self.session.flush()
         return case_trigger
+
+    async def _check_can_run_other_targets(self, case_trigger: CaseTrigger) -> None:
+        """Require the rights to put the trigger's other online targets to work.
+
+        Each target besides the own workflow gets every matching case event,
+        so it needs the right to run it and ``case:read``, as binding it does
+        (``TriggersService.create_binding``). A trigger whose only target is
+        its own workflow needs nothing more than it always has, and neither
+        does an organization without ``trigger_targets``: dispatch starts only
+        own workflows then.
+
+        Raises:
+            ScopeDeniedError: Without ``workflow:execute`` or ``agent:execute``
+                for such a target, or without ``case:read``.
+        """
+        if case_trigger.trigger_id is None:
+            return
+        stmt = select(TriggerBinding.target_type).where(
+            TriggerBinding.workspace_id == self.workspace_id,
+            TriggerBinding.trigger_id == case_trigger.trigger_id,
+            TriggerBinding.status == TriggerStatus.ONLINE.value,
+        )
+        if case_trigger.workflow_id is not None:
+            stmt = stmt.where(
+                or_(
+                    TriggerBinding.workflow_id.is_(None),
+                    TriggerBinding.workflow_id != case_trigger.workflow_id,
+                )
+            )
+        target_types = list((await self.session.scalars(stmt.distinct())).all())
+        if not target_types or not await self.has_entitlement(
+            Entitlement.TRIGGER_TARGETS
+        ):
+            return
+        for target_type in target_types:
+            check_scopes(
+                self.role, EXECUTE_SCOPE_BY_TARGET[TriggerTargetType(target_type)]
+            )
+        check_scopes(self.role, "case:read")
 
     async def _write_trigger_row(
         self,
@@ -523,6 +587,13 @@ class CaseTriggersService(BaseWorkspaceService):
     ) -> AuditEventDetails:
         return _tab_audit_details(params, trigger_name)
 
+    def _create_standalone_audit_details(
+        self, params: CaseTriggerConfig, *, trigger_name: str
+    ) -> AuditEventDetails:
+        return AuditEventDetails(
+            data={"changed_fields": sorted([*params.model_dump(), "name"])}
+        )
+
     def _update_trigger_audit_details(
         self,
         trigger_id: uuid.UUID,
@@ -604,7 +675,7 @@ class CaseTriggersService(BaseWorkspaceService):
         """
         workflow_id = await self._lock_trigger_case_trigger(trigger_id)
         return await self._update_case_trigger(
-            workflow_id, params, trigger_name=trigger_name
+            workflow_id, params, trigger_name=trigger_name, check_targets=True
         )
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
@@ -670,6 +741,165 @@ class CaseTriggersService(BaseWorkspaceService):
         if case_trigger.trigger_id != trigger_id:
             raise TracecatNotFoundError(f"No case trigger for trigger {trigger_id}")
         return workflow_id
+
+    # ----- Case triggers with no workflow of their own -----
+    # Made in the Triggers tab and changed only there. Each has its trigger
+    # row from the start and starts only the targets bound to it. There is no
+    # workflow to lock, so a write locks the case trigger row, after resolving
+    # its tag filters as every write here does.
+
+    @requires_entitlement(Entitlement.CASE_ADDONS)
+    @requires_entitlement(Entitlement.TRIGGER_TARGETS)
+    @audit_log(
+        resource_type="case_trigger",
+        action="create",
+        resource_id_attr="id",
+        attempt_metadata=_create_standalone_audit_details,
+    )
+    async def create_standalone_case_trigger(
+        self, params: CaseTriggerConfig, *, trigger_name: str
+    ) -> CaseTrigger:
+        """Make a case trigger with no workflow of its own, and its trigger row.
+
+        It starts no targets until bindings are added to its trigger.
+
+        Raises:
+            EntitlementRequired: Without ``case_addons`` or ``trigger_targets``.
+            TracecatNotFoundError: If a tag filter names no tag.
+        """
+        resolved_tags = await self._resolve_tag_filters(params.tag_filters)
+        trigger = Trigger(
+            id=uuid.uuid4(),
+            workspace_id=self.workspace_id,
+            kind=TriggerKind.CASE_TRIGGER.value,
+            name=trigger_name,
+            status=params.status,
+        )
+        self.session.add(trigger)
+        # The case trigger's foreign key needs the trigger row first.
+        await self.session.flush()
+        case_trigger = CaseTrigger(
+            workspace_id=self.workspace_id,
+            workflow_id=None,
+            status=params.status,
+            event_types=[evt.value for evt in params.event_types],
+            tag_filters=resolved_tags,
+            trigger_id=trigger.id,
+        )
+        self.session.add(case_trigger)
+        await self.session.commit()
+        await self.session.refresh(case_trigger)
+        return case_trigger
+
+    @requires_entitlement(Entitlement.CASE_ADDONS)
+    @audit_log(
+        resource_type="case_trigger",
+        action="update",
+        resource_id_attr="id",
+        attempt_metadata=_update_trigger_audit_details,
+    )
+    async def update_standalone_case_trigger(
+        self,
+        trigger_id: uuid.UUID,
+        params: CaseTriggerUpdate,
+        *,
+        trigger_name: str | None = None,
+    ) -> CaseTrigger:
+        """Update a case trigger with no workflow of its own, and its trigger row.
+
+        Putting it online needs ``trigger_targets``, as creating it does.
+        Settings left out keep their saved values.
+
+        Raises:
+            EntitlementRequired: Without ``case_addons``, or without
+                ``trigger_targets`` when the update puts it online.
+            TracecatNotFoundError: If the trigger has no such case trigger, or
+                a tag filter names no tag.
+            TracecatValidationError: If it would be online without event types.
+        """
+        updates = params.model_dump(exclude_unset=True)
+        if updates.get("status") == TriggerStatus.ONLINE:
+            await self.require_entitlement(Entitlement.TRIGGER_TARGETS)
+        resolved_tags: list[str] | None = None
+        if (tag_filters := updates.get("tag_filters")) is not None:
+            resolved_tags = await self._resolve_tag_filters(tag_filters)
+        case_trigger = await self._lock_standalone_case_trigger(trigger_id)
+        was_online = case_trigger.status == TriggerStatus.ONLINE
+        status = updates.get("status") or case_trigger.status
+        event_types = updates.get("event_types")
+        if status == TriggerStatus.ONLINE and not (
+            event_types if event_types is not None else case_trigger.event_types
+        ):
+            raise TracecatValidationError(
+                "event_types must be non-empty when status is online"
+            )
+        makes_live = status == TriggerStatus.ONLINE and (
+            not was_online or "event_types" in updates or "tag_filters" in updates
+        )
+        # Checked before anything is written, so a refusal leaves no change.
+        if makes_live:
+            await self._check_can_run_other_targets(case_trigger)
+        case_trigger.status = status
+        if event_types is not None:
+            case_trigger.event_types = [CaseEventType(evt).value for evt in event_types]
+        if resolved_tags is not None:
+            case_trigger.tag_filters = resolved_tags
+        self.session.add(case_trigger)
+        await self.session.flush()
+        # The database trigger copies the status; writing it here keeps the
+        # loaded row current. The header's timestamp covers its settings too.
+        values: dict[str, Any] = {
+            "updated_at": func.now(),
+            "status": case_trigger.status,
+        }
+        if trigger_name is not None:
+            values["name"] = trigger_name
+        await self.session.execute(
+            update(Trigger)
+            .where(Trigger.workspace_id == self.workspace_id, Trigger.id == trigger_id)
+            .values(**values)
+        )
+        await self.session.commit()
+        await self.session.refresh(case_trigger)
+        return case_trigger
+
+    @requires_entitlement(Entitlement.CASE_ADDONS)
+    @audit_log(resource_type="case_trigger", action="delete", resource_id_attr="id")
+    async def delete_standalone_case_trigger(
+        self, trigger_id: uuid.UUID
+    ) -> CaseTrigger:
+        """Delete a case trigger with no workflow of its own.
+
+        The database trigger on ``case_trigger`` deletes its trigger row, and
+        the bindings go with it by cascade.
+
+        Raises:
+            TracecatNotFoundError: If the trigger has no such case trigger.
+        """
+        case_trigger = await self._lock_standalone_case_trigger(trigger_id)
+        await self.session.delete(case_trigger)
+        await self.session.commit()
+        return case_trigger
+
+    async def _lock_standalone_case_trigger(self, trigger_id: uuid.UUID) -> CaseTrigger:
+        """Lock the case trigger with no workflow of its own behind a trigger.
+
+        Raises:
+            TracecatNotFoundError: If no such case trigger belongs to the trigger.
+        """
+        case_trigger = await self.session.scalar(
+            select(CaseTrigger)
+            .where(
+                CaseTrigger.workspace_id == self.workspace_id,
+                CaseTrigger.trigger_id == trigger_id,
+                CaseTrigger.workflow_id.is_(None),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if case_trigger is None:
+            raise TracecatNotFoundError(f"No case trigger for trigger {trigger_id}")
+        return case_trigger
 
     async def _resolve_tag_filters(
         self, tag_filters: Iterable[str], *, create_missing: bool = False

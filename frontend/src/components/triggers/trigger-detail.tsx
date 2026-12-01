@@ -16,6 +16,7 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AddTargetDialog } from "@/components/triggers/add-target-dialog"
 import { describeTriggerError } from "@/components/triggers/trigger-errors"
+import type { TriggerKindDefinition } from "@/components/triggers/trigger-kind-types"
 import { getTriggerKind } from "@/components/triggers/trigger-kinds"
 import {
   TriggerRunsPanel,
@@ -41,7 +42,7 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toast } from "@/components/ui/use-toast"
-import { useEntitlements } from "@/hooks/use-entitlements"
+import { type EntitlementKey, useEntitlements } from "@/hooks/use-entitlements"
 import { useTriggerStoppedEvents } from "@/hooks/use-trigger-runs"
 import { useTrigger, useTriggerMutations } from "@/hooks/use-triggers"
 import { getErrorStatus } from "@/lib/errors"
@@ -119,21 +120,22 @@ function TriggerDetailBody({
   }
   const definition = getTriggerKind(trigger)
   const { hasEntitlement } = useEntitlements()
-  const fixedTargets = definition?.fixedTargetsFor
-    ? definition.fixedTargetsFor(trigger, hasEntitlement("trigger_targets"))
-    : definition?.fixedTargets
-  // A trigger's own workflow stays bound; to stop it, turn the trigger off.
+  const fixedTargets = fixedTargetsOf(definition, trigger, hasEntitlement)
+  // A trigger's own workflow is always one of its targets.
   const ownWorkflowId =
-    "workflow_id" in trigger.config
+    "workflow_id" in trigger.config && trigger.config.workflow_id
       ? workflowUuidToShortId(trigger.config.workflow_id)
-      : undefined
-  // The kind may need its own scopes too, such as schedule:update.
+      : null
+  // The kind may need its own scopes too, such as schedule:update. A trigger
+  // with no workflow of its own changes no workflow.
+  const kindScopes =
+    trigger.kind === "case_trigger" && ownWorkflowId === null
+      ? definition?.targetsScopes
+      : definition?.scopes
   const canUpdate =
-    canUpdateTriggers === true &&
-    hasScopes(definition?.scopes.update ?? []) === true
+    canUpdateTriggers === true && hasScopes(kindScopes?.update ?? []) === true
   const canDelete =
-    canDeleteTriggers === true &&
-    hasScopes(definition?.scopes.delete ?? []) === true
+    canDeleteTriggers === true && hasScopes(kindScopes?.delete ?? []) === true
   const Icon = definition?.icon ?? ZapIcon
   const canRunTarget = useCanRunTarget()
   // Putting the trigger online makes every online target live, so the API
@@ -262,8 +264,8 @@ function TriggerDetailBody({
               </div>
               {canUpdate === true &&
               !fixedTargets &&
-              (trigger.kind !== "webhook" ||
-                hasEntitlement("trigger_targets")) ? (
+              (!definition?.targetsEntitlement ||
+                hasEntitlement(definition.targetsEntitlement)) ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -288,7 +290,11 @@ function TriggerDetailBody({
                     trigger={trigger}
                     binding={binding}
                     fixed={
-                      Boolean(fixedTargets) ||
+                      // The own workflow's target never changes. A kind that
+                      // can take more targets keeps the others removable even
+                      // without its plan feature (removing never needs it).
+                      (Boolean(fixedTargets) &&
+                        !definition?.targetsEntitlement) ||
                       (binding.target_type === "workflow" &&
                         workflowUuidToShortId(binding.target_id) ===
                           ownWorkflowId)
@@ -365,6 +371,31 @@ function TriggerDetailBody({
 type TriggerTab = "overview" | "runs" | "stopped-events"
 
 /** The tab a `tab` search param names; anything else opens Overview. */
+/**
+ * Why a trigger's targets can't change right now, or `undefined` when they
+ * can: the kind's own rule if it has one (`fixedTargetsFor`), else its fixed
+ * message unless the plan feature for more targets is on.
+ */
+function fixedTargetsOf(
+  definition: TriggerKindDefinition | undefined,
+  trigger: TriggerRead,
+  hasEntitlement: (key: EntitlementKey) => boolean
+): string | undefined {
+  if (definition?.fixedTargetsFor) {
+    return definition.fixedTargetsFor(
+      trigger,
+      hasEntitlement(definition.targetsEntitlement ?? "trigger_targets")
+    )
+  }
+  if (
+    definition?.targetsEntitlement &&
+    hasEntitlement(definition.targetsEntitlement)
+  ) {
+    return undefined
+  }
+  return definition?.fixedTargets
+}
+
 function triggerTabFromParam(
   tab: string | null | undefined,
   hasOutbox: boolean
@@ -419,7 +450,7 @@ function TargetRow({
   workspaceId: string
   trigger: TriggerRead
   binding: TriggerBindingRead
-  /** The kind's targets can't change: no switch or remove. */
+  /** This target can't change: no switch or remove. */
   fixed: boolean
 }) {
   const canUpdate = useScopeCheck("trigger:update")

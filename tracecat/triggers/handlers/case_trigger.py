@@ -6,8 +6,10 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
+from tracecat.cases.triggers.types import AGENT_CASE_EVENT_NOTICE
 from tracecat.db.models import CaseTrigger, Trigger
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -38,15 +40,12 @@ from tracecat.triggers.schemas import (
     TriggerCreate,
     TriggerUpdate,
 )
-from tracecat.workflow.case_triggers.schemas import CaseTriggerUpdate
+from tracecat.workflow.case_triggers.schemas import (
+    CaseTriggerConfig,
+    CaseTriggerUpdate,
+)
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.executions.enums import TriggerType
-
-_CASE_TRIGGER_TARGET_FIXED = (
-    "A case trigger runs its own workflow only, so its target cannot be"
-    " added, changed or removed. Use the case trigger of the other workflow"
-    " instead."
-)
 
 
 class CaseTriggerHandler(BaseTriggerHandler):
@@ -55,10 +54,14 @@ class CaseTriggerHandler(BaseTriggerHandler):
     kind: TriggerKind = TriggerKind.CASE_TRIGGER
     entitlement: Entitlement | None = Entitlement.CASE_ADDONS
     read_scope: str | None = "workflow:read"
+    # A target gets the case's content with each event.
+    receive_scope: str | None = "case:read"
     source_kinds: frozenset[EventSourceKind] = frozenset()
-    fixed_target_message: str | None = _CASE_TRIGGER_TARGET_FIXED
+    # Targets are managed through bindings: adding one needs
+    # ``trigger_targets`` (``TriggersService._targets_changed``).
+    fixed_target_message: str | None = None
     trigger_type: TriggerType = TriggerType.CASE
-    agent_event_notice: str | None = None
+    agent_event_notice: str | None = AGENT_CASE_EVENT_NOTICE
 
     async def read_configs(
         self, ctx: HandlerContext, trigger_ids: Sequence[uuid.UUID]
@@ -78,16 +81,20 @@ class CaseTriggerHandler(BaseTriggerHandler):
 
     async def create(self, ctx: HandlerContext, params: TriggerCreate) -> Trigger:
         """Make the workflow's case trigger a trigger, with its trigger row
-        and binding.
+        and binding, or make a case trigger with no workflow of its own.
 
-        The case trigger service writes all three. Changing a case trigger
-        needs ``workflow:update``, as on the workflow page; the binding makes
-        every matching case event run the workflow, so it also needs
-        ``workflow:execute``.
+        The case trigger service writes all three. Changing a workflow's case
+        trigger needs ``workflow:update``, as on the workflow page; the
+        binding makes every matching case event run the workflow, so it also
+        needs ``workflow:execute``. A case trigger with no workflow of its own
+        starts nothing until targets are bound to it, and needs
+        ``trigger_targets``.
         """
         config = params.config
         if not isinstance(config, CaseEventTriggerConfig):
             raise TypeError(f"Expected CaseEventTriggerConfig, got {type(config)}")
+        if config.workflow_id is None:
+            return await self._create_standalone(ctx, params, config)
         check_can_run(ctx.role, TriggerTargetType.WORKFLOW)
         case_triggers = CaseTriggersService(ctx.session, ctx.role)
         try:
@@ -129,14 +136,11 @@ class CaseTriggerHandler(BaseTriggerHandler):
         names; its workflow must stay the case trigger's.
         """
         status = params.status
+        workflow_id = await self.own_workflow_id(ctx, trigger)
         if isinstance(params.config, CaseEventTriggerConfig):
-            workflow_id = await ctx.session.scalar(
-                select(CaseTrigger.workflow_id).where(
-                    CaseTrigger.workspace_id == ctx.workspace_id,
-                    CaseTrigger.trigger_id == trigger.id,
-                )
-            )
-            if workflow_id != WorkflowUUID.new(params.config.workflow_id):
+            if "workflow_id" in params.config.model_fields_set and (
+                _workflow_uuid(params.config.workflow_id) != workflow_id
+            ):
                 raise TriggerError(
                     TriggerErrorCode.INVALID,
                     "A case trigger's workflow cannot change. Use the other"
@@ -147,10 +151,16 @@ class CaseTriggerHandler(BaseTriggerHandler):
             update = CaseTriggerUpdate.model_validate(
                 {"status": status.value} if status is not None else {}
             )
+        case_triggers = CaseTriggersService(ctx.session, ctx.role)
         try:
-            await CaseTriggersService(
-                ctx.session, ctx.role
-            ).update_trigger_case_trigger(trigger.id, update, trigger_name=params.name)
+            if workflow_id is None:
+                await case_triggers.update_standalone_case_trigger(
+                    trigger.id, update, trigger_name=params.name
+                )
+            else:
+                await case_triggers.update_trigger_case_trigger(
+                    trigger.id, update, trigger_name=params.name
+                )
         except TracecatNotFoundError as e:
             raise TriggerError(TriggerErrorCode.NOT_FOUND, str(e)) from e
         except TracecatValidationError as e:
@@ -158,19 +168,61 @@ class CaseTriggerHandler(BaseTriggerHandler):
         return trigger
 
     async def delete(self, ctx: HandlerContext, trigger: Trigger) -> None:
-        """Turn the case trigger offline and delete the trigger row; it stays."""
+        """Turn a workflow's case trigger offline and delete the trigger row;
+        the case trigger stays. A case trigger with no workflow of its own is
+        deleted with its trigger row."""
+        case_triggers = CaseTriggersService(ctx.session, ctx.role)
         try:
-            # Commits. Turns the case trigger offline and deletes the trigger
-            # row; the case trigger stays.
-            await CaseTriggersService(
-                ctx.session, ctx.role
-            ).delete_trigger_case_trigger(trigger.id)
+            # Both commit.
+            if await self.own_workflow_id(ctx, trigger) is None:
+                await case_triggers.delete_standalone_case_trigger(trigger.id)
+            else:
+                # Turns the case trigger offline and deletes the trigger row;
+                # the case trigger stays.
+                await case_triggers.delete_trigger_case_trigger(trigger.id)
+        except TriggerError:
+            await ctx.session.rollback()
+            raise
         except TracecatNotFoundError as e:
             await ctx.session.rollback()
             raise not_found("Trigger") from e
         except BaseException:
             await ctx.session.rollback()
             raise
+
+    async def _create_standalone(
+        self,
+        ctx: HandlerContext,
+        params: TriggerCreate,
+        config: CaseEventTriggerConfig,
+    ) -> Trigger:
+        """Make a case trigger with no workflow of its own, and its trigger row."""
+        try:
+            settings = CaseTriggerConfig(
+                status=params.status.value,
+                event_types=config.event_types,
+                tag_filters=config.tag_filters,
+            )
+        except ValidationError as e:
+            raise TriggerError(
+                TriggerErrorCode.INVALID,
+                "A case trigger needs at least one case event to be online",
+            ) from e
+        try:
+            case_trigger = await CaseTriggersService(
+                ctx.session, ctx.role
+            ).create_standalone_case_trigger(settings, trigger_name=params.name)
+        except TracecatNotFoundError as e:
+            await ctx.session.rollback()
+            raise TriggerError(TriggerErrorCode.NOT_FOUND, str(e)) from e
+        except BaseException:
+            await ctx.session.rollback()
+            raise
+        if case_trigger.trigger_id is None:
+            raise RuntimeError(
+                f"Case trigger {case_trigger.id} was saved without a trigger"
+            )
+        return await get_trigger_row(ctx, case_trigger.trigger_id)
 
     async def own_workflow_id(
         self, ctx: HandlerContext, trigger: Trigger
@@ -187,6 +239,10 @@ class CaseTriggerHandler(BaseTriggerHandler):
         if row is None:
             raise not_found("Trigger settings")
         return row[0]
+
+
+def _workflow_uuid(workflow_id: uuid.UUID | str | None) -> WorkflowUUID | None:
+    return WorkflowUUID.new(workflow_id) if workflow_id is not None else None
 
 
 def _case_trigger_update(
@@ -215,7 +271,7 @@ def _case_trigger_config(case_trigger: CaseTrigger) -> CaseEventTriggerConfigRea
     return CaseEventTriggerConfigRead.model_validate(
         {
             "kind": TriggerKind.CASE_TRIGGER,
-            "workflow_id": WorkflowUUID.new(case_trigger.workflow_id),
+            "workflow_id": _workflow_uuid(case_trigger.workflow_id),
             "case_trigger_id": case_trigger.id,
             "event_types": list(case_trigger.event_types or []),
             "tag_filters": list(case_trigger.tag_filters or []),

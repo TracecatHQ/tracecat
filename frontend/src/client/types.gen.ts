@@ -3253,29 +3253,34 @@ export type CaseEventRead =
   | SubCasesRemovedEventRead
 
 /**
- * Run a workflow for each case event of the chosen types.
+ * Start the trigger's targets for each case event of the chosen types.
  *
- * The settings of the workflow's case trigger
+ * With ``workflow_id``, the settings of that workflow's case trigger
  * (``/workflows/{id}/case-trigger``), which the trigger shows and edits.
  * Every workflow has one case trigger; it becomes a trigger when it is
  * turned on, or when it is created as one here (it may stay offline).
- * Deleting the trigger turns the case trigger off and keeps it. Until case triggers start their targets through bindings, the
- * trigger's one target is this workflow and cannot change. Settings left out
- * of a create or update keep the case trigger's saved values. Needs the
- * ``case_addons`` plan feature.
+ * Deleting the trigger turns the case trigger off and keeps it. The
+ * workflow is always one of its targets.
+ *
+ * Without ``workflow_id``, a case trigger of its own that starts only the
+ * targets bound to it; creating one needs the ``trigger_targets`` plan
+ * feature. Deleting the trigger deletes it.
+ *
+ * Settings left out of a create or update keep the case trigger's saved
+ * values. Needs the ``case_addons`` plan feature.
  */
 export type CaseEventTriggerConfig = {
   kind: "case_trigger"
   /**
-   * The workflow whose case trigger this is. Fixed after create.
+   * The workflow whose case trigger this is, or null for a case trigger with no workflow of its own. Fixed after create.
    */
-  workflow_id: string
+  workflow_id?: string | null
   /**
-   * Case event types that run the workflow. Must not be empty while the trigger is online.
+   * Case event types that start the targets. Must not be empty while the trigger is online.
    */
   event_types?: Array<CaseEventType>
   /**
-   * Case tag refs. When set, only events on cases with one of these tags run the workflow. Empty matches every case.
+   * Case tag refs. When set, only events on cases with one of these tags start the targets. Empty matches every case.
    */
   tag_filters?: Array<string>
 }
@@ -3289,15 +3294,15 @@ export type CaseEventTriggerConfig = {
 export type CaseEventTriggerConfigRead = {
   kind: "case_trigger"
   /**
-   * The workflow the case trigger runs
+   * The workflow whose case trigger this is, or null for a case trigger with no workflow of its own
    */
-  workflow_id: string
+  workflow_id: string | null
   /**
    * The case trigger's ID, which does not change
    */
   case_trigger_id: string
   /**
-   * Case event types that run the workflow
+   * Case event types that start the targets
    */
   event_types: Array<CaseEventType>
   /**

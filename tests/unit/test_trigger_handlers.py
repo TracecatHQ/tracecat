@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tracecat.auth.types import Role
+from tracecat.cases.triggers.types import AGENT_CASE_EVENT_NOTICE
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import CursorPaginationParams
@@ -79,9 +80,9 @@ def test_handler_static_metadata_matches_each_kind() -> None:
             Entitlement.CASE_ADDONS,
             "workflow:read",
             frozenset(),
-            True,
+            False,
             TriggerType.CASE,
-            None,
+            AGENT_CASE_EVENT_NOTICE,
         ),
         TriggerKind.TABLE: (
             Entitlement.TABLE_TRIGGERS,
