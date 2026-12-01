@@ -328,7 +328,7 @@ async def test_operations_select_insert_or_update(
     assert [q.trigger_id for q in await _queued(session)] == [on_update]
 
 
-async def test_several_triggers_share_one_change_key(
+async def test_several_triggers_each_queue_one_event_per_change(
     tables: TablesService,
     triggers: TriggersService,
     session: AsyncSession,
@@ -347,12 +347,8 @@ async def test_several_triggers_share_one_change_key(
     queued = await _queued(session)
     assert sorted(q.trigger_id for q in queued) == sorted([first, second] * 2)
     assert unmatched not in {q.trigger_id for q in queued}
-    keys_by_row: dict[str, set[str]] = {}
-    for q in queued:
-        keys_by_row.setdefault(q.payload["key"], set()).add(q.occurrence_key)
-    # One key per change, shared by its triggers; different changes differ.
-    assert all(len(keys) == 1 for keys in keys_by_row.values())
-    assert keys_by_row["a"] != keys_by_row["b"]
+    # A key per (trigger, change): run IDs come from the binding and the key.
+    assert len({q.occurrence_key for q in queued}) == 4
 
 
 async def test_an_offline_trigger_or_binding_queues_nothing(

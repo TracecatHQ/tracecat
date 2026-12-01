@@ -22,6 +22,7 @@ the write replaces.
 
 from __future__ import annotations
 
+import functools
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
@@ -48,12 +49,10 @@ from tracecat.triggers.table_filter import compile_stored_filter
 SKIPPED_EVENT = "table_trigger.skipped"
 """Log event for a trigger a write did not evaluate, with ``reason``."""
 
-# Columns the statement adds next to the written row's own. User columns
-# cannot start with the internal prefix, so these never collide.
-_ROW = "__tc_row"
-_CHANGE = "__tc_change"
-_INSERTED = "__tc_inserted"
-_CHANGED = "__tc_changed"
+# Names of the old row's columns in the statement. User columns cannot start
+# with the internal prefix, so these never collide with the written row's.
+_OLD_ID = "__tc_old_id"
+_OLD = "__tc_old_"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +102,7 @@ async def load_table_for_write(
         TracecatNotFoundError: The table is not in the workspace.
     """
     stmt = (
-        sa.select(Table, _online_triggers(operations))
+        sa.select(Table, _online_triggers(frozenset(operations)))
         .where(Table.id == table_id, Table.workspace_id == workspace_id)
         .options(selectinload(Table.columns))
         .execution_options(populate_existing=True)
@@ -115,10 +114,15 @@ async def load_table_for_write(
     return table, _ONLINE_TRIGGERS.validate_python(online)
 
 
+@functools.cache
 def _online_triggers(
-    operations: Collection[TableTriggerOperation],
+    operations: frozenset[TableTriggerOperation],
 ) -> sa.ScalarSelect[Any]:
-    """The table's online triggers for any of the operations, as a JSON array."""
+    """The table's online triggers for any of the operations, as a JSON array.
+
+    Built once per set of operations: every row write runs it, and building
+    the expression costs more than the query.
+    """
     has_online_binding = (
         sa.select(TriggerBinding.id)
         .where(
@@ -154,7 +158,7 @@ def _online_triggers(
         .where(
             TableTrigger.table_id == Table.id,
             TableTrigger.workspace_id == Table.workspace_id,
-            TableTrigger.operations.overlap([op.value for op in operations]),
+            TableTrigger.operations.overlap(sorted(op.value for op in operations)),
             Trigger.kind == TriggerKind.TABLE.value,
             Trigger.status == TriggerStatus.ONLINE.value,
             has_online_binding,
@@ -256,18 +260,16 @@ def queue_trigger_events(
     write: sa.Insert | sa.Update,
     plan: TableTriggerPlan,
     *,
-    columns: Sequence[str],
     output: Sequence[str],
     old_rows: sa.Select[Any] | None = None,
-    compared: Collection[str] = (),
+    compared: Sequence[str] = (),
 ) -> sa.Select[Any]:
     """Wrap a row write so the same statement queues its trigger events.
 
     Args:
-        write: The insert, update or upsert, returning ``columns``.
+        write: The insert, update or upsert, returning the visible columns.
         plan: The triggers to evaluate.
-        columns: The visible columns ``write`` returns (``id`` first).
-        output: Which of them the statement returns, as ``write`` did.
+        output: Which columns the statement returns, as ``write`` did.
         old_rows: For updates and upserts, a select of ``id`` and ``compared``
             over the rows the write may change. A written row it does not
             return is an insert. None means every written row is an insert.
@@ -275,50 +277,47 @@ def queue_trigger_events(
             of them changed.
 
     Returns:
-        ``WITH written AS (write), ..., queued AS (INSERT INTO event_outbox
-        ...) SELECT <output> FROM written``. Postgres runs the outbox insert
+        ``WITH written AS (write), old_rows AS (...), queued AS (INSERT INTO
+        event_outbox SELECT ... FROM written WHERE <filter> UNION ALL ...)
+        SELECT <output> FROM written``. Postgres runs the outbox insert
         whether or not the result is read.
     """
     written = write.cte("written")
-    if old_rows is None:
-        inserted: ColumnElement[bool] = sa.true()
-        changed: ColumnElement[bool] = sa.true()
-        source: sa.FromClause = written
-    else:
-        old = old_rows.cte("old_rows")
-        inserted = old.c.id.is_(None)
+    source: sa.FromClause = written
+    inserted: ColumnElement[bool] = sa.true()
+    changed: ColumnElement[bool] = sa.true()
+    if old_rows is not None:
+        # Prefixed names, so the filters' unqualified columns can only mean
+        # the written row.
+        old_src = old_rows.subquery()
+        old = sa.select(
+            old_src.c.id.label(_OLD_ID),
+            *(old_src.c[name].label(f"{_OLD}{i}") for i, name in enumerate(compared)),
+        ).cte("old_rows")
+        inserted = old.c[_OLD_ID].is_(None)
         changed = sa.or_(
             inserted,
-            *(old.c[name].is_distinct_from(written.c[name]) for name in compared),
+            *(
+                old.c[f"{_OLD}{i}"].is_distinct_from(written.c[name])
+                for i, name in enumerate(compared)
+            ),
         )
-        source = written.outerjoin(old, old.c.id == written.c.id)
+        source = written.outerjoin(old, old.c[_OLD_ID] == written.c.id)
 
-    # One row per written row. gen_random_uuid() makes the CTE run once, so
-    # every trigger's event for one change shares the change's key.
-    changes = (
-        sa.select(
-            *(written.c[name] for name in columns),
-            sa.func.to_jsonb(written.table_valued()).label(_ROW),
-            sa.cast(sa.func.gen_random_uuid(), sa.Text).label(_CHANGE),
-            inserted.label(_INSERTED),
-            changed.label(_CHANGED),
-        )
-        .select_from(source)
-        .cte("changes")
-    )
+    # The payload is built only for rows that pass the filter. Each event gets
+    # its own key: run IDs are per binding, and a binding has one trigger.
     events = [
         sa.select(
             sa.literal(plan.workspace_id, UUID(as_uuid=True)),
             sa.literal(TriggerKind.TABLE.value, sa.String),
             sa.literal(trigger.trigger_id, UUID(as_uuid=True)),
-            changes.c[_CHANGE],
-            changes.c[_ROW],
+            sa.cast(sa.func.gen_random_uuid(), sa.Text),
+            sa.func.to_jsonb(written.table_valued()),
             sa.literal(list(plan.chain), ARRAY(UUID(as_uuid=True))),
         )
-        .select_from(changes)
+        .select_from(source)
         .where(
-            _fires_on(trigger.operations, changes),
-            # Unqualified columns: they resolve to ``changes``, the only FROM.
+            _fires_on(trigger.operations, inserted, changed),
             trigger.predicate if trigger.predicate is not None else sa.true(),
         )
         for trigger in plan.triggers
@@ -343,11 +342,11 @@ def queue_trigger_events(
 
 
 def _fires_on(
-    operations: frozenset[TableTriggerOperation], changes: sa.CTE
+    operations: frozenset[TableTriggerOperation],
+    inserted: ColumnElement[bool],
+    changed: ColumnElement[bool],
 ) -> ColumnElement[bool]:
     """Whether a written row is a change of an operation the trigger fires on."""
-    inserted = changes.c[_INSERTED]
-    changed = changes.c[_CHANGED]
     match (
         TableTriggerOperation.INSERT in operations,
         TableTriggerOperation.UPDATE in operations,

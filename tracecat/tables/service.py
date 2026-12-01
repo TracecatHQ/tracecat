@@ -430,7 +430,7 @@ class BaseTablesService(BaseWorkspaceService):
             lock_rows(self.session, table_obj, target),
             [column.name for column in table.columns],
         )
-        visible = [column.name for column in self._visible_columns(table)]
+        visible = visible_column_names([column.name for column in table.columns])
         old_rows = (
             select(sa.column("id"), *(sa.column(name) for name in compared))
             .select_from(table_obj)
@@ -439,7 +439,6 @@ class BaseTablesService(BaseWorkspaceService):
         return queue_trigger_events(
             write,
             plan,
-            columns=visible,
             output=visible if output is None else output,
             old_rows=old_rows,
             compared=compared,
@@ -1391,7 +1390,7 @@ class BaseTablesService(BaseWorkspaceService):
 
         row_data = self._normalize_row_inputs(table, params.data, inserting=True)
         col_map = {c.name: c for c in table.columns}
-        visible = [column.name for column in self._visible_columns(table)]
+        visible = visible_column_names([column.name for column in table.columns])
         needs_indexing = True
 
         value_clauses: dict[str, sa.BindParameter] = {}
@@ -1413,7 +1412,7 @@ class BaseTablesService(BaseWorkspaceService):
                 .returning(*self._visible_columns(table))
             )
             if plan is not None:
-                stmt = queue_trigger_events(stmt, plan, columns=visible, output=visible)
+                stmt = queue_trigger_events(stmt, plan, output=visible)
         else:
             # For upsert operations
             table_obj = sa.table(
@@ -1464,7 +1463,6 @@ class BaseTablesService(BaseWorkspaceService):
                 stmt = queue_trigger_events(
                     stmt,
                     plan,
-                    columns=visible,
                     output=visible,
                     old_rows=old_rows,
                     compared=compared,
@@ -2288,7 +2286,6 @@ class BaseTablesService(BaseWorkspaceService):
                 write = queue_trigger_events(
                     stmt.returning(*self._visible_columns(table)),
                     plan,
-                    columns=[column.name for column in self._visible_columns(table)],
                     output=["id"],
                 )
             elif plan is not None and target is not None:
