@@ -212,7 +212,8 @@ need `workflow:read` and agent runs `agent:read`. Its filters only narrow
 that: `status` (a list of run states), `workflow_id` (that workflow's runs, so
 no agent runs) and `target_type` (`workflow` or `agent`). A run doesn't record
 which agent target started it, so agent runs filter as one group. `list_trigger_stopped_events`
-lists an `object_storage` trigger's events that hit the attempt cap, with the
+lists an `object_storage` trigger's events (or a `webhook` trigger's requests,
+with wait mode off) that hit the attempt cap, with the
 redacted error and never the event; it also needs `workflow:read` and `agent:read`. `get_trigger_run_origin` goes the other
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
 trigger.
@@ -245,7 +246,22 @@ passed); its URL does not change. That needs `workflow:update` and
 `workflow:execute`. Renaming it or updating its config or status needs
 `workflow:update` on top of `trigger:update`, and a config sets only the
 settings it names. The API key stays
-on the workflow's webhook. Its one binding is fixed, as for schedules.
+on the workflow's webhook.
+
+Its config's `awaitable` is wait mode, on by default and on for every
+existing webhook: the webhook starts its own workflow only, and its `/wait`
+and `/draft` URLs work. Other targets are refused until it is off. Turning it
+off needs the `trigger_targets` plan feature (and is refused for a managed
+workflow's webhook, which keeps it on); then each request starts every
+online binding, workflows and agents alike, `/wait` and `/draft` answer 409,
+and the response lists each target's run (`started`, `queued` for a start
+the dispatcher retries, or `dropped`). A workflow gets the same input as a
+webhook run today; an agent gets the request body only, as data. Turning wait
+mode back on needs the own workflow to be the only binding. Turning a webhook
+on or changing an online webhook's config also needs `workflow:execute` or
+`agent:execute` for its other online targets, as for any trigger. The own
+workflow's binding cannot be changed or removed. Wait mode is set only here,
+not through `update_webhook`, and `get_webhook` shows it.
 
 A `case_trigger` trigger is the case trigger `get_case_trigger` and
 `update_case_trigger` show and change, the same way as a webhook: every

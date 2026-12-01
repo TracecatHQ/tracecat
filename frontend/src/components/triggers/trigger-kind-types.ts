@@ -65,6 +65,15 @@ export interface TriggerKindDefinition {
    */
   fixedTargets?: string
   /**
+   * Set when whether the targets are fixed depends on the trigger and the
+   * plan: why they are, or `undefined` when they can change. Overrides
+   * `fixedTargets`.
+   */
+  fixedTargetsFor?: (
+    trigger: TriggerRead,
+    hasTriggerTargets: boolean
+  ) => string | undefined
+  /**
    * The plan feature that lets the kind take targets beyond its own
    * workflow. With it, `fixedTargets` no longer applies; only the own
    * workflow's target stays fixed.

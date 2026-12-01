@@ -25,7 +25,7 @@ from tracecat.db.models import (
     Workflow,
     Workspace,
 )
-from tracecat.exceptions import ScopeDeniedError
+from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.guard import ManagedResourceLockedError
 from tracecat.pagination import PageParams
@@ -334,6 +334,7 @@ async def test_creating_in_the_tab_applies_the_settings(
         methods=["GET"],
         allowlisted_cidrs=["10.0.0.1/32"],
         include_headers=True,
+        awaitable=True,
         url=workflow.url,
         api_key=None,
     )
@@ -588,6 +589,13 @@ async def test_a_managed_webhook_toggles_in_the_tab_but_keeps_its_settings(
         )
     assert (await _webhook(session, workflow)).methods == ["POST"]
 
+    # Wait mode off would let the package's URL start other targets.
+    with pytest.raises(ManagedResourceLockedError):
+        await triggers.update_trigger(
+            created_id, TriggerUpdate(config=_config(workflow, awaitable=False))
+        )
+    assert (await _webhook(session, workflow)).awaitable is True
+
 
 async def test_a_rollout_landing_mid_request_still_hits_the_managed_check(
     monkeypatch: pytest.MonkeyPatch,
@@ -634,7 +642,15 @@ async def test_a_webhook_trigger_keeps_its_one_workflow_target(
     svc_workspace: Workspace,
     triggers: TriggersService,
     workflow: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Without ``trigger_targets`` no other target is added, and the own
+    workflow's binding is never changed or removed (decision 5a)."""
+
+    async def _has(_: TriggersService, entitlement: Entitlement) -> bool:
+        return entitlement != Entitlement.TRIGGER_TARGETS
+
+    monkeypatch.setattr(TriggersService, "has_entitlement", _has)
     other = await _add_workflow(session, svc_workspace.id, "Other")
     preset = AgentPreset(
         workspace_id=svc_workspace.id,
@@ -652,7 +668,7 @@ async def test_a_webhook_trigger_keeps_its_one_workflow_target(
     created_id = created.id
     [binding] = (await triggers.get_trigger(created_id)).bindings
 
-    refused = [
+    not_entitled = [
         triggers.create_binding(
             created_id,
             TriggerBindingCreate(
@@ -672,6 +688,11 @@ async def test_a_webhook_trigger_keeps_its_one_workflow_target(
                 )
             ),
         ),
+    ]
+    for call in not_entitled:
+        with pytest.raises(EntitlementRequired):
+            await call
+    own_binding = [
         triggers.update_binding(
             created_id,
             binding.id,
@@ -679,8 +700,8 @@ async def test_a_webhook_trigger_keeps_its_one_workflow_target(
         ),
         triggers.delete_binding(created_id, binding.id),
     ]
-    for call in refused:
-        with pytest.raises(TriggerError, match="runs its own workflow only"):
+    for call in own_binding:
+        with pytest.raises(TriggerError, match="always starts its own workflow"):
             await call
 
     _, bindings = await _rows(session, created_id)

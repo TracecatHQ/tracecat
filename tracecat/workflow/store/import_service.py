@@ -29,6 +29,7 @@ from tracecat.triggers.enums import TriggerStatus
 from tracecat.validation.schemas import ValidationDetailListTA
 from tracecat.webhooks.service import (
     add_webhook_trigger,
+    authorize_webhook_reach,
     default_trigger_name,
     lock_webhook,
 )
@@ -687,6 +688,16 @@ class WorkflowImportService(BaseWorkspaceService):
             # turn-on cannot add a second trigger row.
             # Done before the writes below: the webhook is read fresh.
             await lock_webhook(self.session, webhook.workspace_id, workflow.id)
+            # A sync that turns the webhook on or changes its request rules
+            # lets requests reach its other targets, as on the workflow page.
+            goes_online = webhook.status != TriggerStatus.ONLINE
+            changes_rules = sorted(webhook.methods or []) != sorted(
+                remote_webhook.methods
+            ) or bool(webhook.include_headers) != bool(remote_webhook.include_headers)
+            if goes_online or changes_rules:
+                await authorize_webhook_reach(
+                    self.session, self.role, webhook, lock=False
+                )
 
         # The webhook ID doesn't matter
         webhook.methods = remote_webhook.methods

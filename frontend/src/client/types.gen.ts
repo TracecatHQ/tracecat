@@ -15196,6 +15196,10 @@ export type WebhookRead = {
    */
   methods?: Array<WebhookMethod>
   include_headers?: boolean
+  /**
+   * Wait mode. Off: the webhook starts every target of its trigger, and /wait and /draft answer 409.
+   */
+  awaitable?: boolean
   workflow_id: string
   url: string
   api_key?: WebhookApiKeyRead | null
@@ -15259,6 +15263,10 @@ export type WebhookTriggerConfig = {
    * Pass request headers and metadata to the workflow, not only the body
    */
   include_headers?: boolean
+  /**
+   * Wait mode. On: the webhook starts its own workflow only, and its /wait and /draft URLs work. Off: it starts every online target, and /wait and /draft answer 409. Turning it off needs the trigger_targets plan feature; turning it on needs the webhook's own workflow to be its only target.
+   */
+  awaitable?: boolean
 }
 
 /**
@@ -15286,6 +15294,10 @@ export type WebhookTriggerConfigRead = {
    */
   allowlisted_cidrs: Array<string>
   include_headers: boolean
+  /**
+   * Wait mode: on, the webhook starts its own workflow only and /wait works; off, it starts every online target
+   */
+  awaitable: boolean
   /**
    * The webhook URL. It contains the webhook's secret.
    */

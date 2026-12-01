@@ -20,6 +20,7 @@ from tracecat.db.models import (
     Trigger,
     TriggerBinding,
 )
+from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.schedules import ScheduleUUID
 from tracecat.pagination import (
     CursorPaginationParams,
@@ -28,7 +29,12 @@ from tracecat.pagination import (
 )
 from tracecat.sanitization import redact_sensitive_text
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers.dispatch_types import AgentTarget, Target, WorkflowTarget
+from tracecat.triggers.dispatch_types import (
+    AgentTarget,
+    PublishedWorkflow,
+    Target,
+    WorkflowTarget,
+)
 from tracecat.triggers.enums import (
     EventSourceKind,
     TriggerErrorCode,
@@ -181,6 +187,12 @@ class TriggerHandler(Protocol):
         self, session: AsyncSession, row_ids: Sequence[int]
     ) -> dict[int, list[Target]]: ...
 
+    def workflow_payload(
+        self, payload: dict[str, Any], published: PublishedWorkflow
+    ) -> TriggerInputs | None: ...
+
+    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]: ...
+
 
 class BaseTriggerHandler:
     """Default no-op implementations for optional ``TriggerHandler`` hooks."""
@@ -231,6 +243,17 @@ class BaseTriggerHandler:
         """Match outbox rows to online target bindings (empty for non-outbox kinds)."""
         del session, row_ids
         return {}
+
+    def workflow_payload(
+        self, payload: dict[str, Any], published: PublishedWorkflow
+    ) -> TriggerInputs | None:
+        """A workflow target's run input for an outbox row: the payload as stored."""
+        del published
+        return payload
+
+    def agent_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """What an agent target's message shows of an outbox row: the payload."""
+        return payload
 
 
 def not_found(what: str) -> TriggerError:

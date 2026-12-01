@@ -326,6 +326,14 @@ class WebhookTriggerConfig(Schema):
         description="Pass request headers and metadata to the workflow, not"
         " only the body",
     )
+    awaitable: bool = Field(
+        default=True,
+        description="Wait mode. On: the webhook starts its own workflow only,"
+        " and its /wait and /draft URLs work. Off: it starts every online"
+        " target, and /wait and /draft answer 409. Turning it off needs the"
+        " trigger_targets plan feature; turning it on needs the webhook's own"
+        " workflow to be its only target.",
+    )
 
     @field_validator("allowlisted_cidrs")
     @classmethod
@@ -348,6 +356,10 @@ class WebhookTriggerConfigRead(Schema):
         description="Addresses allowed to call the webhook. Empty allows all."
     )
     include_headers: bool
+    awaitable: bool = Field(
+        description="Wait mode: on, the webhook starts its own workflow only"
+        " and /wait works; off, it starts every online target"
+    )
     url: str = Field(description="The webhook URL. It contains the webhook's secret.")
     api_key: WebhookApiKeyRead | None = Field(
         description="The webhook's API key, if it has one (preview only)"
