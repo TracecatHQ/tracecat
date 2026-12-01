@@ -357,18 +357,10 @@ resource "aws_iam_role_policy_attachment" "worker_execution_secrets" {
   role       = aws_iam_role.worker_execution.name
 }
 
-# API and Worker task role
-resource "aws_iam_role" "api_worker_task" {
-  permissions_boundary = var.iam_role_permissions_boundary
-  name                 = "${var.iam_name_prefix}APIWorkerTaskRole"
-  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
-}
-
-resource "aws_iam_role_policy" "api_worker_task_db_access" {
-  name = "${var.iam_name_prefix}APIWorkerDBAccessPolicy"
-  role = aws_iam_role.api_worker_task.id
-
-  policy = jsonencode({
+# Shared baseline permissions for api_worker_task and api_managed_sns_task so
+# both task roles stay in lockstep when managed SNS is enabled.
+locals {
+  api_worker_baseline_db_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       {
@@ -384,23 +376,46 @@ resource "aws_iam_role_policy" "api_worker_task_db_access" {
       }
     ]
   })
+
+  api_worker_baseline_policy_arns = merge(
+    {
+      s3    = aws_iam_policy.s3_blob_access.arn
+      redis = aws_iam_policy.redis_iam_access.arn
+    },
+    var.temporal_payload_encryption_keyring_arn != null ? {
+      temporal_payload_encryption_keyring = aws_iam_policy.temporal_payload_encryption_keyring_access[0].arn
+    } : {},
+  )
+}
+
+# API and Worker task role
+resource "aws_iam_role" "api_worker_task" {
+  permissions_boundary = var.iam_role_permissions_boundary
+  name                 = "${var.iam_name_prefix}APIWorkerTaskRole"
+  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+}
+
+resource "aws_iam_role_policy" "api_worker_task_db_access" {
+  name   = "${var.iam_name_prefix}APIWorkerDBAccessPolicy"
+  role   = aws_iam_role.api_worker_task.id
+  policy = local.api_worker_baseline_db_policy
 }
 
 # Attach S3 policy to API/Worker task role
 resource "aws_iam_role_policy_attachment" "api_worker_task_s3" {
-  policy_arn = aws_iam_policy.s3_blob_access.arn
+  policy_arn = local.api_worker_baseline_policy_arns["s3"]
   role       = aws_iam_role.api_worker_task.name
 }
 
 # Attach Redis IAM policy to API/Worker task role
 resource "aws_iam_role_policy_attachment" "api_worker_task_redis" {
-  policy_arn = aws_iam_policy.redis_iam_access.arn
+  policy_arn = local.api_worker_baseline_policy_arns["redis"]
   role       = aws_iam_role.api_worker_task.name
 }
 
 resource "aws_iam_role_policy_attachment" "api_worker_task_temporal_payload_encryption_keyring" {
   count      = var.temporal_payload_encryption_keyring_arn != null ? 1 : 0
-  policy_arn = aws_iam_policy.temporal_payload_encryption_keyring_access[0].arn
+  policy_arn = local.api_worker_baseline_policy_arns["temporal_payload_encryption_keyring"]
   role       = aws_iam_role.api_worker_task.name
 }
 
@@ -415,43 +430,15 @@ resource "aws_iam_role" "api_managed_sns_task" {
 }
 
 resource "aws_iam_role_policy" "api_managed_sns_task_db_access" {
-  count = var.managed_sns_enabled ? 1 : 0
-  name  = "${var.iam_name_prefix}APIManagedSNSDBAccessPolicy"
-  role  = aws_iam_role.api_managed_sns_task[0].id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "rds-db:connect",
-          "secretsmanager:GetSecretValue"
-        ]
-        Resource = [
-          "${aws_db_instance.core_database.arn}/postgres",
-          aws_db_instance.core_database.master_user_secret[0].secret_arn,
-        ]
-      }
-    ]
-  })
+  count  = var.managed_sns_enabled ? 1 : 0
+  name   = "${var.iam_name_prefix}APIManagedSNSDBAccessPolicy"
+  role   = aws_iam_role.api_managed_sns_task[0].id
+  policy = local.api_worker_baseline_db_policy
 }
 
-resource "aws_iam_role_policy_attachment" "api_managed_sns_task_s3" {
-  count      = var.managed_sns_enabled ? 1 : 0
-  policy_arn = aws_iam_policy.s3_blob_access.arn
-  role       = aws_iam_role.api_managed_sns_task[0].name
-}
-
-resource "aws_iam_role_policy_attachment" "api_managed_sns_task_redis" {
-  count      = var.managed_sns_enabled ? 1 : 0
-  policy_arn = aws_iam_policy.redis_iam_access.arn
-  role       = aws_iam_role.api_managed_sns_task[0].name
-}
-
-resource "aws_iam_role_policy_attachment" "api_managed_sns_task_temporal_payload_encryption_keyring" {
-  count      = var.managed_sns_enabled && var.temporal_payload_encryption_keyring_arn != null ? 1 : 0
-  policy_arn = aws_iam_policy.temporal_payload_encryption_keyring_access[0].arn
+resource "aws_iam_role_policy_attachment" "api_managed_sns_task_baseline" {
+  for_each   = var.managed_sns_enabled ? local.api_worker_baseline_policy_arns : {}
+  policy_arn = each.value
   role       = aws_iam_role.api_managed_sns_task[0].name
 }
 

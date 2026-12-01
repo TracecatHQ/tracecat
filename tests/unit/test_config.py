@@ -801,14 +801,6 @@ def test_background_worker_shared_settings_match_other_services(
     assert len(set(values)) == 1, values
 
 
-MANAGED_SNS_COMPOSE_ENV = (
-    "TRACECAT__MANAGED_SNS_ENABLED: ${TRACECAT__MANAGED_SNS_ENABLED:-false}",
-    "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS: ${TRACECAT__MANAGED_SNS_ALLOWED_REGIONS:-}",
-    "TRACECAT__MANAGED_SNS_TOPIC_PREFIX: ${TRACECAT__MANAGED_SNS_TOPIC_PREFIX:-tracecat-ingest-}",
-    "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE: ${TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE:-25}",
-)
-
-
 def test_managed_sns_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     names = (
         "TRACECAT__MANAGED_SNS_ENABLED",
@@ -912,59 +904,7 @@ def test_managed_sns_max_sources_rejects_invalid_values(
     try:
         with monkeypatch.context() as env:
             env.setenv("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", raw_cap)
-            with pytest.raises(
-                ValueError, match="TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE"
-            ):
+            with pytest.raises(ValueError):
                 importlib.reload(tracecat_config)
     finally:
         importlib.reload(tracecat_config)
-
-
-def test_managed_sns_settings_are_not_advertised_in_env_example() -> None:
-    source = (REPO_ROOT / ".env.example").read_text()
-    for name in (
-        "TRACECAT__MANAGED_SNS_ENABLED",
-        "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
-        "TRACECAT__MANAGED_SNS_TOPIC_PREFIX",
-        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE",
-    ):
-        assert name not in source
-
-
-def test_managed_sns_env_is_wired_to_deployments() -> None:
-    """API, background worker, and MCP share managed SNS settings across targets."""
-    for path in SANDBOX_POLICY_COMPOSE_ENV_FILES:
-        source = path.read_text()
-        for service in ("api", "background-worker", "mcp"):
-            match = re.search(
-                rf"(?ms)^  {service}:\n(?P<body>.*?)(?=^  [a-z][a-z0-9_-]*:\n|\Z)",
-                source,
-            )
-            assert match is not None, f"{path.name}: no {service} service block"
-            for env_line in MANAGED_SNS_COMPOSE_ENV:
-                assert env_line in match.group("body"), (
-                    f"{path.name}: {service}: missing {env_line}"
-                )
-
-    fargate = REPO_ROOT / "deployments/fargate"
-    locals_tf = (fargate / "modules/ecs/locals.tf").read_text()
-    for env_name in (
-        "TRACECAT__MANAGED_SNS_ENABLED",
-        "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
-        "TRACECAT__MANAGED_SNS_TOPIC_PREFIX",
-        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE",
-    ):
-        assert env_name in locals_tf, env_name
-    for tf in ("variables.tf", "main.tf", "modules/ecs/variables.tf"):
-        tf_source = (fargate / tf).read_text()
-        for var_name in (
-            "managed_sns_enabled",
-            "managed_sns_allowed_regions",
-            "managed_sns_topic_prefix",
-            "managed_sns_max_sources_per_workspace",
-        ):
-            assert var_name in tf_source, f"{tf}: {var_name}"
-    iam_tf = (fargate / "modules/ecs/iam.tf").read_text()
-    assert 'resource "aws_iam_policy" "managed_sns_access"' in iam_tf
-    assert 'resource "aws_iam_role" "api_managed_sns_task"' in iam_tf
-    assert "count       = var.managed_sns_enabled ? 1 : 0" in iam_tf

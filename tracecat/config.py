@@ -1762,25 +1762,6 @@ def _parse_managed_sns_topic_prefix() -> str:
     return prefix
 
 
-def _parse_managed_sns_max_sources_per_workspace() -> int:
-    raw_value = os.environ.get("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE")
-    if raw_value is None or not raw_value.strip():
-        return 25
-    try:
-        cap = int(raw_value.strip())
-    except ValueError as exc:
-        raise ValueError(
-            "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE must be a positive "
-            f"integer (got {raw_value!r})"
-        ) from exc
-    if cap < 1:
-        raise ValueError(
-            "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE must be at least 1 "
-            f"(got {cap})"
-        )
-    return cap
-
-
 TRACECAT__MANAGED_SNS_ENABLED = env_bool("TRACECAT__MANAGED_SNS_ENABLED", default=False)
 """Enable platform-owned SNS topics for managed object storage event sources.
 
@@ -1802,10 +1783,15 @@ TRACECAT__MANAGED_SNS_TOPIC_PREFIX: str = _parse_managed_sns_topic_prefix()
 Must match the topic ARN prefix granted to the API and background worker IAM role.
 """
 
-TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE: int = (
-    _parse_managed_sns_max_sources_per_workspace()
+TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE: int = int(
+    (os.environ.get("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE") or "").strip()
+    or 25
 )
 """Maximum managed SNS event sources one workspace may hold at once. Defaults to 25."""
+if TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE < 1:
+    raise ValueError(
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE must be at least 1"
+    )
 
 TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = os.environ.get(
     "TRACECAT__CASE_DURATION_SYNC_STREAM_KEY", "case-duration-sync"

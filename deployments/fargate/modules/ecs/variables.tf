@@ -1189,15 +1189,3 @@ variable "managed_sns_topic_prefix" {
     error_message = "managed_sns_topic_prefix must be 6 to 64 ASCII letters, digits, hyphens, or underscores starting with a letter or digit."
   }
 }
-
-variable "managed_sns_max_sources_per_workspace" {
-  description = "Maximum managed SNS event sources one workspace may hold at once (TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE)."
-  type        = number
-  default     = 25
-  nullable    = false
-
-  validation {
-    condition     = var.managed_sns_max_sources_per_workspace >= 1 && floor(var.managed_sns_max_sources_per_workspace) == var.managed_sns_max_sources_per_workspace
-    error_message = "managed_sns_max_sources_per_workspace must be a positive integer."
-  }
-}

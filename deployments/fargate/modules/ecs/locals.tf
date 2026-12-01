@@ -95,22 +95,13 @@ locals {
   }
 
   tracecat_managed_sns_env = {
-    TRACECAT__MANAGED_SNS_ENABLED                   = var.managed_sns_enabled
-    TRACECAT__MANAGED_SNS_ALLOWED_REGIONS           = join(",", distinct([for r in var.managed_sns_allowed_regions : lower(trimspace(r))]))
-    TRACECAT__MANAGED_SNS_TOPIC_PREFIX              = var.managed_sns_topic_prefix
-    TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE = var.managed_sns_max_sources_per_workspace
+    TRACECAT__MANAGED_SNS_ENABLED         = var.managed_sns_enabled
+    TRACECAT__MANAGED_SNS_ALLOWED_REGIONS = join(",", distinct([for r in var.managed_sns_allowed_regions : lower(trimspace(r))]))
+    TRACECAT__MANAGED_SNS_TOPIC_PREFIX    = var.managed_sns_topic_prefix
   }
 
-  # Match the raw effective TRACECAT__PUBLIC_API_URL seen by api/background-worker
-  # (where var.extra_environment is merged last) and strip trailing slashes as
-  # event_source_endpoint_url() does in tracecat/triggers/types.py. Explicitly
-  # supplied blank, null, or whitespace-padded overrides are preserved so the
-  # IAM policy precondition rejects them instead of silently falling back.
-  managed_sns_raw_public_api_url = contains(keys(var.extra_environment), "TRACECAT__PUBLIC_API_URL") ? (
-    var.extra_environment["TRACECAT__PUBLIC_API_URL"] != null ? var.extra_environment["TRACECAT__PUBLIC_API_URL"] : ""
-  ) : local.public_api_url
   managed_sns_effective_public_api_url = replace(
-    local.managed_sns_raw_public_api_url,
+    lookup(var.extra_environment, "TRACECAT__PUBLIC_API_URL", local.public_api_url),
     "/\\/+$/",
     "",
   )
@@ -121,7 +112,7 @@ locals {
       local.tracecat_litellm_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
-      local.tracecat_managed_sns_env,
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       local.tracecat_db_configs,
       {
         TRACECAT__ALLOW_ORIGINS                    = local.allow_origins
@@ -183,7 +174,7 @@ locals {
   background_worker_env = [
     for k, v in merge(
       { for item in local.worker_env : item.name => item.value },
-      local.tracecat_managed_sns_env,
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       {
         TRACECAT__SERVICE_NAME                         = "background-worker"
         TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES = var.background_worker_max_concurrent_activities
@@ -318,7 +309,7 @@ locals {
       local.tracecat_common_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
-      local.tracecat_managed_sns_env,
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       local.tracecat_db_configs,
       {
         TRACECAT__DB_ENDPOINT                     = local.core_db_hostname

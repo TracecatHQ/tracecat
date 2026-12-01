@@ -41,14 +41,13 @@ Set `executor_deny_same_account_assume_role = false` only for a single-account s
 
 ### Managed SNS topics (operator setup)
 
-Not yet active: this module wires the settings and scoped IAM policy for platform-owned SNS topics ahead of runtime provisioning.
+Not yet active: this module wires the settings and scoped IAM policy for platform-owned SNS topics ahead of runtime provisioning. When `managed_sns_enabled = false` (default), Terraform adds no managed SNS resources or environment variables.
 
-- `managed_sns_enabled` (default `false`): creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to it (leaving `worker` and `agent-worker` on `<iam_name_prefix>APIWorkerTaskRole` without SNS permissions).
-- `managed_sns_allowed_regions` (default `[]`): AWS region codes passed as `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` (empty allows no regions).
-- `managed_sns_topic_prefix` (default `"tracecat-ingest-"`): 6 to 64 character topic name prefix used for both `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and the IAM resource ARN `arn:<partition>:sns:*:<account>:<prefix>*`. Give each stack in the same AWS account a unique prefix that does not overlap another stack's prefix.
-- `managed_sns_max_sources_per_workspace` (default `25`): per-workspace cap passed as `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE`.
+- `managed_sns_enabled` (default `false`): creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` (`modules/ecs/iam.tf`), leaving `worker` and `agent-worker` on `<iam_name_prefix>APIWorkerTaskRole` without SNS permissions. Turning this on changes the task role name for `api` and `background-worker`; update anything outside this module (such as custom bucket policies or out-of-band IAM policies) that names `<iam_name_prefix>APIWorkerTaskRole`.
+- `managed_sns_allowed_regions` (default `[]`): AWS region codes passed as `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` when enabled (empty allows no regions).
+- `managed_sns_topic_prefix` (default `"tracecat-ingest-"`): 6 to 64 character topic name prefix used for `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and the prefix-scoped IAM ARN `arn:<partition>:sns:*:<account>:<prefix>*`. Give each stack in the same AWS account a unique, non-overlapping prefix.
 
-The IAM policy grants `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic`, `sns:TagResource`, `sns:ConfirmSubscription`, and `sns:Subscribe` (restricted to `sns:Protocol = https` and `sns:Endpoint = <effective TRACECAT__PUBLIC_API_URL>/ingest/sns/*`) on the prefix-scoped ARN `arn:<partition>:sns:*:<account>:<prefix>*` only, with no account-wide `Resource: "*"` statement. Bring-your-own SNS event sources (`aws_sns`) need none of these settings.
+Bring-your-own SNS event sources (`aws_sns`) need none of these settings, and customer-owned topics must not use the managed prefix. See `docs/snippets/environment-variables.mdx` (Managed SNS topics) for the full IAM action list and runtime settings (including `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE`, overridable via `extra_environment`).
 
 ## Default sizing
 
