@@ -9,7 +9,7 @@
 <ResponseField name="get_platform_version" type="tool">
   Read the running Tracecat platform version and build details.
 
-  Read-only. Returns JSON with `version` (the release tag or build-stamped version, falling back to the package version), `commit` (Git SHA, or null when unavailable), and `built_at` (ISO 8601 build timestamp, or null when unavailable). Requires any valid authenticated session; no additional RBAC scope is needed.
+  Read-only. Returns the same JSON as `GET /version`: `version` (the release tag or build-stamped version, falling back to the package version), `commit` (Git SHA, or null when unavailable) and `built_at` (ISO 8601 UTC build time, or null when unavailable). Needs access to the workspace and no extra scope.
 </ResponseField>
 
 <ResponseField name="get_concurrency_limits" type="tool">

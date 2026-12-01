@@ -116,7 +116,7 @@ from tracecat.auth.credentials import (
     require_superuser_step_up,
 )
 from tracecat.auth.dependencies import (
-    AuthenticatedOrgActorRole,
+    UserOrServiceAccountRole,
     require_any_auth_type_enabled,
     require_workspace_id_path,
 )
@@ -778,8 +778,8 @@ async def info(session: AsyncDBSessionBypass) -> AppInfo:
     )
 
 
-async def get_app_version(role: AuthenticatedOrgActorRole) -> AppVersionRead:
-    """Return the platform version and build metadata for signed-in users and API keys."""
+async def get_app_version(role: UserOrServiceAccountRole) -> AppVersionRead:
+    """Platform version and build details, for signed-in users and API keys."""
     del role
     return get_app_version_info()
 

@@ -823,7 +823,6 @@ async def _role_dependency(
     allow_api_key: bool = False,
     allow_executor: bool = False,
     require_workspace: Literal["yes", "no", "optional"],
-    unauthenticated_status_code: Literal[401, 403] = status.HTTP_403_FORBIDDEN,
 ) -> Role:
     """Main dependency that orchestrates authentication and authorization.
 
@@ -880,17 +879,6 @@ async def _role_dependency(
         )
     else:
         logger.debug("Invalid authentication or authorization", user=user)
-        if (
-            unauthenticated_status_code == status.HTTP_401_UNAUTHORIZED
-            and user is None
-            and tracecat_api_key is None
-            and service_key is None
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Unauthorized",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
     if role is None:
@@ -973,7 +961,6 @@ def RoleACL(
     allow_executor: bool = False,
     require_workspace: Literal["yes", "no", "optional"] = "yes",
     workspace_id_in_path: bool | Literal["auto"] = False,
-    unauthenticated_status_code: Literal[401, 403] = status.HTTP_403_FORBIDDEN,
 ) -> Any:
     """
     Factory for FastAPI dependency that enforces role-based access control.
@@ -1070,7 +1057,6 @@ def RoleACL(
                         allow_api_key=allow_api_key,
                         allow_executor=allow_executor,
                         require_workspace=require_workspace,
-                        unauthenticated_status_code=unauthenticated_status_code,
                     )
 
                 return Depends(role_dependency_req_ws_auto)
@@ -1103,7 +1089,6 @@ def RoleACL(
                         allow_api_key=allow_api_key,
                         allow_executor=allow_executor,
                         require_workspace=require_workspace,
-                        unauthenticated_status_code=unauthenticated_status_code,
                     )
 
                 return Depends(role_dependency_req_ws_auto_service)
@@ -1136,7 +1121,6 @@ def RoleACL(
                         allow_api_key=allow_api_key,
                         allow_executor=allow_executor,
                         require_workspace=require_workspace,
-                        unauthenticated_status_code=unauthenticated_status_code,
                     )
 
                 return Depends(role_dependency_req_ws_auto_api_key)
@@ -1166,7 +1150,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_req_ws_auto_user)
@@ -1195,7 +1178,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_req_ws)
@@ -1221,7 +1203,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_req_ws_service)
@@ -1247,7 +1228,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_req_ws_api_key)
@@ -1270,7 +1250,6 @@ def RoleACL(
                 allow_api_key=allow_api_key,
                 allow_executor=allow_executor,
                 require_workspace=require_workspace,
-                unauthenticated_status_code=unauthenticated_status_code,
             )
 
         return Depends(role_dependency_req_ws_user)
@@ -1303,7 +1282,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_opt_ws)
@@ -1329,7 +1307,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_opt_ws_service)
@@ -1355,7 +1332,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_opt_ws_api_key)
@@ -1378,7 +1354,6 @@ def RoleACL(
                 allow_api_key=allow_api_key,
                 allow_executor=allow_executor,
                 require_workspace=require_workspace,
-                unauthenticated_status_code=unauthenticated_status_code,
             )
 
         return Depends(role_dependency_opt_ws_user)
@@ -1406,7 +1381,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_not_req_ws)
@@ -1430,7 +1404,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_not_req_ws_service)
@@ -1454,7 +1427,6 @@ def RoleACL(
                     allow_api_key=allow_api_key,
                     allow_executor=allow_executor,
                     require_workspace=require_workspace,
-                    unauthenticated_status_code=unauthenticated_status_code,
                 )
 
             return Depends(role_dependency_not_req_ws_api_key)
@@ -1475,7 +1447,6 @@ def RoleACL(
                 allow_api_key=allow_api_key,
                 allow_executor=allow_executor,
                 require_workspace=require_workspace,
-                unauthenticated_status_code=unauthenticated_status_code,
             )
 
         return Depends(role_dependency_not_req_ws_user)

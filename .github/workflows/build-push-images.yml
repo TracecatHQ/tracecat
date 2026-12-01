@@ -199,12 +199,7 @@ jobs:
               exit 1
             fi
             commit_ts=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
-            sha7="${COMMIT_SHA:0:7}"
-            if [[ "$base" == *+* ]]; then
-              version="${base}.${commit_ts}.${sha7}"
-            else
-              version="${base}+${commit_ts}.${sha7}"
-            fi
+            version="${base}+${commit_ts}.${COMMIT_SHA:0:7}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 

@@ -10636,7 +10636,7 @@ export const inboxListItems = (
 
 /**
  * Get App Version
- * Return the platform version and build metadata for signed-in users and API keys.
+ * Platform version and build details, for signed-in users and API keys.
  * @returns AppVersionRead Successful Response
  * @throws ApiError
  */

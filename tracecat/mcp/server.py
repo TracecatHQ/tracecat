@@ -239,7 +239,6 @@ from tracecat.mcp.auth import (
     list_workspaces_for_request,
     resolve_org_role_for_request,
     resolve_role_for_request,
-    verify_authenticated_caller_for_request,
 )
 from tracecat.mcp.config import (
     TRACECAT_MCP__FILE_TRANSFER_URL_EXPIRY_SECONDS,
@@ -4127,25 +4126,20 @@ async def list_workspaces(
 
 
 @mcp.tool()
-async def get_platform_version() -> AppVersionRead:
+async def get_platform_version(workspace_id: uuid.UUID) -> AppVersionRead:
     """Read the running Tracecat platform version and build details.
 
-    Read-only. Returns JSON with `version` (the release tag or build-stamped
-    version, falling back to the package version), `commit` (Git SHA, or null
-    when unavailable), and `built_at` (ISO 8601 build timestamp, or null when
-    unavailable). Requires any valid authenticated session; no additional RBAC
-    scope is needed.
+    Read-only. Returns the same JSON as `GET /version`: `version` (the release
+    tag or build-stamped version, falling back to the package version),
+    `commit` (Git SHA, or null when unavailable) and `built_at` (ISO 8601 UTC
+    build time, or null when unavailable). Needs access to the workspace and no
+    extra scope.
+
+    Args:
+        workspace_id: Any workspace the caller can access (see list_workspaces).
     """
-    try:
-        await verify_authenticated_caller_for_request()
-        return get_app_version_info()
-    except ToolError:
-        raise
-    except ValueError as e:
-        raise ToolError(str(e)) from e
-    except Exception as e:
-        logger.error("Failed to get platform version", error=str(e))
-        raise ToolError(f"Failed to get platform version: {e}") from None
+    await _resolve_workspace_role(workspace_id)
+    return get_app_version_info()
 
 
 @mcp.tool()

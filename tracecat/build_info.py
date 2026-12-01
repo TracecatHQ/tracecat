@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
@@ -40,13 +40,20 @@ def parse_build_commit(value: str | None) -> str | None:
 
 
 def parse_build_time(value: str | None) -> datetime | None:
-    """Parse the baked-in build time, ignoring values that are not ISO 8601."""
+    """Parse the baked-in build time as UTC, ignoring values that are not ISO 8601.
+
+    A value without an offset is read as UTC, which is how the image builds
+    stamp it.
+    """
     if value is None:
         return None
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 def get_app_version_info() -> AppVersionRead:

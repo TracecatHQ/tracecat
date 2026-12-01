@@ -102,11 +102,12 @@ and effective values. Writes need the `workspace:update` scope.
 
 ## Platform tools
 
-- `get_platform_version()`
+- `get_platform_version(workspace_id)`
 
 Read-only. Returns the running Tracecat deployment's `version`, `commit`, and
-`built_at` (the same payload as `GET /version`). Works for any authenticated
-MCP session without additional RBAC scopes.
+`built_at` (the same payload as `GET /version`). Needs access to the given
+workspace, checked the same way as the other workspace tools, and no extra
+scope.
 
 ## Organization limit tools
 
