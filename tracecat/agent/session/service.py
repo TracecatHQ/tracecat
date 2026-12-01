@@ -49,8 +49,10 @@ from tracecat.agent.approvals.types import (
     SubmittedDecision,
 )
 from tracecat.agent.backends.access import (
+    missing_backend_entitlement,
     require_backend_entitlement,
     require_session_backend_entitlement,
+    session_backend_not_entitled,
 )
 from tracecat.agent.backends.base import AgentBackend
 from tracecat.agent.backends.registry import (
@@ -376,6 +378,30 @@ class StreamResumeState:
 
 class SessionAwaitingApprovalsError(ValueError):
     """A new message arrived while the session waits for approval decisions."""
+
+
+@dataclass(frozen=True, slots=True)
+class MessageAdmission:
+    """Whether a session takes a new message: what the checks found."""
+
+    awaiting_approvals: bool
+    missing_entitlement: Entitlement | None
+    entity_type: AgentSessionEntity
+
+    def raise_if_refused(self) -> None:
+        """Raises:
+        SessionAwaitingApprovalsError: If the session waits for approvals.
+        EntitlementRequired: If the session's backend is no longer entitled.
+        """
+        if self.awaiting_approvals:
+            raise SessionAwaitingApprovalsError(
+                "This session is waiting for approval decisions. "
+                "Submit all pending approvals before sending another message."
+            )
+        if self.missing_entitlement is not None:
+            raise session_backend_not_entitled(
+                self.missing_entitlement, entity_type=self.entity_type
+            )
 
 
 def _display_text(text: str, *, origin: UserMessageOrigin | None) -> str:
@@ -2695,10 +2721,21 @@ class AgentSessionService(BaseWorkspaceService):
         self, agent_session: AgentSession, *, resume_prepared_turn: bool = False
     ) -> None:
         """Assert a new message may start a turn on this session."""
+        admission = await self._read_message_admission(
+            agent_session, resume_prepared_turn=resume_prepared_turn
+        )
+        admission.raise_if_refused()
+
+    async def _read_message_admission(
+        self, agent_session: AgentSession, *, resume_prepared_turn: bool = False
+    ) -> MessageAdmission:
+        """Read whether the session takes a new message, without refusing it."""
+        entity_type = AgentSessionEntity(agent_session.entity_type)
         if await self.has_pending_approvals(agent_session.id):
-            raise SessionAwaitingApprovalsError(
-                "This session is waiting for approval decisions. "
-                "Submit all pending approvals before sending another message."
+            return MessageAdmission(
+                awaiting_approvals=True,
+                missing_entitlement=None,
+                entity_type=entity_type,
             )
         # Only a caller-owned preparation clears the reservation
         # marker; a direct dispatch keeps it until the turn ends.
@@ -2710,13 +2747,21 @@ class AgentSessionService(BaseWorkspaceService):
             and agent_session.curr_run_id is not None
             and agent_session.reserved_run_id is None
         )
-        if not adopts_prepared_turn:
-            await require_session_backend_entitlement(
+        missing_entitlement = (
+            None
+            if adopts_prepared_turn
+            else await missing_backend_entitlement(
                 self.session,
                 self.organization_id,
                 agent_session.backend_id,
-                entity_type=AgentSessionEntity(agent_session.entity_type),
+                entity_type=entity_type,
             )
+        )
+        return MessageAdmission(
+            awaiting_approvals=False,
+            missing_entitlement=missing_entitlement,
+            entity_type=entity_type,
+        )
 
     @staticmethod
     def _continuation_decisions(
@@ -2899,17 +2944,17 @@ class AgentSessionService(BaseWorkspaceService):
             TracecatConflictError: If every attempt's start was lost, or the
                 start kept racing a concurrent one.
         """
-        agent_session, backend = await self._message_session(session_id, request_id)
-        admitted = False
-        for _ in range(_MESSAGE_ADMISSION_TRIES):
-            # Checked before admission: an accepted retry is never refused.
+        agent_session, backend, admission = await self._load_message_session(
+            session_id, request_id
+        )
+        for attempt in range(_MESSAGE_ADMISSION_TRIES):
+            # Looked up before any refusal: an accepted retry is never refused.
             run = await self._message_run(backend, session_id, request_id)
             if isinstance(run, RunStarted):
                 return run
+            admission.raise_if_refused()
             run_id = run
-            if not admitted:
-                await self._admit_message(agent_session)
-                admitted = True
+            if attempt == 0:
                 # Spares building the config when the lock would refuse anyway. Our
                 # own reservation's ID was just read as missing, so it is not running.
                 curr_run_id = agent_session.curr_run_id
@@ -2984,15 +3029,17 @@ class AgentSessionService(BaseWorkspaceService):
         author_id: uuid.UUID | None,
     ) -> MessageResult | TurnLifecycle:
         """Steer the session's running turn, or return the lifecycle seen if none."""
-        agent_session, backend = await self._message_session(session_id, request_id)
+        agent_session, backend, admission = await self._load_message_session(
+            session_id, request_id
+        )
         # Re-read even after a start saw another run: this message's own run may
         # have started and finished since, and must not be delivered twice.
         message_run = await self._message_run(backend, session_id, request_id)
         if isinstance(message_run, RunStarted):
             return message_run
-        await self._admit_message(agent_session)
+        admission.raise_if_refused()
         # The loaded row may name a run that has since released the session.
-        await self.session.refresh(agent_session, ["curr_run_id"])
+        await self._reload_current_run(agent_session)
         # A duplicate delivery may have reserved this message's run since the lookup.
         # The row proves only the reservation; never steer into it.
         if agent_session.curr_run_id == message_run:
@@ -3022,10 +3069,14 @@ class AgentSessionService(BaseWorkspaceService):
             RunSteered(run_id=curr_run_id) if steered else RunBusy(run_id=curr_run_id)
         )
 
-    async def _message_session(
+    async def _load_message_session(
         self, session_id: uuid.UUID, request_id: str
-    ) -> tuple[AgentSession, AgentBackend[Any, Any]]:
-        """Resolve the session and backend a message targets."""
+    ) -> tuple[AgentSession, AgentBackend[Any, Any], MessageAdmission]:
+        """Load a message's session, its backend, and its admission.
+
+        The caller refuses only after its run lookup, so an accepted retry is
+        never refused. Commits, so Temporal is never awaited mid-transaction.
+        """
         # Every blank ID would share one run and read as a retry.
         if not request_id.strip():
             raise TracecatValidationError("request_id must not be blank")
@@ -3036,7 +3087,14 @@ class AgentSessionService(BaseWorkspaceService):
         backend = get_agent_backend(
             agent_session.backend_id, harness_type=agent_session.harness_type
         )
-        return agent_session, backend
+        admission = await self._read_message_admission(agent_session)
+        await self.session.commit()
+        return agent_session, backend, admission
+
+    async def _reload_current_run(self, agent_session: AgentSession) -> None:
+        """Re-read the session's current run, then commit to end the transaction."""
+        await self.session.refresh(agent_session, ["curr_run_id"])
+        await self.session.commit()
 
     @staticmethod
     async def _message_run(
