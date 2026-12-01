@@ -64,6 +64,17 @@ export interface TriggerKindDefinition {
    * this instead of the controls to add, switch or remove targets.
    */
   fixedTargets?: string
+  /**
+   * The plan feature that lets the kind take targets beyond its own
+   * workflow. With it, `fixedTargets` no longer applies; only the own
+   * workflow's target stays fixed.
+   */
+  targetsEntitlement?: EntitlementKey
+  /**
+   * With `targetsEntitlement`, the scopes a trigger with no workflow of its
+   * own needs instead of `scopes`: it changes no workflow.
+   */
+  targetsScopes?: { create: string[]; update: string[]; delete: string[] }
   /** Where events come from, for the list's "Source" column. */
   describeSource: (trigger: TriggerRead) => string
   /** The Source column's heading on the kind's own tab, such as "Runs". */

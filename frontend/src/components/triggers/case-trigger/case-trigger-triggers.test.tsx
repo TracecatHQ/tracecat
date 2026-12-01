@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import {
+  type CaseEventTriggerConfigRead,
   type CaseTriggerRead,
   type TriggerRead,
   triggersCreateTrigger,
@@ -28,6 +29,7 @@ jest.mock("@/client", () => ({
 
 let scopes: Record<string, boolean | undefined> = {}
 let entitled = true
+let targetsEntitled = false
 const push = jest.fn()
 
 jest.mock("@/components/auth/scope-guard", () => ({
@@ -35,7 +37,9 @@ jest.mock("@/components/auth/scope-guard", () => ({
 }))
 jest.mock("@/hooks/use-entitlements", () => ({
   useEntitlements: () => ({
-    hasEntitlement: (key: string) => key === "case_addons" && entitled,
+    hasEntitlement: (key: string) =>
+      (key === "case_addons" && entitled) ||
+      (key === "trigger_targets" && targetsEntitled),
     hasEntitlementData: true,
     isLoading: false,
   }),
@@ -70,18 +74,20 @@ jest.mock("@/components/loading/spinner", () => ({
 
 const WORKFLOW_ID = "wf_3nF1fBrbY6AIX7Mr2qhEpR"
 
+const CASE_CONFIG: CaseEventTriggerConfigRead = {
+  kind: "case_trigger",
+  workflow_id: WORKFLOW_ID,
+  case_trigger_id: "case-trigger-1",
+  event_types: ["case_closed", "case_created"],
+  tag_filters: ["phishing"],
+}
+
 const CASE_TRIGGER: TriggerRead = {
   id: "trigger-4",
   kind: "case_trigger",
   name: "Closed cases case trigger",
   status: "online",
-  config: {
-    kind: "case_trigger",
-    workflow_id: WORKFLOW_ID,
-    case_trigger_id: "case-trigger-1",
-    event_types: ["case_closed", "case_created"],
-    tag_filters: ["phishing"],
-  },
+  config: CASE_CONFIG,
   bindings: [
     {
       id: "binding-5",
@@ -135,6 +141,7 @@ async function pickCaseTriggerWorkflow(
 beforeEach(() => {
   jest.clearAllMocks()
   entitled = true
+  targetsEntitled = false
   workflows = [{ id: "wf_closed", title: "Closed cases", version: 1 }]
   scopes = {
     "trigger:read": true,
@@ -207,6 +214,149 @@ describe("Case trigger triggers", () => {
     expect(
       screen.getByRole("switch", { name: "Closed cases case trigger online" })
     ).toBeEnabled()
+  })
+
+  it("takes more targets with trigger_targets, keeping its own workflow", async () => {
+    targetsEntitled = true
+    const own = CASE_TRIGGER.bindings[0]
+    jest.mocked(triggersGetTrigger).mockResolvedValue({
+      ...CASE_TRIGGER,
+      config: { ...CASE_CONFIG, workflow_id: own.target_id },
+      bindings: [
+        own,
+        {
+          ...own,
+          id: "binding-6",
+          target_type: "agent",
+          target_id: "preset-1",
+          target_name: "Triage agent",
+          instruction: "Triage it",
+        },
+      ],
+    })
+
+    renderWithClient(<TriggerDetail triggerId="trigger-4" />)
+
+    expect(
+      await screen.findByRole("button", { name: "Add target" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/A case trigger runs the workflow it belongs to/)
+    ).not.toBeInTheDocument()
+    // The agent can be switched off; the own workflow cannot.
+    expect(
+      screen.getByRole("switch", { name: "Triage agent online" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("switch", { name: "Closed cases online" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("keeps extra targets removable without trigger_targets", async () => {
+    const own = CASE_TRIGGER.bindings[0]
+    jest.mocked(triggersGetTrigger).mockResolvedValue({
+      ...CASE_TRIGGER,
+      config: { ...CASE_CONFIG, workflow_id: own.target_id },
+      bindings: [
+        own,
+        {
+          ...own,
+          id: "binding-6",
+          target_type: "agent",
+          target_id: "preset-1",
+          target_name: "Triage agent",
+          instruction: "Triage it",
+        },
+      ],
+    })
+
+    renderWithClient(<TriggerDetail triggerId="trigger-4" />)
+
+    expect(
+      await screen.findByRole("switch", { name: "Triage agent online" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("switch", { name: "Closed cases online" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Add target" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("creates one with no workflow of its own", async () => {
+    targetsEntitled = true
+    const user = userEvent.setup()
+    jest.mocked(triggersCreateTrigger).mockResolvedValue({
+      ...CASE_TRIGGER,
+      config: { ...CASE_CONFIG, workflow_id: null },
+      bindings: [],
+    })
+
+    renderWithClient(<CreateTriggerDialog open onOpenChange={jest.fn()} />)
+
+    await user.click(screen.getByRole("button", { name: /Case event/ }))
+    await user.type(screen.getByLabelText("Name"), "Case triage")
+    await user.click(
+      screen.getByRole("switch", { name: "No workflow of its own" })
+    )
+    expect(
+      screen.queryByRole("combobox", { name: "Workflow" })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Create trigger" }))
+
+    await waitFor(() =>
+      expect(triggersCreateTrigger).toHaveBeenCalledWith({
+        workspaceId: "workspace-1",
+        requestBody: {
+          name: "Case triage",
+          config: { kind: "case_trigger", event_types: [], tag_filters: [] },
+        },
+      })
+    )
+    expect(triggersGetCaseTrigger).not.toHaveBeenCalled()
+  })
+
+  it("lets a role that can't change workflows create one with no workflow", async () => {
+    targetsEntitled = true
+    scopes = { ...scopes, "workflow:update": false, "workflow:execute": false }
+    const user = userEvent.setup()
+    jest.mocked(triggersCreateTrigger).mockResolvedValue({
+      ...CASE_TRIGGER,
+      config: { ...CASE_CONFIG, workflow_id: null },
+      bindings: [],
+    })
+
+    renderWithClient(<CreateTriggerDialog open onOpenChange={jest.fn()} />)
+
+    await user.click(screen.getByRole("button", { name: /Case event/ }))
+    const toggle = screen.getByRole("switch", {
+      name: "No workflow of its own",
+    })
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
+    await user.type(screen.getByLabelText("Name"), "Case triage")
+    await user.click(screen.getByRole("button", { name: "Create trigger" }))
+
+    await waitFor(() =>
+      expect(triggersCreateTrigger).toHaveBeenCalledWith({
+        workspaceId: "workspace-1",
+        requestBody: {
+          name: "Case triage",
+          config: { kind: "case_trigger", event_types: [], tag_filters: [] },
+        },
+      })
+    )
+  })
+
+  it("hides the no-workflow option without trigger_targets", async () => {
+    const user = userEvent.setup()
+
+    renderWithClient(<CreateTriggerDialog open onOpenChange={jest.fn()} />)
+
+    await user.click(screen.getByRole("button", { name: /Case event/ }))
+    expect(
+      screen.queryByRole("switch", { name: "No workflow of its own" })
+    ).not.toBeInTheDocument()
   })
 
   it("marks Case event locked when the plan lacks case add-ons", () => {
