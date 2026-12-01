@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import logging
 import re
 import uuid
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -16,9 +17,14 @@ import pytest
 import yaml
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import AuthorizationError, ToolError
+from fastmcp.server.auth import AccessToken
+from fastmcp.server.context import Context
 from fastmcp.server.middleware.middleware import MiddlewareContext
+from fastmcp.server.middleware.rate_limiting import RateLimitError
 from fastmcp.tools import ToolResult
 from mcp import McpError
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -89,7 +95,9 @@ from tracecat.managed_resources.guard import (
 from tracecat.mcp.middleware import (
     MCPErrorHandlingMiddleware,
     MCPLoggingMiddleware,
+    MCPRateLimitingMiddleware,
 )
+from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.service import TablesService
@@ -233,6 +241,25 @@ def resolved_workflow_editor(monkeypatch: pytest.MonkeyPatch) -> None:
         return workspace_id, role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+
+@pytest.fixture(autouse=True)
+def no_mcp_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests that call the shared ``mcp`` server off its rate limiter.
+
+    The limiter keeps per-process token buckets, so calls from unrelated tests
+    would otherwise drain the same "anonymous" bucket. The limiter has its own
+    tests below.
+    """
+    monkeypatch.setattr(
+        mcp_server.mcp,
+        "middleware",
+        [
+            mw
+            for mw in mcp_server.mcp.middleware
+            if not isinstance(mw, MCPRateLimitingMiddleware)
+        ],
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -5394,41 +5421,144 @@ async def test_timeout_middleware_raises_on_slow_calls():
         await mw.on_call_tool(ctx, _call_next)
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("has_context", "claims", "expected"),
-    [
-        pytest.param(
-            True, {"email": "user@example.com"}, "user@example.com", id="email"
-        ),
-        pytest.param(
-            True,
-            {"upstream_claims": {"email": " user@example.com "}},
-            "user@example.com",
-            id="upstream-claims-email",
-        ),
-        pytest.param(
-            True, {"client_id": "tracecat-client"}, "tracecat-client", id="client-id"
-        ),
-        pytest.param(True, None, "anonymous", id="no-token"),
-        pytest.param(False, None, "anonymous", id="no-context"),
-    ],
-)
-async def test_get_mcp_client_id(
-    has_context: bool, claims: dict[str, object] | None, expected: str
-) -> None:
-    from fastmcp.server.context import Context
+@contextlib.contextmanager
+def _signed_in_as(token: AccessToken | None) -> Iterator[None]:
+    """Set the MCP SDK's per-request auth context, as its bearer middleware does."""
+    reset = auth_context_var.set(
+        AuthenticatedUser(token) if token is not None else None
+    )
+    try:
+        yield
+    finally:
+        auth_context_var.reset(reset)
 
-    from tracecat.mcp.middleware import get_mcp_client_id
 
-    token = SimpleNamespace(claims=claims) if claims is not None else None
-    fastmcp_ctx = SimpleNamespace(get_access_token=lambda: token)
-    ctx = MiddlewareContext(
+def _oauth_token(claims: dict[str, Any]) -> AccessToken:
+    return AccessToken(
+        token="oauth-token", client_id="oauth-client", scopes=[], claims=claims
+    )
+
+
+def _rate_limit_context() -> MiddlewareContext[CallToolRequestParams]:
+    """A middleware context with a real FastMCP ``Context``, as in a live request."""
+    return MiddlewareContext(
         message=CallToolRequestParams(name="t", arguments=None),
-        fastmcp_context=cast(Context, fastmcp_ctx) if has_context else None,
+        fastmcp_context=Context(FastMCP("rate-limit-test")),
         method="tools/call",
     )
-    assert get_mcp_client_id(ctx) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        pytest.param(
+            _oauth_token({"email": "user@example.com", "client_id": "claude"}),
+            "user@example.com",
+            id="oauth-email",
+        ),
+        pytest.param(
+            _oauth_token({"upstream_claims": {"email": " user@example.com "}}),
+            "user@example.com",
+            id="oauth-upstream-claims-email",
+        ),
+        pytest.param(
+            _oauth_token({"sub": "user-sub", "client_id": "claude"}),
+            "user-sub",
+            id="oauth-no-email-uses-subject",
+        ),
+        pytest.param(
+            _oauth_token({"client_id": "claude"}), "claude", id="oauth-claims-client-id"
+        ),
+        pytest.param(_oauth_token({}), "oauth-client", id="oauth-token-client-id"),
+        pytest.param(None, "anonymous", id="no-token"),
+    ],
+)
+async def test_get_mcp_client_id(token: AccessToken | None, expected: str) -> None:
+    from tracecat.mcp.middleware import get_mcp_client_id
+
+    with _signed_in_as(token):
+        assert get_mcp_client_id(_rate_limit_context()) == expected
+
+
+@pytest.mark.anyio
+async def test_get_mcp_client_id_keys_a_personal_access_token_by_its_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.mcp.middleware import get_mcp_client_id
+
+    identity = SimpleNamespace(
+        key_id="key123",
+        user_id=uuid.uuid4(),
+        email="pat-user@example.com",
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        expires_at=None,
+    )
+    monkeypatch.setattr(
+        mcp_auth,
+        "verify_mcp_personal_access_token",
+        AsyncMock(return_value=identity),
+    )
+    token = await mcp_auth.MCPPATTokenVerifier().verify_token(f"{MCP_PAT_PREFIX}secret")
+    assert token is not None
+
+    with _signed_in_as(token):
+        assert get_mcp_client_id(_rate_limit_context()) == "pat-user@example.com"
+
+
+@pytest.mark.anyio
+async def test_mcp_rate_limit_throttles_each_principal_on_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tracecat.mcp.middleware as mcp_middleware
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_middleware, "logger", log)
+    limiter = MCPRateLimitingMiddleware(max_requests_per_second=0.001, burst_capacity=2)
+    call_next = AsyncMock(return_value="ok")
+    alice = _oauth_token({"email": "alice@example.com"})
+    bob = _oauth_token({"email": "bob@example.com"})
+
+    with _signed_in_as(alice):
+        for _ in range(2):
+            assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+        with pytest.raises(
+            RateLimitError, match="Rate limit exceeded for client: alice@example.com"
+        ):
+            await limiter.on_request(_rate_limit_context(), call_next)
+    log.warning.assert_called_once_with(
+        "MCP request refused by rate limit",
+        client_id="alice@example.com",
+        method="tools/call",
+    )
+
+    with _signed_in_as(bob):
+        assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+    with _signed_in_as(None):
+        assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+    assert set(limiter.limiters) == {
+        "alice@example.com",
+        "bob@example.com",
+        "anonymous",
+    }
+
+
+def test_mcp_server_runs_the_rate_limiter_before_tracecat_middleware(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Undo the autouse ``no_mcp_rate_limit`` filter to see the real pipeline.
+    monkeypatch.undo()
+    tracecat_middleware = [
+        mw
+        for mw in mcp_server.mcp.middleware
+        if type(mw).__module__.startswith("tracecat.")
+    ]
+    assert isinstance(tracecat_middleware[0], MCPRateLimitingMiddleware)
+    assert (
+        sum(isinstance(mw, MCPRateLimitingMiddleware) for mw in tracecat_middleware)
+        == 1
+    )
 
 
 # ---------------------------------------------------------------------------
