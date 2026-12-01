@@ -127,22 +127,17 @@ async def test_create_non_default_tier_does_not_queue_backfill(
 
 
 @pytest.mark.anyio
-async def test_update_org_tier_invalidates_effective_limits_cache(
+async def test_update_org_tier_sets_limit_override(
     seeded_org: tuple[uuid.UUID, AdminTierService],
 ) -> None:
     org_id, service = seeded_org
 
-    with patch(
-        "tracecat_ee.admin.tiers.service.invalidate_effective_limits_cache",
-        new=AsyncMock(),
-    ) as invalidate_mock:
-        result = await service.update_org_tier(
-            org_id,
-            OrganizationTierUpdate(max_concurrent_actions=4),
-        )
+    result = await service.update_org_tier(
+        org_id,
+        OrganizationTierUpdate(max_concurrent_actions=4),
+    )
 
     assert result.max_concurrent_actions == 4
-    invalidate_mock.assert_awaited_once_with(org_id)
 
 
 @pytest.mark.anyio
@@ -153,64 +148,13 @@ async def test_update_org_tier_completes_in_single_tenant_mode(
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
     org_id, service = seeded_org
 
-    with patch(
-        "tracecat_ee.admin.tiers.service.invalidate_effective_limits_cache",
-        new=AsyncMock(),
-    ):
-        result = await service.update_org_tier(
-            org_id,
-            OrganizationTierUpdate(max_concurrent_actions=4),
-        )
+    result = await service.update_org_tier(
+        org_id,
+        OrganizationTierUpdate(max_concurrent_actions=4),
+    )
 
     assert result.organization_id == org_id
     assert result.max_concurrent_actions == 4
-
-
-@pytest.mark.anyio
-async def test_update_tier_invalidates_assigned_organization_caches(
-    session: AsyncSession,
-    test_admin_role: Role,
-) -> None:
-    org_a_id = test_admin_role.organization_id
-    assert org_a_id is not None
-    org_a = _org(org_a_id)
-    shared_tier = _tier(is_default=False)
-    org_b = _org()
-    org_b_id = org_b.id
-    session.add_all([org_a, shared_tier, org_b])
-    await session.flush()
-    session.add_all(
-        [
-            OrganizationTier(
-                organization_id=org_a_id,
-                tier_id=shared_tier.id,
-            ),
-            OrganizationTier(
-                organization_id=org_b_id,
-                tier_id=shared_tier.id,
-            ),
-        ]
-    )
-    await session.commit()
-
-    service = AdminTierService(session, cast(PlatformRole, test_admin_role))
-
-    with patch(
-        "tracecat_ee.admin.tiers.service.invalidate_effective_limits_cache_many",
-        new=AsyncMock(),
-    ) as invalidate_many_mock:
-        await service.update_tier(
-            shared_tier.id,
-            TierUpdate(
-                display_name=shared_tier.display_name,
-                max_concurrent_actions=7,
-            ),
-        )
-
-    invalidate_many_mock.assert_awaited_once()
-    assert invalidate_many_mock.await_args is not None
-    invalidated_org_ids = set(invalidate_many_mock.await_args.args[0])
-    assert invalidated_org_ids == {org_a_id, org_b_id}
 
 
 @pytest.mark.anyio
@@ -257,10 +201,6 @@ async def test_update_org_tier_queues_backfill_only_on_case_addons_grant(
 
     with (
         patch(
-            "tracecat_ee.admin.tiers.service.invalidate_effective_limits_cache",
-            new=AsyncMock(),
-        ),
-        patch(
             "tracecat_ee.admin.tiers.service.enqueue_case_duration_backfill_for_org",
             new=AsyncMock(),
         ) as enqueue_mock,
@@ -297,10 +237,6 @@ async def test_update_org_tier_tier_id_grant_queues_case_duration_backfill(
     service = AdminTierService(session, cast(PlatformRole, test_admin_role))
 
     with (
-        patch(
-            "tracecat_ee.admin.tiers.service.invalidate_effective_limits_cache",
-            new=AsyncMock(),
-        ),
         patch(
             "tracecat_ee.admin.tiers.service.enqueue_case_duration_backfill_for_org",
             new=AsyncMock(),
@@ -345,10 +281,6 @@ async def test_update_tier_grant_queues_only_newly_entitled_org(
     service = AdminTierService(session, cast(PlatformRole, test_admin_role))
 
     with (
-        patch(
-            "tracecat_ee.admin.tiers.service.invalidate_effective_limits_cache_many",
-            new=AsyncMock(),
-        ),
         patch(
             "tracecat_ee.admin.tiers.service.enqueue_case_duration_backfill_for_orgs",
             new=AsyncMock(),
@@ -519,10 +451,6 @@ async def test_case_duration_backfill_failure_does_not_fail_org_tier_update(
     org_id, service = seeded_org
 
     with (
-        patch(
-            "tracecat_ee.admin.tiers.service.invalidate_effective_limits_cache",
-            new=AsyncMock(),
-        ),
         patch(
             "tracecat_ee.admin.tiers.service.enqueue_case_duration_backfill_for_org",
             new=AsyncMock(side_effect=RuntimeError("queue unavailable")),

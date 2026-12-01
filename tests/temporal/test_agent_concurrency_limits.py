@@ -80,7 +80,6 @@ from tracecat.feature_flags.enums import FeatureFlag
 from tracecat.redis import client as redis_client_module
 from tracecat.redis.client import get_redis_client
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.tiers.limits_cache import invalidate_effective_limits_cache
 
 pytestmark = [pytest.mark.temporal, pytest.mark.usefixtures("db")]
 
@@ -161,7 +160,6 @@ async def _set_limits(
             )
         )
         await session.commit()
-    await invalidate_effective_limits_cache(org_id)
     clear_limits_cache()
 
 

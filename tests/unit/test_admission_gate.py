@@ -19,7 +19,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from tracecat import config
 from tracecat.admission import gate, limits
 from tracecat.admission import metrics as admission_metrics
-from tracecat.admission.gate import NotAdmittedError, admit
+from tracecat.admission.gate import NotAdmittedError
 from tracecat.admission.leases import LeaseStore
 from tracecat.admission.limits import LimitUnavailableError
 from tracecat.admission.types import (
@@ -322,25 +322,17 @@ async def test_non_positive_limit_runs_uncounted() -> None:
 
 
 @pytest.mark.anyio
-async def test_admit_releases_after_body_error() -> None:
+async def test_lease_release_returns_its_units() -> None:
     store = _store(Admitted(in_use=1, limit=5))
-
-    async def run_failing_body() -> None:
-        async with admit(
-            org_id=ORG_ID,
-            resource=ACTIONS,
-            lease_id="run:1:1",
-            units=1,
-            deadline=_deadline(),
-        ):
-            raise ValueError("action failed")
-
     with (
         patch.object(gate, "resolve_limit", new=AsyncMock(return_value=5)),
         patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
-        pytest.raises(ValueError),
     ):
-        await run_failing_body()
+        lease = await _admit()
+    assert lease is not None
+
+    await lease.release()
+
     store.release.assert_awaited_once_with(ORG_ID, ACTIONS, "run:1:1", units=1)
 
 

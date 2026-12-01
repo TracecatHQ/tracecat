@@ -286,17 +286,64 @@ async def test_heartbeat_loop_heartbeats_before_renewing() -> None:
     assert order[:4] == ["hb", "renew", "hb", "renew"]
 
 
-def test_lease_id_and_deadline_fall_back_when_fields_are_missing() -> None:
-    info = _info(
-        workflow_run_id=None,
-        start_to_close_timeout=None,
-        schedule_to_close_timeout=timedelta(seconds=30),
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("overrides", "lease_id", "deadline"),
+    [
+        ({}, "run-1:7:2", STARTED + timedelta(seconds=120)),
+        (
+            {
+                "workflow_run_id": None,
+                "scheduled_time": STARTED - timedelta(seconds=5),
+                "start_to_close_timeout": None,
+                "schedule_to_close_timeout": timedelta(seconds=30),
+            },
+            "wf_x/exec_y:7:2",
+            STARTED + timedelta(seconds=25),
+        ),
+        (
+            {"workflow_run_id": None, "workflow_id": None, "attempt": 3},
+            "no-workflow:7:3",
+            STARTED + timedelta(seconds=120),
+        ),
+    ],
+)
+async def test_lease_id_and_deadline_follow_the_activity_info(
+    role: Role,
+    mocks: SimpleNamespace,
+    overrides: dict[str, Any],
+    lease_id: str,
+    deadline: datetime,
+) -> None:
+    mocks.activity.info.return_value = _info(**overrides)
+    mocks.acquire.return_value = _lease()
+
+    await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    kwargs = mocks.acquire.await_args.kwargs
+    assert kwargs["lease_id"] == lease_id
+    assert kwargs["deadline"] == deadline
+
+
+@pytest.mark.anyio
+async def test_lease_deadline_without_activity_timeouts_uses_executor_timeouts(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    mocks.activity.info.return_value = _info(
+        start_to_close_timeout=None, schedule_to_close_timeout=None
+    )
+    mocks.acquire.return_value = _lease()
+    fallback = timedelta(
+        seconds=config.TRACECAT__EXECUTOR_CLIENT_TIMEOUT
+        + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
     )
 
-    assert executor_activities._lease_id(info) == "wf_x/exec_y:7:2"  # pyright: ignore[reportArgumentType]
-    assert executor_activities._lease_deadline(info) == STARTED + timedelta(  # pyright: ignore[reportArgumentType]
-        seconds=30
-    )
+    before = datetime.now(UTC)
+    await ExecutorActivities.execute_action_activity(_run_input(), role)
+    after = datetime.now(UTC)
+
+    deadline = mocks.acquire.await_args.kwargs["deadline"]
+    assert before + fallback <= deadline <= after + fallback
 
 
 def _probe_input() -> RunActionInput:

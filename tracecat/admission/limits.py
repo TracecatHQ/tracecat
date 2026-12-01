@@ -107,8 +107,6 @@ def limit_for(limits: EffectiveLimits, resource: ConcurrencyResource) -> int | N
     match resource:
         case ConcurrencyResource.ACTIONS:
             return limits.max_concurrent_actions
-        case ConcurrencyResource.WORKFLOWS:
-            return limits.max_concurrent_workflows
         case ConcurrencyResource.TOOL_CALLS:
             return limits.max_concurrent_tool_calls
         case ConcurrencyResource.AGENT_TURNS:
