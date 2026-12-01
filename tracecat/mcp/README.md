@@ -267,8 +267,10 @@ own workflow starts.
 `create_trigger` with a `case_trigger` config that leaves out `workflow_id`
 makes a case trigger with no workflow of its own: it starts only the
 bindings added to it, and its events and tag allowlist are set with
-`create_trigger` and `update_trigger`. It needs `case_addons` and
-`trigger_targets` (also to put it online later), not `workflow:update`.
+`create_trigger` and `update_trigger`. It needs `workflow:read`,
+`case_addons` and `trigger_targets`, not `workflow:update`. It goes online
+with at least one event type and `trigger_targets`; there is no workflow to
+publish.
 Changes made by a workflow run or agent that a case trigger started through
 its bindings do not fire case triggers.
 

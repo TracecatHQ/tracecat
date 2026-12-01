@@ -7395,7 +7395,7 @@ async def create_trigger(
     workflow stays one of its targets; with the `trigger_targets` plan
     feature, `create_trigger_binding` adds others. Leave out `workflow_id`
     to create a case trigger with no workflow of its own, which starts only
-    the targets you bind to it; that needs `case_addons` and
+    the targets you bind to it; that needs `workflow:read`, `case_addons` and
     `trigger_targets`.
 
     For `{"kind": "table", "table_id": ..., "operations": ["insert", "update"],
@@ -7459,8 +7459,9 @@ async def update_trigger(
     `update_case_trigger` does) the same way, with `event_types` and
     `tag_filters`; any change needs `workflow:update` on top of
     `trigger:update`, and the `case_addons` plan feature. A case trigger with
-    no workflow of its own needs only `trigger:update` and `case_addons`, and
-    `trigger_targets` to put it online. A `table` trigger's
+    no workflow of its own needs `trigger:update`, `workflow:read` and
+    `case_addons`; putting it online also needs `trigger_targets` and at
+    least one event type (no published workflow). A `table` trigger's
     config replaces its operations and filter; its `table_id` must stay the
     same. It needs `table:read` and the `table_triggers` plan feature.
 
@@ -7541,10 +7542,12 @@ async def update_trigger_binding(
     There is no delete tool: take a binding offline instead. Turning a binding
     online or changing its instruction needs `workflow:execute` or
     `agent:execute` for its target, as creating it does, and `table:read` for
-    a `table` trigger. The target
-    cannot change; add a new binding for another target. A `schedule`,
-    `webhook` or `case_trigger` trigger's binding cannot change: take the
-    trigger offline instead.
+    a `table` trigger, and `case:read` for a `case_trigger` trigger. The
+    target cannot change; add a new binding for another target. A `schedule`
+    or `webhook` trigger's binding, and a `case_trigger` trigger's own
+    workflow binding, cannot change: take the trigger offline instead. A
+    `case_trigger` trigger's other bindings can be taken online (with the
+    `trigger_targets` plan feature) or offline.
 
     Args:
         workspace_id: The workspace ID.

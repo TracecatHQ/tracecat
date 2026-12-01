@@ -287,7 +287,11 @@ function TriggerDetailBody({
                     trigger={trigger}
                     binding={binding}
                     fixed={
-                      Boolean(fixedTargets) ||
+                      // The own workflow's target never changes. A kind that
+                      // can take more targets keeps the others removable even
+                      // without its plan feature (removing never needs it).
+                      (Boolean(fixedTargets) &&
+                        !definition?.targetsEntitlement) ||
                       (binding.target_type === "workflow" &&
                         workflowUuidToShortId(binding.target_id) ===
                           ownWorkflowId)

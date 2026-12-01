@@ -252,6 +252,37 @@ describe("Case trigger triggers", () => {
     ).not.toBeInTheDocument()
   })
 
+  it("keeps extra targets removable without trigger_targets", async () => {
+    const own = CASE_TRIGGER.bindings[0]
+    jest.mocked(triggersGetTrigger).mockResolvedValue({
+      ...CASE_TRIGGER,
+      config: { ...CASE_CONFIG, workflow_id: own.target_id },
+      bindings: [
+        own,
+        {
+          ...own,
+          id: "binding-6",
+          target_type: "agent",
+          target_id: "preset-1",
+          target_name: "Triage agent",
+          instruction: "Triage it",
+        },
+      ],
+    })
+
+    renderWithClient(<TriggerDetail triggerId="trigger-4" />)
+
+    expect(
+      await screen.findByRole("switch", { name: "Triage agent online" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("switch", { name: "Closed cases online" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Add target" })
+    ).not.toBeInTheDocument()
+  })
+
   it("creates one with no workflow of its own", async () => {
     targetsEntitled = true
     const user = userEvent.setup()
