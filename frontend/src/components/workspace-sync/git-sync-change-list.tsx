@@ -1,8 +1,11 @@
 "use client"
 
 import {
+  AlertCircleIcon,
+  AlertTriangleIcon,
   ChevronRightIcon,
   EyeIcon,
+  InfoIcon,
   Loader2Icon,
   LockIcon,
   SearchIcon,
@@ -158,27 +161,40 @@ function getResourceChangeType(diffs: PullResourceDiff[]): ChangeType {
     : "modified"
 }
 
-/** Full-width strip for a background, blocked, failed, or stale state. */
+const NOTICE_ICONS = {
+  info: <InfoIcon className="mt-px size-3.5 shrink-0" />,
+  warning: (
+    <AlertTriangleIcon className="mt-px size-3.5 shrink-0 text-amber-600 dark:text-amber-500" />
+  ),
+  error: (
+    <AlertCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" />
+  ),
+}
+
+/**
+ * Full-width row for a background, blocked, failed, or stale state. Tone is
+ * carried by the leading icon alone; the row itself stays neutral.
+ */
 export function GitSyncNotice({
   tone,
+  icon,
   children,
 }: {
   tone: "info" | "warning" | "error"
+  /** Replaces the tone icon, for example with a spinner. */
+  icon?: ReactNode
   children: ReactNode
 }) {
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
       className={cn(
-        "border-b px-5 py-2.5 text-xs",
-        tone === "info" && "bg-muted/40 text-muted-foreground",
-        tone === "warning" &&
-          "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300",
-        tone === "error" &&
-          "border-destructive/20 bg-destructive/5 text-destructive"
+        "flex items-start gap-2 border-b px-5 py-2.5 text-xs",
+        tone === "info" ? "text-muted-foreground" : "text-foreground"
       )}
     >
-      {children}
+      {icon ?? NOTICE_ICONS[tone]}
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   )
 }

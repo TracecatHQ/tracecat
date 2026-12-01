@@ -10002,6 +10002,20 @@ export const $CaseCommentCreate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to run. It must be a response action.",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description: "Response action to run. Takes precedence over workflow_id.",
     },
   },
   type: "object",
@@ -10247,6 +10261,19 @@ export const $CaseCommentWorkflowRead = {
         },
       ],
       title: "Alias",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action the comment ran instead of a workflow. Its run has no workflow to open.",
     },
     wf_exec_id: {
       anyOf: [
@@ -14499,6 +14526,21 @@ export const $CaseTaskCreate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to attach. It must be a response action.",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description:
+        "Response action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -14582,6 +14624,31 @@ export const $CaseTaskRead = {
         },
       ],
       title: "Workflow Id",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action the task runs, when its response action is an action.",
     },
     default_trigger_values: {
       anyOf: [
@@ -14692,6 +14759,21 @@ export const $CaseTaskUpdate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to attach. It must be a response action.",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description:
+        "Response action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -32506,6 +32588,45 @@ export const $Page_ManagedWorkspaceRead_ = {
   title: "Page[ManagedWorkspaceRead]",
 } as const
 
+export const $Page_ResponseActionRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/ResponseActionRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[ResponseActionRead]",
+} as const
+
 export const $Page_SecretStoreRead_ = {
   properties: {
     items: {
@@ -35687,6 +35808,399 @@ export const $ResourceRef = {
   title: "ResourceRef",
   description:
     "Reference to a single resource by type and either source or local id.",
+} as const
+
+export const $ResponseActionCreate = {
+  properties: {
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action name, for example `tools.slack.post_message`.",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+      description:
+        "Inputs the response action runs with. For an action they are its arguments, and values may be expressions over `TRIGGER`, the inputs the task or comment runs it with. For a workflow they are the base of its trigger payload.",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+      description:
+        "Display title. Defaults to the title of the workflow or registry action.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+      description:
+        "Description. Defaults to the description of the workflow or registry action.",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionCreate",
+  description:
+    "Add a workflow or a registry action to the workspace's response actions.",
+} as const
+
+export const $ResponseActionKind = {
+  type: "string",
+  enum: ["workflow", "action"],
+  title: "ResponseActionKind",
+  description: "What a response action runs.",
+} as const
+
+export const $ResponseActionRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    kind: {
+      $ref: "#/components/schemas/ResponseActionKind",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    workflow_alias: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Alias",
+    },
+    workflow_published: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Published",
+      description:
+        "Whether the workflow has a published version. Null for actions.",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+    },
+    action_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Type",
+      description: `\`udf\` or \`template\`. Null for workflows.`,
+    },
+    action_group: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Group",
+    },
+    available: {
+      type: "boolean",
+      title: "Available",
+      description: "False when the action is no longer in the registry.",
+      default: true,
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+    task_count: {
+      type: "integer",
+      title: "Task Count",
+      description: "Case tasks that use it.",
+      default: 0,
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "title", "created_at", "updated_at"],
+  title: "ResponseActionRead",
+  description:
+    "A workflow or registry action that case tasks and comment commands may run.",
+} as const
+
+export const $ResponseActionRunCreate = {
+  properties: {
+    inputs: {
+      anyOf: [
+        {},
+        {
+          type: "null",
+        },
+      ],
+      title: "Inputs",
+    },
+    case_task_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Task Id",
+      description:
+        "Case task that started this run; the run is listed under it.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionRunCreate",
+} as const
+
+export const $ResponseActionSortBy = {
+  type: "string",
+  enum: ["name", "created_at", "updated_at"],
+  title: "ResponseActionSortBy",
+} as const
+
+export const $ResponseActionUpdate = {
+  properties: {
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+      description:
+        "Display title. Defaults to the title of the workflow or registry action. Null restores the default.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+      description:
+        "Description. Defaults to the description of the workflow or registry action. Null restores the default.",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionUpdate",
+  description: "Fields left out of the request keep their current value.",
 } as const
 
 export const $ResultMessage = {
@@ -43193,6 +43707,7 @@ export const $SyncResourceType = {
     "case_duration",
     "variable",
     "secret_metadata",
+    "response_action",
   ],
   title: "SyncResourceType",
   description: `Kind of workspace resource that can be synced to and from Git.
@@ -53268,7 +53783,8 @@ export const $WorkflowRunReadMinimal = {
         },
       ],
       title: "Workflow Id",
-      description: "Short workflow ID parsed from workflow execution ID.",
+      description:
+        "Short workflow ID parsed from workflow execution ID. Null for a run of a response action that runs a registry action.",
     },
     workflow_title: {
       anyOf: [
@@ -53280,7 +53796,8 @@ export const $WorkflowRunReadMinimal = {
         },
       ],
       title: "Workflow Title",
-      description: "Workflow title from workspace metadata when available.",
+      description:
+        "Workflow title from workspace metadata when available, or the title of the registry action a response action ran.",
     },
     workflow_alias: {
       anyOf: [

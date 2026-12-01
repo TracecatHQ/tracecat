@@ -1,5 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { RouterContext } from "next/dist/shared/lib/router-context.shared-runtime"
+import type { NextRouter } from "next/router"
 import type { ReactNode } from "react"
 import {
   type FormReadMinimal,
@@ -308,6 +310,100 @@ describe("Forms in the Triggers tab", () => {
     const row = await screen.findByRole("link", { name: /Report phishing/ })
     expect(within(row).queryByRole("button")).not.toBeInTheDocument()
     expect(within(row).queryByRole("switch")).not.toBeInTheDocument()
+  })
+
+  it("marks each form row read-only with a lock, not a banner", async () => {
+    const user = userEvent.setup()
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    expect(
+      within(row).getByRole("img", { name: "Read-only" })
+    ).toBeInTheDocument()
+    // The note describes the row once, rather than repeating in its name.
+    expect(row).toHaveAccessibleDescription(
+      "Managed on the Forms page. An online form starts its workflow on each submission."
+    )
+    expect(row).not.toHaveAccessibleName(/Managed on the Forms page/)
+    expect(screen.queryByText(/Forms are managed on the Forms page/)).toBeNull()
+    expect(screen.queryByRole("tooltip")).toBeNull()
+
+    // Keyboard focus on the row shows the note, with no extra tab stop.
+    while (document.activeElement !== row) {
+      await user.tab()
+    }
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Managed on the Forms page. An online form starts its workflow on each submission."
+    )
+    await user.tab()
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
+  })
+
+  it("shows one note when focus moves to a row while another lock is hovered", async () => {
+    const user = userEvent.setup()
+    const other = { ...FORM, id: "form-2", title: "Access request" }
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM, other], has_more: false })
+
+    renderWithClient(<WorkspaceTriggers />)
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    const otherRow = screen.getByRole("link", { name: /Access request/ })
+    const otherLock = within(otherRow).getByRole("img", { name: "Read-only" })
+    await user.hover(otherLock)
+    await screen.findByRole("tooltip", {}, { timeout: 2000 })
+
+    while (document.activeElement !== row) {
+      await user.tab()
+    }
+    // The focused row's note is the one open; the hovered one closed.
+    const lock = within(row).getByRole("img", { name: "Read-only" })
+    await waitFor(() => {
+      expect(screen.getAllByRole("tooltip")).toHaveLength(1)
+      expect(lock).toHaveAttribute(
+        "aria-describedby",
+        screen.getByRole("tooltip").id
+      )
+    })
+    expect(otherLock).not.toHaveAttribute("aria-describedby")
+  })
+
+  it("doesn't open the form when the note is clicked", async () => {
+    const user = userEvent.setup()
+    const push = jest.fn()
+    // next/link routes through the pages router context.
+    const router = {
+      push,
+      replace: jest.fn(),
+      prefetch: jest.fn(() => Promise.resolve()),
+      isLocaleDomain: false,
+    } as unknown as NextRouter
+    jest
+      .mocked(formsListForms)
+      .mockResolvedValue({ items: [FORM], has_more: false })
+
+    renderWithClient(
+      <RouterContext.Provider value={router}>
+        <WorkspaceTriggers />
+      </RouterContext.Provider>
+    )
+
+    const row = await screen.findByRole("link", { name: /Report phishing/ })
+    await user.hover(within(row).getByRole("img", { name: "Read-only" }))
+    const tooltip = await screen.findByRole("tooltip", {}, { timeout: 2000 })
+    await user.click(tooltip.parentElement as HTMLElement)
+    expect(push).not.toHaveBeenCalled()
+
+    await user.click(within(row).getByText("Form submissions"))
+    expect(push).toHaveBeenCalledWith(
+      "/workspaces/workspace-1/forms/form-1",
+      expect.anything()
+    )
   })
 
   it("lists forms when the workspace has no triggers", async () => {

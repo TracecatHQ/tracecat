@@ -28,7 +28,6 @@ class ConcurrencyResource(StrEnum):
     ACTIONS = "actions"
     TOOL_CALLS = "tool_calls"
     AGENT_TURNS = "agent_turns"
-    WORKFLOWS = "workflows"
 
 
 @dataclass(frozen=True, slots=True)

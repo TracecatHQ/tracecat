@@ -1,0 +1,329 @@
+"""Response action resource adapter."""
+
+from __future__ import annotations
+
+import uuid
+from typing import cast
+
+from pydantic import BaseModel
+from slugify import slugify
+from sqlalchemy import select
+
+from tracecat.db.models import ResponseAction, Workflow
+from tracecat.exceptions import TracecatValidationError
+from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.response_actions.enums import ResponseActionKind
+from tracecat.sync import PullDiagnostic
+from tracecat.workspace_sync.adapters.base import (
+    FlatManifestAdapter,
+    ImportedResource,
+    ProjectedResource,
+    ResourceProjection,
+    SyncMappingService,
+    path_segment,
+)
+from tracecat.workspace_sync.adapters.workflow import WorkflowAdapter
+from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspace_sync.schemas import (
+    RESPONSE_ACTION_ROOT,
+    ResponseActionResourceSpec,
+    WorkspaceSpec,
+)
+from tracecat.workspace_sync.types import PathsByType
+
+# Only used to read workflow sync mappings.
+_WORKFLOW_MAPPINGS = WorkflowAdapter()
+
+
+class ResponseActionAdapter(FlatManifestAdapter):
+    """Sync adapter for response actions.
+
+    A response action's Git identity is a UUID, minted from its own row id on
+    first push. Its file is named after its title. A workflow target is
+    written as the workflow's alias, or its Git source id when it has none.
+    """
+
+    resource_type = SyncResourceType.RESPONSE_ACTION
+    spec_attr = "response_actions"
+    model = ResponseActionResourceSpec
+    read_scope = "case:read"
+    create_scope = "workflow:update"
+    update_scope = "workflow:update"
+    root = RESPONSE_ACTION_ROOT
+    path_name_attr = "title"
+    import_identity_noun = "target"
+
+    def path_key(self, source_id: str, spec: BaseModel) -> str:
+        """Return the lowercase kebab file stem for a response action's title."""
+        title = cast(ResponseActionResourceSpec, spec).title or ""
+        return slugify(title, separator="-")[:96].strip("-") or path_segment(source_id)
+
+    def display_name(self, spec: BaseModel) -> str | None:
+        """Return the title, else whatever the response action runs."""
+        response_action = cast(ResponseActionResourceSpec, spec)
+        return (
+            response_action.title
+            or response_action.action
+            or response_action.workflow_alias
+            or response_action.workflow_id
+        )
+
+    def import_identity(self, spec: BaseModel) -> tuple[str, ...] | None:
+        """Return the target: a workspace holds one response action per target."""
+        response_action = cast(ResponseActionResourceSpec, spec)
+        if response_action.action is not None:
+            return ("action", response_action.action)
+        if response_action.workflow_alias is not None:
+            return ("workflow_alias", response_action.workflow_alias)
+        if response_action.workflow_id is not None:
+            return ("workflow_id", response_action.workflow_id)
+        return None
+
+    async def project(
+        self, workspace_service: SyncMappingService
+    ) -> ResourceProjection:
+        """Project response actions into specs."""
+        rows = (
+            await workspace_service.session.execute(
+                select(ResponseAction, Workflow)
+                .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
+                .where(ResponseAction.workspace_id == workspace_service.workspace_id)
+                .order_by(ResponseAction.created_at.asc(), ResponseAction.id.asc())
+            )
+        ).tuples()
+        mapped = await self.source_ids_by_local_id(workspace_service)
+        workflow_source_ids = await _workflow_source_ids(workspace_service)
+        specs: dict[str, BaseModel] = {}
+        resources: list[ProjectedResource] = []
+        for response_action, workflow in rows:
+            source_id = mapped.get(response_action.id) or str(response_action.id)
+            if workflow is None:
+                if response_action.action_name is None:
+                    continue
+                spec = ResponseActionResourceSpec(
+                    id=source_id,
+                    title=response_action.title or response_action.action_name,
+                    description=response_action.description,
+                    action=response_action.action_name,
+                    args=response_action.args or None,
+                )
+            else:
+                spec = ResponseActionResourceSpec(
+                    id=source_id,
+                    title=response_action.title or workflow.title,
+                    description=response_action.description
+                    or workflow.description
+                    or None,
+                    workflow_alias=workflow.alias,
+                    workflow_id=(
+                        None
+                        if workflow.alias
+                        else workflow_source_ids.get(workflow.id)
+                        or WorkflowUUID.new(workflow.id).short()
+                    ),
+                    args=response_action.args or None,
+                    icon=response_action.icon,
+                    icon_color=response_action.icon_color,
+                )
+            specs[source_id] = spec
+            resources.append(self.projected_resource(source_id, response_action.id))
+        return ResourceProjection(specs=specs, resources=resources)
+
+    async def referenced_workflow_ids(
+        self, workspace_service: SyncMappingService, local_ids: set[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        """Return the workflows the selected response actions run.
+
+        An empty ``local_ids`` selects every response action.
+        """
+        stmt = select(ResponseAction.workflow_id).where(
+            ResponseAction.workspace_id == workspace_service.workspace_id,
+            ResponseAction.workflow_id.is_not(None),
+        )
+        if local_ids:
+            stmt = stmt.where(ResponseAction.id.in_(local_ids))
+        workflow_ids = (await workspace_service.session.scalars(stmt)).all()
+        return {workflow_id for workflow_id in workflow_ids if workflow_id is not None}
+
+    async def workflow_reference_diagnostics(
+        self,
+        workspace_service: SyncMappingService,
+        spec: WorkspaceSpec,
+        *,
+        paths: PathsByType,
+    ) -> list[PullDiagnostic]:
+        """Block pulls whose response actions name a workflow found nowhere.
+
+        A workflow resolves in the incoming commit first, then in the
+        workspace.
+        """
+        incoming_aliases = {
+            workflow.alias for workflow in spec.workflows.values() if workflow.alias
+        }
+        diagnostics: list[PullDiagnostic] = []
+        for source_id, response_action in sorted(spec.response_actions.items()):
+            alias = response_action.workflow_alias
+            workflow_id = response_action.workflow_id
+            if alias is not None:
+                if alias in incoming_aliases:
+                    continue
+                reference = f"alias {alias!r}"
+            elif workflow_id is not None:
+                if workflow_id in spec.workflows:
+                    continue
+                reference = f"id {workflow_id!r}"
+            else:
+                continue
+            if await _local_workflow_id(workspace_service, response_action) is not None:
+                continue
+            diagnostics.append(
+                PullDiagnostic(
+                    workflow_path=self.path_in(paths, source_id),
+                    workflow_title=self.display_name(response_action),
+                    error_type="dependency",
+                    message=(
+                        f"Response action references a workflow with {reference} "
+                        "that is in neither this commit nor the workspace"
+                    ),
+                    details={
+                        "code": "response_action_workflow_not_found",
+                        "workflow_alias": alias,
+                        "workflow_id": workflow_id,
+                    },
+                )
+            )
+        return diagnostics
+
+    async def import_specs(
+        self,
+        workspace_service: SyncMappingService,
+        workspace_spec: WorkspaceSpec,
+    ) -> list[ImportedResource]:
+        """Reconcile response action specs. Runs after workflows are imported."""
+        session = workspace_service.session
+        imported: list[ImportedResource] = []
+        for source_id, spec in sorted(workspace_spec.response_actions.items()):
+            workflow: Workflow | None = None
+            if spec.action is None:
+                workflow_id = await _local_workflow_id(workspace_service, spec)
+                if workflow_id is not None:
+                    workflow = await session.scalar(
+                        select(Workflow).where(
+                            Workflow.workspace_id == workspace_service.workspace_id,
+                            Workflow.id == workflow_id,
+                        )
+                    )
+                if workflow is None:
+                    raise TracecatValidationError(
+                        f"Response action {self.display_name(spec)!r} references "
+                        "a workflow that does not exist in this workspace"
+                    )
+            target = (
+                ResponseAction.workflow_id == workflow.id
+                if workflow is not None
+                else ResponseAction.action_name == spec.action
+            )
+            by_target = await session.scalar(
+                select(ResponseAction).where(
+                    ResponseAction.workspace_id == workspace_service.workspace_id,
+                    target,
+                )
+            )
+            response_action = await self._row_for_source_id(
+                workspace_service, source_id
+            )
+            if response_action is None:
+                # Not synced before: adopt the response action for the same target
+                response_action = by_target
+            elif by_target is not None and by_target.id != response_action.id:
+                raise TracecatValidationError(
+                    f"Response action {self.display_name(spec)!r} targets a "
+                    "workflow or action that another response action already runs"
+                )
+            if response_action is None:
+                response_action = ResponseAction(
+                    workspace_id=workspace_service.workspace_id
+                )
+            if workflow is not None:
+                response_action.kind = ResponseActionKind.WORKFLOW.value
+                response_action.workflow_id = workflow.id
+                response_action.action_name = None
+                # The workflow's own title and description are not overrides
+                response_action.title = (
+                    None if spec.title == workflow.title else spec.title
+                )
+                response_action.description = (
+                    None
+                    if spec.description == (workflow.description or None)
+                    else spec.description
+                )
+            else:
+                response_action.kind = ResponseActionKind.ACTION.value
+                response_action.workflow_id = None
+                response_action.action_name = spec.action
+                response_action.title = spec.title
+                response_action.description = spec.description
+            response_action.args = spec.args or None
+            response_action.icon = spec.icon
+            response_action.icon_color = spec.icon_color
+            session.add(response_action)
+            await session.flush()
+            imported.append(self.imported_resource(source_id, response_action.id))
+        return imported
+
+    async def _row_for_source_id(
+        self, workspace_service: SyncMappingService, source_id: str
+    ) -> ResponseAction | None:
+        """Load the response action synced as ``source_id``.
+
+        Falls back to the row whose own id is ``source_id``: the id a first
+        push mints, before any mapping exists.
+        """
+        if row := await self._row_by_source_id(
+            workspace_service, source_id=source_id, model=ResponseAction
+        ):
+            return row
+        return await workspace_service.session.scalar(
+            select(ResponseAction).where(
+                ResponseAction.workspace_id == workspace_service.workspace_id,
+                ResponseAction.id == uuid.UUID(source_id),
+            )
+        )
+
+
+async def _workflow_source_ids(
+    workspace_service: SyncMappingService,
+) -> dict[uuid.UUID, str]:
+    """Load the Git source id of every synced workflow, keyed by local id."""
+    return await _WORKFLOW_MAPPINGS.source_ids_by_local_id(workspace_service)
+
+
+async def _local_workflow_id(
+    workspace_service: SyncMappingService, spec: ResponseActionResourceSpec
+) -> uuid.UUID | None:
+    """Resolve a spec's workflow reference to a workflow in the workspace."""
+    session = workspace_service.session
+    if spec.workflow_alias is not None:
+        return await session.scalar(
+            select(Workflow.id).where(
+                Workflow.workspace_id == workspace_service.workspace_id,
+                Workflow.alias == spec.workflow_alias,
+            )
+        )
+    if spec.workflow_id is None:
+        return None
+    if local_id := await _WORKFLOW_MAPPINGS.local_id_for_source_id(
+        workspace_service, spec.workflow_id
+    ):
+        return local_id
+    # An unmapped source id is the workflow's own short id
+    try:
+        legacy_id = WorkflowUUID.new(spec.workflow_id)
+    except ValueError:
+        return None
+    return await session.scalar(
+        select(Workflow.id).where(
+            Workflow.workspace_id == workspace_service.workspace_id,
+            Workflow.id == legacy_id,
+        )
+    )

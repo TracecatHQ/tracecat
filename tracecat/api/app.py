@@ -165,7 +165,6 @@ from tracecat.cases.tag_definitions.router import (
     router as case_tag_definitions_router,
 )
 from tracecat.cases.tags.router import router as case_tags_router
-from tracecat.cases.triggers.consumer import start_case_trigger_consumer
 from tracecat.cases.versions.router import router as case_versions_router
 from tracecat.contexts import ctx_role
 from tracecat.db.dependencies import AsyncDBSessionBypass
@@ -245,6 +244,7 @@ from tracecat.query.errors import (
 from tracecat.registry.actions.router import router as registry_actions_router
 from tracecat.registry.repositories.router import router as registry_repos_router
 from tracecat.registry.sync.jobs import sync_platform_registry_on_startup
+from tracecat.response_actions.router import router as response_actions_router
 from tracecat.search.embeddings.router import router as embedding_configuration_router
 from tracecat.secrets.router import org_router as org_secrets_router
 from tracecat.secrets.router import router as secrets_router
@@ -354,12 +354,6 @@ async def lifespan(app: FastAPI):
         name="platform_catalog_load",
         kind="finite",
     )
-
-    if config.TRACECAT__CASE_TRIGGERS_ENABLED:
-        supervisor.spawn_stoppable(
-            start_case_trigger_consumer,
-            name="case_trigger_consumer",
-        )
 
     supervisor.spawn_stoppable(
         start_case_duration_sync_consumer,
@@ -859,6 +853,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workflow_tags_router)
     _include_workspace_scoped_router(app, workflow_store_router)
     _include_workspace_scoped_router(app, managed_resources_router)
+    _include_workspace_scoped_router(app, response_actions_router)
     _include_workspace_scoped_router(app, sync_operations_router)
     # EE references register first so POST /secrets/aws wins over /secrets/{secret_id}.
     _include_workspace_scoped_router(app, external_secrets_router)

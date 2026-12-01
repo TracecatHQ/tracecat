@@ -21,7 +21,11 @@ from tracecat.dsl.enums import PlatformAction
 from tracecat.dsl.schemas import ActionStatement
 from tracecat.expressions import patterns
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.sync import PullDiagnostic, serializable_validation_errors
+from tracecat.sync import (
+    PullDiagnostic,
+    serializable_validation_errors,
+    validation_summary,
+)
 from tracecat.workspace_sync.adapters import (
     AGENT_PRESET_RESOURCE_ADAPTER,
     BUNDLED_RESOURCE_ADAPTERS,
@@ -367,7 +371,7 @@ def _parse_bundle(
                         entry if isinstance(entry, dict) else None
                     ),
                     error_type="validation",
-                    message=f"Validation error in entry {index}: {e}",
+                    message=f"Entry {index}: {validation_summary(e)}",
                     details={
                         "entry_index": index,
                         "validation_errors": serializable_validation_errors(e.errors()),
@@ -810,7 +814,7 @@ def _parse_yaml_resource[ModelT: BaseModel](
                 workflow_path=path,
                 workflow_title=_resource_title(yaml_data),
                 error_type="validation",
-                message=f"Validation error: {str(e)}",
+                message=validation_summary(e),
                 details={
                     "validation_errors": serializable_validation_errors(e.errors())
                 },

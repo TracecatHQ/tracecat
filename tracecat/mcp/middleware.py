@@ -6,7 +6,7 @@ import asyncio
 import logging
 import sys
 import time
-from typing import Any, Protocol, TypedDict, cast
+from typing import Any
 
 import mcp.types as mt
 from fastmcp.exceptions import ToolError
@@ -15,6 +15,10 @@ from fastmcp.server.dependencies import get_access_token, get_http_request
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.logging import LoggingMiddleware
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.middleware.rate_limiting import (
+    RateLimitError,
+    RateLimitingMiddleware,
+)
 from fastmcp.tools import ToolResult
 
 from tracecat.contexts import ctx_request_audit
@@ -27,23 +31,6 @@ from tracecat.mcp.config import (
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_CLIENT_ID_PREFIX
 from tracecat.middleware.request import build_request_audit_context
-
-
-class AccessTokenClaims(TypedDict, total=False):
-    email: str
-    client_id: str
-    azp: str
-    sub: str
-    upstream_claims: dict[str, str]
-
-
-class AccessTokenLike(Protocol):
-    claims: AccessTokenClaims
-    client_id: str
-
-
-class FastMCPContextLike(Protocol):
-    def get_access_token(self) -> AccessTokenLike | None: ...
 
 
 class MCPErrorHandlingMiddleware(ErrorHandlingMiddleware):
@@ -266,35 +253,52 @@ async def _resolve_oauth_client_name(
     return client.client_name if client is not None else None
 
 
-def get_mcp_client_id(context: MiddlewareContext) -> str:  # type: ignore[type-arg]
-    """Extract a per-user client ID from the MCP middleware context.
+def get_mcp_client_id(context: MiddlewareContext[Any]) -> str:
+    """Return the rate-limit bucket key for the caller of an MCP request.
 
-    Uses the authenticated user's email from the OIDC access token.
-    Falls back to 'anonymous' if the token is unavailable.
+    Signed-in callers (OAuth or personal access token) are keyed by their email,
+    then by the token's subject, then by its client ID. Only requests without an
+    access token share the ``anonymous`` bucket.
     """
     _ = context
-    try:
-        access_token: AccessTokenLike | None = None
-        fastmcp_context = cast(
-            FastMCPContextLike | None,
-            getattr(context, "fastmcp_context", None),
-        )
-        if fastmcp_context is not None:
-            access_token = fastmcp_context.get_access_token()
-        if access_token is None:
-            access_token = cast(AccessTokenLike | None, get_access_token())
-        if access_token is not None:
-            email = get_email_claim(access_token.claims)
-            if email:
-                return email
-            client_id = (
-                access_token.claims.get("client_id")
-                or access_token.claims.get("azp")
-                or access_token.claims.get("sub")
-                or access_token.client_id
-            )
-            if client_id:
-                return str(client_id)
-    except Exception:
-        logger.debug("Could not extract client ID from MCP context")
+    access_token = get_access_token()
+    if access_token is None:
+        return "anonymous"
+    if email := get_email_claim(access_token.claims):
+        return email
+    claims = access_token.claims
+    for raw in (
+        claims.get("sub"),
+        claims.get("client_id"),
+        claims.get("azp"),
+        access_token.client_id,
+    ):
+        if isinstance(raw, str) and (client_id := raw.strip()):
+            return client_id
     return "anonymous"
+
+
+class MCPRateLimitingMiddleware(RateLimitingMiddleware):
+    """Per-caller token bucket that logs which caller it refused."""
+
+    def __init__(self, *, max_requests_per_second: float, burst_capacity: int) -> None:
+        super().__init__(
+            max_requests_per_second=max_requests_per_second,
+            burst_capacity=burst_capacity,
+            get_client_id=get_mcp_client_id,
+        )
+
+    async def on_request(
+        self,
+        context: MiddlewareContext[Any],
+        call_next: CallNext[Any, Any],
+    ) -> Any:
+        client_id = get_mcp_client_id(context)
+        if not await self.limiters[client_id].consume():
+            logger.warning(
+                "MCP request refused by rate limit",
+                client_id=client_id,
+                method=context.method,
+            )
+            raise RateLimitError(f"Rate limit exceeded for client: {client_id}")
+        return await call_next(context)

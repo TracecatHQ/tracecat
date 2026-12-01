@@ -4,6 +4,7 @@
 usage() {
     echo "Usage: $0 [options] [new_version]"
     echo "Options:"
+    echo "  --docs-only  # Update docs, READMEs, and Terraform defaults only (requires explicit version; skips Python packages and .github/)"
     echo "  --major      # Increment major version (1.2.3 -> 2.0.0)"
     echo "  --minor      # Increment minor version (1.2.3 -> 1.3.0)"
     echo "  --beta       # Create or increment beta tag (1.2.3 -> 1.2.3-beta.0, 1.2.3-beta.0 -> 1.2.3-beta.1)"
@@ -11,6 +12,7 @@ usage() {
     echo "  --release    # Strip prerelease suffix (1.2.3-beta.1 -> 1.2.3)"
     echo "Examples:"
     echo "  $0           # Automatically increment patch version (or prerelease if current is prerelease)"
+    echo "  $0 --docs-only 1.5.2  # Update docs/README/Fargate versions on main without bumping __version__"
     echo "  $0 --major   # Increment major version"
     echo "  $0 --minor   # Increment minor version"
     echo "  $0 --beta    # Create or increment beta version"
@@ -24,7 +26,8 @@ usage() {
 }
 
 PUBLIC_SUFFIX_PATTERN='(alpha|a|beta|b|rc|dev|post)\.[0-9]+'
-PUBLIC_VERSION_PATTERN="[0-9]+\.[0-9]+\.[0-9]+((-${PUBLIC_SUFFIX_PATTERN}){0,2}|-alpha\.[0-9]+\.[0-9]+)"
+PUBLIC_VERSION_PATTERN="[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+\.[0-9]+|(-${PUBLIC_SUFFIX_PATTERN}){0,2})"
+DOC_VERSION_CONTEXT_PATTERN="(TF_VAR_tracecat_image_tag=[\"']?${PUBLIC_VERSION_PATTERN}|TRACECAT__IMAGE_TAG(=[\"']?|:-)${PUBLIC_VERSION_PATTERN}|tracecat_image_tag[[:space:]]*=[[:space:]]*\"${PUBLIC_VERSION_PATTERN}\"|ghcr\\.io/tracecathq/tracecat(-ui|-tunnel-gateway)?:${PUBLIC_VERSION_PATTERN}|github\\.com/TracecatHQ/tracecat/releases/download/${PUBLIC_VERSION_PATTERN}/|raw\\.githubusercontent\\.com/TracecatHQ/tracecat/${PUBLIC_VERSION_PATTERN}/)"
 
 to_python_version() {
     local python_version=$1
@@ -89,7 +92,40 @@ else
 fi
 
 # Parse arguments and determine new version
-if [ "$#" -eq 0 ]; then
+DOCS_ONLY=false
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --docs-only)
+            DOCS_ONLY=true
+            shift
+            ;;
+        --help|-h)
+            usage
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [ "$DOCS_ONLY" = true ]; then
+    if [ "$#" -ne 1 ]; then
+        echo "Error: --docs-only requires an explicit release version (e.g. $0 --docs-only 1.5.2)"
+        exit 1
+    fi
+    case $1 in
+        --major|--minor|--beta|--rc|--release)
+            echo "Error: --docs-only requires an explicit release version, not $1"
+            exit 1
+            ;;
+        --help|-h)
+            usage
+            ;;
+        *)
+            NEW_VERSION=$1
+            ;;
+    esac
+elif [ "$#" -eq 0 ]; then
     # Auto-increment: if prerelease, increment prerelease number; otherwise increment patch
     if [[ $CURRENT_VERSION =~ ^(.+-alpha\.[0-9]+\.)([0-9]+)$ ]]; then
         NEW_VERSION="${BASH_REMATCH[1]}$((BASH_REMATCH[2] + 1))"
@@ -169,22 +205,53 @@ NEW_PYTHON_VERSION=$(to_python_version "$NEW_VERSION") || {
 }
 
 # List of files to update
-FILES=(
-    "tracecat/__init__.py"
-    "packages/tracecat-registry/tracecat_registry/__init__.py"
-    ".github/ISSUE_TEMPLATE/bug_report.md"
-)
+FILES=()
 BUG_REPORT_FILE=".github/ISSUE_TEMPLATE/bug_report.md"
 
-# Add the Terraform files that declare the Tracecat image tag variable. git grep
-# reads tracked files only, so nested clones and extra worktrees under the repo
-# root are skipped, and it does not read through tracked symlinks, so sed -i
-# never replaces a link with a regular file. Docs and README TF_VAR examples are
-# hard-coded and not bumped. Matching the bare current version would also hit
-# unrelated strings such as Terraform required_version.
+append_unique_file() {
+    local candidate=$1
+    local existing
+
+    [ -n "$candidate" ] || return
+    [ ! -L "$candidate" ] || return
+
+    for existing in "${FILES[@]}"; do
+        if [ "$existing" = "$candidate" ]; then
+            return
+        fi
+    done
+
+    FILES+=("$candidate")
+}
+
+if [ "$DOCS_ONLY" = false ]; then
+    append_unique_file "$INIT_FILE"
+    append_unique_file "$REGISTRY_INIT_FILE"
+    append_unique_file "$BUG_REPORT_FILE"
+fi
+
+# Add Terraform files declaring the Tracecat image tag variable, plus tracked
+# docs, READMEs, and tfvars files containing Tracecat-specific version contexts.
+# git grep reads tracked files only, so nested clones and extra worktrees under
+# the repo root are skipped, and append_unique_file skips symlinks so sed -i
+# never replaces a link with a regular file. Matching only Tracecat-specific
+# contexts avoids unrelated strings such as Terraform required_version,
+# third-party package pins, spec URLs, or minimum-version prose.
 while IFS= read -r -d '' file; do
-    FILES+=("$file")
-done < <(git grep --no-color -lz 'variable "tracecat_image_tag"' -- ':(glob)deployments/**/*.tf')
+    append_unique_file "$file"
+done < <(git grep --no-color -lz 'variable "tracecat_image_tag"' -- ':(glob)deployments/**/*.tf' || true)
+
+while IFS= read -r -d '' file; do
+    append_unique_file "$file"
+done < <(
+    git grep --no-color -Elz "$DOC_VERSION_CONTEXT_PATTERN" -- \
+        ':(glob)docs/**' \
+        ':(glob)deployments/**/*.md' \
+        ':(glob)deployments/**/*.mdx' \
+        ':(glob)deployments/**/*.tfvars' \
+        'README.md' \
+        ':(glob)**/README.md' || true
+)
 
 run_sed_in_place() {
     local expression=$1
@@ -233,7 +300,7 @@ update_bug_report_file() {
     echo "✓ Updated $file" || echo "✗ Failed to update $file"
 }
 
-update_release_tag_file() {
+update_terraform_tag_file() {
     local file=$1
     local escaped_new_version
 
@@ -249,9 +316,39 @@ update_release_tag_file() {
     echo "✓ Updated $file" || echo "✗ Failed to update $file"
 }
 
+update_doc_version_file() {
+    local file=$1
+    local escaped_new_version
+
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+        echo "Warning: File not found - $file"
+        return
+    fi
+
+    echo "Updating $file..."
+    escaped_new_version=$(escape_sed_replacement "$NEW_VERSION")
+
+    run_sed_in_place "s/(TF_VAR_tracecat_image_tag=)${PUBLIC_VERSION_PATTERN}/\\1${escaped_new_version}/g" "$file" && \
+    run_sed_in_place "s/(TF_VAR_tracecat_image_tag=\")${PUBLIC_VERSION_PATTERN}\"/\\1${escaped_new_version}\"/g" "$file" && \
+    run_sed_in_place "s/(TF_VAR_tracecat_image_tag=')${PUBLIC_VERSION_PATTERN}'/\\1${escaped_new_version}'/g" "$file" && \
+    run_sed_in_place "s/(TRACECAT__IMAGE_TAG=)${PUBLIC_VERSION_PATTERN}/\\1${escaped_new_version}/g" "$file" && \
+    run_sed_in_place "s/(TRACECAT__IMAGE_TAG=\")${PUBLIC_VERSION_PATTERN}\"/\\1${escaped_new_version}\"/g" "$file" && \
+    run_sed_in_place "s/(TRACECAT__IMAGE_TAG=')${PUBLIC_VERSION_PATTERN}'/\\1${escaped_new_version}'/g" "$file" && \
+    run_sed_in_place "s/(TRACECAT__IMAGE_TAG:-)${PUBLIC_VERSION_PATTERN}/\\1${escaped_new_version}/g" "$file" && \
+    run_sed_in_place "s/(tracecat_image_tag[[:space:]]*=[[:space:]]*\")${PUBLIC_VERSION_PATTERN}\"/\\1${escaped_new_version}\"/g" "$file" && \
+    run_sed_in_place "s#(ghcr\\.io/tracecathq/tracecat(-ui|-tunnel-gateway)?:)${PUBLIC_VERSION_PATTERN}#\\1${escaped_new_version}#g" "$file" && \
+    run_sed_in_place "s#(github\\.com/TracecatHQ/tracecat/releases/download/)${PUBLIC_VERSION_PATTERN}/#\\1${escaped_new_version}/#g" "$file" && \
+    run_sed_in_place "s#(raw\\.githubusercontent\\.com/TracecatHQ/tracecat/)${PUBLIC_VERSION_PATTERN}/#\\1${escaped_new_version}/#g" "$file" && \
+    echo "✓ Updated $file" || echo "✗ Failed to update $file"
+}
+
 # Main execution
-echo "Updating release tag from $CURRENT_VERSION to $NEW_VERSION"
-echo "Updating Python package version from $CURRENT_PYTHON_VERSION to $NEW_PYTHON_VERSION"
+if [ "$DOCS_ONLY" = true ]; then
+    echo "Updating docs, README, and Terraform default versions to $NEW_VERSION"
+else
+    echo "Updating release tag from $CURRENT_VERSION to $NEW_VERSION"
+    echo "Updating Python package version from $CURRENT_PYTHON_VERSION to $NEW_PYTHON_VERSION"
+fi
 echo "The following files will be modified:"
 echo "----------------------------------------"
 for file in "${FILES[@]}"; do
@@ -279,8 +376,10 @@ for file in "${FILES[@]}"; do
         update_python_version_file "$file"
     elif [ "$file" = "$BUG_REPORT_FILE" ]; then
         update_bug_report_file "$file"
+    elif [[ "$file" == *.tf ]]; then
+        update_terraform_tag_file "$file"
     else
-        update_release_tag_file "$file"
+        update_doc_version_file "$file"
     fi
 done
 

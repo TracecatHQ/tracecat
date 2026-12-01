@@ -11,10 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, datetime, timedelta
 from typing import Final
-
-from temporalio import activity
 
 from tracecat.admission.gate import ATTEMPT_TIMEOUT_SECONDS, Lease
 from tracecat.admission.leases import LeaseStore
@@ -157,21 +154,6 @@ async def run_with_capacity_wait[T](
         waited = True
         # The last check lands on the deadline, so the whole wait is used.
         await asyncio.sleep(min(POLL_INTERVAL_SECONDS, remaining))
-
-
-def activity_lease_id(info: activity.Info) -> str:
-    """Attempt-specific lease ID for an activity: a retry never reuses a lease."""
-    run_id = info.workflow_run_id or info.workflow_id or "no-workflow"
-    return f"{run_id}:{info.activity_id}:{info.attempt}"
-
-
-def activity_lease_deadline(info: activity.Info, *, fallback: timedelta) -> datetime:
-    """When an activity attempt must end; a lease never outlives it."""
-    if info.start_to_close_timeout is not None:
-        return info.started_time + info.start_to_close_timeout
-    if info.schedule_to_close_timeout is not None:
-        return info.scheduled_time + info.schedule_to_close_timeout
-    return datetime.now(UTC) + fallback
 
 
 @asynccontextmanager

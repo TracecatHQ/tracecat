@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
 import logging
 import re
 import uuid
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -16,9 +17,14 @@ import pytest
 import yaml
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import AuthorizationError, ToolError
+from fastmcp.server.auth import AccessToken
+from fastmcp.server.context import Context
 from fastmcp.server.middleware.middleware import MiddlewareContext
+from fastmcp.server.middleware.rate_limiting import RateLimitError
 from fastmcp.tools import ToolResult
 from mcp import McpError
+from mcp.server.auth.middleware.auth_context import auth_context_var
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -93,7 +99,9 @@ from tracecat.managed_resources.guard import (
 from tracecat.mcp.middleware import (
     MCPErrorHandlingMiddleware,
     MCPLoggingMiddleware,
+    MCPRateLimitingMiddleware,
 )
+from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.service import TablesService
@@ -242,6 +250,25 @@ def resolved_workflow_editor(monkeypatch: pytest.MonkeyPatch) -> None:
         return workspace_id, role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+
+@pytest.fixture(autouse=True)
+def no_mcp_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests that call the shared ``mcp`` server off its rate limiter.
+
+    The limiter keeps per-process token buckets, so calls from unrelated tests
+    would otherwise drain the same "anonymous" bucket. The limiter has its own
+    tests below.
+    """
+    monkeypatch.setattr(
+        mcp_server.mcp,
+        "middleware",
+        [
+            mw
+            for mw in mcp_server.mcp.middleware
+            if not isinstance(mw, MCPRateLimitingMiddleware)
+        ],
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -5018,6 +5045,7 @@ async def test_run_case_task(monkeypatch):
         id=task_id,
         case_id=case_id,
         workflow_id=wf_id,
+        response_action=None,
         default_trigger_values={"env": "prod"},
     )
 
@@ -5089,6 +5117,240 @@ async def test_run_case_task(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_run_case_task_runs_registry_action(monkeypatch):
+    """A task attached to a response action that runs a registry action runs it as a one-step workflow."""
+    ws_id = uuid.uuid4()
+    case_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+    response_action_id = uuid.uuid4()
+    response_action = SimpleNamespace(
+        id=response_action_id, action_name="core.transform.reshape"
+    )
+    existing_task = SimpleNamespace(
+        id=task_id,
+        case_id=case_id,
+        workflow_id=None,
+        response_action=response_action,
+        default_trigger_values={"value": "default"},
+    )
+
+    async def _resolve(_workspace_id):
+        return ws_id, SimpleNamespace()
+
+    async def _get_task(parsed_task_id):
+        return existing_task
+
+    built: dict[str, Any] = {}
+
+    class _ResponseActions:
+        def __init__(self, session, role):
+            pass
+
+        async def build_run_target(self, target):
+            built["target"] = target
+            return SimpleNamespace(
+                dsl="dsl",
+                wf_id=mcp_server.WorkflowUUID.new(response_action_id),
+                registry_lock=None,
+            )
+
+    started: dict[str, Any] = {}
+    execution_id = f"{mcp_server.WorkflowUUID.new(response_action_id).short()}:exec-1"
+
+    class _ExecService:
+        async def create_workflow_execution_wait_for_start(self, **kwargs):
+            started.update(kwargs)
+            return {
+                "wf_id": response_action_id,
+                "wf_exec_id": execution_id,
+                "message": "Workflow started",
+            }
+
+    async def _connect(*, role):
+        return _ExecService()
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server,
+        "CaseTasksService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(get_task=_get_task, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "ResponseActionsService", _ResponseActions)
+    monkeypatch.setattr(mcp_server.WorkflowExecutionsService, "connect", _connect)
+    required_scopes: list[str] = []
+    monkeypatch.setattr(
+        mcp_server, "check_scopes", lambda _role, scope: required_scopes.append(scope)
+    )
+
+    result = await _tool(mcp_server.run_case_task)(
+        workspace_id=str(ws_id),
+        case_id=str(case_id),
+        task_id=str(task_id),
+        inputs={"value": "override"},
+    )
+    assert required_scopes == ["workflow:execute"]
+
+    payload = _payload(result)
+    assert payload["execution_id"] == execution_id
+    # Run inputs reach the action through TRIGGER, never as its arguments
+    assert built["target"] is response_action
+    assert started["payload"] == {
+        "value": "override",
+        "case_id": str(case_id),
+        "task_id": str(task_id),
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_create_case_comment_forwards_response_action(monkeypatch):
+    """A comment can run a response action, the way a / command does."""
+    case_id = uuid.uuid4()
+    response_action_id = uuid.uuid4()
+    case = SimpleNamespace(id=case_id)
+    created: dict[str, Any] = {}
+
+    async def _get_case(_case_id):
+        return case
+
+    class _Comments:
+        def __init__(self, session, role):
+            pass
+
+        async def create_comment(self, comment_case, params):
+            created["case"] = comment_case
+            created["params"] = params
+
+    monkeypatch.setattr(
+        mcp_server,
+        "CasesService",
+        SimpleNamespace(
+            with_session=lambda role: _AsyncContext(
+                SimpleNamespace(get_case=_get_case, session=object())
+            )
+        ),
+    )
+    monkeypatch.setattr(mcp_server, "CaseCommentsService", _Comments)
+
+    await _tool(mcp_server.create_case_comment)(
+        workspace_id=str(uuid.uuid4()),
+        case_id=str(case_id),
+        content="",
+        response_action_id=str(response_action_id),
+    )
+
+    assert created["case"] is case
+    assert created["params"].response_action_id == response_action_id
+    assert created["params"].workflow_id is None
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_response_action_tools_call_service(monkeypatch):
+    """list, create, and update response action tools delegate to the service."""
+    response_action_id = uuid.uuid4()
+    read = mcp_server.ResponseActionRead(
+        id=response_action_id,
+        kind=mcp_server.ResponseActionKind.ACTION,
+        title="Reshape",
+        action_name="core.transform.reshape",
+        args={"value": "x"},
+        task_count=0,
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    calls: dict[str, Any] = {}
+
+    class _Service:
+        async def list_response_actions(self, **kwargs):
+            calls["list"] = kwargs
+            return mcp_server.Page(items=[read], next_cursor=None, prev_cursor=None)
+
+        async def create_response_action(self, params):
+            calls["create"] = params
+            return SimpleNamespace(id=response_action_id)
+
+        async def update_response_action(self, parsed_id, params):
+            calls["update"] = (parsed_id, params)
+            return SimpleNamespace(id=response_action_id)
+
+        async def to_read(self, response_actions):
+            return [read]
+
+    monkeypatch.setattr(
+        mcp_server,
+        "ResponseActionsService",
+        SimpleNamespace(with_session=lambda role: _AsyncContext(_Service())),
+    )
+    workspace_id = str(uuid.uuid4())
+
+    listed = _payload(
+        await _tool(mcp_server.list_response_actions)(
+            workspace_id=workspace_id, search="resh", kind="action", descending=True
+        )
+    )
+    assert listed["items"][0]["action_name"] == "core.transform.reshape"
+    assert calls["list"]["kind"] == mcp_server.ResponseActionKind.ACTION
+    assert calls["list"]["search"] == "resh"
+    assert calls["list"]["descending"] is True
+
+    created = _payload(
+        await _tool(mcp_server.create_response_action)(
+            workspace_id=workspace_id,
+            action_name="core.transform.reshape",
+            args={"value": "x"},
+        )
+    )
+    assert created["id"] == str(response_action_id)
+    assert calls["create"].action_name == "core.transform.reshape"
+
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id=str(response_action_id), args={}
+    )
+    updated_id, update = calls["update"]
+    assert updated_id == response_action_id
+    assert update.model_fields_set == {"args"}
+    assert update.args is None
+
+    # Fields left out are not sent, so saved arguments survive other edits
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        title="Contain host",
+        description="",
+    )
+    _, update = calls["update"]
+    assert update.model_fields_set == {"title", "description"}
+    assert update.title == "Contain host"
+    assert update.description is None
+
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        icon="lucide:shield-check",
+        icon_color="",
+    )
+    _, update = calls["update"]
+    assert update.icon == "lucide:shield-check"
+    assert "icon_color" in update.model_fields_set
+    assert update.icon_color is None
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id=str(response_action_id),
+            icon="not-an-icon",
+        )
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.create_response_action)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 async def test_run_case_task_wrong_case(monkeypatch):
     """Running a task belonging to a different case should fail."""
@@ -5099,6 +5361,7 @@ async def test_run_case_task_wrong_case(monkeypatch):
         id=task_id,
         case_id=uuid.uuid4(),  # Different case
         workflow_id=uuid.uuid4(),
+        response_action=None,
         default_trigger_values=None,
     )
 
@@ -5403,41 +5666,144 @@ async def test_timeout_middleware_raises_on_slow_calls():
         await mw.on_call_tool(ctx, _call_next)
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("has_context", "claims", "expected"),
-    [
-        pytest.param(
-            True, {"email": "user@example.com"}, "user@example.com", id="email"
-        ),
-        pytest.param(
-            True,
-            {"upstream_claims": {"email": " user@example.com "}},
-            "user@example.com",
-            id="upstream-claims-email",
-        ),
-        pytest.param(
-            True, {"client_id": "tracecat-client"}, "tracecat-client", id="client-id"
-        ),
-        pytest.param(True, None, "anonymous", id="no-token"),
-        pytest.param(False, None, "anonymous", id="no-context"),
-    ],
-)
-async def test_get_mcp_client_id(
-    has_context: bool, claims: dict[str, object] | None, expected: str
-) -> None:
-    from fastmcp.server.context import Context
+@contextlib.contextmanager
+def _signed_in_as(token: AccessToken | None) -> Iterator[None]:
+    """Set the MCP SDK's per-request auth context, as its bearer middleware does."""
+    reset = auth_context_var.set(
+        AuthenticatedUser(token) if token is not None else None
+    )
+    try:
+        yield
+    finally:
+        auth_context_var.reset(reset)
 
-    from tracecat.mcp.middleware import get_mcp_client_id
 
-    token = SimpleNamespace(claims=claims) if claims is not None else None
-    fastmcp_ctx = SimpleNamespace(get_access_token=lambda: token)
-    ctx = MiddlewareContext(
+def _oauth_token(claims: dict[str, Any]) -> AccessToken:
+    return AccessToken(
+        token="oauth-token", client_id="oauth-client", scopes=[], claims=claims
+    )
+
+
+def _rate_limit_context() -> MiddlewareContext[CallToolRequestParams]:
+    """A middleware context with a real FastMCP ``Context``, as in a live request."""
+    return MiddlewareContext(
         message=CallToolRequestParams(name="t", arguments=None),
-        fastmcp_context=cast(Context, fastmcp_ctx) if has_context else None,
+        fastmcp_context=Context(FastMCP("rate-limit-test")),
         method="tools/call",
     )
-    assert get_mcp_client_id(ctx) == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [
+        pytest.param(
+            _oauth_token({"email": "user@example.com", "client_id": "claude"}),
+            "user@example.com",
+            id="oauth-email",
+        ),
+        pytest.param(
+            _oauth_token({"upstream_claims": {"email": " user@example.com "}}),
+            "user@example.com",
+            id="oauth-upstream-claims-email",
+        ),
+        pytest.param(
+            _oauth_token({"sub": "user-sub", "client_id": "claude"}),
+            "user-sub",
+            id="oauth-no-email-uses-subject",
+        ),
+        pytest.param(
+            _oauth_token({"client_id": "claude"}), "claude", id="oauth-claims-client-id"
+        ),
+        pytest.param(_oauth_token({}), "oauth-client", id="oauth-token-client-id"),
+        pytest.param(None, "anonymous", id="no-token"),
+    ],
+)
+async def test_get_mcp_client_id(token: AccessToken | None, expected: str) -> None:
+    from tracecat.mcp.middleware import get_mcp_client_id
+
+    with _signed_in_as(token):
+        assert get_mcp_client_id(_rate_limit_context()) == expected
+
+
+@pytest.mark.anyio
+async def test_get_mcp_client_id_keys_a_personal_access_token_by_its_user(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracecat.mcp.middleware import get_mcp_client_id
+
+    identity = SimpleNamespace(
+        key_id="key123",
+        user_id=uuid.uuid4(),
+        email="pat-user@example.com",
+        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        expires_at=None,
+    )
+    monkeypatch.setattr(
+        mcp_auth,
+        "verify_mcp_personal_access_token",
+        AsyncMock(return_value=identity),
+    )
+    token = await mcp_auth.MCPPATTokenVerifier().verify_token(f"{MCP_PAT_PREFIX}secret")
+    assert token is not None
+
+    with _signed_in_as(token):
+        assert get_mcp_client_id(_rate_limit_context()) == "pat-user@example.com"
+
+
+@pytest.mark.anyio
+async def test_mcp_rate_limit_throttles_each_principal_on_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tracecat.mcp.middleware as mcp_middleware
+
+    log = MagicMock()
+    monkeypatch.setattr(mcp_middleware, "logger", log)
+    limiter = MCPRateLimitingMiddleware(max_requests_per_second=0.001, burst_capacity=2)
+    call_next = AsyncMock(return_value="ok")
+    alice = _oauth_token({"email": "alice@example.com"})
+    bob = _oauth_token({"email": "bob@example.com"})
+
+    with _signed_in_as(alice):
+        for _ in range(2):
+            assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+        with pytest.raises(
+            RateLimitError, match="Rate limit exceeded for client: alice@example.com"
+        ):
+            await limiter.on_request(_rate_limit_context(), call_next)
+    log.warning.assert_called_once_with(
+        "MCP request refused by rate limit",
+        client_id="alice@example.com",
+        method="tools/call",
+    )
+
+    with _signed_in_as(bob):
+        assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+    with _signed_in_as(None):
+        assert await limiter.on_request(_rate_limit_context(), call_next) == "ok"
+    assert set(limiter.limiters) == {
+        "alice@example.com",
+        "bob@example.com",
+        "anonymous",
+    }
+
+
+def test_mcp_server_runs_the_rate_limiter_before_tracecat_middleware(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Undo the autouse ``no_mcp_rate_limit`` filter to see the real pipeline.
+    monkeypatch.undo()
+    tracecat_middleware = [
+        mw
+        for mw in mcp_server.mcp.middleware
+        if type(mw).__module__.startswith("tracecat.")
+    ]
+    assert isinstance(tracecat_middleware[0], MCPRateLimitingMiddleware)
+    assert (
+        sum(isinstance(mw, MCPRateLimitingMiddleware) for mw in tracecat_middleware)
+        == 1
+    )
 
 
 # ---------------------------------------------------------------------------

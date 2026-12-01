@@ -34,11 +34,11 @@ export function SyncOperationStatus({ workspaceId }: { workspaceId: string }) {
   const operation = expireSyncOperation(latest)
   if (operation.status === "applying") {
     return (
-      <GitSyncNotice tone="info">
-        <span className="flex items-center gap-2">
-          <Loader2Icon className="size-3.5 shrink-0 animate-spin" />
-          {getApplyingMessage(operation)}
-        </span>
+      <GitSyncNotice
+        tone="info"
+        icon={<Loader2Icon className="mt-px size-3.5 shrink-0 animate-spin" />}
+      >
+        {getApplyingMessage(operation)}
       </GitSyncNotice>
     )
   }

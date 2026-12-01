@@ -2868,7 +2868,14 @@ export type CaseCommentAgentInvocationStatus =
 export type CaseCommentCreate = {
   content: string
   parent_id?: string | null
+  /**
+   * Workflow to run. It must be a response action.
+   */
   workflow_id?: string | null
+  /**
+   * Response action to run. Takes precedence over workflow_id.
+   */
+  response_action_id?: string | null
 }
 
 export type CaseCommentDeleteMode = "soft" | "hard"
@@ -2913,6 +2920,10 @@ export type CaseCommentWorkflowRead = {
   workflow_id?: string | null
   title: string
   alias?: string | null
+  /**
+   * Registry action the comment ran instead of a workflow. Its run has no workflow to open.
+   */
+  action_name?: string | null
   wf_exec_id?: string | null
   status: CaseCommentWorkflowStatus
 }
@@ -4064,7 +4075,14 @@ export type CaseTaskCreate = {
   priority?: CasePriority
   status?: CaseTaskStatus
   assignee_id?: string | null
+  /**
+   * Workflow to attach. It must be a response action.
+   */
   workflow_id?: string | null
+  /**
+   * Response action to attach. Takes precedence over workflow_id.
+   */
+  response_action_id?: string | null
   default_trigger_values?: {
     [key: string]: unknown
   } | null
@@ -4081,6 +4099,11 @@ export type CaseTaskRead = {
   status: CaseTaskStatus
   assignee?: UserRead | null
   workflow_id: string | null
+  response_action_id?: string | null
+  /**
+   * Registry action the task runs, when its response action is an action.
+   */
+  action_name?: string | null
   default_trigger_values?: {
     [key: string]: unknown
   } | null
@@ -4097,7 +4120,14 @@ export type CaseTaskUpdate = {
   priority?: CasePriority | null
   status?: CaseTaskStatus | null
   assignee_id?: string | null
+  /**
+   * Workflow to attach. It must be a response action.
+   */
   workflow_id?: string | null
+  /**
+   * Response action to attach. Takes precedence over workflow_id.
+   */
+  response_action_id?: string | null
   default_trigger_values?: {
     [key: string]: unknown
   } | null
@@ -10057,6 +10087,18 @@ export type Page_ManagedWorkspaceRead_ = {
   prev_cursor?: string | null
 }
 
+export type Page_ResponseActionRead_ = {
+  items: Array<ResponseActionRead>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
 export type Page_SecretStoreRead_ = {
   items: Array<SecretStoreRead>
   /**
@@ -11075,6 +11117,122 @@ export type ResourceRef = {
    * Local database id of the resource, if referenced by local id.
    */
   local_id?: string | null
+}
+
+/**
+ * Add a workflow or a registry action to the workspace's response actions.
+ */
+export type ResponseActionCreate = {
+  workflow_id?: string | null
+  /**
+   * Registry action name, for example `tools.slack.post_message`.
+   */
+  action_name?: string | null
+  /**
+   * Inputs the response action runs with. For an action they are its arguments, and values may be expressions over `TRIGGER`, the inputs the task or comment runs it with. For a workflow they are the base of its trigger payload.
+   */
+  args?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Display title. Defaults to the title of the workflow or registry action.
+   */
+  title?: string | null
+  /**
+   * Description. Defaults to the description of the workflow or registry action.
+   */
+  description?: string | null
+  /**
+   * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
+}
+
+/**
+ * What a response action runs.
+ */
+export type ResponseActionKind = "workflow" | "action"
+
+/**
+ * A workflow or registry action that case tasks and comment commands may run.
+ */
+export type ResponseActionRead = {
+  id: string
+  kind: ResponseActionKind
+  title: string
+  description?: string | null
+  workflow_id?: string | null
+  workflow_alias?: string | null
+  /**
+   * Whether the workflow has a published version. Null for actions.
+   */
+  workflow_published?: boolean | null
+  action_name?: string | null
+  /**
+   * `udf` or `template`. Null for workflows.
+   */
+  action_type?: string | null
+  action_group?: string | null
+  /**
+   * False when the action is no longer in the registry.
+   */
+  available?: boolean
+  args?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
+  /**
+   * Case tasks that use it.
+   */
+  task_count?: number
+  created_at: string
+  updated_at: string
+}
+
+export type ResponseActionRunCreate = {
+  inputs?: unknown | null
+  /**
+   * Case task that started this run; the run is listed under it.
+   */
+  case_task_id?: string | null
+}
+
+export type ResponseActionSortBy = "name" | "created_at" | "updated_at"
+
+/**
+ * Fields left out of the request keep their current value.
+ */
+export type ResponseActionUpdate = {
+  /**
+   * Display title. Defaults to the title of the workflow or registry action. Null restores the default.
+   */
+  title?: string | null
+  /**
+   * Description. Defaults to the description of the workflow or registry action. Null restores the default.
+   */
+  description?: string | null
+  args?: {
+    [key: string]: unknown
+  } | null
+  /**
+   * Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).
+   */
+  icon?: string | null
+  /**
+   * Hex color such as `#ef4444`. Applies to `lucide:` icons.
+   */
+  icon_color?: string | null
 }
 
 export type ResultMessage = {
@@ -13359,6 +13517,7 @@ export type SyncResourceType =
   | "case_duration"
   | "variable"
   | "secret_metadata"
+  | "response_action"
 
 export type SyncStage =
   | "fetching"
@@ -16357,11 +16516,11 @@ export type WorkflowRunReadMinimal = {
    */
   execution_type?: ExecutionType
   /**
-   * Short workflow ID parsed from workflow execution ID.
+   * Short workflow ID parsed from workflow execution ID. Null for a run of a response action that runs a registry action.
    */
   workflow_id?: string | null
   /**
-   * Workflow title from workspace metadata when available.
+   * Workflow title from workspace metadata when available, or the title of the registry action a response action ran.
    */
   workflow_title?: string | null
   /**
@@ -21004,6 +21163,50 @@ export type RegistryRepositoriesGetPreviousRegistryVersionData = {
 
 export type RegistryRepositoriesGetPreviousRegistryVersionResponse =
   tracecat__registry__repositories__schemas__RegistryVersionRead | null
+
+export type ResponseActionsListResponseActionsData = {
+  cursor?: string | null
+  descending?: boolean
+  kind?: ResponseActionKind | null
+  limit?: number
+  search?: string | null
+  sortBy?: ResponseActionSortBy
+  workspaceId: string
+}
+
+export type ResponseActionsListResponseActionsResponse =
+  Page_ResponseActionRead_
+
+export type ResponseActionsCreateResponseActionData = {
+  requestBody: ResponseActionCreate
+  workspaceId: string
+}
+
+export type ResponseActionsCreateResponseActionResponse = ResponseActionRead
+
+export type ResponseActionsUpdateResponseActionData = {
+  requestBody: ResponseActionUpdate
+  responseActionId: string
+  workspaceId: string
+}
+
+export type ResponseActionsUpdateResponseActionResponse = ResponseActionRead
+
+export type ResponseActionsDeleteResponseActionData = {
+  responseActionId: string
+  workspaceId: string
+}
+
+export type ResponseActionsDeleteResponseActionResponse = void
+
+export type ResponseActionsCreateResponseActionRunData = {
+  requestBody: ResponseActionRunCreate
+  responseActionId: string
+  workspaceId: string
+}
+
+export type ResponseActionsCreateResponseActionRunResponse =
+  WorkflowExecutionCreateResponse
 
 export type SchedulesListSchedulesData = {
   workflowId?: string | null
@@ -30061,6 +30264,77 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: tracecat__registry__repositories__schemas__RegistryVersionRead | null
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions": {
+    get: {
+      req: ResponseActionsListResponseActionsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_ResponseActionRead_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: ResponseActionsCreateResponseActionData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ResponseActionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions/{response_action_id}": {
+    patch: {
+      req: ResponseActionsUpdateResponseActionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ResponseActionRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: ResponseActionsDeleteResponseActionData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions/{response_action_id}/runs": {
+    post: {
+      req: ResponseActionsCreateResponseActionRunData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: WorkflowExecutionCreateResponse
         /**
          * Validation Error
          */
