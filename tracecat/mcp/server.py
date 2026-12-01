@@ -127,6 +127,7 @@ from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
+from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -4136,6 +4137,23 @@ async def list_workspaces(
     except Exception as e:
         logger.error("Failed to list workspaces", error=str(e))
         raise ToolError(f"Failed to list workspaces: {e}") from None
+
+
+@mcp.tool()
+async def get_platform_version(workspace_id: uuid.UUID) -> AppVersionRead:
+    """Read the running Tracecat platform version and build details.
+
+    Read-only. Returns the same JSON as `GET /version`: `version` (the release
+    tag or build-stamped version, falling back to the package version),
+    `commit` (Git SHA, or null when unavailable) and `built_at` (ISO 8601 UTC
+    build time, or null when unavailable). Needs access to the workspace and no
+    extra scope.
+
+    Args:
+        workspace_id: Any workspace the caller can access (see list_workspaces).
+    """
+    await _resolve_workspace_role(workspace_id)
+    return get_app_version_info()
 
 
 @mcp.tool()

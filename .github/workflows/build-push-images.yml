@@ -181,6 +181,28 @@ jobs:
         with:
           cache-key: Dockerfile-${{ matrix.platform_tag }}
 
+      - name: Compute build version
+        id: build-version
+        env:
+          IS_RELEASE: ${{ needs.validate.outputs.release }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$IS_RELEASE" == 'true' ]]; then
+            version="$RELEASE_TAG"
+          else
+            base=$(sed -nE 's/^__version__ = "([^"]+)"$/\1/p' tracecat/__init__.py)
+            if [[ -z "$base" ]]; then
+              echo 'Could not read __version__ from tracecat/__init__.py.' >&2
+              exit 1
+            fi
+            commit_ts=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+            version="${base}+${commit_ts}.${COMMIT_SHA:0:7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Build and push by digest
         id: build
         uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
@@ -189,6 +211,7 @@ jobs:
           target: production
           platforms: ${{ matrix.platform }}
           build-args: |
+            TRACECAT__BUILD_VERSION=${{ steps.build-version.outputs.version }}
             TRACECAT__BUILD_COMMIT=${{ github.sha }}
             TRACECAT__BUILD_TIME=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
           labels: ${{ steps.meta.outputs.labels }}

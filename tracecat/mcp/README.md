@@ -100,6 +100,15 @@ Each list replaces the workspace allowlist for case attachments, and an empty
 list restores the system defaults. Call it with no lists to read the current
 and effective values. Writes need the `workspace:update` scope.
 
+## Platform tools
+
+- `get_platform_version(workspace_id)`
+
+Read-only. Returns the running Tracecat deployment's `version`, `commit`, and
+`built_at` (the same payload as `GET /version`). Needs access to the given
+workspace, checked the same way as the other workspace tools, and no extra
+scope.
+
 ## Organization limit tools
 
 - `get_concurrency_limits(org_id=None)`
