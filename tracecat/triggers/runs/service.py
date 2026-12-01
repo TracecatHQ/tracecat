@@ -13,12 +13,9 @@ listed: ``workflow:read`` for workflow runs, ``agent:read`` for agent runs.
 
 from __future__ import annotations
 
-import base64
 import uuid
-from datetime import datetime
-from typing import Any
 
-from sqlalchemy import and_, func, literal, select, tuple_
+from sqlalchemy import and_, func, select
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.agent.backends.registry import get_agent_backends, get_workflow_type
@@ -26,7 +23,6 @@ from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.db.models import (
     AgentPreset,
     AgentSession,
-    EventOutbox,
     Schedule,
     Workflow,
 )
@@ -37,25 +33,20 @@ from tracecat.identifiers.workflow import (
     WorkflowUUID,
     exec_id_to_parts,
 )
-from tracecat.pagination import (
-    CursorPaginationParams,
-    PaginationError,
-    PaginationErrorCode,
-)
-from tracecat.sanitization import redact_sensitive_text
+from tracecat.pagination import CursorPaginationParams
 from tracecat.service import BaseWorkspaceService
-from tracecat.triggers.enums import TriggerErrorCode, TriggerKind, TriggerTargetType
+from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.handlers import HandlerContext, get_handler
+from tracecat.triggers.handlers.base import (
+    STOPPED_ERROR_MAX_LENGTH as STOPPED_ERROR_MAX_LENGTH,
+)
+from tracecat.triggers.handlers.base import decode_stopped_cursor
 from tracecat.triggers.runs.schemas import (
     TriggerRunOrigin,
     TriggerRunRead,
     TriggerRunsPage,
-    TriggerStoppedEventRead,
     TriggerStoppedEventsPage,
-)
-from tracecat.triggers.schemas import (
-    ObjectStorageTriggerConfigRead,
-    ScheduleTriggerConfigRead,
 )
 from tracecat.triggers.service import TriggersService
 from tracecat.workflow.executions.common import build_query
@@ -73,54 +64,14 @@ from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 DSL_WORKFLOW_TYPE = "DSLWorkflow"
 """Workflow runs; every other type a trigger starts is an agent turn."""
-STOPPED_ERROR_MAX_LENGTH = 1_000
 
-
-def _stopped_error(last_error: str | None, event: dict[str, Any]) -> str | None:
-    """A stopped row's error without credentials or the event's own values.
-
-    The dispatcher already redacts credentials when it saves the error; the
-    event's string values (the object key above all) are blanked here too.
-    """
-    if not last_error:
-        return None
-    event_values = [value for value in event.values() if isinstance(value, str)]
-    redacted = redact_sensitive_text(last_error, sensitive_values=event_values)
-    return redacted[:STOPPED_ERROR_MAX_LENGTH]
+# Kept on this module for unit tests that decode stopped-event cursors directly.
+_decode_stopped_cursor = decode_stopped_cursor
 
 
 def agent_turn_workflow_types() -> set[str]:
     """The workflow types of agent turns: every installed backend's turn workflow."""
     return {get_workflow_type(backend) for backend in get_agent_backends().values()}
-
-
-def _encode_stopped_cursor(
-    trigger_id: uuid.UUID, received: datetime, occurrence_key: str
-) -> str:
-    raw = f"{trigger_id}|{received.isoformat()}|{occurrence_key}".encode()
-    return base64.urlsafe_b64encode(raw).decode()
-
-
-def _decode_stopped_cursor(cursor: str, trigger_id: uuid.UUID) -> tuple[datetime, str]:
-    """The (received, occurrence key) a stopped events cursor points after.
-
-    A cursor names the trigger it was issued for, so one from another
-    trigger's list is refused rather than silently moving the boundary.
-
-    Raises:
-        PaginationError: If the cursor is not one this trigger's list returned.
-    """
-    try:
-        issued_for, received, occurrence_key = (
-            base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
-        )
-        if uuid.UUID(issued_for) != trigger_id:
-            raise ValueError("Cursor is for another trigger")
-        return datetime.fromisoformat(received), occurrence_key
-    except ValueError as e:
-        raise PaginationError(
-            "Invalid cursor", code=PaginationErrorCode.INVALID_CURSOR
-        ) from e
 
 
 def _session_id_of(correlation_id: str | None) -> uuid.UUID | None:
@@ -171,12 +122,8 @@ class TriggerRunsService(BaseWorkspaceService):
             ValueError: If the cursor belongs to another query.
         """
         trigger = await TriggersService(self.session, self.role).get_trigger(trigger_id)
-        schedule = (
-            trigger.config
-            if isinstance(trigger.config, ScheduleTriggerConfigRead)
-            else None
-        )
-        if schedule is not None:
+        query_filter = get_handler(trigger.kind).runs_query_filter(trigger.config)
+        if query_filter.workflows_only:
             # A schedule starts workflow runs only.
             check_scopes(self.role, "workflow:read")
             workflows, agents = True, False
@@ -205,12 +152,12 @@ class TriggerRunsService(BaseWorkspaceService):
             role=self.role, session=self.session
         )
         try:
-            if schedule is not None:
+            if query_filter.scheduled_by is not None:
                 # Temporal stamps every run a schedule starts with the
                 # schedule's ID, so runs from before trigger links are found too.
                 page = await executions.list_executions_paginated(
                     pagination=params,
-                    scheduled_by=schedule.schedule_id,
+                    scheduled_by=query_filter.scheduled_by,
                     workflow_types=workflow_types,
                     workflow_id=workflow_id,
                     statuses=statuses,
@@ -234,7 +181,7 @@ class TriggerRunsService(BaseWorkspaceService):
                 raise
             if params.cursor is not None:
                 raise ValueError("Invalid cursor") from e
-            if schedule is not None:
+            if not query_filter.allow_missing_search_attr:
                 raise
             return TriggerRunsPage(items=[])
         items: list[TriggerRunRead] = []
@@ -369,69 +316,10 @@ class TriggerRunsService(BaseWorkspaceService):
         # doesn't say which, so it needs both run read scopes.
         check_scopes(self.role, "workflow:read", "agent:read")
         trigger = await TriggersService(self.session, self.role).get_trigger(trigger_id)
-        config = trigger.config
-        if trigger.kind != TriggerKind.OBJECT_STORAGE or not isinstance(
-            config, ObjectStorageTriggerConfigRead
-        ):
-            return TriggerStoppedEventsPage(items=[])
-        filters = [
-            EventOutbox.workspace_id == self.workspace_id,
-            EventOutbox.source_id == config.source_id,
-            EventOutbox.kind == TriggerKind.OBJECT_STORAGE.value,
-            EventOutbox.next_attempt_at.is_(None),
-            func.starts_with(EventOutbox.payload["key"].astext, config.key_prefix),
-        ]
-        # Paged on (received, occurrence key): the row ID comes from one
-        # sequence across every workspace, so it is never shown or used.
-        if params.cursor is not None:
-            received, occurrence_key = _decode_stopped_cursor(params.cursor, trigger.id)
-            filters.append(
-                tuple_(EventOutbox.created_at, EventOutbox.occurrence_key)
-                < tuple_(literal(received), literal(occurrence_key))
-            )
-        rows = (
-            (
-                await self.session.execute(
-                    select(
-                        EventOutbox.occurrence_key,
-                        EventOutbox.attempts,
-                        EventOutbox.last_error,
-                        EventOutbox.created_at,
-                        # Read only to blank its values out of the error.
-                        EventOutbox.payload,
-                    )
-                    .where(and_(*filters))
-                    .order_by(
-                        EventOutbox.created_at.desc(), EventOutbox.occurrence_key.desc()
-                    )
-                    .limit(params.limit + 1)
-                )
-            )
-            .tuples()
-            .all()
+        ctx = HandlerContext(
+            session=self.session, role=self.role, workspace_id=self.workspace_id
         )
-        has_more = len(rows) > params.limit
-        rows = rows[: params.limit]
-        events = [
-            TriggerStoppedEventRead(
-                attempts=attempts,
-                error=_stopped_error(last_error, payload),
-                created_at=created_at,
-            )
-            for _, attempts, last_error, created_at, payload in rows
-        ]
-        next_cursor = (
-            _encode_stopped_cursor(trigger.id, rows[-1][3], rows[-1][0])
-            if has_more
-            else None
-        )
-        return TriggerStoppedEventsPage(
-            items=events,
-            next_cursor=next_cursor,
-            has_more=has_more,
-            # Forward only: no previous cursor is issued.
-            has_previous=False,
-        )
+        return await get_handler(trigger.kind).list_stopped_events(ctx, trigger, params)
 
     async def run_origin(
         self,

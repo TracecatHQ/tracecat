@@ -10,11 +10,10 @@ source name.
 
 To add a source kind: an ``EventSourceKind`` value, a config model and union
 member here, its ingest path in ``tracecat.triggers.types``, and the trigger
-kinds that can read it in ``SOURCE_KINDS_BY_TRIGGER_KIND``. To add a trigger
-kind: a ``TriggerKind`` value, an input and a read model and their union
-members here, a detail table if it has settings, its source kinds in
-``SOURCE_KINDS_BY_TRIGGER_KIND``, and its cases in
-``tracecat.triggers.service`` (writing and reading its detail rows).
+handlers whose ``source_kinds`` include it. To add a trigger kind: a
+``TriggerKind`` value, an input and a read model and their union members here,
+a detail table if it has settings, and a ``TriggerHandler`` module registered
+in ``tracecat.triggers.handlers``.
 """
 
 from __future__ import annotations
