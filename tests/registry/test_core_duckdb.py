@@ -195,6 +195,37 @@ def test_thread_limit_scales_with_address_space_cap(
     assert _thread_limit() == expected
 
 
+@pytest.mark.parametrize(
+    ("address_space_mib", "nproc", "cpus", "expected"),
+    [
+        (None, 64, 128, 16),
+        (None, 64, 8, None),
+        (None, 96374, 14, None),
+        (None, 8, 16, 2),
+        (2048, 64, 128, 4),
+    ],
+)
+def test_thread_limit_respects_task_cap(
+    monkeypatch: pytest.MonkeyPatch,
+    address_space_mib: int | None,
+    nproc: int,
+    cpus: int,
+    expected: int | None,
+) -> None:
+    resource = duckdb_action.resource
+    infinity = resource.RLIM_INFINITY
+    address_space = infinity if address_space_mib is None else address_space_mib << 20
+
+    def getrlimit(which: int) -> tuple[int, int]:
+        if which == resource.RLIMIT_NPROC:
+            return (nproc, nproc)
+        return (address_space, address_space)
+
+    monkeypatch.setattr(resource, "getrlimit", getrlimit)
+    monkeypatch.setattr(duckdb_action.os, "cpu_count", lambda: cpus)
+    assert _thread_limit() == expected
+
+
 def test_connect_applies_thread_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(duckdb_action, "_thread_limit", lambda: 2)
     con = duckdb_action._connect()

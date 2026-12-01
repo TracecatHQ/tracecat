@@ -130,6 +130,8 @@ RUN set -eu; \
     /tmp/duckdb-legacy -c "SET extension_directory = '/usr/local/lib/duckdb/extensions';${install_args}"; \
     rm -rf /tmp/ddbext /tmp/duckdb-legacy; \
     printf '%s\n' \
+        "SET threads = 4;" \
+        "SET async_threads = 2;" \
         "SET extension_directories = ['/usr/local/lib/duckdb/extensions'];" \
         "LOAD httpfs;" \
         "LOAD inet;" \
