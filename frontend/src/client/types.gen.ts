@@ -16274,11 +16274,11 @@ export type WorkflowRunReadMinimal = {
    */
   execution_type?: ExecutionType
   /**
-   * Short workflow ID parsed from workflow execution ID.
+   * Short workflow ID parsed from workflow execution ID. Null for a run of a response action that runs a registry action.
    */
   workflow_id?: string | null
   /**
-   * Workflow title from workspace metadata when available.
+   * Workflow title from workspace metadata when available, or the title of the registry action a response action ran.
    */
   workflow_title?: string | null
   /**

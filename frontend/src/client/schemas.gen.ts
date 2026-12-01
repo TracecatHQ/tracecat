@@ -52894,7 +52894,8 @@ export const $WorkflowRunReadMinimal = {
         },
       ],
       title: "Workflow Id",
-      description: "Short workflow ID parsed from workflow execution ID.",
+      description:
+        "Short workflow ID parsed from workflow execution ID. Null for a run of a response action that runs a registry action.",
     },
     workflow_title: {
       anyOf: [
@@ -52906,7 +52907,8 @@ export const $WorkflowRunReadMinimal = {
         },
       ],
       title: "Workflow Title",
-      description: "Workflow title from workspace metadata when available.",
+      description:
+        "Workflow title from workspace metadata when available, or the title of the registry action a response action ran.",
     },
     workflow_alias: {
       anyOf: [

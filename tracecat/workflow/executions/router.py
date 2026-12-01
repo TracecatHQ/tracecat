@@ -20,7 +20,7 @@ from tracecat.auth.dependencies import (
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
-from tracecat.db.models import CaseTask, Workflow
+from tracecat.db.models import CaseTask, ResponseAction, Workflow
 from tracecat.dsl.common import (
     DSLInput,
     get_execution_type_from_search_attr,
@@ -323,9 +323,39 @@ async def _load_workflow_metadata_map(
     }
 
 
+async def _load_action_run_metadata_map(
+    *,
+    session: AsyncSession,
+    role: Role,
+    workflow_ids: list[WorkflowUUID],
+) -> dict[WorkflowIDShort, tuple[str, str]]:
+    """Title and action name of the response actions behind action runs.
+
+    A response action that runs a registry action runs as a one-step workflow
+    whose workflow ID is the response action's ID.
+    """
+    if role.workspace_id is None or not workflow_ids:
+        return {}
+
+    statement = select(
+        ResponseAction.id, ResponseAction.title, ResponseAction.action_name
+    ).where(
+        ResponseAction.workspace_id == role.workspace_id,
+        ResponseAction.id.in_(workflow_ids),
+        ResponseAction.action_name.is_not(None),
+    )
+    rows = (await session.execute(statement)).tuples().all()
+    return {
+        WorkflowUUID.new(action_id).short(): (title or action_name, action_name)
+        for action_id, title, action_name in rows
+        if action_name is not None
+    }
+
+
 def _to_workflow_run_read_minimal(
     execution: WorkflowExecution,
     workflow_metadata: dict[WorkflowIDShort, tuple[str, str | None]],
+    action_metadata: dict[WorkflowIDShort, tuple[str, str]] | None = None,
 ) -> WorkflowRunReadMinimal:
     workflow_id: WorkflowIDShort | None = None
     workflow_title: str | None = None
@@ -341,6 +371,11 @@ def _to_workflow_run_read_minimal(
         workflow_title, alias = metadata
         if alias:
             workflow_alias = alias
+    elif workflow_id and action_metadata and workflow_id in action_metadata:
+        # An action run has no workflow to open: name it after the action
+        # that ran and leave the workflow ID out
+        workflow_title, workflow_alias = action_metadata[workflow_id]
+        workflow_id = None
     return WorkflowRunReadMinimal.from_dataclass(
         execution,
         workflow_id=workflow_id,
@@ -508,8 +543,13 @@ async def search_workflow_executions(
         role=role,
         workflow_ids=page_workflow_ids,
     )
+    action_metadata = await _load_action_run_metadata_map(
+        session=session,
+        role=role,
+        workflow_ids=page_workflow_ids,
+    )
     items = [
-        _to_workflow_run_read_minimal(execution, workflow_metadata)
+        _to_workflow_run_read_minimal(execution, workflow_metadata, action_metadata)
         for execution in page.items
     ]
     return CursorPaginatedResponse(

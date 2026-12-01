@@ -39,7 +39,7 @@ function makeRun(
   } as WorkflowRunReadMinimal
 }
 
-function renderDrawer(runs: WorkflowRunReadMinimal[], actionTitle?: string) {
+function renderDrawer(runs: WorkflowRunReadMinimal[]) {
   mockUseRuns.mockReturnValue({
     runs,
     isLoading: false,
@@ -51,7 +51,6 @@ function renderDrawer(runs: WorkflowRunReadMinimal[], actionTitle?: string) {
   render(
     <CaseTaskWorkflowRunsDrawer
       task={{ id: "task-1", title: "Contain host" } as CaseTaskRead}
-      actionTitle={actionTitle}
       workspaceId="ws-1"
       open
       onOpenChange={jest.fn()}
@@ -72,10 +71,13 @@ describe("CaseTaskWorkflowRunsDrawer", () => {
   })
 
   it("names an action run after the action and leaves it unlinked", () => {
-    renderDrawer(
-      [makeRun({ id: "wf_synthetic/exec_9", workflow_title: null })],
-      "Reshape"
-    )
+    renderDrawer([
+      makeRun({
+        id: "wf_synthetic/exec_9",
+        workflow_id: null,
+        workflow_title: "Reshape",
+      }),
+    ])
 
     expect(screen.getByText("Reshape")).toBeInTheDocument()
     expect(screen.queryByText("Untitled workflow")).not.toBeInTheDocument()

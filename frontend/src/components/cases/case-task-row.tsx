@@ -677,11 +677,6 @@ function CaseTaskReadRow({
       </ContextMenu>
       <CaseTaskWorkflowRunsDrawer
         task={task}
-        actionTitle={
-          resolvedResponseAction?.kind === "action"
-            ? resolvedResponseAction.title
-            : null
-        }
         workspaceId={workspaceId}
         open={runsDrawerOpen}
         onOpenChange={setRunsDrawerOpen}

@@ -14,8 +14,6 @@ import { undoSlugify } from "@/lib/utils"
 /** Props for {@link CaseTaskWorkflowRunsDrawer}. */
 export interface CaseTaskWorkflowRunsDrawerProps {
   task: CaseTaskRead
-  /** Title of the task's action, when it runs an action rather than a workflow. */
-  actionTitle?: string | null
   workspaceId: string
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -28,7 +26,6 @@ export interface CaseTaskWorkflowRunsDrawerProps {
  */
 export function CaseTaskWorkflowRunsDrawer({
   task,
-  actionTitle,
   workspaceId,
   open,
   onOpenChange,
@@ -41,11 +38,7 @@ export function CaseTaskWorkflowRunsDrawer({
       description={task.title}
     >
       {open && (
-        <CaseTaskWorkflowRunsList
-          taskId={task.id}
-          actionTitle={actionTitle ?? null}
-          workspaceId={workspaceId}
-        />
+        <CaseTaskWorkflowRunsList taskId={task.id} workspaceId={workspaceId} />
       )}
     </CaseValueDrawer>
   )
@@ -53,11 +46,9 @@ export function CaseTaskWorkflowRunsDrawer({
 
 function CaseTaskWorkflowRunsList({
   taskId,
-  actionTitle,
   workspaceId,
 }: {
   taskId: string
-  actionTitle: string | null
   workspaceId: string
 }) {
   const {
@@ -100,11 +91,7 @@ function CaseTaskWorkflowRunsList({
       <ul className="flex flex-col py-1">
         {runs.map((run) => (
           <li key={`${run.id}:${run.run_id}`}>
-            <WorkflowRunLink
-              run={run}
-              actionTitle={actionTitle}
-              workspaceId={workspaceId}
-            />
+            <WorkflowRunLink run={run} workspaceId={workspaceId} />
           </li>
         ))}
       </ul>
@@ -150,18 +137,16 @@ function startedLabel(startTime: string): string {
 
 function WorkflowRunLink({
   run,
-  actionTitle,
   workspaceId,
 }: {
   run: WorkflowRunReadMinimal
-  actionTitle: string | null
   workspaceId: string
 }) {
-  // A run without a workflow title did not come from a workflow in this
-  // workspace: it is an action run, which has no execution view to open.
-  const isWorkflowRun = run.workflow_title != null
-  const href = isWorkflowRun ? executionHref(workspaceId, run) : null
-  const title = run.workflow_title ?? actionTitle ?? "Untitled workflow"
+  // The API names an action run after the action and gives it no workflow
+  // ID. A run with no title has nothing in this workspace left to open.
+  const href =
+    run.workflow_title != null ? executionHref(workspaceId, run) : null
+  const title = run.workflow_title ?? "Untitled workflow"
   const content = (
     <>
       <WorkflowExecutionStatusIcon
