@@ -28,7 +28,7 @@ from tracecat.agent.resources.names import resource_id_hash
 from tracecat.agent.resources.policy import (
     resource_rule_names,
     resource_tool_approvals,
-    stale_resource_rules,
+    without_stale_resource_rules,
 )
 from tracecat.agent.resources.tools import (
     ResourceToolBuild,
@@ -673,7 +673,7 @@ def test_rule_names_list_own_name_then_older_names_asking_first() -> None:
     ]
 
 
-def test_stale_resource_rules_match_generated_tools_by_id_hash() -> None:
+def test_without_stale_resource_rules_match_generated_tools_by_id_hash() -> None:
     bound_id, unbound_id = uuid.uuid4(), uuid.uuid4()
     bound = f"resource.table.renamed_{resource_id_hash(bound_id)}.search_rows"
     unbound = f"resource.table.alerts_{resource_id_hash(unbound_id)}.search_rows"
@@ -692,13 +692,16 @@ def test_stale_resource_rules_match_generated_tools_by_id_hash() -> None:
     write = read.model_copy(update={"access": ResourceAccess.WRITE})
 
     # Read access does not generate the write tool, so its rule is stale.
-    assert stale_resource_rules(approvals, [read]) == {
-        unbound,
-        wrong_kind,
-        write_tool,
+    assert without_stale_resource_rules(approvals, [read]) == {
+        bound: True,
+        "core.x": True,
     }
     # Any binding granting write keeps it.
-    assert stale_resource_rules(approvals, [read, write]) == {unbound, wrong_kind}
+    assert without_stale_resource_rules(approvals, [read, write]) == {
+        bound: True,
+        write_tool: True,
+        "core.x": True,
+    }
 
 
 @pytest.mark.anyio

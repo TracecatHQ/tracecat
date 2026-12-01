@@ -27,7 +27,7 @@ from tracecat.agent.resources.policy import (
     check_can_bind,
     newly_granted,
     resource_rule_names,
-    stale_resource_rules,
+    without_stale_resource_rules,
 )
 from tracecat.agent.resources.types import ResourceBinding, merge_resource_bindings
 from tracecat.agent.skill.types import SkillResources
@@ -237,7 +237,7 @@ class PresetResourceBindingService(BaseWorkspaceService):
             tool_approvals=(
                 None
                 if tool_approvals is None
-                else await self.without_stale_rules(tool_approvals, merged)
+                else without_stale_resource_rules(tool_approvals, merged)
             ),
             tool_count=resource_tool_count(merged),
         )
@@ -246,27 +246,26 @@ class PresetResourceBindingService(BaseWorkspaceService):
         self,
         approvals: Mapping[str, bool],
         bindings: Sequence[ResourceBinding],
-        skill_version_ids: Sequence[uuid.UUID] = (),
+        skill_version_ids: Sequence[uuid.UUID],
     ) -> dict[str, bool]:
         """``approvals`` minus resource tool rules for tools that ``bindings``
         and the skills' resources do not generate.
 
-        Saves drop them so a rule cannot revive when its tool comes back;
-        reads drop them because they stay stored until the next save.
+        Saves drop them so a rule cannot revive when its tool comes back.
         """
         if not any(resource_tool_key(name) for name in approvals):
             return dict(approvals)
-        if skill_version_ids:
-            bindings = [*bindings, *await self.skill_bindings(skill_version_ids)]
-        stale = stale_resource_rules(approvals, bindings)
-        return {name: rule for name, rule in approvals.items() if name not in stale}
+        return without_stale_resource_rules(
+            approvals, [*bindings, *await self.skill_bindings(skill_version_ids)]
+        )
 
     async def skill_bindings(
         self, skill_version_ids: Sequence[uuid.UUID]
     ) -> list[ResourceBinding]:
         """Resolve skill-declared resources to bindings; missing ones are omitted."""
-        declared, _ = await self._resolve_skill_references(skill_version_ids)
-        return merge_resource_bindings([binding for _, binding in declared])
+        return merge_resource_bindings(
+            *(await self._skill_bindings_by_version(skill_version_ids)).values()
+        )
 
     async def _skill_bindings_by_version(
         self, skill_version_ids: Sequence[uuid.UUID]

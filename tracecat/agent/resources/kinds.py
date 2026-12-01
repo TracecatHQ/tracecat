@@ -17,6 +17,7 @@ from tracecat.agent.resources.types import (
     ResourceBinding,
     ResourceOperation,
     ResourceToolGrant,
+    SkillReference,
 )
 from tracecat.agent.skill.types import SkillResources
 from tracecat.identifiers import WorkspaceID
@@ -63,14 +64,10 @@ async def resolve_skill_resources[OwnerT: Hashable](
     bindings: list[tuple[OwnerT, ResourceBinding]] = []
     unresolved: list[tuple[OwnerT, ResourceKind, str]] = []
     for kind, spec in RESOURCE_KINDS.items():
-        references = {
-            owner: declared
-            for owner, declared in (
-                (owner, spec.skill_references(owner_resources))
-                for owner, owner_resources in resources.items()
-            )
-            if declared
-        }
+        references: dict[OwnerT, list[SkillReference]] = {}
+        for owner, owner_resources in resources.items():
+            if declared := spec.skill_references(owner_resources):
+                references[owner] = declared
         if not references:
             continue
         ids = await spec.resolve_skill_references(

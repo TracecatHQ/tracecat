@@ -96,10 +96,10 @@ def resource_tool_approvals(
     return rules
 
 
-def stale_resource_rules(
+def without_stale_resource_rules(
     approvals: Mapping[str, bool], bindings: Collection[ResourceBinding]
-) -> set[str]:
-    """Resource tool rules for tools the merged bindings do not generate.
+) -> dict[str, bool]:
+    """``approvals`` minus resource tool rules for tools ``bindings`` do not generate.
 
     Matched per operation, so a write-to-read downgrade drops write tool rules.
     """
@@ -113,7 +113,7 @@ def stale_resource_rules(
         for operation in RESOURCE_KINDS[binding.kind].operations_for(binding.access)
     }
     return {
-        name
-        for name in approvals
-        if (key := resource_tool_key(name)) is not None and key not in generated
+        name: rule
+        for name, rule in approvals.items()
+        if (key := resource_tool_key(name)) is None or key in generated
     }
