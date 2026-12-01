@@ -2731,6 +2731,12 @@ class AgentSessionService(BaseWorkspaceService):
     ) -> MessageAdmission:
         """Read whether the session takes a new message, without refusing it."""
         entity_type = AgentSessionEntity(agent_session.entity_type)
+        if await self.has_pending_approvals(agent_session.id):
+            return MessageAdmission(
+                awaiting_approvals=True,
+                missing_entitlement=None,
+                entity_type=entity_type,
+            )
         # Only a caller-owned preparation clears the reservation
         # marker; a direct dispatch keeps it until the turn ends.
         # Refusing an adopted preparation would strand its committed
@@ -2752,7 +2758,7 @@ class AgentSessionService(BaseWorkspaceService):
             )
         )
         return MessageAdmission(
-            awaiting_approvals=await self.has_pending_approvals(agent_session.id),
+            awaiting_approvals=False,
             missing_entitlement=missing_entitlement,
             entity_type=entity_type,
         )
