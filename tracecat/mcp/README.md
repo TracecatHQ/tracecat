@@ -208,8 +208,9 @@ webhooks and case triggers that have a trigger row. A schedule's own runs need
 no link: Temporal stamps every run a schedule's action starts with its built-in
 `TemporalScheduledById`, so a schedule trigger lists all its runs, older ones
 included (workflow runs only, `workflow:read`, unless it has an agent target).
-A schedule with other targets starts every target through a starter workflow,
-and those runs carry `TracecatTriggerId`; the list reads both. `list_trigger_runs` reads those runs (root runs only); workflow runs also
+A schedule with other targets starts every target, its own workflow included,
+through a starter workflow, and those runs carry `TracecatTriggerId` instead;
+the list reads both. `list_trigger_runs` reads those runs (root runs only); workflow runs also
 need `workflow:read` and agent runs `agent:read`. Its filters only narrow
 that: `status` (a list of run states), `workflow_id` (that workflow's runs, so
 no agent runs) and `target_type` (`workflow` or `agent`). A run doesn't record

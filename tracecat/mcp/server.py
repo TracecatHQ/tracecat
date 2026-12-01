@@ -7240,8 +7240,10 @@ async def list_trigger_runs(
     Covers runs started since the `TracecatTriggerId` link shipped, by object
     storage triggers and by webhooks and case triggers listed in the Triggers
     tab. A schedule trigger lists every run its schedule started, older ones
-    included, found by Temporal's built-in `TemporalScheduledById`, plus the
-    runs of its other targets (linked by `TracecatTriggerId`). Needs
+    included: runs its schedule action started directly carry Temporal's
+    built-in `TemporalScheduledById`; once it has other targets, every target
+    run (its own workflow's included) is started by a starter workflow and
+    linked by `TracecatTriggerId`. Needs
     `trigger:read` and the trigger kind's read scope (`schedule:read` for
     schedules, `workflow:read` for webhooks and case triggers); workflow runs
     also need `workflow:read` and agent runs `agent:read`; with only one, only

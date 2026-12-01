@@ -282,7 +282,7 @@
 
   Child runs of a workflow run carry the link too but are left out.
 
-  Covers runs started since the `TracecatTriggerId` link shipped, by object storage triggers and by webhooks and case triggers listed in the Triggers tab. A schedule trigger lists every run its schedule started, older ones included, found by Temporal's built-in `TemporalScheduledById`, plus the runs of its other targets (linked by `TracecatTriggerId`). Needs `trigger:read` and the trigger kind's read scope (`schedule:read` for schedules, `workflow:read` for webhooks and case triggers); workflow runs also need `workflow:read` and agent runs `agent:read`; with only one, only that kind is listed. A schedule needs `workflow:read`; its agent runs (from agent targets) are listed too with `agent:read`.
+  Covers runs started since the `TracecatTriggerId` link shipped, by object storage triggers and by webhooks and case triggers listed in the Triggers tab. A schedule trigger lists every run its schedule started, older ones included: runs its schedule action started directly carry Temporal's built-in `TemporalScheduledById`; once it has other targets, every target run (its own workflow's included) is started by a starter workflow and linked by `TracecatTriggerId`. Needs `trigger:read` and the trigger kind's read scope (`schedule:read` for schedules, `workflow:read` for webhooks and case triggers); workflow runs also need `workflow:read` and agent runs `agent:read`; with only one, only that kind is listed. A schedule needs `workflow:read`; its agent runs (from agent targets) are listed too with `agent:read`.
 </ResponseField>
 
 <ResponseField name="list_trigger_stopped_events" type="tool">
