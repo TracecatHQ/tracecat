@@ -8381,9 +8381,11 @@ async def search_agent_sessions(
 ) -> CursorPaginatedResponse[AgentSessionSearchItem]:
     """Search the agent sessions shown on the Sessions page.
 
-    Each returned item includes ``status_group`` and, when started by a trigger
-    the caller can read, ``trigger`` (``id``, ``name``, and ``kind``; ``name``
-    and ``kind`` are null if the trigger was deleted).
+    Each returned item includes ``status_group`` and, for trigger-started
+    sessions when the caller has ``trigger:read``, ``trigger`` (``id``,
+    ``name``, and ``kind``). Live triggers also require their kind's read
+    scope and entitlement (omitted as null otherwise); deleted triggers return
+    ``id`` with null ``name`` and ``kind``.
 
     Args:
         workspace_id: The workspace ID.
@@ -8406,8 +8408,10 @@ async def search_agent_sessions(
         sort: asc or desc. Defaults to desc.
 
     Returns a paginated list of sessions, each with its ``status_group`` and,
-    when started by a trigger the caller can read, ``trigger`` (``id``,
-    ``name``, and ``kind``; ``name`` and ``kind`` are null if deleted).
+    for trigger-started sessions when the caller has ``trigger:read``,
+    ``trigger`` (``id``, ``name``, and ``kind``; live triggers also require
+    their kind's read scope and entitlement, while deleted triggers return
+    ``id`` with null ``name`` and ``kind``).
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

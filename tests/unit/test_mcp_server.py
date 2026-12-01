@@ -12255,25 +12255,34 @@ async def test_search_agent_sessions_returns_trigger_summary(
         items=[item], next_cursor=None, prev_cursor=None, has_more=False
     )
     list_items = AsyncMock(return_value=page)
+    expected_scopes = frozenset({"agent:read", "trigger:read", "schedule:read"})
     workspace_id = _saved_view_tool_env(
         monkeypatch,
         "AgentSessionSearchService",
         SimpleNamespace(),
-        frozenset({"agent:read", "trigger:read", "schedule:read"}),
+        expected_scopes,
     )
-    monkeypatch.setattr(
-        mcp_server,
-        "AgentSessionSearchService",
-        lambda session, role: SimpleNamespace(list_items=list_items),
-    )
+    constructed: list[tuple[Any, Role]] = []
+    db_session = SimpleNamespace()
+
+    def _build_service(session: Any, role: Role) -> Any:
+        constructed.append((session, role))
+        return SimpleNamespace(list_items=list_items)
+
+    monkeypatch.setattr(mcp_server, "AgentSessionSearchService", _build_service)
     monkeypatch.setattr(
         mcp_server,
         "get_async_session_context_manager",
-        lambda: _AsyncContext(SimpleNamespace()),
+        lambda: _AsyncContext(db_session),
     )
 
     result = await _tool(mcp_server.search_agent_sessions)(workspace_id=workspace_id)
 
+    assert len(constructed) == 1
+    passed_session, passed_role = constructed[0]
+    assert passed_session is db_session
+    assert passed_role.workspace_id == workspace_id
+    assert passed_role.scopes == expected_scopes
     assert len(result.items) == 1
     assert result.items[0].trigger == TriggerSummary(
         id=trigger_id,
