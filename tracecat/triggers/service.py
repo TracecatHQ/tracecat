@@ -966,12 +966,20 @@ class TriggersService(BaseWorkspaceService):
         return binding
 
     async def _workflow_target(self, workflow_id: AnyWorkflowID) -> uuid.UUID:
+        """The bound workflow's ID, with a key share on its row until commit.
+
+        Taken before the binding row is written, so a write waiting on the
+        workflow (such as a Git sync holding it) holds no lock on the
+        trigger yet, and the two cannot wait on each other in a cycle.
+        """
         workflow_uuid = WorkflowUUID.new(workflow_id)
         found = await self.session.scalar(
-            select(Workflow.id).where(
+            select(Workflow.id)
+            .where(
                 Workflow.workspace_id == self.workspace_id,
                 Workflow.id == workflow_uuid,
             )
+            .with_for_update(read=True, key_share=True)
         )
         if found is None:
             raise _not_found("Workflow")

@@ -38,6 +38,7 @@ with workflow.unsafe.imports_passed_through():
     from tracecat.db.models import Schedule, Trigger, TriggerBinding, Workspace
     from tracecat.dsl.client import get_temporal_client
     from tracecat.logger import logger
+    from tracecat.sanitization import redact_sensitive_text
     from tracecat.tiers.access import is_org_entitled
     from tracecat.tiers.enums import Entitlement
     from tracecat.triggers.chain import extend_trigger_chain
@@ -78,7 +79,10 @@ AGENT_SCHEDULE_NOTICE = (
 START_TIMEOUT_SECONDS = 30.0
 """A start still unanswered after this fails the attempt; the retry is safe."""
 MAX_CONCURRENT_STARTS = 16
-ACTIVITY_TIMEOUT = timedelta(minutes=5)
+ACTIVITY_TIMEOUT = timedelta(minutes=2)
+"""Bounds how long one fire holds a background-queue activity slot, which the
+trigger dispatchers share. Starts normally take well under a second; at the
+30 s start cap this still fits four rounds of 16 starts."""
 # The outbox's numbers: 60 s doubling to 1 h, 8 attempts, about 2 hours.
 # Each retry is a billed Temporal action, hence the cap.
 RETRY_POLICY = RetryPolicy(
@@ -112,6 +116,14 @@ class ScheduleTriggerWorkflow:
             start_to_close_timeout=ACTIVITY_TIMEOUT,
             retry_policy=RETRY_POLICY,
         )
+
+
+def _error_text(error: BaseException) -> str:
+    """An error for logs, with credentials redacted, as the dispatcher logs it.
+
+    Provider and HTTP errors can echo part of an API key or a signed URL.
+    """
+    return redact_sensitive_text(f"{type(error).__name__}: {error}")
 
 
 def occurrence_key(scheduled_at: datetime) -> str:
@@ -185,7 +197,7 @@ async def start_schedule_targets(input: StartScheduleTargetsInput) -> int:
             log.warning(
                 "Schedule target failed to start; the fire will retry",
                 binding_id=str(target.binding_id),
-                error=f"{type(result).__name__}: {result}",
+                error=_error_text(result),
             )
             errors.append(f"binding {target.binding_id}: {type(result).__name__}")
         elif result != "dropped":
@@ -331,7 +343,7 @@ async def _start(
         except PERMANENT_START_ERRORS as e:
             log.error(
                 "Dropping schedule target that cannot start",
-                error=f"{type(e).__name__}: {e}",
+                error=_error_text(e),
             )
             return "dropped"
 
