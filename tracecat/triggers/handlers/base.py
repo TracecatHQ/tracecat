@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
+from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import (
     EventOutbox,
     EventSource,
@@ -95,13 +96,30 @@ class RunsQueryFilter:
 
     Most kinds match on the custom ``TracecatTriggerId`` search attribute
     (which may not exist on older namespaces yet). Schedules match on
-    Temporal's built-in ``TemporalScheduledById`` instead and currently start
-    workflow runs only.
+    Temporal's built-in ``TemporalScheduledById``, and also on
+    ``TracecatTriggerId`` when the namespace has it: a schedule with targets
+    other than its own workflow starts its runs through the starter workflow,
+    which links them to the trigger instead.
     """
 
     scheduled_by: ScheduleUUID | None = None
     workflows_only: bool = False
+    """The kind's runs need ``workflow:read`` (a schedule's own runs are
+    workflow runs); agent runs are added for a caller with ``agent:read``."""
     allow_missing_search_attr: bool = True
+
+
+async def lock_trigger_config(session: AsyncSession, workspace_id: uuid.UUID) -> None:
+    """Serialize a workspace's trigger config writes until the transaction ends.
+
+    ``TriggersService`` takes it before every write that checks or changes a
+    trigger's targets; anything that acts on those targets outside it, such as
+    a schedule's action switch after commit, takes it too.
+    """
+    await pg_advisory_xact_lock(
+        session,
+        derive_lock_key_from_parts("tracecat.triggers.config", str(workspace_id)),
+    )
 
 
 class TriggerHandler(Protocol):
@@ -149,6 +167,9 @@ class TriggerHandler(Protocol):
 
     @property
     def fixed_target_message(self) -> str | None: ...
+
+    @property
+    def targets_locked_message(self) -> str | None: ...
 
     @property
     def trigger_type(self) -> TriggerType: ...
@@ -204,6 +225,10 @@ class BaseTriggerHandler:
     receive_scope: str | None = None
     source_kinds: frozenset[EventSourceKind] = frozenset()
     fixed_target_message: str | None = None
+    targets_locked_message: str | None = None
+    """Set when the kind's targets are fixed without ``trigger_targets``: the
+    refusal an organization without it gets for a binding change, as before
+    the kind could start other targets."""
     agent_event_notice: str | None = None
 
     async def delete(self, ctx: HandlerContext, trigger: Trigger) -> None:

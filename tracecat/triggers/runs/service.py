@@ -60,7 +60,11 @@ from tracecat.workflow.executions.enums import (
     WorkflowExecutionStatusLiteral,
 )
 from tracecat.workflow.executions.schemas import WorkflowExecutionRelationFilter
-from tracecat.workflow.executions.service import WorkflowExecutionsService
+from tracecat.workflow.executions.service import (
+    WorkflowExecutionsPage,
+    WorkflowExecutionsService,
+)
+from tracecat.workflow.executions.trigger_link import trigger_id_registered
 
 DSL_WORKFLOW_TYPE = "DSLWorkflow"
 """Workflow runs; every other type a trigger starts is an agent turn."""
@@ -106,7 +110,8 @@ class TriggerRunsService(BaseWorkspaceService):
         Root runs only; a workflow run's child runs inherit the attribute and
         are left out. Workflow runs need ``workflow:read`` and agent runs
         ``agent:read``; with one of them the page holds only that kind. A
-        schedule starts workflow runs only, so it needs ``workflow:read``.
+        schedule needs ``workflow:read``, and lists its agent runs too for a
+        caller with ``agent:read``.
 
         The filters narrow the same query and never widen it: ``statuses``
         keeps runs in any of those states, ``workflow_id`` keeps that
@@ -124,9 +129,11 @@ class TriggerRunsService(BaseWorkspaceService):
         trigger = await TriggersService(self.session, self.role).get_trigger(trigger_id)
         query_filter = get_handler(trigger.kind).runs_query_filter(trigger.config)
         if query_filter.workflows_only:
-            # A schedule starts workflow runs only.
+            # A schedule needs workflow:read, as before it could start agents;
+            # the agent runs its starter started are listed when readable.
             check_scopes(self.role, "workflow:read")
-            workflows, agents = True, False
+            workflows = True
+            agents = has_scope(self.role.scopes or frozenset(), "agent:read")
         else:
             workflows = has_scope(self.role.scopes or frozenset(), "workflow:read")
             agents = has_scope(self.role.scopes or frozenset(), "agent:read")
@@ -153,16 +160,31 @@ class TriggerRunsService(BaseWorkspaceService):
         )
         try:
             if query_filter.scheduled_by is not None:
-                # Temporal stamps every run a schedule starts with the
-                # schedule's ID, so runs from before trigger links are found too.
-                page = await executions.list_executions_paginated(
-                    pagination=params,
-                    scheduled_by=query_filter.scheduled_by,
-                    workflow_types=workflow_types,
-                    workflow_id=workflow_id,
-                    statuses=statuses,
-                    relation=WorkflowExecutionRelationFilter.ROOT,
-                )
+                # Temporal stamps every run a schedule's action starts with
+                # the schedule's ID, so runs from before trigger links are
+                # found too. Runs the starter workflow started carry the
+                # trigger's ID instead, once the namespace has it.
+                linked = await trigger_id_registered(await get_temporal_client())
+
+                async def _schedule_page(*, linked: bool) -> WorkflowExecutionsPage:
+                    return await executions.list_executions_paginated(
+                        pagination=params,
+                        scheduled_by=query_filter.scheduled_by,
+                        trigger_id=trigger.id if linked else None,
+                        workflow_types=workflow_types,
+                        workflow_id=workflow_id,
+                        statuses=statuses,
+                        relation=WorkflowExecutionRelationFilter.ROOT,
+                    )
+
+                try:
+                    page = await _schedule_page(linked=linked)
+                except ValueError:
+                    # A cursor is tied to its query. One issued before the
+                    # namespace had TracecatTriggerId continues in that mode.
+                    if params.cursor is None or not linked:
+                        raise
+                    page = await _schedule_page(linked=False)
             else:
                 page = await executions.list_executions_paginated(
                     pagination=params,

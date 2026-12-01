@@ -10976,6 +10976,54 @@ async def test_trigger_tool_reports_service_errors(
 
 
 @pytest.mark.anyio
+async def test_schedule_targets_use_the_binding_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A schedule's other targets go through the service, refusals included."""
+    from tracecat.triggers.enums import TriggerErrorCode
+    from tracecat.triggers.handlers.schedule import _SCHEDULE_TARGET_FIXED
+
+    trigger_id = uuid.uuid4()
+    target = mcp_server.TriggerBindingCreate.model_validate(
+        {
+            "target": {
+                "type": "agent",
+                "agent_preset_id": str(uuid.uuid4()),
+                "instruction": "Summarize the night",
+            }
+        }
+    ).target
+    binding = SimpleNamespace(id=uuid.uuid4())
+    read = SimpleNamespace(id=binding.id)
+    create_binding = AsyncMock(return_value=binding)
+    _patch_triggers(
+        monkeypatch,
+        create_binding=create_binding,
+        read_binding=AsyncMock(return_value=read),
+    )
+
+    result = await _call_trigger_tool(
+        "create_trigger_binding", trigger_id=str(trigger_id), target=target
+    )
+
+    assert result is read
+    create_binding.assert_awaited_once_with(
+        trigger_id,
+        mcp_server.TriggerBindingCreate(
+            target=target, status=mcp_server.TriggerStatus.ONLINE
+        ),
+    )
+
+    # Without trigger_targets the service keeps today's refusal.
+    locked = mcp_server.TriggerError(TriggerErrorCode.INVALID, _SCHEDULE_TARGET_FIXED)
+    _patch_triggers(monkeypatch, create_binding=AsyncMock(side_effect=locked))
+    with pytest.raises(ToolError, match="runs its schedule's workflow only"):
+        await _call_trigger_tool(
+            "create_trigger_binding", trigger_id=str(trigger_id), target=target
+        )
+
+
+@pytest.mark.anyio
 async def test_trigger_run_tools_read_through_the_runs_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

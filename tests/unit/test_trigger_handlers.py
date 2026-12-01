@@ -105,7 +105,17 @@ def test_handler_static_metadata_matches_each_kind() -> None:
         assert handler.entitlement is entitlement
         assert handler.read_scope == read_scope
         assert handler.source_kinds == source_kinds
-        assert (handler.fixed_target_message is not None) is has_fixed_target
+        # Fixed always, or fixed until the plan has ``trigger_targets``.
+        fixed = (
+            handler.fixed_target_message is not None
+            or handler.targets_locked_message is not None
+        )
+        assert fixed is has_fixed_target
+        # A schedule's targets are fixed only without the plan feature.
+        locked_only = kind is TriggerKind.SCHEDULE
+        assert (handler.targets_locked_message is not None) is locked_only
+        if locked_only:
+            assert handler.fixed_target_message is None
         assert handler.trigger_type is trigger_type
         assert handler.agent_event_notice == agent_notice
 

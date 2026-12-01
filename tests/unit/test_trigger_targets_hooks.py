@@ -10,8 +10,9 @@ and a hook that raises refuses the change.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -206,6 +207,22 @@ def _bind(workflow_id: uuid.UUID) -> TriggerBindingCreate:
 _KINDS = pytest.mark.parametrize("kind", list(_HOOK_BY_KIND))
 
 
+@contextlib.contextmanager
+def _refused_without_trigger_targets(kind: TriggerKind) -> Iterator[None]:
+    """How a kind refuses a live target change without ``trigger_targets``.
+
+    A schedule keeps the refusal it gave before it could start other targets;
+    other kinds name the missing plan feature.
+    """
+    if kind is TriggerKind.SCHEDULE:
+        with pytest.raises(TriggerError, match="runs its schedule's workflow only"):
+            yield
+        return
+    with pytest.raises(EntitlementRequired) as e:
+        yield
+    assert e.value.entitlement == Entitlement.TRIGGER_TARGETS.value
+
+
 @_KINDS
 async def test_the_own_workflow_target_cannot_be_changed_or_removed(
     session: AsyncSession,
@@ -246,16 +263,18 @@ async def test_another_target_needs_trigger_targets_to_start(
     trigger_id, _, other = await _trigger(session, triggers, kind)
     before = await _bindings(session, trigger_id)
 
-    with pytest.raises(EntitlementRequired) as e:
+    with _refused_without_trigger_targets(kind):
         await triggers.create_binding(trigger_id, _bind(other))
-    assert e.value.entitlement == Entitlement.TRIGGER_TARGETS.value
     assert await _bindings(session, trigger_id) == before
     assert hook_calls == []
 
     entitlements.trigger_targets = True
     binding = await triggers.create_binding(trigger_id, _bind(other))
     binding_id = binding.id
-    assert await _bindings(session, trigger_id) == [*before, (other, "online")]
+    # Bindings made in quick succession can share a created_at.
+    assert sorted(await _bindings(session, trigger_id), key=str) == sorted(
+        [*before, (other, "online")], key=str
+    )
     assert hook_calls == [
         TargetsChange(
             trigger_id=trigger_id,
@@ -286,7 +305,7 @@ async def test_without_trigger_targets_other_targets_can_still_stop(
     await triggers.update_binding(
         trigger_id, binding_id, TriggerBindingUpdate(status=TriggerStatus.OFFLINE)
     )
-    with pytest.raises(EntitlementRequired):
+    with _refused_without_trigger_targets(kind):
         await triggers.update_binding(
             trigger_id, binding_id, TriggerBindingUpdate(status=TriggerStatus.ONLINE)
         )

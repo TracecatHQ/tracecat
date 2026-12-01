@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import datetime, timedelta
 from html import escape
 from typing import Any
 
@@ -223,6 +224,8 @@ async def start_workflow_target(
     payload: TriggerInputs | None,
     trigger_type: TriggerType,
     trigger_chain: Sequence[uuid.UUID] = (),
+    time_anchor: datetime | None = None,
+    execution_timeout: timedelta | None = None,
 ) -> StartOutcome:
     """Start one workflow target with a fixed execution ID.
 
@@ -238,11 +241,21 @@ async def start_workflow_target(
         trigger_type: The trigger type recorded on the run.
         trigger_chain: The run's trigger chain (``tracecat.triggers.chain``),
             the firing trigger last; empty for a kind that starts no chain.
+        time_anchor: The run's logical start time, such as a schedule fire's
+            scheduled time. Defaults per trigger type.
+        execution_timeout: Overrides the workflow's own timeout setting, as a
+            schedule's ``timeout`` does.
 
     Returns:
         ``started``, or ``already_started`` if Temporal already has a run
         with this ID.
     """
+    # Passed only when set, so other kinds' starts keep their exact call.
+    schedule_kwargs: dict[str, Any] = {}
+    if time_anchor is not None:
+        schedule_kwargs["time_anchor"] = time_anchor
+    if execution_timeout is not None:
+        schedule_kwargs["execution_timeout"] = execution_timeout
     try:
         await executions.create_workflow_execution_wait_for_start(
             dsl=published.dsl,
@@ -253,6 +266,7 @@ async def start_workflow_target(
             registry_lock=published.registry_lock,
             trigger_id=target.trigger_id,
             trigger_chain=trigger_chain,
+            **schedule_kwargs,
         )
     except WorkflowAlreadyStartedError:
         return "already_started"
