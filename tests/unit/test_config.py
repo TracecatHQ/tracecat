@@ -882,7 +882,16 @@ def test_managed_sns_allowed_regions_rejects_invalid_values(
 
 @pytest.mark.parametrize(
     "raw_prefix",
-    ["*", "tracecat-*", "tracecat:ingest", "-leading", "prefix.fifo", "a" * 65],
+    [
+        "a",
+        "short",
+        "*",
+        "tracecat-*",
+        "tracecat:ingest",
+        "-leading",
+        "prefix.fifo",
+        "a" * 65,
+    ],
 )
 def test_managed_sns_topic_prefix_rejects_invalid_values(
     monkeypatch: pytest.MonkeyPatch, raw_prefix: str
@@ -957,4 +966,5 @@ def test_managed_sns_env_is_wired_to_deployments() -> None:
             assert var_name in tf_source, f"{tf}: {var_name}"
     iam_tf = (fargate / "modules/ecs/iam.tf").read_text()
     assert 'resource "aws_iam_policy" "managed_sns_access"' in iam_tf
+    assert 'resource "aws_iam_role" "api_managed_sns_task"' in iam_tf
     assert "count       = var.managed_sns_enabled ? 1 : 0" in iam_tf

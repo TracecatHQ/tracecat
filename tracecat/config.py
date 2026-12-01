@@ -1723,9 +1723,10 @@ a workflow that writes under the prefix it watches.
 # of SNS_TOPIC_ARN_PATTERN in tracecat/triggers/schemas.py.
 _AWS_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d$")
 # Standard SNS topic names allow 1..256 ASCII letters, digits, hyphens, and
-# underscores. Capping the prefix at 64 characters leaves room for a generated
-# suffix and blocks ARN wildcards or delimiters (`*`, `:`, `/`).
-_MANAGED_SNS_TOPIC_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+# underscores. Requiring 6..64 characters prevents overly broad IAM ARN prefixes
+# (such as a single character), leaves room for a generated suffix, and blocks
+# ARN wildcards or delimiters (`*`, `:`, `/`).
+_MANAGED_SNS_TOPIC_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$")
 
 
 def _parse_managed_sns_allowed_regions() -> tuple[str, ...]:
@@ -1754,7 +1755,7 @@ def _parse_managed_sns_topic_prefix() -> str:
     prefix = raw_value.strip()
     if not _MANAGED_SNS_TOPIC_PREFIX_RE.fullmatch(prefix):
         raise ValueError(
-            "TRACECAT__MANAGED_SNS_TOPIC_PREFIX must be 1 to 64 ASCII letters, "
+            "TRACECAT__MANAGED_SNS_TOPIC_PREFIX must be 6 to 64 ASCII letters, "
             "digits, hyphens, or underscores starting with a letter or digit "
             f"(got {prefix!r})"
         )

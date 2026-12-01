@@ -46,7 +46,8 @@ run "managed_sns_disabled_by_default" {
   plan_options {
     target = [
       aws_iam_policy.managed_sns_access,
-      aws_iam_role_policy_attachment.api_worker_task_managed_sns,
+      aws_iam_role.api_managed_sns_task,
+      aws_iam_role_policy_attachment.api_managed_sns_task_managed_sns,
     ]
   }
 
@@ -56,7 +57,12 @@ run "managed_sns_disabled_by_default" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy_attachment.api_worker_task_managed_sns) == 0
+    condition     = length(aws_iam_role.api_managed_sns_task) == 0
+    error_message = "Dedicated managed SNS task role must not be created when managed_sns_enabled is false."
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy_attachment.api_managed_sns_task_managed_sns) == 0
     error_message = "Managed SNS IAM policy must not be attached when managed_sns_enabled is false."
   }
 }
@@ -67,7 +73,8 @@ run "managed_sns_enabled_attaches_scoped_iam_policy" {
   plan_options {
     target = [
       aws_iam_policy.managed_sns_access,
-      aws_iam_role_policy_attachment.api_worker_task_managed_sns,
+      aws_iam_role.api_managed_sns_task,
+      aws_iam_role_policy_attachment.api_managed_sns_task_managed_sns,
     ]
   }
 
@@ -84,8 +91,13 @@ run "managed_sns_enabled_attaches_scoped_iam_policy" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy_attachment.api_worker_task_managed_sns) == 1
-    error_message = "Managed SNS IAM policy must be attached to api_worker_task when enabled."
+    condition     = length(aws_iam_role.api_managed_sns_task) == 1
+    error_message = "Dedicated managed SNS task role must be created when managed_sns_enabled is true."
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy_attachment.api_managed_sns_task_managed_sns) == 1
+    error_message = "Managed SNS IAM policy must be attached to api_managed_sns_task when enabled."
   }
 
   assert {
@@ -118,9 +130,10 @@ run "managed_sns_enabled_attaches_scoped_iam_policy" {
     condition = anytrue([
       for stmt in jsondecode(aws_iam_policy.managed_sns_access[0].policy).Statement :
       stmt.Action == ["sns:Subscribe"] &&
-      try(stmt.Condition.StringEquals["sns:Protocol"], "") == "https"
+      try(stmt.Condition.StringEquals["sns:Protocol"], "") == "https" &&
+      try(stmt.Condition.StringLike["sns:Endpoint"], "") == "https://app.example.com/api/ingest/sns/*"
     ])
-    error_message = "sns:Subscribe must require sns:Protocol = https."
+    error_message = "sns:Subscribe must restrict sns:Protocol to https and sns:Endpoint to this deployment's /ingest/sns/* URL."
   }
 }
 
@@ -130,6 +143,7 @@ run "managed_sns_default_env_values_are_safe" {
   plan_options {
     target = [
       aws_ecs_task_definition.api_task_definition,
+      aws_ecs_task_definition.background_worker_task_definition,
     ]
   }
 
@@ -172,13 +186,15 @@ run "managed_sns_default_env_values_are_safe" {
   }
 }
 
-run "managed_sns_env_reaches_api_background_worker_and_mcp_only" {
+run "managed_sns_env_and_role_isolation" {
   command = apply
 
   plan_options {
     target = [
       aws_ecs_task_definition.api_task_definition,
       aws_ecs_task_definition.background_worker_task_definition,
+      aws_ecs_task_definition.worker_task_definition,
+      aws_ecs_task_definition.agent_worker_task_definition,
       aws_ecs_task_definition.mcp_task_definition,
       aws_ecs_task_definition.executor_task_definition,
     ]
@@ -192,6 +208,18 @@ run "managed_sns_env_reaches_api_background_worker_and_mcp_only" {
     managed_sns_max_sources_per_workspace = 40
   }
 
+  override_resource {
+    target = aws_iam_role.api_worker_task
+    values = {
+      arn = "arn:aws:iam::123456789012:role/TracecatAPIWorkerTaskRole"
+    }
+  }
+  override_resource {
+    target = aws_iam_role.api_managed_sns_task[0]
+    values = {
+      arn = "arn:aws:iam::123456789012:role/TracecatAPIManagedSNSTaskRole"
+    }
+  }
   override_resource {
     target = aws_db_instance.core_database
     values = {
@@ -232,6 +260,17 @@ run "managed_sns_env_reaches_api_background_worker_and_mcp_only" {
     )
     error_message = "Managed SNS env vars must reach api, background-worker, and mcp (normalized), and not executor."
   }
+
+  assert {
+    condition = (
+      aws_iam_role.api_managed_sns_task[0].arn != aws_iam_role.api_worker_task.arn &&
+      aws_ecs_task_definition.api_task_definition.task_role_arn == aws_iam_role.api_managed_sns_task[0].arn &&
+      aws_ecs_task_definition.background_worker_task_definition.task_role_arn == aws_iam_role.api_managed_sns_task[0].arn &&
+      aws_ecs_task_definition.worker_task_definition.task_role_arn == aws_iam_role.api_worker_task.arn &&
+      aws_ecs_task_definition.agent_worker_task_definition.task_role_arn == aws_iam_role.api_worker_task.arn
+    )
+    error_message = "Only api and background-worker may assume api_managed_sns_task; worker and agent-worker must remain on api_worker_task."
+  }
 }
 
 run "reject_wildcard_topic_prefix" {
@@ -243,6 +282,20 @@ run "reject_wildcard_topic_prefix" {
 
   variables {
     managed_sns_topic_prefix = "tracecat-*"
+  }
+
+  expect_failures = [var.managed_sns_topic_prefix]
+}
+
+run "reject_short_topic_prefix" {
+  command = plan
+
+  plan_options {
+    target = [aws_iam_policy.managed_sns_access]
+  }
+
+  variables {
+    managed_sns_topic_prefix = "a"
   }
 
   expect_failures = [var.managed_sns_topic_prefix]

@@ -43,12 +43,12 @@ Set `executor_deny_same_account_assume_role = false` only for a single-account s
 
 Not yet active: this module wires the settings and scoped IAM policy for platform-owned SNS topics ahead of runtime provisioning.
 
-- `managed_sns_enabled` (default `false`): attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to `<iam_name_prefix>APIWorkerTaskRole` only when `true`.
+- `managed_sns_enabled` (default `false`): creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to it (leaving `worker` and `agent-worker` on `<iam_name_prefix>APIWorkerTaskRole` without SNS permissions).
 - `managed_sns_allowed_regions` (default `[]`): AWS region codes passed as `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` (empty allows no regions).
-- `managed_sns_topic_prefix` (default `"tracecat-ingest-"`): topic name prefix used for both `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and the IAM resource ARN `arn:<partition>:sns:*:<account>:<prefix>*`.
+- `managed_sns_topic_prefix` (default `"tracecat-ingest-"`): 6 to 64 character topic name prefix used for both `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and the IAM resource ARN `arn:<partition>:sns:*:<account>:<prefix>*`. Give each stack in the same AWS account a unique prefix that does not overlap another stack's prefix.
 - `managed_sns_max_sources_per_workspace` (default `25`): per-workspace cap passed as `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE`.
 
-The IAM policy grants `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic`, `sns:TagResource`, `sns:ConfirmSubscription`, and `sns:Subscribe` (restricted to `sns:Protocol = https`) on `arn:<partition>:sns:*:<account>:<prefix>*` only, with no wildcard resource statement. Bring-your-own SNS event sources (`aws_sns`) need none of these settings.
+The IAM policy grants `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic`, `sns:TagResource`, `sns:ConfirmSubscription`, and `sns:Subscribe` (restricted to `sns:Protocol = https` and `sns:Endpoint = https://<domain_name>/api/ingest/sns/*`) on the prefix-scoped ARN `arn:<partition>:sns:*:<account>:<prefix>*` only, with no account-wide `Resource: "*"` statement. Bring-your-own SNS event sources (`aws_sns`) need none of these settings.
 
 ## Default sizing
 

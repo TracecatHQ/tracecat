@@ -212,7 +212,8 @@ resource "aws_iam_policy" "temporal_payload_encryption_keyring_access" {
 }
 
 # Platform-owned SNS topic permissions for managed object storage event sources.
-# Attached to api_worker_task only when var.managed_sns_enabled is true.
+# Attached to the dedicated api_managed_sns_task role (used only by api and
+# background-worker) when var.managed_sns_enabled is true.
 # Every action here supports the SNS `topic` resource type in the AWS Service
 # Authorization Reference and is scoped to this account's managed topic prefix.
 # sns:ConfirmSubscription is included because AuthenticateOnUnsubscribe=true
@@ -255,6 +256,9 @@ resource "aws_iam_policy" "managed_sns_access" {
         Condition = {
           StringEquals = {
             "sns:Protocol" = "https"
+          }
+          StringLike = {
+            "sns:Endpoint" = "${local.public_api_url}/ingest/sns/*"
           }
         }
       },
@@ -393,10 +397,61 @@ resource "aws_iam_role_policy_attachment" "api_worker_task_temporal_payload_encr
   role       = aws_iam_role.api_worker_task.name
 }
 
-resource "aws_iam_role_policy_attachment" "api_worker_task_managed_sns" {
+# Dedicated task role for api and background-worker when managed SNS is enabled.
+# Keeps SNS topic mutation and deletion permissions off regular workflow worker
+# and agent-worker tasks, which remain on api_worker_task.
+resource "aws_iam_role" "api_managed_sns_task" {
+  count                = var.managed_sns_enabled ? 1 : 0
+  permissions_boundary = var.iam_role_permissions_boundary
+  name                 = "${var.iam_name_prefix}APIManagedSNSTaskRole"
+  assume_role_policy   = data.aws_iam_policy_document.assume_role.json
+}
+
+resource "aws_iam_role_policy" "api_managed_sns_task_db_access" {
+  count = var.managed_sns_enabled ? 1 : 0
+  name  = "${var.iam_name_prefix}APIManagedSNSDBAccessPolicy"
+  role  = aws_iam_role.api_managed_sns_task[0].id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "rds-db:connect",
+          "secretsmanager:GetSecretValue"
+        ]
+        Resource = [
+          "${aws_db_instance.core_database.arn}/postgres",
+          aws_db_instance.core_database.master_user_secret[0].secret_arn,
+        ]
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "api_managed_sns_task_s3" {
+  count      = var.managed_sns_enabled ? 1 : 0
+  policy_arn = aws_iam_policy.s3_blob_access.arn
+  role       = aws_iam_role.api_managed_sns_task[0].name
+}
+
+resource "aws_iam_role_policy_attachment" "api_managed_sns_task_redis" {
+  count      = var.managed_sns_enabled ? 1 : 0
+  policy_arn = aws_iam_policy.redis_iam_access.arn
+  role       = aws_iam_role.api_managed_sns_task[0].name
+}
+
+resource "aws_iam_role_policy_attachment" "api_managed_sns_task_temporal_payload_encryption_keyring" {
+  count      = var.managed_sns_enabled && var.temporal_payload_encryption_keyring_arn != null ? 1 : 0
+  policy_arn = aws_iam_policy.temporal_payload_encryption_keyring_access[0].arn
+  role       = aws_iam_role.api_managed_sns_task[0].name
+}
+
+resource "aws_iam_role_policy_attachment" "api_managed_sns_task_managed_sns" {
   count      = var.managed_sns_enabled ? 1 : 0
   policy_arn = aws_iam_policy.managed_sns_access[0].arn
-  role       = aws_iam_role.api_worker_task.name
+  role       = aws_iam_role.api_managed_sns_task[0].name
 }
 
 resource "aws_iam_role" "executor_task" {

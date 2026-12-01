@@ -1112,7 +1112,7 @@ variable "alb_log_bucket_name" {
 ### Managed SNS event sources
 
 variable "managed_sns_enabled" {
-  description = "Enable platform-owned SNS topics for managed object storage event sources (TRACECAT__MANAGED_SNS_ENABLED). Attaches a scoped SNS IAM policy to the API/worker task role."
+  description = "Enable platform-owned SNS topics for managed object storage event sources (TRACECAT__MANAGED_SNS_ENABLED). Attaches a scoped SNS IAM policy to a dedicated task role used only by api and background-worker."
   type        = bool
   default     = false
   nullable    = false
@@ -1133,14 +1133,14 @@ variable "managed_sns_allowed_regions" {
 }
 
 variable "managed_sns_topic_prefix" {
-  description = "Name prefix for platform-owned SNS topics (TRACECAT__MANAGED_SNS_TOPIC_PREFIX) and the IAM topic ARN pattern."
+  description = "Name prefix for platform-owned SNS topics (TRACECAT__MANAGED_SNS_TOPIC_PREFIX) and the IAM topic ARN pattern. Use a unique, non-overlapping prefix for each stack sharing an AWS account."
   type        = string
   default     = "tracecat-ingest-"
   nullable    = false
 
   validation {
-    condition     = length(var.managed_sns_topic_prefix) >= 1 && length(var.managed_sns_topic_prefix) <= 64 && can(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$", var.managed_sns_topic_prefix))
-    error_message = "managed_sns_topic_prefix must be 1 to 64 ASCII letters, digits, hyphens, or underscores starting with a letter or digit."
+    condition     = length(var.managed_sns_topic_prefix) >= 6 && length(var.managed_sns_topic_prefix) <= 64 && can(regex("^[A-Za-z0-9][A-Za-z0-9_-]*$", var.managed_sns_topic_prefix))
+    error_message = "managed_sns_topic_prefix must be 6 to 64 ASCII letters, digits, hyphens, or underscores starting with a letter or digit."
   }
 }
 
