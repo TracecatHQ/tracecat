@@ -412,19 +412,50 @@ function apiScalar(column: FilterColumn | undefined, text: string): AnyScalar {
 }
 
 /**
- * The value to send for typed text: the stored value it shows, if it has the
- * type the column now takes, so an untouched value goes back exactly; else
- * the text read for the column's type (after a column's type changed, a
- * stored number must not go to a text column).
+ * Whether a stored value has a type the column takes now. A column's type
+ * can change after the filter was stored; a stored number must not go to a
+ * text column. A number column takes numbers and numeric text.
+ */
+function fitsColumn(
+  value: AnyScalar,
+  column: FilterColumn | undefined
+): boolean {
+  switch (column ? familyOf(column.type) : "text") {
+    case "number":
+      return typeof value === "number" || typeof value === "string"
+    case "boolean":
+      return typeof value === "boolean"
+    default:
+      return typeof value === "string"
+  }
+}
+
+/**
+ * The value to send for typed text: the stored value it shows, if it fits
+ * the column, so an untouched value goes back exactly (and a stored integer
+ * the browser rounded still reaches `hasInexactNumber`); else the text read
+ * for the column's type.
  */
 function valueFor(
   condition: ConditionDraft,
   column: FilterColumn | undefined,
   text: string
 ): AnyScalar {
-  const typed = apiScalar(column, text)
   const stored = condition.stored?.get(text)
-  return stored !== undefined && typeof stored === typeof typed ? stored : typed
+  return stored !== undefined && fitsColumn(stored, column)
+    ? stored
+    : apiScalar(column, text)
+}
+
+/** Whether a list condition can go back as its stored list, unchanged. */
+function keepsStoredList(
+  condition: ConditionDraft,
+  column: FilterColumn | undefined
+): boolean {
+  return (
+    isStoredList(condition) &&
+    (condition.storedList ?? []).every((value) => fitsColumn(value, column))
+  )
 }
 
 /** Problems the form catches before asking the API, by condition key. */
@@ -484,7 +515,7 @@ export function filterFromDraft(
       return {
         field: condition.field,
         op: condition.op,
-        value: isStoredList(condition)
+        value: keepsStoredList(condition, column)
           ? (condition.storedList ?? [])
           : listValues(condition).map((value) =>
               valueFor(condition, column, value)

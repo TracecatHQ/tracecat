@@ -227,6 +227,13 @@ describe("table trigger filters", () => {
       op: "contains",
       value: "1",
     })
+    // A stored list is re-read for the new type too.
+    const list = draftFromFilter({ field: "score", op: "in", value: [1, 2] })!
+    expect(filterFromDraft(list, asText)).toEqual({
+      field: "score",
+      op: "in",
+      value: ["1", "2"],
+    })
     // Unchanged on the same type, it goes back as stored.
     expect(filterFromDraft(read, FILTER_COLUMNS)).toEqual({
       field: "score",
@@ -313,6 +320,15 @@ describe("table trigger filters", () => {
         FILTER_COLUMNS
       )
     ).toEqual({ k0: "Enter a value." })
+  })
+
+  it("keeps a rounded stored integer as a number, so the guard sees it", () => {
+    const read = draftFromFilter({
+      field: "score",
+      op: "eq",
+      value: 2 ** 53 + 2,
+    })!
+    expect(hasInexactNumber(filterFromDraft(read, FILTER_COLUMNS))).toBe(true)
   })
 
   it("spots a stored integer the browser already rounded", () => {
