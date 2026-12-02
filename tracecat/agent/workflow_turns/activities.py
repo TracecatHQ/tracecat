@@ -399,6 +399,7 @@ async def prepare_workflow_agent_turn_activity(
             role=service.execution_role,
             config=prepared.config,
             tools=prepared.tools,
+            environment=args.environment,
             timeout_seconds=clamp_agent_timeout_seconds(agent_args.timeout_seconds),
             max_requests=agent_args.max_requests,
             max_tool_calls=agent_args.max_tool_calls,

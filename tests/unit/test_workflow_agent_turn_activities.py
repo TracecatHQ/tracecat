@@ -112,6 +112,7 @@ class InstalledBackend(AgentBackend[dict[str, Any], dict[str, Any]]):
                 context.max_requests,
                 context.max_tool_calls,
             ],
+            "environment": context.environment,
         }
 
     def parse_turn_result(self, result: object) -> TurnResult:
@@ -148,6 +149,7 @@ def _args(
 ) -> AgentWorkflowArgs:
     return AgentWorkflowArgs(
         role=_role(),
+        environment="environment_a",
         agent_args=RunAgentArgs(
             user_prompt="Triage this alert",
             session_id=session_id or uuid.uuid4(),
@@ -342,6 +344,8 @@ async def test_selected_backend_runs_the_action_with_its_own_config() -> None:
         "output_type": {"type": "object"},
         # Deployment bounds apply, as for the built-in workflow.
         "limits": [clamp_agent_timeout_seconds(600), 7, 3],
+        # Tools resolve secrets from the action's environment.
+        "environment": "environment_a",
     }
 
 
