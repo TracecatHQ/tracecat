@@ -67,7 +67,9 @@ from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
 from tracecat.agent.channel_users.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
+from tracecat.agent.resources.enums import ResourceAccess
 from tracecat.agent.session.enums import UserMessageOrigin
+from tracecat.agent.skill.types import StoredSkillResources
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
@@ -3882,6 +3884,8 @@ class Case(WorkspaceModel):
             initially="DEFERRED",
         ),
         Index("ix_case_cursor_pagination", "workspace_id", "created_at", "id"),
+        # Target of the agent resource bindings' same-workspace foreign key.
+        UniqueConstraint("id", "workspace_id"),
         # Leads with parent_id so it also serves the ON DELETE SET NULL lookup
         # when a parent case is deleted.
         Index(
@@ -5727,7 +5731,11 @@ class AgentPresetVersion(WorkspaceModel):
     """
 
     __tablename__ = "agent_preset_version"
-    __table_args__ = (UniqueConstraint("workspace_id", "preset_id", "version"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "preset_id", "version"),
+        # Target of the resource bindings' same-workspace foreign key.
+        UniqueConstraint("id", "workspace_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -6187,6 +6195,11 @@ class SkillVersion(WorkspaceModel):
         nullable=True,
         doc="Cached description parsed from root SKILL.md frontmatter",
     )
+    resources: Mapped[StoredSkillResources | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+        doc="Resources declared in root SKILL.md metadata.resources",
+    )
     skill: Mapped[Skill] = relationship(
         "Skill",
         back_populates="versions",
@@ -6492,6 +6505,49 @@ class AgentPresetVersionSkill(WorkspaceModel):
     skill_version: Mapped[SkillVersion] = relationship(
         back_populates="preset_version_refs",
         foreign_keys=[skill_version_id],
+    )
+
+
+class AgentPresetVersionResource(WorkspaceModel):
+    """Table or case an immutable preset version may use.
+
+    Removed with the resource, so a deleted and recreated resource is never
+    bound by name.
+    """
+
+    __tablename__ = "agent_preset_version_resource"
+    __table_args__ = (
+        CheckConstraint("num_nonnulls(table_id, case_id) = 1", name="one_resource"),
+        UniqueConstraint("preset_version_id", "table_id"),
+        UniqueConstraint("preset_version_id", "case_id"),
+        # A binding never names another workspace's version, table or case.
+        ForeignKeyConstraint(
+            ["preset_version_id", "workspace_id"],
+            ["agent_preset_version.id", "agent_preset_version.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["table_id", "workspace_id"],
+            ["tables.id", "tables.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["case_id", "workspace_id"],
+            ["case.id", "case.workspace_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    preset_version_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, nullable=False, index=True
+    )
+    table_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True, index=True)
+    case_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True, index=True)
+    access: Mapped[ResourceAccess] = mapped_column(
+        String(16), nullable=False, doc="read or write; write includes read"
     )
 
 

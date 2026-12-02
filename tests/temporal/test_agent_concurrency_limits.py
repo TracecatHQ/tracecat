@@ -287,7 +287,7 @@ class FakeTurns:
                 approval_items=[
                     ToolCallContent(
                         id=TOOL_CALL_ID,
-                        name="core__http_request",
+                        name=TOOL_ACTION,
                         input={"key": f"tool-{session_id}"},
                     )
                 ],

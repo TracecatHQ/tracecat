@@ -462,7 +462,8 @@ Notes:
 ### Skill file transfer notes
 
 - The staged flow is the only skill upload path: call `prepare_skill_upload`, send raw HTTP PUTs to the returned short-lived URLs, then call `complete_skill_upload`. Inline base64 skill uploads are not supported.
-- Skill reads are draft-only. `get_skill` returns the draft manifest, and with a `path` it returns small UTF-8 text inline and otherwise a short-lived presigned download URL.
+- Skill reads are draft-only. `get_skill` returns the draft manifest with the tables and cases declared in `metadata.resources`, and with a `path` it returns small UTF-8 text inline and otherwise a short-lived presigned download URL.
+- Declare a skill's tables and cases in SKILL.md frontmatter `metadata.resources` as `{tables: [{name, access}], cases: [{id, access}]}`: tables by name, cases by UUID, `access` `read` (default) or `write`, at most 16 of each.
 - For whole-directory hydration, call `prepare_skill_download` and pass its presigned GET plan to the local helper, which streams files to disk and verifies SHA-256 without putting file contents in model context.
 
 ## Variable and secret metadata tools
@@ -491,8 +492,8 @@ Notes:
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
@@ -516,3 +517,21 @@ selected in `actions`; set their approvals per tool name through
 `update_agent_preset`'s `tool_approvals`. While connected, registry actions
 under a group's `supersedes` namespaces are left out at run time.
 `channel_tools_failed_plugins` names plugins whose groups could not be read.
+
+`resource_bindings` on `create_agent_preset` and `update_agent_preset` binds
+tables and cases (`kind`, `resource_id`, `access` of `read` or `write`).
+Binding a resource needs its read scope (`table:read`, `case:read`), plus its
+update scope for `write`; attaching a skill checks the resources it declares
+the same way. `get_agent_preset` returns them with each resource's current
+name, or no name and tools if the caller cannot read it. At run time the agent
+gets tools pinned to each bound resource, named like
+`resource.table.<slug>_<hash8>.search_rows`, where the slug comes from the
+resource's name and the 8-character hash from its ID; skills add their own
+through `metadata.resources` in SKILL.md. Tools whose action the invoking user
+cannot execute are left out. Bedrock agents can bind at most 8.
+`get_agent_preset` lists those tools under `resource_bindings[].tools`, and
+the skills' resources under `skill_resource_bindings` (read-only). Each tool
+has its `action` and that action's registry `requires_approval` default.
+`tool_approvals` uses the first rule found: the exact `tools[].name`, then the
+tool's older names after a resource rename (`tools[].rule_names`, in order),
+then the action, then the registry default.

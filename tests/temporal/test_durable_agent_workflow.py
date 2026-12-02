@@ -1950,7 +1950,7 @@ async def test_agent_workflow_routes_approved_tools_to_executor_and_reconciles_h
                 approval_items=[
                     ToolCallContent(
                         id="call_123",
-                        name="core__http_request",
+                        name="core.http_request",
                         input={"url": "https://example.com", "method": "GET"},
                     )
                 ],
@@ -2109,7 +2109,7 @@ async def test_agent_workflow_routes_approved_tools_to_executor_and_reconciles_h
     ]
     assert len(captured_run_inputs) == 1
     assert len(captured_executor_roles) == 1
-    assert captured_run_inputs[0].task.action == "core__http_request"
+    assert captured_run_inputs[0].task.action == "core.http_request"
     assert captured_executor_roles[0].type == "service"
     assert captured_executor_roles[0].service_id == "tracecat-mcp"
     assert captured_executor_roles[0].workspace_id == svc_role.workspace_id
@@ -2280,12 +2280,12 @@ async def test_agent_workflow_plumbs_forked_session_through_approval_continuatio
                 approval_items=[
                     ToolCallContent(
                         id="call_safe",
-                        name="core__http_request",
+                        name="core.http_request",
                         input={"url": "https://safe.example.com", "method": "GET"},
                     ),
                     ToolCallContent(
                         id="call_risky",
-                        name="core__http_request",
+                        name="core.http_request",
                         input={"url": "https://risky.example.com", "method": "DELETE"},
                     ),
                 ],
@@ -2445,7 +2445,7 @@ async def test_agent_workflow_plumbs_forked_session_through_approval_continuatio
     ] == ["initial-otel-token", "continuation-otel-token"]
 
     assert len(captured_run_inputs) == 1
-    assert captured_run_inputs[0].task.action == "core__http_request"
+    assert captured_run_inputs[0].task.action == "core.http_request"
     assert captured_run_inputs[0].task.args == {
         "url": "https://safe.example.com",
         "method": "POST",
@@ -2926,6 +2926,117 @@ async def test_agent_workflow_with_single_approval(
             except Exception:
                 pass
         raise
+
+
+@pytest.mark.anyio
+@pytest.mark.integration
+async def test_approved_action_outside_tool_policy_replays_and_is_refused(
+    svc_role: Role,
+    temporal_client: Client,
+    agent_worker_factory,
+    agent_config_with_approvals: AgentConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-patch histories that dispatched the call replay; new runs refuse it."""
+    deny_patch = DurableAgentWorkflowPatch.DENY_APPROVED_ACTIONS_OUTSIDE_POLICY
+    real_patched = temporal_workflow.patched
+
+    async def run_forged_approval() -> tuple[list[str], WorkflowHistory]:
+        session_id = uuid.uuid4()
+        dispatched: list[str] = []
+
+        def executor(call_count: int, input: AgentExecutorInput) -> AgentExecutorResult:
+            del input
+            if call_count == 0:
+                return AgentExecutorResult(
+                    success=True,
+                    approval_requested=True,
+                    approval_items=[
+                        ToolCallContent(
+                            id="forged",
+                            name="tools.acme.delete_user",
+                            input={"user_id": "u1"},
+                        )
+                    ],
+                )
+            return AgentExecutorResult(success=True, approval_requested=False)
+
+        def record_dispatch(input: RunActionInput) -> InlineObject[dict[str, str]]:
+            dispatched.append(input.task.action)
+            return InlineObject(data={"status": "success"})
+
+        @activity.defn(name="record_approval_requests")
+        async def record_approval_requests(
+            input: PersistApprovalsActivityInputs,
+        ) -> None:
+            del input
+
+        @activity.defn(name="apply_approval_decisions")
+        async def apply_approval_decisions(
+            input: ApplyApprovalResultsActivityInputs,
+        ) -> None:
+            del input
+
+        approval_paused = asyncio.Event()
+        queue = f"test-agent-queue-{session_id}"
+        async with agent_worker_factory(
+            temporal_client,
+            task_queue=queue,
+            custom_activities=[
+                create_mock_create_session_activity(),
+                create_mock_load_session_activity(),
+                create_mock_load_session_messages_activity(),
+                create_mock_build_tool_definitions_activity(),
+                create_mock_run_agent_activity(executor),
+                create_mock_execute_action_activity(record_dispatch),
+                create_mock_reconcile_tool_results_activity(),
+                create_mock_finalize_turn_activity(),
+                create_mock_emit_session_done_activity(done_event=approval_paused),
+                record_approval_requests,
+                apply_approval_decisions,
+            ],
+        ):
+            handle = await temporal_client.start_workflow(
+                DurableAgentWorkflow.run,
+                AgentWorkflowArgs(
+                    role=svc_role,
+                    agent_args=RunAgentArgs(
+                        session_id=session_id,
+                        user_prompt="Delete the user",
+                        config=agent_config_with_approvals,
+                    ),
+                    entity_type=AgentSessionEntity.WORKFLOW,
+                    entity_id=uuid.uuid4(),
+                ),
+                id=AgentWorkflowID(session_id),
+                task_queue=queue,
+                retry_policy=RETRY_POLICIES["workflow:fail_fast"],
+                execution_timeout=timedelta(seconds=60),
+            )
+            await asyncio.wait_for(approval_paused.wait(), timeout=15)
+            await handle.execute_update(
+                DurableAgentWorkflow.set_approvals,
+                WorkflowApprovalSubmission(
+                    approvals={"forged": True}, approved_by=svc_role.user_id
+                ),
+            )
+            await handle.result()
+        return dispatched, await handle.fetch_history()
+
+    with monkeypatch.context() as pre_patch:
+        pre_patch.setattr(
+            temporal_workflow,
+            "patched",
+            lambda patch_id: patch_id != deny_patch and real_patched(patch_id),
+        )
+        pre_patch_dispatched, pre_patch_history = await run_forged_approval()
+    assert pre_patch_dispatched == ["tools.acme.delete_user"]
+    await replay_durable_agent_workflow_history(temporal_client, pre_patch_history)
+
+    dispatched, history = await run_forged_approval()
+    assert dispatched == []
+    assert deny_patch in await recorded_patch_ids(temporal_client, history)
+    await replay_durable_agent_workflow_history(temporal_client, history)
 
 
 @pytest.mark.skip(

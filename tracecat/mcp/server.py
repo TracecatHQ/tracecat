@@ -100,6 +100,7 @@ from tracecat.agent.preset.schemas import (
     AgentPresetUpdate,
 )
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.session.builtin_views import BuiltinAgentSessionViewsService
 from tracecat.agent.session.schemas import AgentSessionCreate
@@ -477,6 +478,14 @@ _PRESET_TOOL_TUNNELS_DESCRIPTION = (
     "Workspace tunnel name keyed by registry action name, for actions that "
     "reach private hosts (e.g. an on-prem API). MCP servers set their tunnel "
     "on the MCP integration instead."
+)
+_PRESET_RESOURCE_BINDINGS_DESCRIPTION = (
+    "Tables and cases the agent may use, each as `kind` (`table` or `case`), "
+    "`resource_id`, and `access` (`read` or `write`; write includes read). "
+    "The agent gets tools pinned to each resource and cannot reach others "
+    "through them. Binding needs `table:read` or `case:read`, plus "
+    "`table:update` or `case:update` for `write`. Get table IDs from "
+    "`list_tables` and case IDs from `list_cases`."
 )
 
 
@@ -12208,6 +12217,10 @@ async def create_agent_preset(
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
+    resource_bindings: Annotated[
+        list[ResourceBinding] | None,
+        Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
+    ] = None,
 ) -> AgentPresetRead:
     """Create an agent preset in the selected workspace.
 
@@ -12225,6 +12238,9 @@ async def create_agent_preset(
     user explicitly asks to pin a specific version. A child preset cannot have
     its own subagents, and its tools can require manual approval only when an
     enabled agent backend supports subagent approvals.
+
+    Use `resource_bindings` to let the agent use specific tables and cases
+    through tools pinned to each one.
 
     Presets are not available in chat by default. Set `use_in_chat=true` only
     when the user explicitly asks to enable the preset in chat.
@@ -12263,6 +12279,7 @@ async def create_agent_preset(
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
+            "resource_bindings": resource_bindings,
             "agents": (
                 AgentSubagentsConfig(subagents=list(subagents))
                 if subagents is not None
@@ -12287,6 +12304,9 @@ async def create_agent_preset(
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to create agent preset", error=str(e))
         raise ToolError(f"Failed to create agent preset: {e}") from None
@@ -12320,6 +12340,10 @@ async def update_agent_preset(
     enable_internet_access: bool | None = None,
     skills: list[AgentPresetSkillBindingBase] | None = None,
     subagents: list[AttachedSubagentRef] | None = None,
+    resource_bindings: Annotated[
+        list[ResourceBinding] | None,
+        Field(description=_PRESET_RESOURCE_BINDINGS_DESCRIPTION),
+    ] = None,
 ) -> AgentPresetRead:
     """Update an existing agent preset in the selected workspace.
 
@@ -12343,6 +12367,12 @@ async def update_agent_preset(
     A child preset cannot have its own subagents, and its tools can require
     manual approval only when an enabled agent backend supports subagent
     approvals.
+
+    Use `resource_bindings` to replace the tables and cases the agent can use.
+    Omit it to leave them unchanged, or pass an empty list to unbind all.
+    Approvals for generated resource tools go in `tool_approvals`, keyed by the
+    exact `name` from `get_agent_preset`'s `resource_bindings[].tools[]` or, for
+    tools from skill-declared resources, `skill_resource_bindings[].tools[]`.
 
     Set `clear_output_type=true` to remove an existing `output_type` (agent
     returns plain text). Omitting `output_type` leaves it unchanged.
@@ -12371,6 +12401,7 @@ async def update_agent_preset(
             "enable_thinking": enable_thinking,
             "enable_internet_access": enable_internet_access,
             "skills": skills,
+            "resource_bindings": resource_bindings,
             "agents": (
                 AgentSubagentsConfig(subagents=list(subagents))
                 if subagents is not None
@@ -12415,6 +12446,9 @@ async def update_agent_preset(
         raise ToolError(str(e)) from e
     except TracecatValidationError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error(
             "Failed to update agent preset", error=str(e), preset_slug=preset_slug
@@ -13401,8 +13435,8 @@ async def get_skill(
     """Get skill details and the mutable draft manifest, or read one draft file.
 
     Without `path`, return the draft manifest: paths, SHA-256 digests, sizes,
-    `draft_revision`, `is_publishable`, and `validation_errors`; it never
-    returns file contents. Call this before updating an existing skill to
+    `draft_revision`, declared `resources`, `is_publishable`, and
+    `validation_errors`; it never returns file contents. Call this before updating an existing skill to
     reconcile after a `draft_revision_conflict` and to see what a complete-tree
     replacement would delete.
 
@@ -13528,6 +13562,12 @@ async def prepare_skill_upload(
     `base_revision`, paths, and upload IDs.
 
     Declare the skill's tools in its SKILL.md frontmatter `metadata.tools`.
+
+    Declare tables and cases in `metadata.resources` as
+    `{tables: [{name, access}], cases: [{id, access}]}`: tables by name
+    (matched in the workspace that runs the skill), cases by UUID (this
+    workspace only), `access` `read` (default) or `write`, and at most 16 of
+    each. No other keys are accepted.
     """
 
     try:
@@ -13712,6 +13752,9 @@ async def publish_skill(
         raise ToolError(str(e)) from e
     except TracecatNotFoundError as e:
         raise ToolError(str(e)) from e
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
         logger.error("Failed to publish skill", error_type=type(e).__name__)
         raise ToolError(f"Failed to publish skill: {e}") from None
@@ -13817,8 +13860,11 @@ async def get_agent_preset(
 ) -> AgentPresetWithChannelToolsRead:
     """Get the full configuration for a saved agent preset by slug.
 
-    `channel_tools` lists tools the agent's channel connections grant; set their
-    approvals through `update_agent_preset`'s `tool_approvals`.
+    `channel_tools` lists tools the agent's channel connections grant.
+    `resource_bindings[].tools` lists each bound table's or case's tools, and
+    `skill_resource_bindings[].tools` lists the tools for resources that attached
+    skills declare. Set approvals for any of them in `update_agent_preset`'s
+    `tool_approvals`, keyed by the exact `tools[].name`.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)

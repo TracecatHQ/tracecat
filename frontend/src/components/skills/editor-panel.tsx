@@ -19,6 +19,7 @@ import { ReadOnlyFieldset } from "@/components/managed/read-only-fieldset"
 import { SkillFileTree } from "@/components/skills/file-tree"
 import { RenameDialog } from "@/components/skills/rename-dialog"
 import { SkillFileIcon } from "@/components/skills/skill-file-icon"
+import { SkillResourcesPanel } from "@/components/skills/skill-resources-panel"
 import { SkillToolsPanel } from "@/components/skills/skill-tools-panel"
 
 const CodeEditor = dynamic(
@@ -566,6 +567,11 @@ export function EditorPanel({
                   <div className="h-full overflow-auto px-4 pb-4 [--tool-list-inset:1rem]">
                     <ReadOnlyFieldset readOnly={readOnly}>
                       <SkillToolsPanel
+                        workspaceId={skill.workspace_id}
+                        frontmatter={splitFrontmatter.frontmatter}
+                        onChange={handleToolsChange}
+                      />
+                      <SkillResourcesPanel
                         workspaceId={skill.workspace_id}
                         frontmatter={splitFrontmatter.frontmatter}
                         onChange={handleToolsChange}

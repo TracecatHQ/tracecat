@@ -41,6 +41,8 @@ export interface ToolPickerDialogProps {
   onChange: (value: ToolSelectionValue) => void
   maxTools?: number | null
   skillActions?: string[]
+  /** Tools the bound tables and cases add toward `maxTools`. */
+  resourceToolCount?: number
   disabled?: boolean
   /** Prune approval overrides of removed tools. Defaults to true. */
   approvalsEnabled?: boolean
@@ -135,6 +137,7 @@ function PickerBody({
   onOpenChange,
   maxTools,
   skillActions,
+  resourceToolCount = 0,
   disabled,
   value,
   onChange,
@@ -177,7 +180,7 @@ function PickerBody({
     [...selection.actions],
     value.namespaces ?? []
   ).length
-  const totalCount = count - blockedCount + skillCount
+  const totalCount = count - blockedCount + skillCount + resourceToolCount
   const overLimit = maxTools != null && totalCount > maxTools
   const toolLabel = count === 1 ? "tool" : "tools"
   const selectedIds = useMemo(
@@ -685,6 +688,9 @@ function PickerBody({
             ? `${totalCount} of ${maxTools} tools`
             : `${count} ${toolLabel} selected`}
           {maxTools != null && skillCount > 0 && ` (${skillCount} from skills)`}
+          {maxTools != null &&
+            resourceToolCount > 0 &&
+            ` (${resourceToolCount} from tables and cases)`}
           {overLimit && ` · remove ${totalCount - maxTools} to continue`}
           {selection.mcpIntegrations.size > 0 &&
             ` · ${selection.mcpIntegrations.size} MCP ${selection.mcpIntegrations.size === 1 ? "integration" : "integrations"}`}

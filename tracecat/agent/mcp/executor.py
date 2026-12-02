@@ -26,6 +26,8 @@ from tracecat.admission.types import (
     NotAdmittedReason,
     parse_not_admitted,
 )
+from tracecat.agent.resources.exceptions import ResourceToolError
+from tracecat.agent.resources.kinds import granted_operation
 from tracecat.agent.tokens import MCPTokenClaims
 from tracecat.agent.workflows.tool_execution import (
     AGENT_TOOL_PRIORITY,
@@ -99,6 +101,8 @@ async def execute_action(
     claims: MCPTokenClaims,
     registry_lock: RegistryLock,
     tool_call_id: str | None = None,
+    *,
+    granted_by: str | None = None,
 ) -> Any:
     """Execute a registry UDF through the shared executor queue.
 
@@ -107,6 +111,8 @@ async def execute_action(
         args: Arguments to pass to the action
         claims: Token claims containing role and allowed_actions
         registry_lock: Registry lock with origin→version mappings for action resolution
+        granted_by: Resource tool whose signed grant authorizes the action,
+            instead of ``allowed_actions``
 
     Returns:
         The action result
@@ -116,15 +122,33 @@ async def execute_action(
         ActionExecutionError: If execution fails
     """
     # Validate action is allowed
-    if action_name not in claims.allowed_actions:
-        logger.warning(
-            "Action not allowed",
-            action_name=action_name,
-            allowed_actions=claims.allowed_actions,
-        )
-        raise ActionNotAllowedError(
-            f"Action '{action_name}' is not in allowed actions for this token"
-        )
+    if granted_by is None:
+        if action_name not in claims.allowed_actions:
+            logger.warning(
+                "Action not allowed",
+                action_name=action_name,
+                allowed_actions=claims.allowed_actions,
+            )
+            raise ActionNotAllowedError(
+                f"Action '{action_name}' is not in allowed actions for this token"
+            )
+    else:
+        grant = claims.resource_grants.get(granted_by)
+        try:
+            granted = (
+                grant is not None and granted_operation(grant).action == action_name
+            )
+        except ResourceToolError:
+            granted = False
+        if not granted:
+            logger.warning(
+                "Action not granted by resource tool",
+                action_name=action_name,
+                granted_by=granted_by,
+            )
+            raise ActionNotAllowedError(
+                f"Tool '{granted_by}' does not grant action '{action_name}'"
+            )
 
     role = build_role_from_claims(claims)
     ctx_role.set(role)
@@ -136,7 +160,8 @@ async def execute_action(
         args,
         registry_lock,
         agent_session_id=claims.session_id,
-        tunnel=claims.tool_tunnels.get(action_name),
+        # Resource tools run internal core actions, never customer tunnels.
+        tunnel=None if granted_by else claims.tool_tunnels.get(action_name),
     )
     workflow_input = ExecuteRegistryToolWorkflowInput(role=role, run_input=run_input)
     memo = ExecuteRegistryToolWorkflowMemo(

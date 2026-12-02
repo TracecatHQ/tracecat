@@ -93,6 +93,10 @@ from tracecat.agent.metrics import TurnOutcome
 from tracecat.agent.otel_config import AgentOtelConfig, ResolvedAgentOtelConfig
 from tracecat.agent.otel_delivery import OtelDeliveryPool
 from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.tool_policy import PresetToolPolicyService
+from tracecat.agent.resources.enums import ResourceAccess, ResourceKind
+from tracecat.agent.resources.tools import ResourceToolBuild
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.runtime.claude_code.broker import (
     ClaudeTurnRequest,
     ConcurrentSessionTurnError,
@@ -117,7 +121,7 @@ from tracecat.agent.subagents import (
 from tracecat.agent.tools import BuildToolsResult, create_tool_from_registry
 from tracecat.agent.types import AgentConfig, Tool
 from tracecat.auth.types import Role
-from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
+from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES, backfill_legacy_role_scopes
 from tracecat.db.models import MCPIntegration
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
@@ -636,6 +640,36 @@ class TestBuildToolDefinitionsActivity:
         assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
         assert app_error.non_retryable is True
         assert app_error.message == "Agent requests 101 tools; the limit is 100"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        "name",
+        ["resource.table.search_rows", "resource__table.x_1a2b3c4d__insert_row"],
+    )
+    async def test_rejects_registry_action_in_resource_namespace(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+    ) -> None:
+        async def mock_build_agent_tools(**_kwargs: Any) -> BuildToolsResult:
+            tool = await create_tool_from_registry(name, _indexed_action(name))
+            return BuildToolsResult(tools=[tool], collected_secrets=set())
+
+        _patch_registry(monkeypatch, build_tools=mock_build_agent_tools)
+        args = BuildToolDefsArgs(
+            role=Role(type="service", service_id="tracecat-api"),
+            tool_filters=ToolFilters(actions=[name]),
+        )
+
+        with pytest.raises(ApplicationError) as exc_info:
+            await AgentActivities().build_tool_definitions(args)
+
+        classification = extract_error_classification(exc_info.value)
+        assert classification is not None
+        assert classification.owner is RuntimeErrorOwner.USER
+        assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
+        assert exc_info.value.non_retryable is True
+        assert name in exc_info.value.message
 
     @pytest.mark.anyio
     async def test_maps_builtin_sync_pending_to_application_error(
@@ -4075,3 +4109,57 @@ class TestSandboxedAgentExecutorJobCleanup:
             if read_only_dir.exists():
                 read_only_dir.chmod(0o700)
             shutil.rmtree(job_dir, ignore_errors=True)
+
+
+@pytest.mark.anyio
+async def test_resource_tools_are_built_for_the_invokers_scopes(
+    monkeypatch: pytest.MonkeyPatch, mock_role: Role
+) -> None:
+    build = AsyncMock(return_value=ResourceToolBuild(grants={}, definitions={}))
+    monkeypatch.setattr(agent_activities, "build_resource_tools", build)
+
+    @asynccontextmanager
+    async def policy_service(**_kwargs: Any) -> AsyncIterator[Any]:
+        yield SimpleNamespace(registry_approval_defaults=AsyncMock(return_value=set()))
+
+    monkeypatch.setattr(PresetToolPolicyService, "with_session", policy_service)
+    role = mock_role.model_copy(
+        update={"scopes": frozenset({"action:core.table.search_rows:execute"})}
+    )
+    binding = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=uuid.uuid4(), access=ResourceAccess.READ
+    )
+
+    await agent_activities._resource_tool_scope([binding], role=role, tool_approvals={})
+
+    build.assert_awaited_once_with(
+        [binding], workspace_id=role.workspace_id, scopes=role.scopes
+    )
+
+
+@pytest.mark.anyio
+async def test_resource_tools_backfill_scopes_of_legacy_roles(
+    monkeypatch: pytest.MonkeyPatch, mock_role: Role
+) -> None:
+    build = AsyncMock(return_value=ResourceToolBuild(grants={}, definitions={}))
+    monkeypatch.setattr(agent_activities, "build_resource_tools", build)
+
+    @asynccontextmanager
+    async def policy_service(**_kwargs: Any) -> AsyncIterator[Any]:
+        yield SimpleNamespace(registry_approval_defaults=AsyncMock(return_value=set()))
+
+    monkeypatch.setattr(PresetToolPolicyService, "with_session", policy_service)
+    legacy = mock_role.model_copy(update={"scopes": None})
+    backfilled = backfill_legacy_role_scopes(legacy).scopes
+    assert backfilled
+    binding = ResourceBinding(
+        kind=ResourceKind.TABLE, resource_id=uuid.uuid4(), access=ResourceAccess.READ
+    )
+
+    await agent_activities._resource_tool_scope(
+        [binding], role=legacy, tool_approvals={}
+    )
+
+    build.assert_awaited_once_with(
+        [binding], workspace_id=legacy.workspace_id, scopes=backfilled
+    )

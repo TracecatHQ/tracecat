@@ -78,12 +78,14 @@ function TestForm({
   catalog = index,
   maxTools = 128,
   skillActions,
+  resourceToolCount,
   onWrite = jest.fn(),
 }: {
   values?: PresetToolFields
   catalog?: ToolIndex
   maxTools?: number | null
   skillActions?: string[]
+  resourceToolCount?: number
   onWrite?: jest.Mock
 }) {
   const form = useForm<PresetToolFields>({ defaultValues: values })
@@ -100,6 +102,7 @@ function TestForm({
         onOpenChange={setOpen}
         maxTools={maxTools}
         skillActions={skillActions}
+        resourceToolCount={resourceToolCount}
       />
       <button type="button" onClick={() => setOpen(true)}>
         Open
@@ -544,6 +547,25 @@ it.each([
     }
   }
 )
+
+it("counts tools from bound tables and cases toward the limit", () => {
+  render(
+    <TestForm
+      maxTools={3}
+      resourceToolCount={2}
+      values={{
+        ...defaults,
+        actions: ["tools.alpha.first", "tools.alpha.second"],
+      }}
+    />
+  )
+  expect(
+    screen.getByText(
+      "4 of 3 tools (2 from tables and cases) · remove 1 to continue"
+    )
+  ).toHaveClass("text-rose-500")
+  expect(screen.getByRole("button", { name: "Done" })).toBeDisabled()
+})
 
 it("allows group selection over the limit but requires deselection before Done", async () => {
   const user = userEvent.setup()

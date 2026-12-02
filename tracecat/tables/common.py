@@ -76,6 +76,36 @@ def sa_type_for_column(sql_type: SqlType) -> sa.types.TypeEngine[Any]:
             return sa.String()
 
 
+def column_json_schema(
+    sql_type: SqlType, *, options: Sequence[str] | None, nullable: bool
+) -> dict[str, Any]:
+    """JSON schema of values a column accepts, before service coercion."""
+    match sql_type:
+        case SqlType.TEXT:
+            schema: dict[str, Any] = {"type": "string"}
+        case SqlType.SELECT:
+            schema = {"type": "string", **({"enum": list(options)} if options else {})}
+        case SqlType.MULTI_SELECT:
+            item = {"type": "string", **({"enum": list(options)} if options else {})}
+            schema = {"type": "array", "items": item}
+        case SqlType.INTEGER:
+            schema = {"type": "integer"}
+        case SqlType.NUMERIC:
+            # Strings keep decimals exact; the service parses both.
+            schema = {"type": ["number", "string"]}
+        case SqlType.BOOLEAN:
+            schema = {"type": "boolean"}
+        case SqlType.DATE:
+            schema = {"type": "string", "format": "date"}
+        case SqlType.TIMESTAMPTZ:
+            schema = {"type": "string", "format": "date-time"}
+        case SqlType.JSONB:
+            if nullable:
+                return {}
+            return {"type": ["object", "array", "string", "number", "boolean"]}
+    return {"anyOf": [schema, {"type": "null"}]} if nullable else schema
+
+
 def is_valid_sql_type(type: str | SqlType) -> bool:
     """Check if the type is a valid SQL type for user-defined columns."""
     try:

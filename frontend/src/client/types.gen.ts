@@ -1031,6 +1031,7 @@ export type AgentPresetCreate = {
   description?: string | null
   use_in_chat?: boolean
   skills?: Array<AgentPresetSkillBindingBase> | null
+  resource_bindings?: Array<ResourceBinding> | null
   name: string
   slug?: string | null
 }
@@ -1095,6 +1096,11 @@ export type AgentPresetRead = {
   current_version_id?: string | null
   folder_id?: string | null
   skills?: Array<AgentPresetSkillBindingRead>
+  resource_bindings?: Array<AgentPresetResourceBindingRead>
+  /**
+   * Tables and cases the attached skills declare; read-only.
+   */
+  skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
 }
@@ -1123,6 +1129,47 @@ export type AgentPresetReadMinimal = {
   current_version_subagent_eligibility?: AgentPresetSubagentEligibility
   created_at: string
   updated_at: string
+}
+
+/**
+ * A table or case bound to a preset, with its current name and tools.
+ */
+export type AgentPresetResourceBindingRead = {
+  kind: ResourceKind
+  resource_id: string
+  access: ResourceAccess
+  /**
+   * Table name, or case short ID; null, with no tools, when the caller cannot read the resource.
+   */
+  name?: string | null
+  tools: Array<AgentPresetResourceToolRead>
+}
+
+/**
+ * One tool generated for a bound table or case.
+ */
+export type AgentPresetResourceToolRead = {
+  /**
+   * Tool name, the `tool_approvals` key.
+   */
+  name: string
+  operation: string
+  /**
+   * Access the binding needs for it.
+   */
+  access: ResourceAccess
+  /**
+   * Registry action the tool runs.
+   */
+  action: string
+  /**
+   * Registry default for `action`; rules in `tool_approvals` for `rule_names`, then `action`, take precedence.
+   */
+  requires_approval: boolean
+  /**
+   * `tool_approvals` keys that govern this tool, highest precedence first: `name`, then stored older names of the same tool. The first with a rule wins.
+   */
+  rule_names: Array<string>
 }
 
 /**
@@ -1158,6 +1205,22 @@ export type AgentPresetSkillBindingRead = {
 }
 
 /**
+ * A table or case an attached skill declares, resolved in this workspace.
+ */
+export type AgentPresetSkillResourceBindingRead = {
+  kind: ResourceKind
+  resource_id: string
+  access: ResourceAccess
+  /**
+   * Table name, or case short ID; null, with no tools, when the caller cannot read the resource.
+   */
+  name?: string | null
+  tools: Array<AgentPresetResourceToolRead>
+  skill_id: string
+  skill_name: string
+}
+
+/**
  * Whether a preset version can be attached as a preset-backed subagent.
  */
 export type AgentPresetSubagentEligibility = {
@@ -1188,6 +1251,7 @@ export type AgentPresetToolPolicyPreview = {
   tool_approvals?: {
     [key: string]: boolean
   }
+  resource_bindings?: Array<ResourceBinding>
 }
 
 /**
@@ -1204,6 +1268,10 @@ export type AgentPresetToolPolicyRead = {
   has_approvals?: boolean
   blocked_tools?: Array<PresetToolSourceRead>
   internet_sources?: Array<PresetToolSourceRead>
+  /**
+   * Tools generated for bound tables and cases, including skills'.
+   */
+  resource_tool_count?: number
 }
 
 /**
@@ -1244,6 +1312,7 @@ export type AgentPresetUpdate = {
   enable_thinking?: boolean | null
   enable_internet_access?: boolean | null
   skills?: Array<AgentPresetSkillBindingBase> | null
+  resource_bindings?: Array<ResourceBinding> | null
 }
 
 /**
@@ -1326,6 +1395,11 @@ export type AgentPresetVersionRead = {
   subagent_eligibility?: AgentPresetSubagentEligibility
   skills?: Array<AgentPresetSkillBindingRead>
   restore_skills: Array<AgentPresetSkillBindingRead>
+  resource_bindings?: Array<AgentPresetResourceBindingRead>
+  /**
+   * Tables and cases the attached skills declare; read-only.
+   */
+  skill_resource_bindings?: Array<AgentPresetSkillResourceBindingRead>
   created_at: string
   updated_at: string
 }
@@ -11122,6 +11196,25 @@ export type ResolvedAttachedSubagentRef = {
   preset_version_id: string
 }
 
+/**
+ * Access an agent has to a bound resource. Write includes read.
+ */
+export type ResourceAccess = "read" | "write"
+
+/**
+ * One resource an agent may use, by ID, with its access level.
+ */
+export type ResourceBinding = {
+  kind: ResourceKind
+  resource_id: string
+  access: ResourceAccess
+}
+
+/**
+ * Kind of workspace resource an agent can be bound to.
+ */
+export type ResourceKind = "table" | "case"
+
 export type ResourcePullCount = {
   found: number
   imported: number
@@ -12835,6 +12928,14 @@ export type SeverityChangedEventRead = {
 }
 
 /**
+ * A case a skill uses, by ID.
+ */
+export type SkillCaseResource = {
+  id: string
+  access?: ResourceAccess
+}
+
+/**
  * Payload for creating a new logical skill.
  */
 export type SkillCreate = {
@@ -12923,6 +13024,10 @@ export type SkillDraftRead = {
   name?: string | null
   description?: string | null
   files?: Array<SkillFileEntry>
+  /**
+   * Resources declared in root SKILL.md metadata.resources.
+   */
+  resources?: SkillResources | null
   is_publishable: boolean
   validation_errors?: Array<SkillValidationErrorDetail>
 }
@@ -13035,6 +13140,22 @@ export type SkillReadMinimal = {
   created_at: string
   updated_at: string
   deleted_at?: string | null
+}
+
+/**
+ * Resources a skill binds; resolved to IDs when an agent runs.
+ */
+export type SkillResources = {
+  tables?: Array<SkillTableResource>
+  cases?: Array<SkillCaseResource>
+}
+
+/**
+ * A workspace table a skill uses, by its workspace-unique name.
+ */
+export type SkillTableResource = {
+  name: string
+  access?: ResourceAccess
 }
 
 /**

@@ -9,9 +9,11 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from tracecat.agent.resources.enums import ResourceAccess
+from tracecat.agent.resources.types import ResourceBinding
 from tracecat.agent.skill.schemas import SkillName
 from tracecat.agent.subagents import AgentSubagentsConfig, has_manual_tool_approvals
-from tracecat.agent.types import AgentConfig, OutputType
+from tracecat.agent.types import OutputType
 from tracecat.core.schemas import Schema
 from tracecat.identifiers import WorkspaceID
 from tracecat.identifiers.workflow import WorkflowIDShort
@@ -79,6 +81,46 @@ class AgentPresetSkillBindingRead(Schema):
     skill_version_id: uuid.UUID
     skill_name: str
     skill_version: int
+
+
+MAX_PRESET_RESOURCE_BINDINGS = 32
+"""Most tables and cases one preset can bind."""
+
+
+class AgentPresetResourceToolRead(Schema):
+    """One tool generated for a bound table or case."""
+
+    name: str = Field(description="Tool name, the `tool_approvals` key.")
+    operation: str
+    access: ResourceAccess = Field(description="Access the binding needs for it.")
+    action: str = Field(description="Registry action the tool runs.")
+    requires_approval: bool = Field(
+        description="Registry default for `action`; rules in `tool_approvals` "
+        "for `rule_names`, then `action`, take precedence."
+    )
+    rule_names: list[str] = Field(
+        description="`tool_approvals` keys that govern this tool, highest "
+        "precedence first: `name`, then stored older names of the same tool. "
+        "The first with a rule wins."
+    )
+
+
+class AgentPresetResourceBindingRead(ResourceBinding):
+    """A table or case bound to a preset, with its current name and tools."""
+
+    name: str | None = Field(
+        default=None,
+        description="Table name, or case short ID; null, with no tools, when "
+        "the caller cannot read the resource.",
+    )
+    tools: list[AgentPresetResourceToolRead]
+
+
+class AgentPresetSkillResourceBindingRead(AgentPresetResourceBindingRead):
+    """A table or case an attached skill declares, resolved in this workspace."""
+
+    skill_id: uuid.UUID
+    skill_name: str
 
 
 class AgentPresetSkillBindingChange(BaseModel):
@@ -158,6 +200,9 @@ class AgentPresetBase(AgentPresetExecutionConfigWrite):
     description: str | None = Field(default=None, max_length=1000)
     use_in_chat: bool = Field(default=False)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
+    resource_bindings: list[ResourceBinding] | None = Field(
+        default=None, max_length=MAX_PRESET_RESOURCE_BINDINGS
+    )
 
 
 class AgentPresetCreate(AgentPresetBase):
@@ -197,6 +242,10 @@ class AgentPresetUpdate(BaseModel):
     enable_thinking: bool | None = Field(default=None)
     enable_internet_access: bool | None = Field(default=None)
     skills: list[AgentPresetSkillBindingBase] | None = Field(default=None)
+    resource_bindings: list[ResourceBinding] | None = Field(
+        default=None, max_length=MAX_PRESET_RESOURCE_BINDINGS
+    )
+    """Replaces the preset's bound tables and cases; omit to keep them."""
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> AgentPresetUpdate:
@@ -398,6 +447,10 @@ class AgentPresetToolPolicyRead(Schema):
     has_approvals: bool = False
     blocked_tools: list[PresetToolSourceRead] = Field(default_factory=list)
     internet_sources: list[PresetToolSourceRead] = Field(default_factory=list)
+    resource_tool_count: int = Field(
+        default=0,
+        description="Tools generated for bound tables and cases, including skills'.",
+    )
 
 
 class AgentPresetChannelTool(Schema):
@@ -442,6 +495,7 @@ class AgentPresetToolPolicyPreview(Schema):
     mcp_integrations: list[str] = Field(default_factory=list)
     skill_ids: list[uuid.UUID] = Field(default_factory=list)
     tool_approvals: dict[str, bool] = Field(default_factory=dict)
+    resource_bindings: list[ResourceBinding] = Field(default_factory=list)
 
 
 class AgentPresetRead(AgentPresetExecutionConfig):
@@ -459,41 +513,17 @@ class AgentPresetRead(AgentPresetExecutionConfig):
     current_version_id: uuid.UUID | None = None
     folder_id: uuid.UUID | None = None
     skills: list[AgentPresetSkillBindingRead] = Field(default_factory=list)
+    resource_bindings: list[AgentPresetResourceBindingRead] = Field(
+        default_factory=list
+    )
+    skill_resource_bindings: list[AgentPresetSkillResourceBindingRead] = Field(
+        default_factory=list,
+        description="Tables and cases the attached skills declare; read-only.",
+    )
     created_at: datetime
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
-
-    def to_agent_config(self) -> AgentConfig:
-        """Convert the preset into an executable agent configuration."""
-
-        return AgentConfig(
-            model_name=self.model_name,
-            model_provider=self.model_provider,
-            catalog_id=self.catalog_id,
-            base_url=self.base_url,
-            instructions=self.instructions,
-            output_type=self.output_type,
-            actions=self.actions,
-            namespaces=self.namespaces,
-            tool_approvals=self.tool_approvals,
-            tool_tunnels=self.tool_tunnels,
-            agents=self.agents,
-            retries=self.retries,
-            enable_thinking=self.enable_thinking,
-            enable_internet_access=self.enable_internet_access,
-            library_skills=self.library_skills,
-        )
-
-
-class AgentPresetWithConfig(AgentPresetRead):
-    """Agent preset with the resolved configuration attached."""
-
-    config: AgentConfig
-
-    @classmethod
-    def from_preset(cls, preset: AgentPresetRead) -> AgentPresetWithConfig:
-        return cls(**preset.model_dump(), config=preset.to_agent_config())
 
 
 class AgentPresetVersionReadMinimal(Schema):
@@ -529,6 +559,13 @@ class AgentPresetVersionRead(AgentPresetExecutionConfig):
     )
     skills: list[AgentPresetSkillBindingRead] = Field(default_factory=list)
     restore_skills: list[AgentPresetSkillBindingRead]
+    resource_bindings: list[AgentPresetResourceBindingRead] = Field(
+        default_factory=list
+    )
+    skill_resource_bindings: list[AgentPresetSkillResourceBindingRead] = Field(
+        default_factory=list,
+        description="Tables and cases the attached skills declare; read-only.",
+    )
     created_at: datetime
     updated_at: datetime
 

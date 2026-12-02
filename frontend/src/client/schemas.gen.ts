@@ -3356,6 +3356,21 @@ export const $AgentPresetCreate = {
       ],
       title: "Skills",
     },
+    resource_bindings: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ResourceBinding",
+          },
+          type: "array",
+          maxItems: 32,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource Bindings",
+    },
     name: {
       type: "string",
       maxLength: 120,
@@ -3725,6 +3740,21 @@ export const $AgentPresetRead = {
       type: "array",
       title: "Skills",
     },
+    resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetResourceBindingRead",
+      },
+      type: "array",
+      title: "Resource Bindings",
+    },
+    skill_resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetSkillResourceBindingRead",
+      },
+      type: "array",
+      title: "Skill Resource Bindings",
+      description: "Tables and cases the attached skills declare; read-only.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -3875,6 +3905,96 @@ export const $AgentPresetReadMinimal = {
   description: "Minimal API model for reading agent presets in list endpoints.",
 } as const
 
+export const $AgentPresetResourceBindingRead = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/ResourceKind",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description:
+        "Table name, or case short ID; null, with no tools, when the caller cannot read the resource.",
+    },
+    tools: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetResourceToolRead",
+      },
+      type: "array",
+      title: "Tools",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["kind", "resource_id", "access", "tools"],
+  title: "AgentPresetResourceBindingRead",
+  description:
+    "A table or case bound to a preset, with its current name and tools.",
+} as const
+
+export const $AgentPresetResourceToolRead = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+      description: "Tool name, the `tool_approvals` key.",
+    },
+    operation: {
+      type: "string",
+      title: "Operation",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+      description: "Access the binding needs for it.",
+    },
+    action: {
+      type: "string",
+      title: "Action",
+      description: "Registry action the tool runs.",
+    },
+    requires_approval: {
+      type: "boolean",
+      title: "Requires Approval",
+      description:
+        "Registry default for `action`; rules in `tool_approvals` for `rule_names`, then `action`, take precedence.",
+    },
+    rule_names: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Rule Names",
+      description: `\`tool_approvals\` keys that govern this tool, highest precedence first: \`name\`, then stored older names of the same tool. The first with a rule wins.`,
+    },
+  },
+  type: "object",
+  required: [
+    "name",
+    "operation",
+    "access",
+    "action",
+    "requires_approval",
+    "rule_names",
+  ],
+  title: "AgentPresetResourceToolRead",
+  description: "One tool generated for a bound table or case.",
+} as const
+
 export const $AgentPresetSkillBindingBase = {
   properties: {
     skill_id: {
@@ -3983,6 +4103,64 @@ export const $AgentPresetSkillBindingRead = {
   description: "Resolved preset skill binding with metadata.",
 } as const
 
+export const $AgentPresetSkillResourceBindingRead = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/ResourceKind",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description:
+        "Table name, or case short ID; null, with no tools, when the caller cannot read the resource.",
+    },
+    tools: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetResourceToolRead",
+      },
+      type: "array",
+      title: "Tools",
+    },
+    skill_id: {
+      type: "string",
+      format: "uuid",
+      title: "Skill Id",
+    },
+    skill_name: {
+      type: "string",
+      title: "Skill Name",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: [
+    "kind",
+    "resource_id",
+    "access",
+    "tools",
+    "skill_id",
+    "skill_name",
+  ],
+  title: "AgentPresetSkillResourceBindingRead",
+  description:
+    "A table or case an attached skill declares, resolved in this workspace.",
+} as const
+
 export const $AgentPresetSubagentEligibility = {
   properties: {
     eligible: {
@@ -4072,6 +4250,13 @@ export const $AgentPresetToolPolicyPreview = {
       type: "object",
       title: "Tool Approvals",
     },
+    resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/ResourceBinding",
+      },
+      type: "array",
+      title: "Resource Bindings",
+    },
   },
   type: "object",
   title: "AgentPresetToolPolicyPreview",
@@ -4130,6 +4315,13 @@ export const $AgentPresetToolPolicyRead = {
       },
       type: "array",
       title: "Internet Sources",
+    },
+    resource_tool_count: {
+      type: "integer",
+      title: "Resource Tool Count",
+      description:
+        "Tools generated for bound tables and cases, including skills'.",
+      default: 0,
     },
   },
   type: "object",
@@ -4432,6 +4624,21 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Skills",
+    },
+    resource_bindings: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/ResourceBinding",
+          },
+          type: "array",
+          maxItems: 32,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Resource Bindings",
     },
   },
   type: "object",
@@ -4948,6 +5155,21 @@ export const $AgentPresetVersionRead = {
       },
       type: "array",
       title: "Restore Skills",
+    },
+    resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetResourceBindingRead",
+      },
+      type: "array",
+      title: "Resource Bindings",
+    },
+    skill_resource_bindings: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetSkillResourceBindingRead",
+      },
+      type: "array",
+      title: "Skill Resource Bindings",
+      description: "Tables and cases the attached skills declare; read-only.",
     },
     created_at: {
       type: "string",
@@ -35820,6 +36042,41 @@ export const $ResolvedAttachedSubagentRef = {
     "Persisted subagent ref with immutable preset/version identifiers.",
 } as const
 
+export const $ResourceAccess = {
+  type: "string",
+  enum: ["read", "write"],
+  title: "ResourceAccess",
+  description: "Access an agent has to a bound resource. Write includes read.",
+} as const
+
+export const $ResourceBinding = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/ResourceKind",
+    },
+    resource_id: {
+      type: "string",
+      format: "uuid",
+      title: "Resource Id",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["kind", "resource_id", "access"],
+  title: "ResourceBinding",
+  description: "One resource an agent may use, by ID, with its access level.",
+} as const
+
+export const $ResourceKind = {
+  type: "string",
+  enum: ["table", "case"],
+  title: "ResourceKind",
+  description: "Kind of workspace resource an agent can be bound to.",
+} as const
+
 export const $ResourcePullCount = {
   properties: {
     found: {
@@ -41359,6 +41616,25 @@ export const $SeverityChangedEventRead = {
   description: "Event for when a case severity is changed.",
 } as const
 
+export const $SkillCaseResource = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+      default: "read",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["id"],
+  title: "SkillCaseResource",
+  description: "A case a skill uses, by ID.",
+} as const
+
 export const $SkillCreate = {
   properties: {
     name: {
@@ -41696,6 +41972,17 @@ export const $SkillDraftRead = {
       },
       type: "array",
       title: "Files",
+    },
+    resources: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SkillResources",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Resources declared in root SKILL.md metadata.resources.",
     },
     is_publishable: {
       type: "boolean",
@@ -42186,6 +42473,52 @@ export const $SkillReadMinimal = {
 \`\`slug\`\` is the late-binding handle every skill API accepts; list
 responses must expose it so callers never have to guess it from \`\`name\`\`
 (names are not unique — slugs are, per live row).`,
+} as const
+
+export const $SkillResources = {
+  properties: {
+    tables: {
+      items: {
+        $ref: "#/components/schemas/SkillTableResource",
+      },
+      type: "array",
+      maxItems: 16,
+      title: "Tables",
+    },
+    cases: {
+      items: {
+        $ref: "#/components/schemas/SkillCaseResource",
+      },
+      type: "array",
+      maxItems: 16,
+      title: "Cases",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "SkillResources",
+  description: "Resources a skill binds; resolved to IDs when an agent runs.",
+} as const
+
+export const $SkillTableResource = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 100,
+      minLength: 1,
+      pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$",
+      title: "Name",
+    },
+    access: {
+      $ref: "#/components/schemas/ResourceAccess",
+      default: "read",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["name"],
+  title: "SkillTableResource",
+  description: "A workspace table a skill uses, by its workspace-unique name.",
 } as const
 
 export const $SkillTagCreate = {

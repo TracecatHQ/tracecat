@@ -27,6 +27,7 @@ import {
   buildToolIndex,
   getBlockedActions,
   getToolApproval,
+  otherApprovalRules,
   removeTools,
   setToolApproval,
   type ToolEntry,
@@ -51,6 +52,71 @@ const REVEAL =
 export const TOOL_LIST_BLEED = "-mx-[var(--tool-list-inset,0px)]"
 /** Pads a full-width row's content back to the panel's horizontal padding. */
 export const TOOL_LIST_INSET = "px-[var(--tool-list-inset,0px)]"
+/** Magnifier button that opens and closes a list's inline search field. */
+export function ListSearchToggle({
+  label,
+  open,
+  onOpenChange,
+  className,
+}: {
+  label: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  className?: string
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className={cn("size-7", FOCUS, className)}
+      aria-label={label}
+      aria-expanded={open}
+      onClick={() => onOpenChange(!open)}
+    >
+      <Search className="size-3.5" />
+    </Button>
+  )
+}
+
+/** Inline search row under a list header; Escape closes it. */
+export function ListSearchField({
+  label,
+  placeholder,
+  value,
+  onChange,
+  onClose,
+}: {
+  label: string
+  placeholder: string
+  value: string
+  onChange: (value: string) => void
+  onClose: () => void
+}) {
+  return (
+    <div
+      className={cn(
+        "flex h-11 items-center gap-2 border-b border-border/50",
+        TOOL_LIST_BLEED,
+        TOOL_LIST_INSET
+      )}
+    >
+      <Search className="size-4 text-muted-foreground" />
+      <Input
+        autoFocus
+        aria-label={label}
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onClose()
+        }}
+        className="h-8 border-0 bg-transparent p-0 shadow-none focus-visible:ring-0"
+      />
+    </div>
+  )
+}
+
 // Tool rows start under their group's icon, past the chevron and its gap.
 const NESTED_INSET =
   "pl-[calc(var(--tool-list-inset,0px)+1.375rem)] pr-[var(--tool-list-inset,0px)]"
@@ -208,9 +274,9 @@ export const ToolSelectionList = memo(function ToolSelectionList({
   const unavailable = ready
     ? actions.filter((key) => !index.byKey.has(key) && !unknownKeys.has(key))
     : []
-  const otherRules = rules.filter(
-    (rule) =>
-      rule.allow && !selected.has(rule.tool) && !skillKeys.has(rule.tool)
+  const otherRules = otherApprovalRules(
+    rules,
+    new Set([...selected, ...skillKeys])
   )
   const search = query.trim().toLowerCase()
 
@@ -302,20 +368,15 @@ export const ToolSelectionList = memo(function ToolSelectionList({
             {hideTitle && " selected"}
           </span>
         )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn("ml-auto size-7", FOCUS)}
-          aria-label="Search allowed tools"
-          aria-expanded={searchOpen}
-          onClick={() => {
-            setSearchOpen(!searchOpen)
+        <ListSearchToggle
+          className="ml-auto"
+          label="Search allowed tools"
+          open={searchOpen}
+          onOpenChange={(next) => {
+            setSearchOpen(next)
             setQuery("")
           }}
-        >
-          <Search className="size-3.5" />
-        </Button>
+        />
         <Button
           type="button"
           variant="outline"
@@ -329,23 +390,16 @@ export const ToolSelectionList = memo(function ToolSelectionList({
         </Button>
       </div>
       {searchOpen && (
-        <div
-          className={cn(
-            "flex h-11 items-center gap-2 border-b border-border/50",
-            TOOL_LIST_BLEED,
-            TOOL_LIST_INSET
-          )}
-        >
-          <Search className="size-4 text-muted-foreground" />
-          <Input
-            autoFocus
-            aria-label="Filter allowed tools"
-            placeholder="Search allowed tools"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="h-8 border-0 bg-transparent p-0 shadow-none focus-visible:ring-0"
-          />
-        </div>
+        <ListSearchField
+          label="Filter allowed tools"
+          placeholder="Search allowed tools"
+          value={query}
+          onChange={setQuery}
+          onClose={() => {
+            setSearchOpen(false)
+            setQuery("")
+          }}
+        />
       )}
       {namespaces.length > 0 && (
         <div

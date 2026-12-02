@@ -39,6 +39,12 @@ import {
 } from "@/components/ai-elements/tool"
 import { ApprovalRequestPart } from "@/components/chat/approval-request-part"
 import { AgentReplyText } from "@/components/chat/artifact-mention"
+import {
+  getResourceToolDisplay,
+  ResourceToolName,
+  type ResourceToolNames,
+  useResourceToolNames,
+} from "@/components/chat/resource-tool-display"
 import { SmoothResponse } from "@/components/chat/smooth-response"
 import { UserBubble } from "@/components/chat/user-bubble"
 import { getIcon } from "@/components/icons"
@@ -174,6 +180,7 @@ export function MessagePart({
   own = false,
 }: MessagePartProps) {
   const { expandSteps } = useChatVerbosityPolicy()
+  const resourceToolNames = useResourceToolNames()
   // Steps remount on a level change, since defaultOpen applies only on mount.
   const stepKey = `${id}-${partIdx}-${expandSteps ? "open" : "folded"}`
 
@@ -313,7 +320,7 @@ export function MessagePart({
         />
       )
     }
-    const display = getToolDisplay(toolName, part.input)
+    const display = getToolDisplay(toolName, part.input, resourceToolNames)
     const visibleErrorText =
       typeof errorText === "string" ? errorText : undefined
     let content: ReactNode
@@ -349,6 +356,9 @@ export function MessagePart({
             <pre className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
               {display.fullCommand}
             </pre>
+          ) : null}
+          {display.isResourceTool ? (
+            <ResourceToolName toolName={toolName} />
           ) : null}
           {display.isCommand ? null : <ToolInput input={part.input} />}
           {content}
@@ -858,10 +868,26 @@ type ToolDisplay = {
   isCommand?: boolean
   /** A command the title cuts short, shown whole above its output. */
   fullCommand?: string
+  /** A tool generated for a bound table or case; its raw name shows once opened. */
+  isResourceTool?: boolean
 }
 
-/** How a tool line reads: commands and file tools name what they act on. */
-function getToolDisplay(toolName: string, input: unknown): ToolDisplay {
+/** How a tool line reads: commands, file and resource tools name what they act on. */
+function getToolDisplay(
+  toolName: string,
+  input: unknown,
+  resourceToolNames: ResourceToolNames
+): ToolDisplay {
+  const resourceTool = getResourceToolDisplay(
+    toolName,
+    input,
+    resourceToolNames,
+    TOOL_ICON_PROPS
+  )
+  if (resourceTool) {
+    const { title, icon, verbs } = resourceTool
+    return { title, icon, verbs, isResourceTool: true }
+  }
   const record = asInputRecord(input)
   const command =
     toolName === "Bash" ? getNonEmptyString(record?.command) : null

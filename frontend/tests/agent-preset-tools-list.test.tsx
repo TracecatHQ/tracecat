@@ -223,6 +223,7 @@ it("renders other rules and unavailable tools, preserving invisible false rules"
           { tool: "skill.test", allow: true },
           { tool: "mcp.test", allow: true },
           { tool: "hidden.rule", allow: false },
+          { tool: "resource.case.case_0016_0f2efc29.get", allow: true },
         ],
       }}
     />
@@ -230,6 +231,9 @@ it("renders other rules and unavailable tools, preserving invisible false rules"
   expect(screen.getByText("Unavailable")).toBeInTheDocument()
   expect(screen.getByText("Other approval rules")).toBeInTheDocument()
   expect(screen.queryByText("hidden.rule")).not.toBeInTheDocument()
+  expect(
+    screen.queryByText("resource.case.case_0016_0f2efc29.get")
+  ).not.toBeInTheDocument()
   await user.click(screen.getByRole("button", { name: "Remove missing.tool" }))
   await user.click(screen.getByRole("button", { name: "Remove skill.test" }))
   await user.click(
@@ -238,6 +242,7 @@ it("renders other rules and unavailable tools, preserving invisible false rules"
   expect(values().actions).toEqual([])
   expect(values().toolApprovals).toEqual([
     { tool: "hidden.rule", allow: false },
+    { tool: "resource.case.case_0016_0f2efc29.get", allow: true },
   ])
 })
 
