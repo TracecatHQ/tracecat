@@ -123,24 +123,32 @@ async def execute_action(
     """
     # Validate action is allowed
     if granted_by is None:
-        allowed = action_name in claims.allowed_actions
+        if action_name not in claims.allowed_actions:
+            logger.warning(
+                "Action not allowed",
+                action_name=action_name,
+                allowed_actions=claims.allowed_actions,
+            )
+            raise ActionNotAllowedError(
+                f"Action '{action_name}' is not in allowed actions for this token"
+            )
     else:
         grant = claims.resource_grants.get(granted_by)
         try:
-            allowed = (
+            granted = (
                 grant is not None and granted_operation(grant).action == action_name
             )
         except ResourceToolError:
-            allowed = False
-    if not allowed:
-        logger.warning(
-            "Action not allowed",
-            action_name=action_name,
-            allowed_actions=claims.allowed_actions,
-        )
-        raise ActionNotAllowedError(
-            f"Action '{action_name}' is not in allowed actions for this token"
-        )
+            granted = False
+        if not granted:
+            logger.warning(
+                "Action not granted by resource tool",
+                action_name=action_name,
+                granted_by=granted_by,
+            )
+            raise ActionNotAllowedError(
+                f"Tool '{granted_by}' does not grant action '{action_name}'"
+            )
 
     role = build_role_from_claims(claims)
     ctx_role.set(role)

@@ -518,25 +518,35 @@ def _resource_claims(operation: str = "search_rows") -> MCPTokenClaims:
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("claims", "action_name", "granted_by"),
+    ("claims", "action_name", "granted_by", "message"),
     [
         pytest.param(
-            _resource_claims(), "core.table.search_rows", "resource.x", id="no-grant"
+            _resource_claims(),
+            "core.table.search_rows",
+            "resource.x",
+            "does not grant",
+            id="no-grant",
         ),
         pytest.param(
             _resource_claims(),
             "core.table.insert_row",
             _RESOURCE_TOOL,
+            "does not grant",
             id="grant-for-another-action",
         ),
         pytest.param(
             _resource_claims("no_such_operation"),
             "core.table.search_rows",
             _RESOURCE_TOOL,
+            "does not grant",
             id="unknown-operation",
         ),
         pytest.param(
-            _resource_claims(), "core.table.search_rows", None, id="not-allowed"
+            _resource_claims(),
+            "core.table.search_rows",
+            None,
+            "not in allowed actions",
+            id="not-allowed",
         ),
     ],
 )
@@ -545,11 +555,12 @@ async def test_execute_action_refuses_unauthorized_action(
     claims: MCPTokenClaims,
     action_name: str,
     granted_by: str | None,
+    message: str,
 ) -> None:
     get_client = AsyncMock()
     monkeypatch.setattr(executor, "get_temporal_client", get_client)
 
-    with pytest.raises(executor.ActionNotAllowedError):
+    with pytest.raises(executor.ActionNotAllowedError, match=message):
         await executor.execute_action(
             action_name,
             {},
