@@ -21,7 +21,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from tracecat import config
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     AgentChannelTokenRead,
     AgentChannelTokenUpdate,

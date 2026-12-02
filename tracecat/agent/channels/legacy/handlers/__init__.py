@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.channels.handlers.base import ExternalChannelHandler
-from tracecat.agent.channels.handlers.slack import SlackChannelHandler
-from tracecat.agent.channels.schemas import ChannelType
+from tracecat.agent.channels.legacy.handlers.base import ExternalChannelHandler
+from tracecat.agent.channels.legacy.handlers.slack import SlackChannelHandler
+from tracecat.agent.channels.legacy.schemas import ChannelType
 from tracecat.auth.types import Role
 
 

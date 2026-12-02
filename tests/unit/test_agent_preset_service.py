@@ -18,12 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from tests.database import TEST_DB_CONFIG
 from tests.support.managed_resources import mark_managed
 from tracecat import config
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     ChannelType,
     SlackChannelTokenConfig,
 )
-from tracecat.agent.channels.service import PENDING_SLACK_BOT_TOKEN, AgentChannelService
+from tracecat.agent.channels.legacy.service import (
+    PENDING_SLACK_BOT_TOKEN,
+    AgentChannelService,
+)
 from tracecat.agent.preset.resolver import resolve_agents_config
 from tracecat.agent.preset.resources import BEDROCK_MAX_RESOURCE_BINDINGS
 from tracecat.agent.preset.schemas import (

@@ -11,12 +11,12 @@ from typing import Any
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
-from tracecat.agent.channels.handlers.slack_helpers import (
+from tracecat.agent.channels.legacy.handlers.slack_helpers import (
     set_complete,
     set_error,
     set_in_progress,
 )
-from tracecat.agent.channels.service import AgentChannelService
+from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.logger import logger
 from tracecat.redis.client import get_redis_client

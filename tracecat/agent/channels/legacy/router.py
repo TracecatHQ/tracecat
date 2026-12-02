@@ -21,15 +21,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
-from tracecat.agent.channels.dependencies import validate_channel_token
-from tracecat.agent.channels.handlers import build_channel_handler
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.dependencies import validate_channel_token
+from tracecat.agent.channels.legacy.handlers import build_channel_handler
+from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenUpdate,
     ChannelType,
     SlackChannelTokenConfig,
     ValidatedChannelToken,
 )
-from tracecat.agent.channels.service import AgentChannelService
+from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.contexts import ctx_role

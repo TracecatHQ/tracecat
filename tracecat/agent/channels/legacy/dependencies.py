@@ -10,11 +10,11 @@ import orjson
 from fastapi import HTTPException, Request, status
 from pydantic import ValidationError
 
-from tracecat.agent.channels.schemas import (
-    ChannelType,
-    ValidatedChannelToken,
+from tracecat.agent.channels.legacy.schemas import ChannelType, ValidatedChannelToken
+from tracecat.agent.channels.legacy.service import (
+    PENDING_SLACK_BOT_TOKEN,
+    AgentChannelService,
 )
-from tracecat.agent.channels.service import PENDING_SLACK_BOT_TOKEN, AgentChannelService
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatValidationError
 from tracecat.logger import logger

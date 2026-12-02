@@ -11,7 +11,7 @@ from tracecat.admin.slack_app.schemas import (
     SlackPlatformAppSetupStepsUpdate,
     SlackPlatformAppUpdate,
 )
-from tracecat.agent.channel_bots.platform_app import (
+from tracecat.agent.channels.bots.platform_app import (
     SlackPlatformApp,
     UnreadableSlackPlatformApp,
     delete_slack_platform_app,
@@ -19,11 +19,11 @@ from tracecat.agent.channel_bots.platform_app import (
     read_slack_platform_app,
     write_slack_platform_app,
 )
-from tracecat.agent.channel_bots.schemas import (
+from tracecat.agent.channels.bots.schemas import (
     ChannelBotPlatformAppSetup,
-    ChannelBotProvider,
     ChannelBotTransport,
 )
+from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.audit.logger import audit_log
 from tracecat.db.models import AgentChannelBot
 from tracecat.exceptions import (

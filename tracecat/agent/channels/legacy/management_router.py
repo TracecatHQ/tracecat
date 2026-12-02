@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     AgentChannelTokenRead,
     AgentChannelTokenUpdate,
@@ -15,7 +15,10 @@ from tracecat.agent.channels.schemas import (
     SlackOAuthStartRequest,
     SlackOAuthStartResponse,
 )
-from tracecat.agent.channels.service import PENDING_SLACK_BOT_TOKEN, AgentChannelService
+from tracecat.agent.channels.legacy.service import (
+    PENDING_SLACK_BOT_TOKEN,
+    AgentChannelService,
+)
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession

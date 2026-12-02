@@ -13,20 +13,17 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
 from tracecat import config
-from tracecat.agent.channels.schemas import SlackChannelTokenConfig
-from tracecat.agent.channels.sinks.session import (
-    AgentStreamSink,
-    FanoutStreamSink,
-    _build_external_channel_sink,
-    open_session_event_sink,
-)
-from tracecat.agent.channels.sinks.slack import SlackStreamSink
+from tracecat.agent.channels.legacy.schemas import SlackChannelTokenConfig
+from tracecat.agent.channels.legacy.sinks.resolve import build_legacy_channel_sink
+from tracecat.agent.channels.legacy.sinks.slack import SlackStreamSink
 from tracecat.agent.common.stream_types import (
     StreamEventType,
     ToolCallContent,
     UnifiedStreamEvent,
 )
+from tracecat.agent.executor.sinks import open_session_event_sink
 from tracecat.agent.session.types import AgentSessionEntity
+from tracecat.agent.stream.sinks import AgentStreamSink, FanoutStreamSink
 
 
 @dataclass
@@ -80,7 +77,7 @@ def patched_slack_client(monkeypatch: pytest.MonkeyPatch) -> _FakeSlackClient:
         return fake_client
 
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.slack.AsyncWebClient", _make_client
+        "tracecat.agent.channels.legacy.sinks.slack.AsyncWebClient", _make_client
     )
     return fake_client
 
@@ -341,7 +338,7 @@ async def test_slack_stream_sink_emits_approval_cards(
         return fake_redis
 
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.slack.get_redis_client",
+        "tracecat.agent.channels.legacy.sinks.slack.get_redis_client",
         _get_redis,
     )
     monkeypatch.setattr(config, "TRACECAT__SIGNING_SECRET", "test-signing-secret")
@@ -455,14 +452,12 @@ async def test_session_sink_falls_back_to_redis_when_channel_lookup_fails(
     session_id, workspace_id, stream_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     external_lookup = AsyncMock(side_effect=SQLAlchemyError("database unavailable"))
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session._build_external_channel_sink",
+        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
         external_lookup,
     )
     redis_stream = _FakeSinkTarget()
     stream_new = AsyncMock(return_value=redis_stream)
-    monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.AgentStream.new", stream_new
-    )
+    monkeypatch.setattr("tracecat.agent.stream.sinks.AgentStream.new", stream_new)
 
     sink = await open_session_event_sink(
         session_id=session_id, workspace_id=workspace_id, stream_id=stream_id
@@ -485,12 +480,12 @@ async def test_session_sink_sends_each_event_to_redis_and_the_channel(
     """An external-channel session receives every event in Redis and the channel."""
     external_sink = _FakeSinkTarget()
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session._build_external_channel_sink",
+        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
         AsyncMock(return_value=external_sink),
     )
     redis_stream = _FakeSinkTarget()
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.AgentStream.new",
+        "tracecat.agent.stream.sinks.AgentStream.new",
         AsyncMock(return_value=redis_stream),
     )
 
@@ -551,12 +546,12 @@ async def test_session_sink_fans_out_only_for_slack_sessions(
         yield lookup
 
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.get_async_session_tenant_context_manager",
+        "tracecat.agent.channels.legacy.sinks.resolve.get_async_session_tenant_context_manager",
         _session_context,
     )
     redis_stream = _FakeSinkTarget()
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.AgentStream.new",
+        "tracecat.agent.stream.sinks.AgentStream.new",
         AsyncMock(return_value=redis_stream),
     )
 
@@ -611,11 +606,11 @@ async def test_external_channel_sink_skips_sessions_a_channel_bot_took_over(
         yield lookup
 
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.get_async_session_tenant_context_manager",
+        "tracecat.agent.channels.legacy.sinks.resolve.get_async_session_tenant_context_manager",
         _session_context,
     )
 
-    sink = await _build_external_channel_sink(
+    sink = await build_legacy_channel_sink(
         session_id=uuid.uuid4(), workspace_id=uuid.uuid4()
     )
 

@@ -11,8 +11,8 @@ from temporalio.client import WorkflowExecutionStatus
 from temporalio.exceptions import ActivityError
 from temporalio.service import RPCError, RPCStatusCode
 
-from tracecat.agent.channel_bots.messages import (
-    ChannelBotProvider,
+from tracecat.agent.channels.enums import ChannelBotProvider
+from tracecat.agent.channels.messages import (
     ChannelMessage,
     ChannelMessageSender,
     QuotedMessage,

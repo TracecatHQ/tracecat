@@ -9,15 +9,11 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tracecat.agent.channel_users.enums import ChannelAccessPolicy
+from tracecat.agent.channels.enums import ChannelAccessPolicy, ChannelBotProvider
 from tracecat.pagination import CursorPaginatedResponse
 
 CHANNEL_BOTS_PREFIX = "/agent/channel-bots"
 OAUTH_CALLBACK_ROUTE = f"{CHANNEL_BOTS_PREFIX}/{{provider}}/oauth/callback"
-
-
-class ChannelBotProvider(StrEnum):
-    SLACK = "slack"
 
 
 class ChannelBotTransport(StrEnum):
@@ -355,18 +351,3 @@ class ChannelBotOAuthResult(BaseModel):
     )
     ok: bool
     message: str | None = Field(default=None)
-
-
-class SessionChannelThread(BaseModel):
-    """The provider channel a session's linked thread is in."""
-
-    bot_id: uuid.UUID = Field(..., description="Channel bot the thread is linked on")
-    provider: ChannelBotProvider = Field(..., description="The bot's provider")
-    provider_channel_id: str = Field(..., description="The provider's channel ID")
-    provider_bot_user_id: str | None = Field(
-        default=None, description="The bot's own provider user ID, as mentions name it"
-    )
-    thread_url: str | None = Field(
-        default=None,
-        description="Link that opens the thread in the provider, when one can be built",
-    )
