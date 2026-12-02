@@ -199,6 +199,11 @@ class GitHubAppService(BaseOrgService):
         except TracecatNotFoundError:
             return GitHubAppSecretState.MISSING, None, None
 
+        if secret.type != SecretType.GITHUB_APP:
+            raise GitHubAppError(
+                "Stored secret 'github-app-credentials' is not a GitHub App secret."
+            )
+
         try:
             decrypted_keys = secrets_service.decrypt_keys(secret.encrypted_keys)
             key_dict = {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
@@ -390,9 +395,11 @@ class GitHubAppService(BaseOrgService):
         """
         try:
             secrets_service = SecretsService(session=self.session, role=self.role)
-            secret = await secrets_service._get_org_secret_by_name(
-                "github-app-credentials"
-            )
+            secret = await secrets_service._get_github_app_org_secret()
+            if secret.type != SecretType.GITHUB_APP:
+                raise GitHubAppError(
+                    "Stored secret 'github-app-credentials' is not a GitHub App secret."
+                )
             await secrets_service._delete_org_secret(secret)
             self.logger.info("Deleted GitHub App credentials")
         except TracecatNotFoundError as e:
