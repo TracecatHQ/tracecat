@@ -51,6 +51,11 @@ export function useRecordWorkflowExecutionView(
         workspaceId,
         executionId: id,
       }),
+    // A just-started run can 404 until Temporal registers it.
+    retry: (failureCount, error) =>
+      (error as TracecatApiError | null)?.status === 404 && failureCount < 10,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000),
+    meta: { suppressErrorToast: true },
   })
 
   useEffect(() => {
