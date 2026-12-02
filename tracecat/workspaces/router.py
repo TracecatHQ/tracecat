@@ -11,10 +11,11 @@ from sqlalchemy.exc import IntegrityError, NoResultFound
 from tracecat.auth.credentials import RoleACL
 from tracecat.auth.dependencies import OrgActorRole
 from tracecat.auth.types import Role
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import has_scope, require_scope
 from tracecat.authz.service import MembershipService
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.errors import is_unique_violation
+from tracecat.db.models import Workspace
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatConflictError,
@@ -36,7 +37,7 @@ from tracecat.workspaces.schemas import (
     WorkspaceSettingsRead,
     WorkspaceUpdate,
 )
-from tracecat.workspaces.service import WorkspaceService
+from tracecat.workspaces.service import _GIT_SYNC_SETTINGS_KEYS, WorkspaceService
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -137,15 +138,60 @@ async def search_workspaces(
     return [WorkspaceReadMinimal(id=ws.id, name=ws.name) for ws in workspaces]
 
 
+def _can_read_full_workspace(role: Role) -> bool:
+    return role.scopes is None or has_scope(role.scopes, "workspace:read")
+
+
+def _workspace_read_for_role(
+    workspace: Workspace,
+    role: Role,
+    *,
+    unsafe_disable_secret_error_withholding_allowed: bool = False,
+) -> WorkspaceRead:
+    raw_settings = workspace.settings or {}
+    if _can_read_full_workspace(role):
+        return WorkspaceRead(
+            id=workspace.id,
+            name=workspace.name,
+            settings=WorkspaceSettingsRead.model_validate(raw_settings),
+            default_agent_preset_id=workspace.default_agent_preset_id,
+            organization_id=workspace.organization_id,
+            unsafe_disable_secret_error_withholding_allowed=(
+                unsafe_disable_secret_error_withholding_allowed
+            ),
+        )
+    git_only_settings = {
+        key: value
+        for key, value in raw_settings.items()
+        if key in _GIT_SYNC_SETTINGS_KEYS
+    }
+    return WorkspaceRead(
+        id=workspace.id,
+        name=workspace.name,
+        settings=WorkspaceSettingsRead.model_validate(git_only_settings),
+        default_agent_preset_id=None,
+        organization_id=workspace.organization_id,
+        unsafe_disable_secret_error_withholding_allowed=False,
+    )
+
+
 @router.get("/{workspace_id}")
-@require_scope("workspace:read")
+@require_scope(
+    "workspace:read",
+    "workspace_sync:read",
+    "workspace_sync:update",
+    "workspace_sync:delete",
+    "workspace_sync:push",
+    "workspace_sync:pull",
+    require_all=False,
+)
 async def get_workspace(
     *,
     role: WorkspaceUserInPath,
     workspace_id: WorkspaceID,
     session: AsyncDBSession,
 ) -> WorkspaceRead:
-    """Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs."""
+    """Return workspace details (or Git sync connection fields for Git-sync-only roles)."""
     service = WorkspaceService(session, role=role)
     workspace = await service.get_workspace(workspace_id)
     if workspace is None:
@@ -153,19 +199,19 @@ async def get_workspace(
             status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found"
         )
 
-    return WorkspaceRead(
-        id=workspace.id,
-        name=workspace.name,
-        settings=WorkspaceSettingsRead.model_validate(workspace.settings or {}),
-        default_agent_preset_id=workspace.default_agent_preset_id,
-        organization_id=workspace.organization_id,
-        unsafe_disable_secret_error_withholding_allowed=(
-            await workspace_allows_error_details(
-                organization_id=workspace.organization_id,
-                workspace_id=workspace.id,
-                session=session,
-            )
-        ),
+    allows_error_details = (
+        await workspace_allows_error_details(
+            organization_id=workspace.organization_id,
+            workspace_id=workspace.id,
+            session=session,
+        )
+        if _can_read_full_workspace(role)
+        else False
+    )
+    return _workspace_read_for_role(
+        workspace,
+        role,
+        unsafe_disable_secret_error_withholding_allowed=allows_error_details,
     )
 
 
@@ -197,13 +243,7 @@ async def update_workspace(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
-    return WorkspaceRead(
-        id=updated.id,
-        name=updated.name,
-        settings=WorkspaceSettingsRead.model_validate(updated.settings or {}),
-        default_agent_preset_id=updated.default_agent_preset_id,
-        organization_id=updated.organization_id,
-    )
+    return _workspace_read_for_role(updated, role)
 
 
 @router.delete(

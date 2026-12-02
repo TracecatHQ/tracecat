@@ -104,7 +104,7 @@ class GitHubAppService(BaseOrgService):
             tags={"purpose": "github-app", "provider": "github"},
         )
 
-        await secrets_service.create_org_secret(secret_create)
+        await secrets_service._create_org_secret(secret_create)
 
         # Create config with basic info (no installation_id yet)
         config = GitHubAppConfig(
@@ -272,7 +272,7 @@ class GitHubAppService(BaseOrgService):
             webhook_secret=updated_credentials.webhook_secret,
             client_id=updated_credentials.client_id,
         )
-        await secrets_service.update_org_secret(secret, secret_update)
+        await secrets_service._update_org_secret(secret=secret, params=secret_update)
 
         # Create config with basic info
         config = GitHubAppConfig(
@@ -346,7 +346,9 @@ class GitHubAppService(BaseOrgService):
                     webhook_secret=webhook_secret,
                     client_id=client_id,
                 )
-                await secrets_service.update_org_secret(secret, secret_update)
+                await secrets_service._update_org_secret(
+                    secret=secret, params=secret_update
+                )
                 config = GitHubAppConfig(
                     installation_id=0,
                     app_id=app_id,
@@ -388,10 +390,10 @@ class GitHubAppService(BaseOrgService):
         """
         try:
             secrets_service = SecretsService(session=self.session, role=self.role)
-            secret = await secrets_service.get_org_secret_by_name(
+            secret = await secrets_service._get_org_secret_by_name(
                 "github-app-credentials"
             )
-            await secrets_service.delete_org_secret(secret)
+            await secrets_service._delete_org_secret(secret)
             self.logger.info("Deleted GitHub App credentials")
         except TracecatNotFoundError as e:
             self.logger.error("Failed to delete GitHub App credentials", error=str(e))

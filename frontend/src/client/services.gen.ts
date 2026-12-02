@@ -20835,7 +20835,7 @@ export const workspacesSearchWorkspaces = (
 
 /**
  * Get Workspace
- * Return Workflow as title, description, list of Action JSONs, adjacency list of Action IDs.
+ * Return workspace details (or Git sync connection fields for Git-sync-only roles).
  * @param data The data for the request.
  * @param data.workspaceId
  * @returns WorkspaceRead Successful Response

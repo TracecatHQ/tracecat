@@ -4,6 +4,7 @@
 
 import { render, screen } from "@testing-library/react"
 import WorkspaceGitSyncPage from "@/app/workspaces/[workspaceId]/git-sync/page"
+import { hasGrantedScope } from "@/lib/scopes"
 
 let mockEntitlements = {
   hasEntitlement: (_key: string) => false,
@@ -177,6 +178,16 @@ describe("WorkspaceGitSyncPage", () => {
       expect(screen.getByText(/Git Sync view/)).toHaveTextContent(
         "push=true pull=false read=false update=false delete=false"
       )
+    })
+  })
+
+  describe("hasGrantedScope", () => {
+    it("treats :update as implying :read to match backend RBAC", () => {
+      expect(hasGrantedScope("org:vcs:read", ["org:vcs:update"])).toBe(true)
+      expect(
+        hasGrantedScope("workspace_sync:read", ["workspace_sync:update"])
+      ).toBe(true)
+      expect(hasGrantedScope("org:vcs:update", ["org:vcs:read"])).toBe(false)
     })
   })
 })
