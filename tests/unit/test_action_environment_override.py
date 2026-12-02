@@ -178,20 +178,37 @@ class TestSecretsWithEnvironmentOverride:
 
 
 @pytest.mark.parametrize(
-    ("task_environment", "materialized", "expected"),
+    ("task_environment", "default_environment", "materialized", "expected"),
     [
-        (None, {}, "default"),
-        ("override", {}, "override"),
-        ("  override  ", {}, "override"),
-        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": "from_trigger"}}, "from_trigger"),
+        (None, "default", {}, "default"),
+        (None, "", {}, "default"),
+        (None, "   ", {}, "default"),
+        ("override", "default", {}, "override"),
+        ("  override  ", "default", {}, "override"),
+        (
+            "${{ TRIGGER.env }}",
+            "default",
+            {"TRIGGER": {"env": "from_trigger"}},
+            "from_trigger",
+        ),
+        (
+            "${{ TRIGGER.env }}",
+            "default",
+            {"TRIGGER": {"env": "staging "}},
+            "staging ",
+        ),
     ],
 )
 def test_resolve_environment_task_overrides_default(
     task_environment: str | None,
+    default_environment: str,
     materialized: MaterializedExecutionContext,
     expected: str,
 ) -> None:
-    assert _resolve_environment(task_environment, "default", materialized) == expected
+    assert (
+        _resolve_environment(task_environment, default_environment, materialized)
+        == expected
+    )
 
 
 @pytest.mark.parametrize(

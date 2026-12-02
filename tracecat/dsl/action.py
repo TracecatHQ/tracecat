@@ -402,7 +402,11 @@ def _resolve_environment(
     materialized operand.
     """
     if task_environment is None:
-        return default_environment
+        return (
+            default_environment
+            if default_environment.strip()
+            else DEFAULT_SECRETS_ENVIRONMENT
+        )
     env = task_environment.strip()
     if is_template_only(env):
         resolved = TemplateExpression(env, operand=materialized).result()
@@ -410,7 +414,7 @@ def _resolve_environment(
             raise TracecatValidationError(
                 "Action environment expression must resolve to a non-empty string"
             )
-        return resolved.strip()
+        return resolved
     if not env:
         raise TracecatValidationError("Action environment must be a non-empty string")
     return env

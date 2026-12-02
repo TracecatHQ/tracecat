@@ -347,6 +347,25 @@ class TestBuildAgentArgsActivity:
         assert result.environment == "staging"
 
     @pytest.mark.anyio
+    async def test_blank_workflow_environment_falls_back_to_default(self, role: Role):
+        """A cleared workflow environment falls back to default when no override is set."""
+        input = BuildAgentArgsActivityInput(
+            args={
+                "user_prompt": "Hello",
+                "model_name": "claude-sonnet-4-5-20250929",
+                "model_provider": "anthropic",
+            },
+            operand=_make_context(),
+            role=role,
+            task_environment=None,
+            default_environment="",
+        )
+
+        result = await DSLActivities.build_agent_args_activity(input)
+
+        assert result.environment == "default"
+
+    @pytest.mark.anyio
     async def test_preserves_enable_thinking_flag(self, role: Role):
         args = {
             "user_prompt": "Hello",

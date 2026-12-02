@@ -105,6 +105,48 @@ async def test_slackbot_interface_prepares_direct_agent_config(
 
 
 @pytest.mark.anyio
+async def test_slackbot_prepare_normalizes_blank_workflow_environment_to_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret_context = AsyncMock(return_value={"SLACK_BOT_TOKEN": "synthetic-token"})
+    monkeypatch.setattr(dsl_action, "_slackbot_secret_context", secret_context)
+    prepare = AsyncMock(
+        return_value=PreparedSlackbotPrompt(
+            user_prompt="Prepared Slack prompt",
+            instructions="Prepared Slack instructions",
+            actions=["tools.slack.post_message"],
+            context=SlackbotContext(channel_id="C01234567"),
+        )
+    )
+    monkeypatch.setattr(dsl_action, "prepare_slackbot", prepare)
+
+    result = await DSLActivities.prepare_slackbot_activity(
+        BuildAgentArgsActivityInput(
+            action="ai.slackbot",
+            args={
+                "event": None,
+                "prompt": "Investigate this issue",
+                "instructions": "Reply in the channel",
+                "channel_id": "C01234567",
+                "model": {
+                    "model_name": "claude-sonnet-4-5",
+                    "model_provider": "anthropic",
+                },
+            },
+            operand=create_default_execution_context(),
+            role=Role(type="service", service_id="tracecat-api"),
+            task_environment=None,
+            default_environment="",
+            registry_lock=RegistryLock(origins={}, actions={}),
+        )
+    )
+
+    assert result.args.environment == "default"
+    assert secret_context.await_args is not None
+    assert secret_context.await_args.kwargs["environment"] == "default"
+
+
+@pytest.mark.anyio
 async def test_slackbot_prepare_failure_after_ack_clears_slack(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
