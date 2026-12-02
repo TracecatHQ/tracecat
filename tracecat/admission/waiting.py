@@ -202,20 +202,20 @@ class RunAdmission:
                 interrupted = True
             return interrupted or self._woken
 
-        timed_out = False
         try:
             await workflow.wait_condition(done, timeout=delay)
         except TimeoutError:
-            timed_out = True
+            pass
         # A wake in the same activation as the timer is spent on this one probe.
-        if self._woken:
+        woken = self._woken
+        if woken:
             self._woken = False
             self._run_queued = False
         if interrupted:
             return _BackoffEnd.INTERRUPT
-        if timed_out:
-            return _BackoffEnd.TIMER
-        return _BackoffEnd.WAKE
+        if woken:
+            return _BackoffEnd.WAKE
+        return _BackoffEnd.TIMER
 
     def wake(self) -> None:
         """A release at the org freed units: the waiting probe should go now.
@@ -383,6 +383,7 @@ class RunAdmission:
                         timer_probes=timer_probes,
                         wake_probes=wake_probes,
                         wake_refusals=wake_refusals,
+                        queued=branch_queued,
                         admitted_by=(
                             probe_trigger.value
                             if probe_trigger is not None

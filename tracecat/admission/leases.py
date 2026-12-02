@@ -112,14 +112,20 @@ return 1
 
 # KEYS: lease set, waiter set
 # ARGV: the lease's members
-# Returns the oldest waiter if a member was removed, else nil. A release that
-# removed nothing (a duplicate, or a lease already pruned) wakes nobody.
+# Returns up to ``removed`` oldest waiter members if any lease members were
+# removed, else an empty table. A release that removed nothing (a duplicate, or
+# a lease already pruned) wakes nobody.
 _RELEASE_SCRIPT = """
-if redis.call('ZREM', KEYS[1], unpack(ARGV)) == 0 then
-    return false
+local removed = redis.call('ZREM', KEYS[1], unpack(ARGV))
+if removed == 0 then
+    return {}
 end
-local popped = redis.call('ZPOPMIN', KEYS[2], 1)
-return popped[1] or false
+local popped = redis.call('ZPOPMIN', KEYS[2], removed)
+local members = {}
+for i = 1, #popped, 2 do
+    members[#members + 1] = popped[i]
+end
+return members
 """
 
 # Returns the number of unexpired members.
@@ -278,24 +284,31 @@ class LeaseStore:
         """Remove a lease. Releasing a missing lease is a no-op."""
         await self._client.zrem(lease_key(org_id, resource), *_members(lease_id, units))
 
-    async def release_and_pop_waiter(
+    async def release_and_pop_waiters(
         self,
         org_id: OrganizationID,
         resource: ConcurrencyResource,
         lease_id: str,
         *,
         units: int,
-    ) -> Waiter | None:
-        """Remove a lease and, if that freed units, pop the oldest waiter.
+    ) -> list[Waiter]:
+        """Remove a lease and pop up to one oldest waiter per freed unit.
 
         Returns:
-            The run to wake, or ``None`` if nothing was freed or nobody waits.
+            The runs to wake in FIFO order, or ``[]`` if nothing was freed or
+            nobody waits.
         """
-        member = await self._release(
+        members = await self._release(
             keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
             args=_members(lease_id, units),
         )
-        return Waiter.from_member(member) if member else None
+        if not members:
+            return []
+        return [
+            waiter
+            for member in members
+            if (waiter := Waiter.from_member(member)) is not None
+        ]
 
     async def pop_waiter(
         self, org_id: OrganizationID, resource: ConcurrencyResource

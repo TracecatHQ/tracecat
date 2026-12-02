@@ -141,20 +141,20 @@ class Lease:
                 lease_id=self.lease_id,
             )
 
-    async def release(self, *, pop_waiter: bool = False) -> Waiter | None:
+    async def release(self, *, pop_waiters: bool = False) -> list[Waiter]:
         """Release the lease. Never raises; expiry covers a failed release.
 
         Args:
-            pop_waiter: Also pop the oldest run blocked at the limit, if this
-                release freed units. Only a caller that wakes it should pop.
+            pop_waiters: Also pop up to one oldest blocked run per freed unit.
+                Only a caller that wakes them should pop.
 
         Returns:
-            The popped run to wake, or ``None``.
+            The popped runs to wake in FIFO order, or ``[]``.
         """
         try:
             async with asyncio.timeout(RELEASE_TIMEOUT_SECONDS):
-                if pop_waiter:
-                    return await self.store.release_and_pop_waiter(
+                if pop_waiters:
+                    return await self.store.release_and_pop_waiters(
                         self.org_id, self.resource, self.lease_id, units=self.units
                     )
                 await self.store.release(
@@ -169,7 +169,7 @@ class Lease:
                 units=self.units,
                 error=str(e),
             )
-        return None
+        return []
 
 
 @dataclass(frozen=True, slots=True)

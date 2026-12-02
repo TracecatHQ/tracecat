@@ -1093,4 +1093,62 @@ async def test_probe_observability_logs_distinguish_timer_wake_and_wake_refused(
     assert admitted["timer_probes"] == 1
     assert admitted["wake_probes"] == 2
     assert admitted["wake_refusals"] == 1
+    assert admitted["queued"] is True
     assert admitted["admitted_by"] == "wake"
+
+
+@pytest.mark.anyio
+async def test_same_activation_timer_and_wake_reports_wake_probe(
+    fake: FakeWorkflow,
+) -> None:
+    """When a wake and timer arrive in the same activation, the wake is consumed and reported as WAKE."""
+    log = MagicMock()
+    admission = RunAdmission(
+        resource=ConcurrencyResource.ACTIONS,
+        logger=log,
+        acks_enabled=True,
+        wake_enabled=True,
+    )
+    real_wait_condition = fake.wait_condition
+    first_timer = True
+
+    async def timer_and_wake_together(
+        fn: Callable[[], bool], *, timeout: timedelta | None = None
+    ) -> None:
+        nonlocal first_timer
+        if timeout is None:
+            return await real_wait_condition(fn)
+        if first_timer:
+            first_timer = False
+            admission.wake()
+            fake.clock += timeout
+            raise TimeoutError
+        await real_wait_condition(fn, timeout=timeout)
+
+    fake.wait_condition = timer_and_wake_together  # type: ignore[method-assign]
+    queued_busy = _busy(queued=True)
+    results: list[Any] = [queued_busy, queued_busy, {"type": "inline"}]
+
+    async def dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        return results.pop(0)
+
+    assert await admission.execute(dispatch, max_attempts=1) == {"type": "inline"}
+
+    (refused,) = [
+        c.kwargs
+        for c in log.info.call_args_list
+        if c.args[0] == "concurrency.probe_refused"
+    ]
+    assert refused["trigger"] == "wake"
+    assert refused["queued"] is True
+
+    (admitted,) = [
+        c.kwargs
+        for c in log.info.call_args_list
+        if c.args[0] == "concurrency.admitted_after_wait"
+    ]
+    assert admitted["wake_probes"] == 1
+    assert admitted["wake_refusals"] == 1
+    assert admitted["timer_probes"] == 1
+    assert admitted["queued"] is True
+    assert admitted["admitted_by"] == "timer"

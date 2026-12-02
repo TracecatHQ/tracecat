@@ -96,7 +96,7 @@ def _lease(units: int = 1) -> MagicMock:
     lease = MagicMock()
     lease.units = units
     lease.renew = AsyncMock(return_value=None)
-    lease.release = AsyncMock(return_value=None)
+    lease.release = AsyncMock(return_value=[])
     return lease
 
 
@@ -585,15 +585,64 @@ async def test_release_that_frees_units_wakes_the_popped_run(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("blocked")
+    lease.release.return_value = [_waiter("blocked")]
     mocks.acquire.return_value = lease
     sent = _signal_handles(mocks, {})
 
     result = await ExecutorActivities.execute_action_activity(_run_input(), role)
 
     assert not isinstance(result, NotAdmitted)
-    lease.release.assert_awaited_once_with(pop_waiter=True)
+    lease.release.assert_awaited_once_with(pop_waiters=True)
     assert sent == [("run-blocked", ADMISSION_WAKE_SIGNAL)]
+
+
+@pytest.mark.anyio
+async def test_multi_unit_release_wakes_every_popped_waiter(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    lease = _lease(units=4)
+    lease.release.return_value = [_waiter(f"w{i}") for i in range(4)]
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {})
+
+    result = await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert not isinstance(result, NotAdmitted)
+    lease.release.assert_awaited_once_with(pop_waiters=True)
+    assert sent == [(f"run-w{i}", ADMISSION_WAKE_SIGNAL) for i in range(4)]
+
+
+@pytest.mark.anyio
+async def test_multi_unit_release_still_wakes_already_popped_waiters_after_max_skips(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    """Hitting ADMISSION_WAKE_MAX_SKIPS on one closed slot still wakes the rest."""
+    lease = _lease(units=3)
+    lease.release.return_value = [
+        _waiter("closed-0"),
+        _waiter("open-1"),
+        _waiter("open-2"),
+    ]
+    lease.store.pop_waiter = AsyncMock(
+        side_effect=[_waiter(f"closed-{i}") for i in range(1, 10)]
+    )
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {f"run-closed-{i}": _closed_run() for i in range(10)})
+
+    await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert [run_id for run_id, _ in sent] == [
+        "run-closed-0",
+        "run-closed-1",
+        "run-closed-2",
+        "run-closed-3",
+        "run-open-1",
+        "run-open-2",
+    ]
+    assert (
+        lease.store.pop_waiter.await_count
+        == executor_activities.ADMISSION_WAKE_MAX_SKIPS
+    )
 
 
 @pytest.mark.anyio
@@ -601,7 +650,7 @@ async def test_wake_skips_closed_runs_for_the_next_waiter(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("closed-1")
+    lease.release.return_value = [_waiter("closed-1")]
     lease.store.pop_waiter = AsyncMock(
         side_effect=[_waiter("closed-2"), _waiter("open")]
     )
@@ -624,7 +673,7 @@ async def test_wake_gives_up_after_a_few_closed_runs(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("closed-0")
+    lease.release.return_value = [_waiter("closed-0")]
     lease.store.pop_waiter = AsyncMock(
         side_effect=[_waiter(f"closed-{i}") for i in range(1, 10)]
     )
@@ -653,7 +702,7 @@ async def test_ambiguous_wake_failure_stops_and_never_fails_the_action(
     role: Role, mocks: SimpleNamespace, error: Exception
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("blocked")
+    lease.release.return_value = [_waiter("blocked")]
     lease.store.pop_waiter = AsyncMock()
     mocks.acquire.return_value = lease
     sent = _signal_handles(mocks, {"run-blocked": error})
@@ -670,7 +719,7 @@ async def test_failed_action_still_wakes_the_popped_run(
     role: Role, mocks: SimpleNamespace
 ) -> None:
     lease = _lease()
-    lease.release.return_value = _waiter("blocked")
+    lease.release.return_value = [_waiter("blocked")]
     mocks.acquire.return_value = lease
     mocks.dispatch.side_effect = RuntimeError("boom")
     sent = _signal_handles(mocks, {})

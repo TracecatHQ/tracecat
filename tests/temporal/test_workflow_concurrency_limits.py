@@ -498,10 +498,11 @@ async def test_long_wait_keeps_waiting_with_bounded_history(
     waited = history[-1].event_time.ToDatetime() - history[0].event_time.ToDatetime()
     print(f"long wait: waited={waited} bounces={bounces} fired_timers={fired}")
     assert waited >= timedelta(minutes=15)
+    assert min(_timers(history)) >= timedelta(seconds=48)
     assert max(_timers(history)) <= timedelta(seconds=60)
-    # One shared timer: about 20 min / 60 s periods plus the ramp-up, not one
-    # timer per waiting action.
-    assert fired <= 45
+    # One shared ~48-60 s fallback timer (no 2-32 s ramp): at most 25 periods in
+    # 20 min plus the final timer firing after release.
+    assert fired <= 26
     # Each fired timer allows one probe; on top, the first wave (one per action)
     # and at most one hand-off probe per action once capacity frees.
     assert bounces <= fired + 2 * len(refs)
@@ -1390,6 +1391,7 @@ async def test_queued_fallback_replays_pre_patch_blocked_run_and_uses_slow_timer
     post_patch = await run_blocked_without_wake("post_patch")
     post_timers = _timers(await _history(post_patch))
     assert len(post_timers) >= 2
+    assert len(post_timers) < len(pre_timers)
     for timer in post_timers:
         assert timedelta(seconds=48) <= timer <= timedelta(seconds=60)
     assert WorkflowPatch.ADMISSION_QUEUED_FALLBACK in await recorded_patch_ids(

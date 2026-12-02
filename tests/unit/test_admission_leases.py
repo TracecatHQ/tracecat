@@ -228,10 +228,9 @@ async def test_admission_takes_the_run_off_the_queue(
 
     assert admitted == Admitted(in_use=1, limit=1)
     assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [waiting.member()]
-    assert (
-        await store.release_and_pop_waiter(org_id, ACTIONS, "probe-2", units=1)
-        == waiting
-    )
+    assert await store.release_and_pop_waiters(org_id, ACTIONS, "probe-2", units=1) == [
+        waiting
+    ]
 
 
 @pytest.mark.anyio
@@ -327,8 +326,8 @@ async def test_wide_acquire_without_a_waiter_never_joins_the_queue(
     # Once the slots drain, its timer probe gets in.
     for lease_id in ("b", "c", "d"):
         assert (
-            await store.release_and_pop_waiter(org_id, ACTIONS, lease_id, units=1)
-            is None
+            await store.release_and_pop_waiters(org_id, ACTIONS, lease_id, units=1)
+            == []
         )
     assert await store.try_acquire(
         org_id, ACTIONS, "wide-3", units=4, limit=4, ttl_seconds=30
@@ -389,18 +388,114 @@ async def test_release_pops_the_oldest_waiter_only_when_it_freed_units(
             org_id, ACTIONS, lease_id, units=1, limit=2, ttl_seconds=30, waiter=waiter
         )
 
-    popped = await store.release_and_pop_waiter(org_id, ACTIONS, "a", units=1)
-    duplicate = await store.release_and_pop_waiter(org_id, ACTIONS, "a", units=1)
-    missing = await store.release_and_pop_waiter(org_id, ACTIONS, "nope", units=3)
+    popped = await store.release_and_pop_waiters(org_id, ACTIONS, "a", units=1)
+    duplicate = await store.release_and_pop_waiters(org_id, ACTIONS, "a", units=1)
+    missing = await store.release_and_pop_waiters(org_id, ACTIONS, "nope", units=3)
 
-    assert popped == first
-    assert duplicate is None
-    assert missing is None
+    assert popped == [first]
+    assert duplicate == []
+    assert missing == []
     assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [second.member()]
     assert await client.zrange(lease_key(org_id, ACTIONS), 0, -1) == ["b#0"]
     # The next release pops the next run; then nobody is left.
-    assert await store.release_and_pop_waiter(org_id, ACTIONS, "b", units=1) == second
+    assert await store.release_and_pop_waiters(org_id, ACTIONS, "b", units=1) == [
+        second
+    ]
     assert await store.in_use(org_id, ACTIONS) == 0
+    assert await client.exists(waiter_key(org_id, ACTIONS)) == 0
+
+
+@pytest.mark.anyio
+async def test_multi_unit_release_pops_one_waiter_per_freed_unit(
+    store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
+) -> None:
+    """Releasing a 4-unit for_each lease pops up to 4 queued single-unit runs."""
+    assert await store.try_acquire(
+        org_id, ACTIONS, "for-each", units=4, limit=4, ttl_seconds=30
+    ) == Admitted(in_use=4, limit=4)
+    waiters = [_waiter(f"run-{i}") for i in range(4)]
+    for i, waiter in enumerate(waiters):
+        assert await store.try_acquire(
+            org_id, ACTIONS, f"q-{i}", units=1, limit=4, ttl_seconds=30, waiter=waiter
+        ) == Busy(in_use=4, limit=4)
+
+    popped = await store.release_and_pop_waiters(org_id, ACTIONS, "for-each", units=4)
+
+    assert popped == waiters
+    assert await store.in_use(org_id, ACTIONS) == 0
+    assert await client.exists(waiter_key(org_id, ACTIONS)) == 0
+
+    # With 5 queued runs and a 4-unit release, the oldest 4 pop and the 5th stays queued.
+    assert await store.try_acquire(
+        org_id, ACTIONS, "for-each-2", units=4, limit=4, ttl_seconds=30
+    ) == Admitted(in_use=4, limit=4)
+    five = [_waiter(f"five-{i}") for i in range(5)]
+    for i, waiter in enumerate(five):
+        assert await store.try_acquire(
+            org_id, ACTIONS, f"f-{i}", units=1, limit=4, ttl_seconds=30, waiter=waiter
+        ) == Busy(in_use=4, limit=4)
+
+    assert (
+        await store.release_and_pop_waiters(org_id, ACTIONS, "for-each-2", units=4)
+        == five[:4]
+    )
+    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [five[4].member()]
+
+    # With fewer queued runs than freed units (1 left, 4 freed), only the waiting run pops.
+    assert await store.try_acquire(
+        org_id, ACTIONS, "for-each-3", units=4, limit=4, ttl_seconds=30
+    ) == Admitted(in_use=4, limit=4)
+    assert await store.release_and_pop_waiters(
+        org_id, ACTIONS, "for-each-3", units=4
+    ) == [five[4]]
+    assert await client.exists(waiter_key(org_id, ACTIONS)) == 0
+
+
+@pytest.mark.anyio
+async def test_retry_probe_admission_leaves_sibling_waiter_and_release_pops_it(
+    store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
+) -> None:
+    """Attempt-2 probe retry (dequeue_waiter=False) keeps a blocked sibling queued,
+    and releasing that lease pops the queued entry rather than leaking it."""
+    run = _waiter("multi-branch")
+    await _fill(store, org_id, "held")
+    # Attempt 1 is admitted with dequeue_waiter=True, then a sibling bounces and re-queues.
+    await store.release(org_id, ACTIONS, "held", units=1)
+    assert await store.try_acquire(
+        org_id,
+        ACTIONS,
+        "probe-1:1",
+        units=1,
+        limit=1,
+        ttl_seconds=30,
+        waiter=run,
+        dequeue_waiter=True,
+    ) == Admitted(in_use=1, limit=1)
+    assert await store.try_acquire(
+        org_id, ACTIONS, "sibling-branch", units=1, limit=1, ttl_seconds=30, waiter=run
+    ) == Busy(in_use=1, limit=1)
+    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [run.member()]
+
+    # Attempt 1 fails/releases via plain release, then Temporal retries as attempt 2
+    # with dequeue_waiter=False: the sibling's waiter entry stays on the queue.
+    await store.release(org_id, ACTIONS, "probe-1:1", units=1)
+    assert await store.try_acquire(
+        org_id,
+        ACTIONS,
+        "probe-1:2",
+        units=1,
+        limit=1,
+        ttl_seconds=30,
+        waiter=run,
+        dequeue_waiter=False,
+    ) == Admitted(in_use=1, limit=1)
+    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [run.member()]
+
+    # When attempt 2 finishes, its release pops the queued entry (bounding any
+    # entry left behind if attempt 1 had died before acquiring).
+    assert await store.release_and_pop_waiters(
+        org_id, ACTIONS, "probe-1:2", units=1
+    ) == [run]
     assert await client.exists(waiter_key(org_id, ACTIONS)) == 0
 
 
