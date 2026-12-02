@@ -10,12 +10,22 @@ from typing import Any
 from sqlalchemy import select
 
 from tracecat.authz.controls import require_scope
-from tracecat.db.models import WorkflowEvent
+from tracecat.db.models import Workflow, WorkflowEvent
 from tracecat.identifiers.workflow import WorkflowID, WorkflowUUID
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.events.enums import WorkflowEventType
 
 RUN_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
+
+
+def changed_workflow_fields(
+    workflow: Workflow, updates: Mapping[str, Any]
+) -> list[str]:
+    """Return the sorted names of ``updates`` whose values differ on ``workflow``."""
+    # getattr: update payloads name Workflow columns dynamically.
+    return sorted(
+        key for key, value in updates.items() if getattr(workflow, key) != value
+    )
 
 
 class WorkflowEventsService(BaseWorkspaceService):

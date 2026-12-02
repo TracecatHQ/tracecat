@@ -45,6 +45,9 @@ async def test_create_and_update_record_workflow_events(
     await mgmt.update_workflow(
         WorkflowUUID.new(workflow.id), WorkflowUpdate(title="Renamed")
     )
+    await mgmt.update_workflow(
+        WorkflowUUID.new(workflow.id), WorkflowUpdate(title="Renamed")
+    )
 
     events = await _events(session, workflow.id)
     assert [event.type for event in events] == [
