@@ -1,8 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import type { TierRead } from "@/client"
-import { Badge } from "@/components/ui/badge"
+import { useEffect, useMemo, useState } from "react"
+import type { OrganizationTierUpdate, TierRead } from "@/client"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -14,6 +13,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -21,20 +21,95 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { toast } from "@/components/ui/use-toast"
 import {
   useAdminOrganization,
   useAdminOrgTier,
   useAdminTiers,
 } from "@/hooks/use-admin"
+import { getApiErrorDetail } from "@/lib/errors"
+import {
+  formatTierLimit,
+  parsePositiveInteger,
+  TIER_LIMIT_FIELDS,
+  type TierLimitKey,
+} from "@/lib/tier-limits"
+import { cn } from "@/lib/utils"
 
-interface AdminOrgTierDialogProps {
+type OrgOverrideFieldKey = TierLimitKey | "max_concurrent_workflows"
+
+type OrgOverrideRowSpec = {
+  key: OrgOverrideFieldKey
+  label: string
+}
+
+const LEGACY_WORKFLOW_ROW: OrgOverrideRowSpec = {
+  key: "max_concurrent_workflows",
+  label: "Concurrent workflows (legacy)",
+}
+
+const BASE_OVERRIDE_ROWS: readonly OrgOverrideRowSpec[] = TIER_LIMIT_FIELDS.map(
+  (field) => ({
+    key: field.key,
+    label: field.orgLabel,
+  })
+)
+
+type OverrideDraftMap = Record<OrgOverrideFieldKey, string | null>
+
+function buildInitialOverrides(
+  orgTier:
+    | Partial<Record<OrgOverrideFieldKey, number | null>>
+    | null
+    | undefined
+): OverrideDraftMap {
+  return {
+    max_concurrent_actions:
+      orgTier?.max_concurrent_actions != null
+        ? String(orgTier.max_concurrent_actions)
+        : null,
+    max_concurrent_tool_calls:
+      orgTier?.max_concurrent_tool_calls != null
+        ? String(orgTier.max_concurrent_tool_calls)
+        : null,
+    max_concurrent_agent_turns:
+      orgTier?.max_concurrent_agent_turns != null
+        ? String(orgTier.max_concurrent_agent_turns)
+        : null,
+    max_action_executions_per_workflow:
+      orgTier?.max_action_executions_per_workflow != null
+        ? String(orgTier.max_action_executions_per_workflow)
+        : null,
+    api_rate_limit:
+      orgTier?.api_rate_limit != null ? String(orgTier.api_rate_limit) : null,
+    api_burst_capacity:
+      orgTier?.api_burst_capacity != null
+        ? String(orgTier.api_burst_capacity)
+        : null,
+    max_concurrent_workflows:
+      orgTier?.max_concurrent_workflows != null
+        ? String(orgTier.max_concurrent_workflows)
+        : null,
+  }
+}
+
+/** Props for the organization tier and limit overrides dialog. */
+export interface AdminOrgTierDialogProps {
   orgId: string
   trigger?: React.ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }
 
+/** Dialog for assigning an organization's tier and editing per-field limit overrides. */
 export function AdminOrgTierDialog({
   orgId,
   trigger,
@@ -50,203 +125,389 @@ export function AdminOrgTierDialog({
     }
     onOpenChange?.(nextOpen)
   }
+
   const [selectedTierId, setSelectedTierId] = useState<string | null>(null)
-  const { organization } = useAdminOrganization(orgId)
-  const { orgTier, isLoading, updateOrgTier, updatePending } =
-    useAdminOrgTier(orgId)
-  const { tiers } = useAdminTiers()
+  const [overrideDrafts, setOverrideDrafts] = useState<OverrideDraftMap>(() =>
+    buildInitialOverrides(null)
+  )
+  const [validationError, setValidationError] = useState<string | null>(null)
+
+  const { organization } = useAdminOrganization(orgId, dialogOpen)
+  const { orgTier, isLoading, updateOrgTier, updatePending } = useAdminOrgTier(
+    orgId,
+    dialogOpen
+  )
+  const { tiers } = useAdminTiers(true, dialogOpen)
+
+  const defaultTier = useMemo(
+    () => tiers?.find((tier) => tier.is_default && tier.is_active) ?? null,
+    [tiers]
+  )
+
+  const initialTierId = orgTier?.tier_id ?? defaultTier?.id ?? null
 
   useEffect(() => {
-    if (dialogOpen) {
-      setSelectedTierId(orgTier?.tier_id ?? null)
+    if (dialogOpen && !isLoading) {
+      setSelectedTierId(orgTier?.tier_id ?? defaultTier?.id ?? null)
+      setOverrideDrafts(buildInitialOverrides(orgTier))
+      setValidationError(null)
     }
-  }, [dialogOpen, orgTier?.tier_id])
+  }, [dialogOpen, isLoading, orgTier, defaultTier?.id])
 
-  const handleAssign = async () => {
+  const activeTier = useMemo<TierRead | null>(() => {
+    if (selectedTierId) {
+      const fromList = tiers?.find((tier) => tier.id === selectedTierId)
+      if (fromList) {
+        return fromList
+      }
+      if (orgTier?.tier && orgTier.tier.id === selectedTierId) {
+        return orgTier.tier
+      }
+    }
+    return orgTier?.tier ?? defaultTier
+  }, [selectedTierId, tiers, orgTier?.tier, defaultTier])
+
+  const visibleRows = useMemo(() => {
+    if (orgTier?.max_concurrent_workflows != null) {
+      return [...BASE_OVERRIDE_ROWS, LEGACY_WORKFLOW_ROW]
+    }
+    return BASE_OVERRIDE_ROWS
+  }, [orgTier?.max_concurrent_workflows])
+
+  const activeOverrideCount = useMemo(() => {
+    let count = 0
+    for (const row of visibleRows) {
+      if (overrideDrafts[row.key] !== null) {
+        count += 1
+      }
+    }
+    return count
+  }, [visibleRows, overrideDrafts])
+
+  const hasChanges = useMemo(() => {
+    if (selectedTierId !== initialTierId) {
+      return true
+    }
+    for (const row of visibleRows) {
+      const saved = orgTier?.[row.key] ?? null
+      const draft = overrideDrafts[row.key]
+      if (draft === null) {
+        if (saved !== null) {
+          return true
+        }
+        continue
+      }
+      const parsed = parsePositiveInteger(draft)
+      if (parsed === null || parsed !== saved) {
+        return true
+      }
+    }
+    return false
+  }, [selectedTierId, initialTierId, visibleRows, orgTier, overrideDrafts])
+
+  function handleStartOverride(key: OrgOverrideFieldKey) {
+    const tierDefault = activeTier?.[key]
+    setValidationError(null)
+    setOverrideDrafts((prev) => ({
+      ...prev,
+      [key]: tierDefault != null ? String(tierDefault) : "",
+    }))
+  }
+
+  function handleOverrideChange(key: OrgOverrideFieldKey, raw: string) {
+    setValidationError(null)
+    setOverrideDrafts((prev) => ({
+      ...prev,
+      [key]: raw,
+    }))
+  }
+
+  function handleResetField(key: OrgOverrideFieldKey) {
+    setValidationError(null)
+    setOverrideDrafts((prev) => ({
+      ...prev,
+      [key]: null,
+    }))
+  }
+
+  function handleResetAll() {
+    setValidationError(null)
+    setOverrideDrafts(buildInitialOverrides(null))
+  }
+
+  async function handleSave() {
+    const payload: OrganizationTierUpdate = {}
+    const invalidLabels: string[] = []
+
+    if (
+      selectedTierId !== null &&
+      (selectedTierId !== orgTier?.tier_id || !orgTier)
+    ) {
+      payload.tier_id = selectedTierId
+    }
+
+    for (const row of visibleRows) {
+      const saved = orgTier?.[row.key] ?? null
+      const draft = overrideDrafts[row.key]
+      if (draft === null) {
+        if (saved !== null) {
+          payload[row.key] = null
+        }
+        continue
+      }
+
+      const parsed = parsePositiveInteger(draft)
+      if (parsed === null) {
+        invalidLabels.push(row.label)
+        continue
+      }
+      if (parsed !== saved) {
+        payload[row.key] = parsed
+      }
+    }
+
+    if (invalidLabels.length > 0) {
+      setValidationError(
+        `Enter a whole number of 1 or more for: ${invalidLabels.join(", ")}.`
+      )
+      return
+    }
+
     try {
-      await updateOrgTier({ tier_id: selectedTierId })
+      await updateOrgTier(payload)
       toast({
-        title: "Tier assigned",
-        description: "Organization tier has been updated.",
+        title: "Organization limits updated",
+        description: "Tier and limit overrides have been saved.",
       })
       setDialogOpen(false)
     } catch (error) {
-      console.error("Failed to assign tier", error)
+      console.error("Failed to update organization tier", error)
       toast({
-        title: "Failed to assign tier",
-        description: "Please try again.",
+        title: "Failed to update organization limits",
+        description: getApiErrorDetail(error) ?? "Please try again.",
         variant: "destructive",
       })
     }
   }
 
-  const currentTier = orgTier?.tier
-  const hasOverrides =
-    orgTier?.max_concurrent_workflows != null ||
-    orgTier?.max_action_executions_per_workflow != null ||
-    orgTier?.max_concurrent_actions != null ||
-    orgTier?.max_concurrent_tool_calls != null ||
-    orgTier?.max_concurrent_agent_turns != null ||
-    orgTier?.api_rate_limit != null
+  const tierLabel = activeTier?.display_name ?? "Default"
+  const overrideCountSummary =
+    activeOverrideCount === 0
+      ? "No overrides on this organization."
+      : activeOverrideCount === 1
+        ? "1 override on this organization."
+        : `${activeOverrideCount} overrides on this organization.`
 
   return (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
       {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
-      <DialogContent size="md" className="max-w-2xl">
+      <DialogContent size="lg" className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Tier assignment</DialogTitle>
+          <DialogTitle>Tier and limits</DialogTitle>
           <DialogDescription>
-            Manage tier assignment for {organization?.name ?? "organization"}.
+            {organization?.name ?? "Organization"} · tier: {tierLabel}
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
           {isLoading ? (
-            <div className="py-8 text-center text-muted-foreground">
+            <div className="py-8 text-center text-sm text-muted-foreground">
               Loading...
             </div>
           ) : (
-            <div className="space-y-6">
-              <div className="space-y-3">
+            <div className="space-y-5">
+              <div className="space-y-2">
                 <div>
-                  <h4 className="text-sm font-medium">Current tier</h4>
-                </div>
-                {currentTier ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">
-                      {currentTier.display_name}
-                    </span>
-                    {currentTier.is_default && (
-                      <Badge variant="secondary">Platform default</Badge>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-sm text-muted-foreground">
-                    No tier assigned. Using default limits.
-                  </div>
-                )}
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <h4 className="text-sm font-medium">Assign tier</h4>
+                  <h4 className="text-xs font-medium">Assigned tier</h4>
                   <p className="text-xs text-muted-foreground">
-                    Select a tier to apply to this organization.
+                    Base limits and features come from the tier unless
+                    overridden below.
                   </p>
                 </div>
                 <Select
-                  value={selectedTierId ?? undefined}
-                  onValueChange={setSelectedTierId}
+                  value={selectedTierId ?? ""}
+                  onValueChange={(value) => {
+                    setSelectedTierId(value || null)
+                    setValidationError(null)
+                  }}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger
+                    aria-label="Assigned tier"
+                    className="h-8 text-xs focus:ring-1 focus:ring-inset focus:ring-ring"
+                  >
                     <SelectValue placeholder="Select a tier" />
                   </SelectTrigger>
                   <SelectContent>
                     {tiers?.map((tier: TierRead) => (
-                      <SelectItem key={tier.id} value={tier.id}>
+                      <SelectItem
+                        key={tier.id}
+                        value={tier.id}
+                        className="text-xs"
+                      >
                         <div className="flex items-center gap-2">
                           <span>{tier.display_name}</span>
-                          {tier.is_default && (
-                            <span className="text-xs text-muted-foreground">
-                              (Platform default)
+                          {tier.is_default ? (
+                            <span className="text-muted-foreground">
+                              (Default)
                             </span>
-                          )}
+                          ) : null}
+                          {!tier.is_active ? (
+                            <span className="text-muted-foreground">
+                              (Inactive)
+                            </span>
+                          ) : null}
                         </div>
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-              {orgTier && (
-                <>
-                  <div className="space-y-3">
-                    <div>
-                      <h4 className="text-sm font-medium">Overrides</h4>
-                      <p className="text-xs text-muted-foreground">
-                        Custom limits that override base tier settings.
-                      </p>
-                    </div>
-                    {hasOverrides ? (
-                      <div className="grid grid-cols-2 gap-4 text-sm">
-                        {orgTier.max_concurrent_workflows != null && (
-                          <div>
-                            <span className="text-muted-foreground">
-                              Max concurrent workflows:
-                            </span>
-                            <span className="ml-2">
-                              {orgTier.max_concurrent_workflows}
-                            </span>
-                          </div>
-                        )}
-                        {orgTier.max_action_executions_per_workflow != null && (
-                          <div>
-                            <span className="text-muted-foreground">
-                              Max actions per workflow:
-                            </span>
-                            <span className="ml-2">
-                              {orgTier.max_action_executions_per_workflow}
-                            </span>
-                          </div>
-                        )}
-                        {orgTier.max_concurrent_actions != null && (
-                          <div>
-                            <span className="text-muted-foreground">
-                              Max concurrent actions:
-                            </span>
-                            <span className="ml-2">
-                              {orgTier.max_concurrent_actions}
-                            </span>
-                          </div>
-                        )}
-                        {orgTier.max_concurrent_tool_calls != null && (
-                          <div>
-                            <span className="text-muted-foreground">
-                              Max concurrent tool calls:
-                            </span>
-                            <span className="ml-2">
-                              {orgTier.max_concurrent_tool_calls}
-                            </span>
-                          </div>
-                        )}
-                        {orgTier.max_concurrent_agent_turns != null && (
-                          <div>
-                            <span className="text-muted-foreground">
-                              Max concurrent agent turns:
-                            </span>
-                            <span className="ml-2">
-                              {orgTier.max_concurrent_agent_turns}
-                            </span>
-                          </div>
-                        )}
-                        {orgTier.api_rate_limit != null && (
-                          <div>
-                            <span className="text-muted-foreground">
-                              API rate limit:
-                            </span>
-                            <span className="ml-2">
-                              {orgTier.api_rate_limit}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="text-sm text-muted-foreground">
-                        No overrides configured.
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+
+              <div className="space-y-2">
+                <div>
+                  <h4 className="text-xs font-medium">Limits and overrides</h4>
+                  <p className="text-xs text-muted-foreground">
+                    Set a per-organization override or reset any field back to
+                    its tier value.
+                  </p>
+                </div>
+
+                <div className="overflow-hidden rounded-md border border-border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="text-xs">Limit</TableHead>
+                        <TableHead className="text-xs whitespace-nowrap">
+                          Tier ({tierLabel})
+                        </TableHead>
+                        <TableHead className="text-xs">Override</TableHead>
+                        <TableHead className="text-xs">Effective</TableHead>
+                        <TableHead className="w-[120px] text-right">
+                          <span className="sr-only">Action</span>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {visibleRows.map((row) => {
+                        const tierValue = activeTier?.[row.key] ?? null
+                        const draft = overrideDrafts[row.key]
+                        const hasDraft = draft !== null
+                        const parsedDraft = hasDraft
+                          ? parsePositiveInteger(draft)
+                          : null
+                        const effectiveValue =
+                          parsedDraft !== null ? parsedDraft : tierValue
+                        const isInvalidDraft = hasDraft && parsedDraft === null
+
+                        return (
+                          <TableRow key={row.key}>
+                            <TableCell className="text-xs font-medium whitespace-nowrap">
+                              {row.label}
+                            </TableCell>
+                            <TableCell
+                              className={cn(
+                                "text-xs tabular-nums whitespace-nowrap",
+                                tierValue == null && "text-muted-foreground"
+                              )}
+                            >
+                              {formatTierLimit(tierValue)}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              {hasDraft ? (
+                                <Input
+                                  type="number"
+                                  min={1}
+                                  step={1}
+                                  inputMode="numeric"
+                                  aria-label={`${row.label} override`}
+                                  value={draft}
+                                  onChange={(event) =>
+                                    handleOverrideChange(
+                                      row.key,
+                                      event.target.value
+                                    )
+                                  }
+                                  className={cn(
+                                    "h-7 w-24 text-xs tabular-nums focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                                    isInvalidDraft
+                                      ? "border-destructive"
+                                      : "border-blue-500/40 bg-blue-500/5"
+                                  )}
+                                />
+                              ) : (
+                                <span className="text-xs text-muted-foreground">
+                                  none
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-xs font-semibold tabular-nums whitespace-nowrap">
+                              {isInvalidDraft ? (
+                                <span className="font-normal text-destructive">
+                                  Invalid
+                                </span>
+                              ) : (
+                                formatTierLimit(effectiveValue)
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right whitespace-nowrap">
+                              {hasDraft ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() => handleResetField(row.key)}
+                                >
+                                  Reset to tier
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 px-2.5 text-xs"
+                                  onClick={() => handleStartOverride(row.key)}
+                                >
+                                  Override
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+
+                {validationError ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    {validationError}
+                  </p>
+                ) : null}
+              </div>
             </div>
           )}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="h-auto min-h-14 flex-wrap justify-between gap-2 py-2.5 sm:justify-between">
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-muted-foreground">
+              {overrideCountSummary}
+            </span>
+            {activeOverrideCount > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleResetAll}
+                disabled={updatePending}
+              >
+                Reset all to tier
+              </Button>
+            ) : null}
+          </div>
           <Button
             size="sm"
-            onClick={handleAssign}
-            disabled={
-              updatePending ||
-              selectedTierId == null ||
-              selectedTierId === orgTier?.tier_id
-            }
+            onClick={handleSave}
+            disabled={updatePending || !hasChanges}
           >
             {updatePending ? "Saving..." : "Save changes"}
           </Button>

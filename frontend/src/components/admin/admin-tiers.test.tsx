@@ -1,0 +1,456 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import type { ReactNode } from "react"
+import {
+  adminCreateTier,
+  adminGetOrganization,
+  adminGetOrgTier,
+  adminGetTier,
+  adminListTiers,
+  adminUpdateOrgTier,
+  adminUpdateTier,
+  featureFlagsGetFeatureFlags,
+  type OrganizationTierRead,
+  type tracecat_ee__admin__organizations__schemas__OrgRead as OrgRead,
+  type TierRead,
+} from "@/client"
+import { AdminOrgTierDialog } from "@/components/admin/admin-org-tier-dialog"
+import { AdminTierEditDialog } from "@/components/admin/admin-tier-edit-dialog"
+import { AdminTierOrganizationsPanel } from "@/components/admin/admin-tier-organizations-panel"
+import { AdminTiersTable } from "@/components/admin/admin-tiers-table"
+import { CreateTierDialog } from "@/components/admin/create-tier-dialog"
+import { QueryClient, QueryClientProvider } from "@/lib/query"
+import { resolveOrgTierAssignments } from "@/lib/tier-limits"
+
+jest.mock("@/client", () => {
+  const actual = jest.requireActual("@/client")
+  return {
+    ...actual,
+    adminListTiers: jest.fn(),
+    adminGetTier: jest.fn(),
+    adminCreateTier: jest.fn(),
+    adminUpdateTier: jest.fn(),
+    adminDeleteTier: jest.fn(),
+    adminGetOrganization: jest.fn(),
+    adminGetOrgTier: jest.fn(),
+    adminUpdateOrgTier: jest.fn(),
+    featureFlagsGetFeatureFlags: jest.fn(),
+  }
+})
+
+const api = {
+  listTiers: jest.mocked(adminListTiers),
+  getTier: jest.mocked(adminGetTier),
+  createTier: jest.mocked(adminCreateTier),
+  updateTier: jest.mocked(adminUpdateTier),
+  getOrg: jest.mocked(adminGetOrganization),
+  getOrgTier: jest.mocked(adminGetOrgTier),
+  updateOrgTier: jest.mocked(adminUpdateOrgTier),
+  getFeatureFlags: jest.mocked(featureFlagsGetFeatureFlags),
+}
+
+const ENTERPRISE_TIER: TierRead = {
+  id: "tier-enterprise",
+  display_name: "Enterprise",
+  max_concurrent_workflows: null,
+  max_action_executions_per_workflow: 50000,
+  max_concurrent_actions: 200,
+  max_concurrent_tool_calls: 50,
+  max_concurrent_agent_turns: 20,
+  api_rate_limit: 100,
+  api_burst_capacity: 200,
+  entitlements: {
+    agent_addons: true,
+    case_addons: true,
+    git_sync: true,
+  },
+  is_default: false,
+  sort_order: 1,
+  is_active: true,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+}
+
+const STARTER_TIER: TierRead = {
+  id: "tier-starter",
+  display_name: "Starter",
+  max_concurrent_workflows: null,
+  max_action_executions_per_workflow: 10000,
+  max_concurrent_actions: 20,
+  max_concurrent_tool_calls: 10,
+  max_concurrent_agent_turns: 5,
+  api_rate_limit: 20,
+  api_burst_capacity: 40,
+  entitlements: {
+    forms: true,
+  },
+  is_default: true,
+  sort_order: 2,
+  is_active: true,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+}
+
+const ORG_ALPHA: OrgRead = {
+  id: "org-alpha",
+  name: "Northwind SOC",
+  slug: "northwind-soc",
+  is_active: true,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+}
+
+const ORG_BETA: OrgRead = {
+  id: "org-beta",
+  name: "Fabrikam IR",
+  slug: "fabrikam-ir",
+  is_active: true,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+}
+
+const ORG_ALPHA_TIER: OrganizationTierRead = {
+  id: "ot-alpha",
+  organization_id: ORG_ALPHA.id,
+  tier_id: STARTER_TIER.id,
+  max_concurrent_workflows: null,
+  max_action_executions_per_workflow: null,
+  max_concurrent_actions: 60,
+  max_concurrent_tool_calls: null,
+  max_concurrent_agent_turns: null,
+  api_rate_limit: 50,
+  api_burst_capacity: null,
+  entitlement_overrides: null,
+  stripe_customer_id: null,
+  stripe_subscription_id: null,
+  expires_at: null,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+  tier: STARTER_TIER,
+}
+
+function renderWithQuery(ui: ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  }
+  return render(ui, { wrapper: Wrapper })
+}
+
+beforeEach(() => {
+  jest.clearAllMocks()
+})
+
+describe("AdminTiersTable", () => {
+  it("shows concurrency limit columns, org counts, feature counts, and flag-off banner", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER, STARTER_TIER])
+    api.getFeatureFlags.mockResolvedValue({ enabled_features: [] })
+
+    const onSelectTierOrgs = jest.fn()
+    renderWithQuery(
+      <AdminTiersTable
+        orgCountByTierId={
+          new Map([
+            [ENTERPRISE_TIER.id, 4],
+            [STARTER_TIER.id, 12],
+          ])
+        }
+        overrideOrgCountByTierId={new Map([[STARTER_TIER.id, 2]])}
+        onSelectTierOrgs={onSelectTierOrgs}
+      />
+    )
+
+    expect(
+      await screen.findByText("Concurrency limits are off for this deployment")
+    ).toBeInTheDocument()
+    expect(screen.getByText("workflow-concurrency-limits")).toBeInTheDocument()
+
+    const enterpriseRow = screen.getByText("Enterprise").closest("tr")
+    expect(enterpriseRow).not.toBeNull()
+    expect(within(enterpriseRow as HTMLElement).getByText("200")).toBeVisible()
+    expect(within(enterpriseRow as HTMLElement).getByText("50")).toBeVisible()
+    expect(within(enterpriseRow as HTMLElement).getByText("20")).toBeVisible()
+
+    await userEvent.click(
+      within(enterpriseRow as HTMLElement).getByRole("button", {
+        name: /3 of 21 features enabled on Enterprise/,
+      })
+    )
+    expect(await screen.findByText("Enterprise features")).toBeInTheDocument()
+    expect(screen.getByText("Agent Addons")).toBeInTheDocument()
+
+    const starterRow = screen.getByText("Starter").closest("tr")
+    await userEvent.click(
+      within(starterRow as HTMLElement).getByRole("button", {
+        name: /12.*2 overrides/,
+      })
+    )
+    expect(onSelectTierOrgs).toHaveBeenCalledWith(STARTER_TIER.id)
+  })
+
+  it("hides the concurrency banner when workflow-concurrency-limits is enabled", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER])
+    api.getFeatureFlags.mockResolvedValue({
+      enabled_features: ["workflow-concurrency-limits"],
+    })
+
+    renderWithQuery(<AdminTiersTable />)
+
+    await screen.findByText("Enterprise")
+    expect(
+      screen.queryByText("Concurrency limits are off for this deployment")
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe("AdminTierEditDialog", () => {
+  it("edits all lease limits, toggles Unlimited to null, rejects 0, and summarizes changes", async () => {
+    api.getTier.mockResolvedValue(ENTERPRISE_TIER)
+    api.updateTier.mockResolvedValue({
+      ...ENTERPRISE_TIER,
+      max_concurrent_actions: null,
+      max_concurrent_tool_calls: 75,
+      max_concurrent_agent_turns: 30,
+    })
+
+    renderWithQuery(
+      <AdminTierEditDialog tierId={ENTERPRISE_TIER.id} orgCount={4} open />
+    )
+
+    expect(
+      await screen.findByText("Enterprise · 4 organizations")
+    ).toBeInTheDocument()
+    expect(screen.getByText("No changes.")).toBeInTheDocument()
+
+    // Reject 0 on tool calls
+    const toolCallsInput = screen.getByLabelText("Concurrent tool calls")
+    await userEvent.clear(toolCallsInput)
+    await userEvent.type(toolCallsInput, "0")
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    expect(
+      await screen.findByText(
+        "Enter a whole number of 1 or more, or enable Unlimited."
+      )
+    ).toBeInTheDocument()
+    expect(api.updateTier).not.toHaveBeenCalled()
+
+    // Set valid values and switch Actions to Unlimited
+    await userEvent.clear(toolCallsInput)
+    await userEvent.type(toolCallsInput, "75")
+
+    const agentTurnsInput = screen.getByLabelText("Concurrent agent turns")
+    await userEvent.clear(agentTurnsInput)
+    await userEvent.type(agentTurnsInput, "30")
+
+    const unlimitedActions = screen.getByRole("switch", {
+      name: "Unlimited actions",
+    })
+    await userEvent.click(unlimitedActions)
+    expect(screen.getByLabelText("Concurrent actions")).toBeDisabled()
+
+    expect(screen.getByText(/applies to 4 organizations/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(() =>
+      expect(api.updateTier).toHaveBeenCalledWith({
+        tierId: ENTERPRISE_TIER.id,
+        requestBody: expect.objectContaining({
+          max_concurrent_actions: null,
+          max_concurrent_tool_calls: 75,
+          max_concurrent_agent_turns: 30,
+          max_action_executions_per_workflow: 50000,
+          api_rate_limit: 100,
+          api_burst_capacity: 200,
+        }),
+      })
+    )
+  })
+})
+
+describe("CreateTierDialog", () => {
+  it("submits tool-call and agent-turn limits alongside Unlimited defaults", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER])
+    api.createTier.mockResolvedValue({
+      ...ENTERPRISE_TIER,
+      id: "tier-new",
+      display_name: "Pro",
+    })
+
+    renderWithQuery(<CreateTierDialog />)
+
+    await userEvent.click(screen.getByRole("button", { name: "Create tier" }))
+    await userEvent.type(
+      await screen.findByPlaceholderText("Enterprise"),
+      "Pro"
+    )
+
+    // Turn off Unlimited for tool calls and agent turns
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Unlimited agent tool calls" })
+    )
+    await userEvent.type(screen.getByLabelText("Concurrent tool calls"), "25")
+
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Unlimited agent turns" })
+    )
+    await userEvent.type(screen.getByLabelText("Concurrent agent turns"), "12")
+
+    const dialog = screen.getByRole("dialog")
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Create tier" })
+    )
+
+    await waitFor(() =>
+      expect(api.createTier).toHaveBeenCalledWith({
+        requestBody: expect.objectContaining({
+          display_name: "Pro",
+          max_concurrent_actions: null,
+          max_concurrent_tool_calls: 25,
+          max_concurrent_agent_turns: 12,
+        }),
+      })
+    )
+  })
+})
+
+describe("AdminOrgTierDialog", () => {
+  it("edits overrides inline, resets individual fields, and submits null to clear", async () => {
+    api.getOrg.mockResolvedValue(ORG_ALPHA)
+    api.getOrgTier.mockResolvedValue(ORG_ALPHA_TIER)
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER, STARTER_TIER])
+    api.updateOrgTier.mockResolvedValue({
+      ...ORG_ALPHA_TIER,
+      max_concurrent_actions: null,
+      max_concurrent_tool_calls: 35,
+    })
+
+    renderWithQuery(<AdminOrgTierDialog orgId={ORG_ALPHA.id} open />)
+
+    expect(
+      await screen.findByText("Northwind SOC · tier: Starter")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText("2 overrides on this organization.")
+    ).toBeInTheDocument()
+
+    // Reset Concurrent actions to tier (null)
+    const actionsRow = screen.getByText("Concurrent actions").closest("tr")
+    await userEvent.click(
+      within(actionsRow as HTMLElement).getByRole("button", {
+        name: "Reset to tier",
+      })
+    )
+
+    // Add override for Concurrent tool calls
+    const toolCallsRow = screen.getByText("Concurrent tool calls").closest("tr")
+    await userEvent.click(
+      within(toolCallsRow as HTMLElement).getByRole("button", {
+        name: "Override",
+      })
+    )
+    const toolCallsOverride = screen.getByLabelText(
+      "Concurrent tool calls override"
+    )
+    await userEvent.clear(toolCallsOverride)
+    await userEvent.type(toolCallsOverride, "35")
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(() =>
+      expect(api.updateOrgTier).toHaveBeenCalledWith({
+        orgId: ORG_ALPHA.id,
+        requestBody: {
+          max_concurrent_actions: null,
+          max_concurrent_tool_calls: 35,
+        },
+      })
+    )
+  })
+
+  it("supports resetting all overrides at once", async () => {
+    api.getOrg.mockResolvedValue(ORG_ALPHA)
+    api.getOrgTier.mockResolvedValue(ORG_ALPHA_TIER)
+    api.listTiers.mockResolvedValue([STARTER_TIER])
+    api.updateOrgTier.mockResolvedValue({
+      ...ORG_ALPHA_TIER,
+      max_concurrent_actions: null,
+      api_rate_limit: null,
+    })
+
+    renderWithQuery(<AdminOrgTierDialog orgId={ORG_ALPHA.id} open />)
+
+    await screen.findByText("2 overrides on this organization.")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reset all to tier" })
+    )
+    expect(
+      screen.getByText("No overrides on this organization.")
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+    await waitFor(() =>
+      expect(api.updateOrgTier).toHaveBeenCalledWith({
+        orgId: ORG_ALPHA.id,
+        requestBody: {
+          max_concurrent_actions: null,
+          api_rate_limit: null,
+        },
+      })
+    )
+  })
+})
+
+describe("AdminTierOrganizationsPanel", () => {
+  it("lists organizations by tier and searches across all tiers", async () => {
+    const { orgSummaries, orgCountByTierId } = resolveOrgTierAssignments(
+      [ORG_ALPHA, ORG_BETA],
+      [
+        ORG_ALPHA_TIER,
+        {
+          ...ORG_ALPHA_TIER,
+          id: "ot-beta",
+          organization_id: ORG_BETA.id,
+          tier_id: ENTERPRISE_TIER.id,
+          max_concurrent_actions: null,
+          api_rate_limit: null,
+          tier: ENTERPRISE_TIER,
+        },
+      ],
+      [ENTERPRISE_TIER, STARTER_TIER]
+    )
+
+    const onSelectTier = jest.fn()
+    renderWithQuery(
+      <AdminTierOrganizationsPanel
+        tiers={[ENTERPRISE_TIER, STARTER_TIER]}
+        orgSummaries={orgSummaries}
+        orgCountByTierId={orgCountByTierId}
+        selectedTierId={ENTERPRISE_TIER.id}
+        onSelectTier={onSelectTier}
+      />
+    )
+
+    expect(screen.getByText("Organizations on Enterprise")).toBeInTheDocument()
+    expect(screen.getByText("Fabrikam IR")).toBeInTheDocument()
+    expect(screen.queryByText("Northwind SOC")).not.toBeInTheDocument()
+
+    // Search ignores selected tier and finds Northwind SOC on Starter
+    const search = screen.getByLabelText("Search organizations")
+    await userEvent.type(search, "northwind")
+    expect(screen.getByText("Search results in all tiers")).toBeInTheDocument()
+    expect(screen.getByText("Northwind SOC")).toBeInTheDocument()
+    expect(screen.getByText("2 overrides")).toBeInTheDocument()
+    expect(screen.queryByText("Fabrikam IR")).not.toBeInTheDocument()
+
+    // No match state
+    await userEvent.clear(search)
+    await userEvent.type(search, "no-such-org")
+    expect(
+      screen.getByText(
+        "No organization matches. Check the spelling, or clear the search to browse by tier."
+      )
+    ).toBeInTheDocument()
+  })
+})

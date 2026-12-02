@@ -1,9 +1,16 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useEffect, useState } from "react"
-import { useForm } from "react-hook-form"
+import { Fragment, useEffect, useMemo, useState } from "react"
+import { useForm, useWatch } from "react-hook-form"
 import { z } from "zod"
+import {
+  buildTierLimitsFormValue,
+  serializeTierLimitsFormValue,
+  TierEntitlementsFormSection,
+  TierLimitsFormSections,
+  tierBaseFormSchema,
+} from "@/components/admin/tier-form-sections"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -19,7 +26,6 @@ import {
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -28,54 +34,34 @@ import {
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminTier } from "@/hooks/use-admin"
+import { getApiErrorDetail } from "@/lib/errors"
+import { withDefaultTierEntitlements } from "@/lib/tier-entitlements"
 import {
-  TIER_ENTITLEMENTS,
-  tierEntitlementsSchema,
-  withDefaultTierEntitlements,
-} from "@/lib/tier-entitlements"
+  computeTierChanges,
+  parsePositiveInteger,
+  TIER_LIMIT_FIELDS,
+  type TierEditableSnapshot,
+} from "@/lib/tier-limits"
 
-const formSchema = z.object({
-  display_name: z
-    .string()
-    .min(1, "Name is required")
-    .max(50, "Name is too long"),
-  max_concurrent_workflows: z.coerce
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .nullable(),
-  max_action_executions_per_workflow: z.coerce
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .nullable(),
-  max_concurrent_actions: z.coerce
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .nullable(),
-  api_rate_limit: z.coerce.number().int().positive().optional().nullable(),
-  api_burst_capacity: z.coerce.number().int().positive().optional().nullable(),
-  entitlements: tierEntitlementsSchema,
-  is_default: z.boolean(),
+const editTierFormSchema = tierBaseFormSchema.extend({
   is_active: z.boolean(),
-  sort_order: z.coerce.number().int().min(0),
 })
 
-type FormValues = z.infer<typeof formSchema>
+type EditTierFormValues = z.infer<typeof editTierFormSchema>
 
-interface AdminTierEditDialogProps {
+/** Props for the admin edit tier dialog. */
+export interface AdminTierEditDialogProps {
   tierId: string
+  orgCount?: number
   trigger?: React.ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }
 
+/** Dialog for editing a tier's metadata, grouped resource limits, and entitlements. */
 export function AdminTierEditDialog({
   tierId,
+  orgCount,
   trigger,
   open: controlledOpen,
   onOpenChange,
@@ -89,16 +75,20 @@ export function AdminTierEditDialog({
     }
     onOpenChange?.(nextOpen)
   }
-  const { tier, isLoading, updateTier, updatePending } = useAdminTier(tierId)
+  const { tier, isLoading, updateTier, updatePending } = useAdminTier(
+    tierId,
+    dialogOpen
+  )
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+  const form = useForm<EditTierFormValues>({
+    resolver: zodResolver(editTierFormSchema),
     defaultValues: {
       display_name: "",
-      entitlements: withDefaultTierEntitlements(),
+      sort_order: 0,
       is_default: false,
       is_active: true,
-      sort_order: 0,
+      limits: buildTierLimitsFormValue(),
+      entitlements: withDefaultTierEntitlements(),
     },
   })
 
@@ -106,30 +96,85 @@ export function AdminTierEditDialog({
     if (tier && dialogOpen) {
       form.reset({
         display_name: tier.display_name,
-        max_concurrent_workflows: tier.max_concurrent_workflows,
-        max_action_executions_per_workflow:
-          tier.max_action_executions_per_workflow,
-        max_concurrent_actions: tier.max_concurrent_actions,
-        api_rate_limit: tier.api_rate_limit,
-        api_burst_capacity: tier.api_burst_capacity,
-        entitlements: withDefaultTierEntitlements(tier.entitlements),
+        sort_order: tier.sort_order,
         is_default: tier.is_default,
         is_active: tier.is_active,
-        sort_order: tier.sort_order,
+        limits: buildTierLimitsFormValue(tier),
+        entitlements: withDefaultTierEntitlements(tier.entitlements),
       })
     }
   }, [tier, form, dialogOpen])
 
-  const onSubmit = async (values: FormValues) => {
+  const watchedValues = useWatch({ control: form.control })
+
+  const initialSnapshot = useMemo<TierEditableSnapshot | null>(() => {
+    if (!tier) {
+      return null
+    }
+    return {
+      display_name: tier.display_name,
+      sort_order: tier.sort_order,
+      is_default: tier.is_default,
+      is_active: tier.is_active,
+      max_concurrent_actions: tier.max_concurrent_actions,
+      max_concurrent_tool_calls: tier.max_concurrent_tool_calls,
+      max_concurrent_agent_turns: tier.max_concurrent_agent_turns,
+      max_action_executions_per_workflow:
+        tier.max_action_executions_per_workflow,
+      api_rate_limit: tier.api_rate_limit,
+      api_burst_capacity: tier.api_burst_capacity,
+      entitlements: withDefaultTierEntitlements(tier.entitlements),
+    }
+  }, [tier])
+
+  const hasInvalidLimit = useMemo(() => {
+    const limits = watchedValues.limits
+    if (!limits) {
+      return false
+    }
+    return TIER_LIMIT_FIELDS.some((field) => {
+      const entry = limits[field.key]
+      return (
+        entry !== undefined &&
+        !entry.unlimited &&
+        parsePositiveInteger(entry.value ?? "") === null
+      )
+    })
+  }, [watchedValues.limits])
+
+  const changes = useMemo(() => {
+    if (!initialSnapshot || !watchedValues.limits) {
+      return []
+    }
+    const serializedLimits = serializeTierLimitsFormValue(
+      watchedValues.limits as EditTierFormValues["limits"]
+    )
+    const parsedSortOrder = Number(watchedValues.sort_order)
+    const currentSnapshot: TierEditableSnapshot = {
+      display_name: (watchedValues.display_name ?? "").trim(),
+      sort_order: Number.isNaN(parsedSortOrder)
+        ? initialSnapshot.sort_order
+        : parsedSortOrder,
+      is_default: watchedValues.is_default ?? initialSnapshot.is_default,
+      is_active: watchedValues.is_active ?? initialSnapshot.is_active,
+      ...serializedLimits,
+      entitlements: withDefaultTierEntitlements(watchedValues.entitlements),
+    }
+    return computeTierChanges(initialSnapshot, currentSnapshot)
+  }, [initialSnapshot, watchedValues])
+
+  async function onSubmit(values: EditTierFormValues) {
     try {
+      const limits = serializeTierLimitsFormValue(values.limits)
       await updateTier({
         display_name: values.display_name,
-        max_concurrent_workflows: values.max_concurrent_workflows ?? null,
         max_action_executions_per_workflow:
-          values.max_action_executions_per_workflow ?? null,
-        max_concurrent_actions: values.max_concurrent_actions ?? null,
-        api_rate_limit: values.api_rate_limit ?? null,
-        api_burst_capacity: values.api_burst_capacity ?? null,
+          limits.max_action_executions_per_workflow,
+        max_concurrent_actions: limits.max_concurrent_actions,
+        max_concurrent_tool_calls: limits.max_concurrent_tool_calls,
+        max_concurrent_agent_turns: limits.max_concurrent_agent_turns,
+        api_rate_limit: limits.api_rate_limit,
+        api_burst_capacity: limits.api_burst_capacity,
         entitlements: values.entitlements,
         is_default: values.is_default,
         is_active: values.is_active,
@@ -144,11 +189,13 @@ export function AdminTierEditDialog({
       console.error("Failed to update tier", error)
       toast({
         title: "Failed to update tier",
-        description: "Please try again.",
+        description: getApiErrorDetail(error) ?? "Please try again.",
         variant: "destructive",
       })
     }
   }
+
+  const descriptionText = getEditDialogDescription(tier?.display_name, orgCount)
 
   return (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -156,34 +203,36 @@ export function AdminTierEditDialog({
       <DialogContent size="lg" className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Edit tier</DialogTitle>
-          <DialogDescription>
-            Update tier details{tier ? ` for ${tier.display_name}.` : "."}
-          </DialogDescription>
+          <DialogDescription>{descriptionText}</DialogDescription>
         </DialogHeader>
         {isLoading ? (
-          <div className="py-8 text-center text-muted-foreground">
+          <div className="py-8 text-center text-sm text-muted-foreground">
             Loading...
           </div>
         ) : !tier ? (
-          <div className="py-8 text-center text-muted-foreground">
+          <div className="py-8 text-center text-sm text-muted-foreground">
             Tier not found.
           </div>
         ) : (
           <Form {...form}>
             <form
+              noValidate
               onSubmit={form.handleSubmit(onSubmit)}
               className="flex min-h-0 flex-1 flex-col"
             >
               <DialogBody>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <FormField
                     control={form.control}
                     name="display_name"
                     render={({ field }) => (
-                      <FormItem className="col-span-2">
-                        <FormLabel>Name</FormLabel>
+                      <FormItem className="sm:col-span-2">
+                        <FormLabel className="text-xs">Name</FormLabel>
                         <FormControl>
-                          <Input {...field} />
+                          <Input
+                            {...field}
+                            className="h-8 text-xs focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -194,15 +243,20 @@ export function AdminTierEditDialog({
                     name="sort_order"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Sort order</FormLabel>
+                        <FormLabel className="text-xs">Sort order</FormLabel>
                         <FormControl>
-                          <Input type="number" min={0} {...field} />
+                          <Input
+                            type="number"
+                            min={0}
+                            {...field}
+                            className="h-8 text-xs tabular-nums focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
                   />
-                  <div className="space-y-4 pt-6">
+                  <div className="flex flex-wrap items-center gap-5 sm:pt-6">
                     <FormField
                       control={form.control}
                       name="is_default"
@@ -211,10 +265,12 @@ export function AdminTierEditDialog({
                           <FormControl>
                             <Checkbox
                               checked={field.value}
-                              onCheckedChange={field.onChange}
+                              onCheckedChange={(checked) =>
+                                field.onChange(checked === true)
+                              }
                             />
                           </FormControl>
-                          <FormLabel className="font-normal">
+                          <FormLabel className="cursor-pointer text-xs font-normal">
                             Default tier
                           </FormLabel>
                         </FormItem>
@@ -228,186 +284,71 @@ export function AdminTierEditDialog({
                           <FormControl>
                             <Checkbox
                               checked={field.value}
-                              onCheckedChange={field.onChange}
+                              onCheckedChange={(checked) =>
+                                field.onChange(checked === true)
+                              }
                             />
                           </FormControl>
-                          <FormLabel className="font-normal">Active</FormLabel>
+                          <FormLabel className="cursor-pointer text-xs font-normal">
+                            Active
+                          </FormLabel>
                         </FormItem>
                       )}
                     />
                   </div>
                 </div>
 
-                <div className="border-t pt-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <FormField
-                      control={form.control}
-                      name="max_concurrent_workflows"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Max concurrent workflows</FormLabel>
-                          <FormControl>
-                            <Input
-                              type="number"
-                              placeholder="Unlimited"
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(event) =>
-                                field.onChange(
-                                  event.target.value === ""
-                                    ? null
-                                    : Number(event.target.value)
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="max_action_executions_per_workflow"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Max actions per workflow</FormLabel>
-                          <FormControl>
-                            <Input
-                              type="number"
-                              placeholder="Unlimited"
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(event) =>
-                                field.onChange(
-                                  event.target.value === ""
-                                    ? null
-                                    : Number(event.target.value)
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="max_concurrent_actions"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Max concurrent actions</FormLabel>
-                          <FormControl>
-                            <Input
-                              type="number"
-                              placeholder="Unlimited"
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(event) =>
-                                field.onChange(
-                                  event.target.value === ""
-                                    ? null
-                                    : Number(event.target.value)
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="api_rate_limit"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>API rate limit</FormLabel>
-                          <FormControl>
-                            <Input
-                              type="number"
-                              placeholder="Unlimited"
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(event) =>
-                                field.onChange(
-                                  event.target.value === ""
-                                    ? null
-                                    : Number(event.target.value)
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormDescription>Requests per second</FormDescription>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="api_burst_capacity"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>API burst capacity</FormLabel>
-                          <FormControl>
-                            <Input
-                              type="number"
-                              placeholder="Unlimited"
-                              {...field}
-                              value={field.value ?? ""}
-                              onChange={(event) =>
-                                field.onChange(
-                                  event.target.value === ""
-                                    ? null
-                                    : Number(event.target.value)
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormDescription>
-                            Maximum burst requests
-                          </FormDescription>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                </div>
-                <div className="border-t pt-4">
-                  <h4 className="mb-3 text-sm font-medium">Entitlements</h4>
-                  <div className="space-y-3">
-                    {TIER_ENTITLEMENTS.map((entitlement) => (
-                      <FormField
-                        key={entitlement.key}
-                        control={form.control}
-                        name={`entitlements.${entitlement.key}` as const}
-                        render={({ field }) => (
-                          <FormItem className="flex items-start space-x-3 space-y-0">
-                            <FormControl>
-                              <Checkbox
-                                checked={field.value}
-                                onCheckedChange={(checked) =>
-                                  field.onChange(checked === true)
-                                }
-                              />
-                            </FormControl>
-                            <div className="space-y-1 leading-none">
-                              <FormLabel className="font-normal">
-                                {entitlement.label}
-                              </FormLabel>
-                              {entitlement.description ? (
-                                <FormDescription>
-                                  {entitlement.description}
-                                </FormDescription>
-                              ) : null}
-                            </div>
-                          </FormItem>
-                        )}
-                      />
-                    ))}
-                  </div>
-                </div>
+                <TierLimitsFormSections
+                  control={form.control}
+                  idPrefix="edit-tier"
+                />
+                <TierEntitlementsFormSection control={form.control} />
               </DialogBody>
-              <DialogFooter>
-                <Button size="sm" type="submit" disabled={updatePending}>
+              <DialogFooter className="h-auto min-h-14 flex-wrap justify-between gap-3 py-2.5 sm:justify-between">
+                <div
+                  className="min-w-0 flex-1 text-xs text-muted-foreground"
+                  aria-live="polite"
+                >
+                  {changes.length === 0 ? (
+                    hasInvalidLimit ? (
+                      "Enter a whole number of 1 or more for each limited field."
+                    ) : (
+                      "No changes."
+                    )
+                  ) : (
+                    <span className="leading-relaxed">
+                      {changes.map((change, index) => (
+                        <Fragment key={change.key}>
+                          {index > 0 ? " · " : null}
+                          <span>
+                            {change.label}:{" "}
+                            <del className="text-muted-foreground/70">
+                              {change.from}
+                            </del>{" "}
+                            →{" "}
+                            <strong className="font-medium text-foreground">
+                              {change.to}
+                            </strong>
+                          </span>
+                        </Fragment>
+                      ))}
+                      {orgCount !== undefined && orgCount > 0 ? (
+                        <span>
+                          {" "}
+                          · applies to {orgCount}{" "}
+                          {orgCount === 1 ? "organization" : "organizations"}
+                        </span>
+                      ) : null}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  type="submit"
+                  disabled={
+                    updatePending || (changes.length === 0 && !hasInvalidLimit)
+                  }
+                >
                   {updatePending ? "Saving..." : "Save changes"}
                 </Button>
               </DialogFooter>
@@ -417,4 +358,18 @@ export function AdminTierEditDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+function getEditDialogDescription(
+  tierName: string | undefined,
+  orgCount: number | undefined
+): string {
+  if (!tierName) {
+    return "Update tier limits and features."
+  }
+  if (orgCount === undefined) {
+    return tierName
+  }
+  const noun = orgCount === 1 ? "organization" : "organizations"
+  return `${tierName} · ${orgCount} ${noun}`
 }
