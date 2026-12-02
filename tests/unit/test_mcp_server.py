@@ -91,6 +91,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
+from tracecat.cases.event_schemas import CaseEventRead
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
@@ -5604,12 +5605,22 @@ async def test_list_case_events(monkeypatch):
     now = datetime.now(UTC)
     case = SimpleNamespace(id=case_id)
 
-    db_events = [
-        SimpleNamespace(
-            type="case_created",
-            user_id=user_id,
-            created_at=now,
-            data={"type": "case_created"},
+    agent_session_id = uuid.uuid4()
+    events = [
+        CaseEventRead.model_validate(
+            {
+                "type": "case_created",
+                "user_id": user_id,
+                "created_at": now,
+                "actor": {
+                    "actor_type": "agent",
+                    "actor_id": agent_session_id,
+                    "on_behalf_of_user_id": user_id,
+                    "channel": "agent_tool",
+                    "agent_session_id": agent_session_id,
+                    "tool_call_id": "toolu_1",
+                },
+            }
         ),
     ]
 
@@ -5630,13 +5641,13 @@ async def test_list_case_events(monkeypatch):
     async def _get_case(parsed_id, **kwargs):
         return case
 
-    async def _list_events(c):
-        return db_events
+    async def _list_event_reads(c):
+        return events, {user_id}
 
     async def _search_users(*, session, user_ids):
         return fake_users
 
-    events_svc = SimpleNamespace(list_events=_list_events)
+    events_svc = SimpleNamespace(list_event_reads=_list_event_reads)
     cases_service = SimpleNamespace(
         get_case=_get_case,
         events=events_svc,
@@ -5656,6 +5667,11 @@ async def test_list_case_events(monkeypatch):
     )
     payload = _payload(result)
     assert len(payload["events"]) == 1
+    actor = payload["events"][0]["actor"]
+    assert actor["actor_type"] == "agent"
+    assert actor["on_behalf_of_user_id"] == str(user_id)
+    assert actor["agent_session_id"] == str(agent_session_id)
+    assert actor["tool_call_id"] == "toolu_1"
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
 

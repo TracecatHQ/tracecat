@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import loguru
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +31,7 @@ __all__ = [
     "ctx_session",
     "ctx_request_audit",
     "ctx_agent_session_id",
+    "ctx_executor_provenance",
     "ctx_trigger_chain",
     "ctx_logical_time",
     "get_env",
@@ -49,6 +50,26 @@ class RequestAuditContext:
     """Verbatim User-Agent header, bounded in length."""
 
 
+@dataclass(frozen=True, slots=True)
+class ExecutorProvenance:
+    """Verified claims of the executor token that authenticated this request.
+
+    Set only after the token's signature is checked, so code can trust it to
+    say which workflow run or agent tool call made the request.
+    """
+
+    wf_id: str
+    """Workflow of the run whose action made the request."""
+    wf_exec_id: str
+    """Execution of the run whose action made the request."""
+    execution_origin: Literal["agent", "workflow"] | None
+    """``agent`` for an agent's tool call, ``workflow`` for a workflow action."""
+    agent_session_id: uuid.UUID | None
+    """Agent session of the tool call; set only for ``agent`` origin."""
+    tool_call_id: str | None
+    """The model's tool call ID; set only for ``agent`` origin."""
+
+
 ctx_run: ContextVar[RunContext | None] = ContextVar("run", default=None)
 ctx_role: ContextVar[Role | None] = ContextVar("role", default=None)
 ctx_logger: ContextVar[loguru.Logger | None] = ContextVar("logger", default=None)
@@ -65,6 +86,11 @@ ctx_agent_session_id: ContextVar[uuid.UUID | None] = ContextVar(
     "agent-session-id", default=None
 )
 """Verified agent session associated with the current request, if any."""
+
+ctx_executor_provenance: ContextVar[ExecutorProvenance | None] = ContextVar(
+    "executor-provenance", default=None
+)
+"""Verified executor-token claims of the current request, if any."""
 
 ctx_trigger_chain: ContextVar[tuple[uuid.UUID, ...]] = ContextVar(
     "trigger-chain", default=()

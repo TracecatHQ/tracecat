@@ -7711,6 +7711,17 @@ export const $AssigneeChangedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["old", "new", "created_at"],
@@ -7964,6 +7975,17 @@ export const $AttachmentCreatedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: [
@@ -8024,6 +8046,17 @@ export const $AttachmentDeletedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -12337,6 +12370,134 @@ export const $CaseDurationUpdate = {
   type: "object",
   title: "CaseDurationUpdate",
   description: "Patch payload for case duration records.",
+} as const
+
+export const $CaseEventActor = {
+  properties: {
+    actor_type: {
+      $ref: "#/components/schemas/ChangeActorType",
+      description:
+        "What chose the value: user, agent, external_agent, workflow, service_account or system. unknown for older events with no user.",
+    },
+    actor_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Id",
+      description: "User, agent session, workflow or service account ID.",
+    },
+    on_behalf_of_user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "On Behalf Of User Id",
+      description: "The person whose authority the change ran under, if any.",
+    },
+    channel: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeChannel",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "How the change arrived. Null for events recorded before actors were tracked.",
+    },
+    wf_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Id",
+      description: "Workflow of the run that made or started the change.",
+    },
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "Execution of the run that made or started the change.",
+    },
+    agent_session_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Session Id",
+      description: "Agent session that made the change.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+      description: "Agent preset the session used at the time.",
+    },
+    agent_preset_version_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Version Id",
+      description: "Agent preset version the session used at the time.",
+    },
+    tool_call_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Tool Call Id",
+      description: "The agent tool call that made the change.",
+    },
+  },
+  type: "object",
+  required: ["actor_type"],
+  title: "CaseEventActor",
+  description:
+    "Who made a case event: what chose the value, and on whose behalf.",
 } as const
 
 export const $CaseEventRead = {
@@ -17056,6 +17217,17 @@ export const $CaseViewedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["created_at"],
@@ -17264,6 +17436,29 @@ export const $CatalogMappingSelection = {
   title: "CatalogMappingSelection",
   description:
     "User-selected target catalog row for one source catalog reference.",
+} as const
+
+export const $ChangeActorType = {
+  type: "string",
+  enum: [
+    "user",
+    "agent",
+    "external_agent",
+    "workflow",
+    "service_account",
+    "system",
+    "unknown",
+  ],
+  title: "ChangeActorType",
+  description:
+    "What made a change: the nearest thing that chose the new value.",
+} as const
+
+export const $ChangeChannel = {
+  type: "string",
+  enum: ["ui", "api", "mcp", "workflow_action", "agent_tool", "internal"],
+  title: "ChangeChannel",
+  description: "How a change reached Tracecat.",
 } as const
 
 export const $ChannelAccessPolicy = {
@@ -18336,6 +18531,17 @@ export const $ClosedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["old", "new", "created_at"],
@@ -18493,6 +18699,17 @@ export const $CommentCreatedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "created_at"],
@@ -18577,6 +18794,17 @@ export const $CommentDeletedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "delete_mode", "created_at"],
@@ -18644,6 +18872,17 @@ export const $CommentReplyCreatedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -18729,6 +18968,17 @@ export const $CommentReplyDeletedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "delete_mode", "created_at"],
@@ -18797,6 +19047,17 @@ export const $CommentReplyUpdatedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["comment_id", "thread_root_id", "created_at"],
@@ -18864,6 +19125,17 @@ export const $CommentUpdatedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -19142,6 +19414,17 @@ export const $CreatedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -22265,6 +22548,17 @@ export const $DropdownValueChangedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: [
@@ -23978,6 +24272,17 @@ export const $FieldChangedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -33957,6 +34262,17 @@ export const $ParentChangedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["created_at"],
@@ -34025,6 +34341,17 @@ export const $PayloadChangedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -34789,6 +35116,17 @@ export const $PriorityChangedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -36711,6 +37049,17 @@ export const $ReopenedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["old", "new", "created_at"],
@@ -38623,6 +38972,17 @@ export const $RunActionInput = {
         },
       ],
       title: "Agent Session Id",
+    },
+    tool_call_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Tool Call Id",
     },
     ack_admission: {
       type: "boolean",
@@ -42815,6 +43175,17 @@ export const $SeverityChangedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["old", "new", "created_at"],
@@ -44772,6 +45143,17 @@ export const $StatusChangedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["old", "new", "created_at"],
@@ -44903,6 +45285,17 @@ export const $SubCasesAddedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["sub_cases", "created_at"],
@@ -44955,6 +45348,17 @@ export const $SubCasesRemovedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -46158,6 +46562,17 @@ export const $TableRowLinkedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["table_id", "row_id", "created_at"],
@@ -46249,6 +46664,17 @@ export const $TableRowUnlinkedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -46780,6 +47206,17 @@ export const $TagAddedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["tag_id", "tag_ref", "tag_name", "created_at"],
@@ -46917,6 +47354,17 @@ export const $TagRemovedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["tag_id", "tag_ref", "tag_name", "created_at"],
@@ -47029,6 +47477,17 @@ export const $TaskAssigneeChangedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["task_id", "title", "old", "new", "created_at"],
@@ -47083,6 +47542,17 @@ export const $TaskCreatedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -47146,6 +47616,17 @@ export const $TaskDeletedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["task_id", "created_at"],
@@ -47206,6 +47687,17 @@ export const $TaskPriorityChangedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -47338,6 +47830,17 @@ export const $TaskStatusChangedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["task_id", "title", "old", "new", "created_at"],
@@ -47430,6 +47933,17 @@ export const $TaskWorkflowChangedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",
@@ -50123,6 +50637,17 @@ export const $UpdatedEventRead = {
       title: "Created At",
       description: "The timestamp of the event.",
     },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
+    },
   },
   type: "object",
   required: ["field", "old", "new", "created_at"],
@@ -51387,6 +51912,17 @@ export const $VerdictChangedEventRead = {
       format: "date-time",
       title: "Created At",
       description: "The timestamp of the event.",
+    },
+    actor: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseEventActor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Who made the event and how it arrived.",
     },
   },
   type: "object",

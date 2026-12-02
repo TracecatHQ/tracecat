@@ -92,6 +92,16 @@ _AGENT_SESSION_ID = uuid.UUID(int=7)
             id="agent-session-id",
         ),
         pytest.param(
+            {
+                "service_id": "tracecat-mcp",
+                "execution_origin": "agent",
+                "agent_session_id": _AGENT_SESSION_ID,
+                "tool_call_id": "toolu_1",
+            },
+            {"agent_session_id": _AGENT_SESSION_ID, "tool_call_id": "toolu_1"},
+            id="agent-tool-call-id",
+        ),
+        pytest.param(
             {"service_id": "tracecat-schedule-runner"},
             {"service_id": "tracecat-schedule-runner"},
             id="service-id",
@@ -460,3 +470,19 @@ async def test_authenticate_executor_service_id(
 
     assert role.service_id == expected_service_id
     assert role.organization_id == organization_id
+
+
+def test_mint_executor_token_rejects_tool_call_without_agent_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__SERVICE_KEY", "test-service-key")
+
+    with pytest.raises(ValueError, match="tool_call_id requires agent_session_id"):
+        mint_executor_token(
+            workspace_id=uuid.uuid4(),
+            user_id=None,
+            execution_origin="workflow",
+            tool_call_id="toolu_1",
+            wf_id="wf-1",
+            wf_exec_id="run-1",
+        )

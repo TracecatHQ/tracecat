@@ -2200,6 +2200,10 @@ export type AssigneeChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type AssistantMessage = {
@@ -2262,6 +2266,10 @@ export type AttachmentCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -2283,6 +2291,10 @@ export type AttachmentDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -3507,6 +3519,52 @@ export type CaseDurationUpdate = {
   started_at?: string | null
   ended_at?: string | null
   duration?: string | null
+}
+
+/**
+ * Who made a case event: what chose the value, and on whose behalf.
+ */
+export type CaseEventActor = {
+  /**
+   * What chose the value: user, agent, external_agent, workflow, service_account or system. unknown for older events with no user.
+   */
+  actor_type: ChangeActorType
+  /**
+   * User, agent session, workflow or service account ID.
+   */
+  actor_id?: string | null
+  /**
+   * The person whose authority the change ran under, if any.
+   */
+  on_behalf_of_user_id?: string | null
+  /**
+   * How the change arrived. Null for events recorded before actors were tracked.
+   */
+  channel?: ChangeChannel | null
+  /**
+   * Workflow of the run that made or started the change.
+   */
+  wf_id?: string | null
+  /**
+   * Execution of the run that made or started the change.
+   */
+  wf_exec_id?: string | null
+  /**
+   * Agent session that made the change.
+   */
+  agent_session_id?: string | null
+  /**
+   * Agent preset the session used at the time.
+   */
+  agent_preset_id?: string | null
+  /**
+   * Agent preset version the session used at the time.
+   */
+  agent_preset_version_id?: string | null
+  /**
+   * The agent tool call that made the change.
+   */
+  tool_call_id?: string | null
 }
 
 /**
@@ -4877,6 +4935,10 @@ export type CaseViewedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type CatalogMappingAffectedPreset = {
@@ -4925,6 +4987,29 @@ export type CatalogMappingSelection = {
   source_catalog_id: string
   target_catalog_id: string
 }
+
+/**
+ * What made a change: the nearest thing that chose the new value.
+ */
+export type ChangeActorType =
+  | "user"
+  | "agent"
+  | "external_agent"
+  | "workflow"
+  | "service_account"
+  | "system"
+  | "unknown"
+
+/**
+ * How a change reached Tracecat.
+ */
+export type ChangeChannel =
+  | "ui"
+  | "api"
+  | "mcp"
+  | "workflow_action"
+  | "agent_tool"
+  | "internal"
 
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.
@@ -5386,6 +5471,10 @@ export type ClosedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type Code = {
@@ -5444,6 +5533,10 @@ export type CommentCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -5471,6 +5564,10 @@ export type CommentDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -5493,6 +5590,10 @@ export type CommentReplyCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -5520,6 +5621,10 @@ export type CommentReplyDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -5542,6 +5647,10 @@ export type CommentReplyUpdatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -5564,6 +5673,10 @@ export type CommentUpdatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type CommitInfo = {
@@ -5666,6 +5779,10 @@ export type CreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type CursorPaginatedResponse_AdminOrgInvitationRead_ = {
@@ -6861,6 +6978,10 @@ export type DropdownValueChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type DynamicToolUIPartInputAvailable = {
@@ -7501,6 +7622,10 @@ export type FieldChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type FieldDiff = {
@@ -10616,6 +10741,10 @@ export type ParentChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type PasswordChange = {
@@ -10640,6 +10769,10 @@ export type PayloadChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -10856,6 +10989,10 @@ export type PriorityChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -11524,6 +11661,10 @@ export type ReopenedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -12151,6 +12292,7 @@ export type RunActionInput = {
   stream_id?: string
   session_id?: string | null
   agent_session_id?: string | null
+  tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
   registry_lock: RegistryLock
@@ -13415,6 +13557,10 @@ export type SeverityChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -13979,6 +14125,10 @@ export type StatusChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14026,6 +14176,10 @@ export type SubCasesAddedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14046,6 +14200,10 @@ export type SubCasesRemovedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14443,6 +14601,10 @@ export type TableRowLinkedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14475,6 +14637,10 @@ export type TableRowUnlinkedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14657,6 +14823,10 @@ export type TagAddedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14710,6 +14880,10 @@ export type TagRemovedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14744,6 +14918,10 @@ export type TaskAssigneeChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14765,6 +14943,10 @@ export type TaskCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14786,6 +14968,10 @@ export type TaskDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14809,6 +14995,10 @@ export type TaskPriorityChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14847,6 +15037,10 @@ export type TaskStatusChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**
@@ -14870,6 +15064,10 @@ export type TaskWorkflowChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type TemplateAction = {
@@ -15675,6 +15873,10 @@ export type UpdatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 export type UserCreate = {
@@ -16005,6 +16207,10 @@ export type VerdictChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor?: CaseEventActor | null
 }
 
 /**

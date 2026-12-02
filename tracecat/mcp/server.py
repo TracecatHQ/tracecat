@@ -184,11 +184,7 @@ from tracecat.cases.enums import (
     CaseViewVisibility,
 )
 from tracecat.cases.event_schemas import (
-    AssigneeChangedEventRead,
     CaseEventRead,
-    CommentDeletedEventRead,
-    CommentReplyDeletedEventRead,
-    TaskAssigneeChangedEventRead,
 )
 from tracecat.cases.schemas import (
     DEFAULT_CASE_TYPE,
@@ -9786,8 +9782,17 @@ async def list_case_events(
         workspace_id: The workspace ID.
         case_id: Case UUID.
 
+    Each event has an ``actor`` that says what made it. ``actor_type`` is one
+    of ``user``, ``agent`` (a Tracecat agent session), ``external_agent`` (an
+    MCP client acting as a user), ``workflow``, ``service_account``,
+    ``system``, or ``unknown`` for older events recorded without a user.
+    ``on_behalf_of_user_id`` is the person whose authority it ran under, if
+    any. Workflow and agent events also carry ``wf_exec_id``,
+    ``agent_session_id``, ``agent_preset_version_id`` and ``tool_call_id``
+    where known.
+
     Returns JSON with ``events`` (array of event objects) and ``users``
-    (array of user objects referenced by events).
+    (array of user objects referenced by events, including on-behalf-of users).
     """
 
     try:
@@ -9797,39 +9802,7 @@ async def list_case_events(
             case = await svc.get_case(case_id)
             if case is None:
                 raise ToolError(f"Case {case_id!r} not found")
-            db_events = await svc.events.list_events(case)
-            user_ids: set[uuid.UUID] = set()
-            events: list[CaseEventRead] = []
-            for db_evt in db_events:
-                evt = CaseEventRead.model_validate(
-                    {
-                        "type": db_evt.type,
-                        "user_id": db_evt.user_id,
-                        "created_at": db_evt.created_at,
-                        **db_evt.data,
-                    }
-                )
-                root_evt = evt.root
-                if isinstance(root_evt, AssigneeChangedEventRead):
-                    if root_evt.old is not None:
-                        user_ids.add(root_evt.old)
-                    if root_evt.new is not None:
-                        user_ids.add(root_evt.new)
-                if isinstance(root_evt, TaskAssigneeChangedEventRead):
-                    if root_evt.old is not None:
-                        user_ids.add(root_evt.old)
-                    if root_evt.new is not None:
-                        user_ids.add(root_evt.new)
-                if (
-                    isinstance(
-                        root_evt, CommentDeletedEventRead | CommentReplyDeletedEventRead
-                    )
-                    and root_evt.author_id is not None
-                ):
-                    user_ids.add(root_evt.author_id)
-                if root_evt.user_id is not None:
-                    user_ids.add(root_evt.user_id)
-                events.append(evt)
+            events, user_ids = await svc.events.list_event_reads(case)
 
             users: list[UserRead] = []
             if user_ids:

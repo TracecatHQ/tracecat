@@ -18,8 +18,52 @@ from tracecat.cases.enums import (
     CaseVerdict,
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
+from tracecat.change_sets.enums import ChangeActorType, ChangeChannel
 from tracecat.core.schemas import Schema
 from tracecat.identifiers.workflow import AnyWorkflowID
+
+
+class CaseEventActor(Schema):
+    """Who made a case event: what chose the value, and on whose behalf."""
+
+    actor_type: ChangeActorType = Field(
+        ...,
+        description=(
+            "What chose the value: user, agent, external_agent, workflow, "
+            "service_account or system. unknown for older events with no user."
+        ),
+    )
+    actor_id: uuid.UUID | None = Field(
+        default=None,
+        description="User, agent session, workflow or service account ID.",
+    )
+    on_behalf_of_user_id: uuid.UUID | None = Field(
+        default=None,
+        description="The person whose authority the change ran under, if any.",
+    )
+    channel: ChangeChannel | None = Field(
+        default=None,
+        description="How the change arrived. Null for events recorded before actors were tracked.",
+    )
+    wf_id: str | None = Field(
+        default=None, description="Workflow of the run that made or started the change."
+    )
+    wf_exec_id: str | None = Field(
+        default=None,
+        description="Execution of the run that made or started the change.",
+    )
+    agent_session_id: uuid.UUID | None = Field(
+        default=None, description="Agent session that made the change."
+    )
+    agent_preset_id: uuid.UUID | None = Field(
+        default=None, description="Agent preset the session used at the time."
+    )
+    agent_preset_version_id: uuid.UUID | None = Field(
+        default=None, description="Agent preset version the session used at the time."
+    )
+    tool_call_id: str | None = Field(
+        default=None, description="The agent tool call that made the change."
+    )
 
 
 class CaseEventReadBase(Schema):
@@ -29,6 +73,9 @@ class CaseEventReadBase(Schema):
         default=None, description="The user who performed the action."
     )
     created_at: datetime = Field(..., description="The timestamp of the event.")
+    actor: CaseEventActor | None = Field(
+        default=None, description="Who made the event and how it arrived."
+    )
 
 
 class CaseEventBase(Schema):
