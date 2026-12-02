@@ -163,11 +163,22 @@ _STORAGE_CLIENT_CLOSE_HOOK_LOOPS: weakref.WeakSet[asyncio.AbstractEventLoop] = (
     weakref.WeakSet()
 )
 _STORAGE_CLIENTS_LOCK = threading.RLock()
+# Retain inherited storage clients when resetting the child cache so the fork
+# hook does not finalize them: finalizing emits aiohttp "Unclosed client
+# session" / "Unclosed connector" warnings and can touch sockets shared with
+# the parent. Forked children must still exit via os._exit() or exec, because
+# normal interpreter shutdown clears module globals and runs finalizers.
+_INHERITED_STORAGE_CLIENTS: list[_StorageClientEntry] = []
 
 
 def _reset_storage_client_cache_after_fork() -> None:
     global _STORAGE_CLIENTS_LOCK
     _STORAGE_CLIENTS_LOCK = threading.RLock()
+    _INHERITED_STORAGE_CLIENTS.extend(
+        entry
+        for entry in _STORAGE_CLIENTS.values()
+        if entry.context is not None or entry.client is not None
+    )
     _STORAGE_CLIENTS.clear()
     _STORAGE_CLIENT_CLOSE_HOOK_LOOPS.clear()
 
