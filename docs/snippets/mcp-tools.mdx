@@ -185,6 +185,12 @@
   Use this to see run history, check which runs succeeded or failed, and find execution IDs for deeper inspection with `get_workflow_execution`.
 </ResponseField>
 
+<ResponseField name="list_workflow_activity" type="tool">
+  List who did what to a workflow in the last 7 days, newest first.
+
+  Covers who created, updated, or published the workflow, who started each run (with its trigger type and status), and who viewed a run in the UI.
+</ResponseField>
+
 <ResponseField name="rerun_workflow_execution" type="tool">
   Rerun a past execution against the draft or a published version.
 

@@ -15,6 +15,7 @@ import tracecat.agent.adapter.vercel
 from tracecat import config
 from tracecat.agent.schemas import AgentOutput
 from tracecat.agent.types import ClaudeSDKMessageTA
+from tracecat.audit.logger import emit_audit_event
 from tracecat.auth.dependencies import (
     WorkspaceActorRouteRole,
     WorkspaceUserRouteRole,
@@ -63,6 +64,7 @@ from tracecat.storage.object import (
 )
 from tracecat.storage.utils import serialize_object
 from tracecat.validation.service import validate_dsl
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.dependencies import (
     UnquotedExecutionID,
@@ -1031,6 +1033,47 @@ async def get_workflow_execution_compact(
         execution_type=get_execution_type_from_search_attr(
             execution.typed_search_attributes
         ),
+    )
+
+
+@router.post(
+    "/{execution_id:path}/views",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+@require_scope("workflow:read")
+async def create_workflow_execution_view(
+    role: WorkspaceActorRouteRole,
+    execution_id: UnquotedExecutionID,
+    session: AsyncDBSession,
+) -> None:
+    """Record that the current user viewed a workflow execution.
+
+    Repeat views by the same user within a few minutes are not recorded again.
+    """
+    try:
+        wf_id, _ = exec_id_to_parts(execution_id)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workflow execution not found",
+        ) from e
+    workflow = await WorkflowsManagementService(session, role=role).get_workflow(wf_id)
+    if workflow is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workflow execution not found",
+        )
+    event = await WorkflowEventsService(session, role=role).record_run_viewed(
+        wf_id, execution_id
+    )
+    if event is None:
+        return
+    await emit_audit_event(
+        resource_type="workflow_execution",
+        action="read",
+        data={"workflow_id": str(wf_id), "wf_exec_id": execution_id},
+        role=role,
+        session=session,
     )
 
 

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import "@radix-ui/react-dialog"
 
 import {
+  ActivityIcon,
   FileTextIcon,
   History,
   Info,
@@ -25,6 +26,7 @@ import {
   workflowsValidateWorkflowEntrypoint,
 } from "@/client"
 import { ControlledYamlField } from "@/components/builder/panel/action-panel-fields"
+import { WorkflowActivityFeed } from "@/components/builder/panel/workflow-activity-feed"
 import { CopyButton } from "@/components/copy-button"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ReadOnlyFieldset } from "@/components/managed/read-only-fieldset"
@@ -178,7 +180,7 @@ const workflowReadmeSchema = z
   .string()
   .max(1000, { message: "README cannot exceed 1000 characters" })
 
-type WorkflowPanelTab = "workflow" | "readme" | "versions"
+type WorkflowPanelTab = "workflow" | "readme" | "versions" | "activity"
 
 export function WorkflowPanel({
   workflow,
@@ -199,25 +201,32 @@ export function WorkflowPanel({
           <div className="no-scrollbar flex items-center justify-start overflow-x-auto">
             <TabsList className="h-9 shrink-0 justify-start rounded-none bg-transparent p-0">
               <TabsTrigger
-                className="flex h-full min-w-24 items-center justify-center rounded-none px-5 py text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                className="flex h-full min-w-20 items-center justify-center rounded-none px-3 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                 value="workflow"
               >
                 <LayoutListIcon className="mr-2 size-4" />
                 <span>Workflow</span>
               </TabsTrigger>
               <TabsTrigger
-                className="flex h-full min-w-24 items-center justify-center rounded-none px-5 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                className="flex h-full min-w-20 items-center justify-center rounded-none px-3 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                 value="readme"
               >
                 <FileTextIcon className="mr-2 size-4" />
                 <span>README</span>
               </TabsTrigger>
               <TabsTrigger
-                className="flex h-full min-w-24 items-center justify-center rounded-none px-5 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                className="flex h-full min-w-20 items-center justify-center rounded-none px-3 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                 value="versions"
               >
                 <History className="mr-2 size-4" />
                 <span>Versions</span>
+              </TabsTrigger>
+              <TabsTrigger
+                className="flex h-full min-w-20 items-center justify-center rounded-none px-3 text-xs data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                value="activity"
+              >
+                <ActivityIcon className="mr-2 size-4" />
+                <span>Activity</span>
               </TabsTrigger>
             </TabsList>
           </div>
@@ -232,6 +241,13 @@ export function WorkflowPanel({
           </TabsContent>
           <TabsContent value="versions" className="mt-0 h-full">
             <WorkflowVersionsPanel workflow={workflow} />
+          </TabsContent>
+          <TabsContent value="activity" className="mt-0 h-full">
+            <div className="p-4">
+              {activeTab === "activity" && (
+                <WorkflowActivityFeed workflowId={workflow.id} />
+              )}
+            </div>
           </TabsContent>
         </div>
       </Tabs>

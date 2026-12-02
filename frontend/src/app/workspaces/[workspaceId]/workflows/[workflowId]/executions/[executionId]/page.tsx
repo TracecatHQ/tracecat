@@ -21,6 +21,7 @@ import NoContent from "@/components/no-content"
 import { AlertNotification } from "@/components/notifications"
 import { StartedByTrigger } from "@/components/triggers/trigger-runs"
 import { Button } from "@/components/ui/button"
+import { useRecordWorkflowExecutionView } from "@/hooks/use-workflow-activity"
 import {
   formatExecutionId,
   executionId as parseFullExecutionId,
@@ -68,6 +69,7 @@ function ExecutionDetails({ executionId }: { executionId: string }) {
   >()
   const { execution, executionIsLoading, executionError } =
     useCompactWorkflowExecution(executionId)
+  useRecordWorkflowExecutionView(executionId)
   const [rerunOpen, setRerunOpen] = useState(false)
   const [rerunFromRef, setRerunFromRef] = useState<string | null>(null)
   const router = useRouter()

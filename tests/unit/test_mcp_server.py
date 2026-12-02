@@ -14352,3 +14352,42 @@ async def test_table_reads_need_table_read(monkeypatch):
             workspace_id=str(viewer.workspace_id), table_id=str(uuid.uuid4())
         )
     opened.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_list_workflow_activity_returns_service_activity(monkeypatch):
+    wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
+    activity = mcp_server.WorkflowActivity(events=[], users=[], since=datetime.now(UTC))
+
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace()
+
+    class _WorkflowService:
+        session = SimpleNamespace()
+
+        async def get_workflow(self, _wf_id):
+            return SimpleNamespace(id=wf_id)
+
+    class _ActivityService:
+        def __init__(self, _session, *, role):
+            self.role = role
+
+        async def get_activity(self, workflow_id):
+            assert workflow_id == wf_id
+            return activity
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.WorkflowsManagementService,
+        "with_session",
+        lambda role: _AsyncContext(_WorkflowService()),
+    )
+    monkeypatch.setattr(mcp_server, "WorkflowActivityService", _ActivityService)
+
+    result = _payload(
+        await _tool(mcp_server.list_workflow_activity)(
+            workspace_id=str(uuid.uuid4()), workflow_id=wf_id.short()
+        )
+    )
+    assert result["events"] == []
+    assert result["runs_truncated"] is False

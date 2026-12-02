@@ -101,6 +101,8 @@ from tracecat.workflow.actions.schemas import (
     validate_control_flows,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.enums import WorkflowEventType
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.enums import ExecutionType, TriggerType
 from tracecat.workflow.executions.rerun import (
     WorkflowRerunPlan,
@@ -670,6 +672,11 @@ class WorkflowsManagementService(BaseWorkspaceService):
             # Safe because params has been validated
             setattr(workflow, key, value)
         self.session.add(workflow)
+        WorkflowEventsService(self.session, role=self.role).add_event(
+            workflow_uuid,
+            WorkflowEventType.WORKFLOW_UPDATED,
+            {"changed_fields": sorted(set_fields)},
+        )
         await self.session.commit()
         await self.session.refresh(workflow)
         return workflow
@@ -850,6 +857,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         case_trigger.workflow = workflow
         self.session.add(case_trigger)
         workflow.case_trigger = case_trigger
+        WorkflowEventsService(self.session, role=self.role).add_event(
+            workflow.id, WorkflowEventType.WORKFLOW_CREATED
+        )
 
         await self.session.commit()
         await self.session.refresh(workflow)
@@ -1017,6 +1027,11 @@ class WorkflowsManagementService(BaseWorkspaceService):
         workflow.version = defn.version
         self.session.add(workflow)
         self.session.add(defn)
+        WorkflowEventsService(self.session, role=self.role).add_event(
+            workflow.id,
+            WorkflowEventType.WORKFLOW_PUBLISHED,
+            {"version": defn.version},
+        )
         await self.session.commit()
         await self.session.refresh(workflow)
         await self.session.refresh(defn)
@@ -1735,6 +1750,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         # Create actions from DSL (actions have workflow_id set, relationship managed by FK)
         await self.create_actions_from_dsl(dsl, workflow.id, action_positions)
 
+        WorkflowEventsService(self.session, role=self.role).add_event(
+            workflow.id, WorkflowEventType.WORKFLOW_CREATED
+        )
         # Commit the transaction
         if commit:
             await self.session.commit()
