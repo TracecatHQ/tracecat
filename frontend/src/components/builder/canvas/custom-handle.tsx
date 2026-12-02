@@ -206,7 +206,10 @@ export function ActionTargetHandle({
               "flex items-end justify-center transition-all duration-200",
               runIfStacked && "gap-1",
               "group-hover:cursor-pointer",
-              hasEffects ? "scale-100 opacity-100" : "scale-75 opacity-0"
+              // Non-connectable handles set pointer-events: none; keep badges clickable.
+              hasEffects
+                ? "pointer-events-auto scale-100 opacity-100"
+                : "scale-75 opacity-0"
             )}
             onClick={() => {
               const ref = actionPanelRef.current
