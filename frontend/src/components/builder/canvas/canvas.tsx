@@ -401,6 +401,7 @@ export const WorkflowCanvas = React.forwardRef<
     async (params: Edge | Connection) => {
       console.log("Edge connected:", params)
 
+      if (isReadOnly) return
       const targetId = params.target
       const sourceId = params.source
       if (!targetId || !sourceId) return
@@ -461,6 +462,7 @@ export const WorkflowCanvas = React.forwardRef<
       }
     },
     [
+      isReadOnly,
       graphVersion,
       applyGraphOperations,
       updateStateFromGraph,

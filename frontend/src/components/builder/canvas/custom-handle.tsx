@@ -155,6 +155,7 @@ export function ActionTargetHandle({
 
   // Determine if there are no effects based on the conditions - exclude forEach since it's moved
   const hasEffects = hasRunIf || hasJoin
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
 
   return (
     <>
@@ -182,6 +183,7 @@ export function ActionTargetHandle({
         type="target"
         position={Position.Top}
         draggable={false}
+        isConnectable={nodesConnectable}
         className={
           "group !-top-8 left-1/2 !size-8 !-translate-x-1/2 !border-none !bg-transparent"
         }
@@ -252,6 +254,7 @@ export function ActionSoruceSuccessHandle({
   type,
   className,
 }: Omit<HandleProps, "position"> & React.HTMLProps<HTMLDivElement>) {
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
   return (
     <TooltipProvider>
       <Tooltip>
@@ -259,6 +262,7 @@ export function ActionSoruceSuccessHandle({
           <Handle
             id="success"
             type={type}
+            isConnectable={nodesConnectable}
             position={Position.Bottom}
             className={cn(
               "group !-bottom-8 !size-8 !-translate-x-1/2 !border-none !bg-transparent",
@@ -278,6 +282,7 @@ export function ActionSourceErrorHandle({
   type,
   className,
 }: Omit<HandleProps, "position"> & React.HTMLProps<HTMLDivElement>) {
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
   return (
     <TooltipProvider>
       <Tooltip>
@@ -285,6 +290,7 @@ export function ActionSourceErrorHandle({
           <Handle
             id="error"
             type={type}
+            isConnectable={nodesConnectable}
             position={Position.Bottom}
             className={cn(
               "group !-bottom-8 !left-[56%] !size-8 !-translate-x-1/2 !border-none !bg-transparent",
