@@ -416,15 +416,14 @@ class TestDispatch:
         tab) runs today's code without an entitlement lookup."""
         assert svc_role.workspace_id is not None
         workflow_id = await _add_workflow(session, svc_role)
-        session.add(
-            CaseTrigger(
-                workspace_id=svc_role.workspace_id,
-                workflow_id=workflow_id,
-                status="online",
-                event_types=["case_updated"],
-                tag_filters=[],
-            )
+        unlinked = CaseTrigger(
+            workspace_id=svc_role.workspace_id,
+            workflow_id=workflow_id,
+            status="online",
+            event_types=["case_updated"],
+            tag_filters=[],
         )
+        session.add(unlinked)
         await session.commit()
         event = await _update_event(session, svc_role, test_case)
 
@@ -434,7 +433,8 @@ class TestDispatch:
             case_trigger_exec_id(event.id, workflow_id)
         ]
         [call] = starts.workflow.await_args_list
-        assert call.kwargs["trigger_chain"] == ()
+        assert call.kwargs["trigger_id"] is None
+        assert call.kwargs["trigger_chain"] == [unlinked.id]
         assert Entitlement.TRIGGER_TARGETS not in entitlements.checked
 
     async def test_extra_workflow_and_agent_each_start_once(
@@ -827,6 +827,7 @@ class TestLoopGuard:
 
     @pytest.mark.usefixtures("bypass_session")
     @pytest.mark.parametrize("trigger_targets", [False, True])
+    @pytest.mark.parametrize("linked", [True, False])
     async def test_own_workflow_action_updating_case_via_internal_router_does_not_loop(
         self,
         session: AsyncSession,
@@ -836,13 +837,32 @@ class TestLoopGuard:
         starts: _Starts,
         monkeypatch: pytest.MonkeyPatch,
         trigger_targets: bool,
+        linked: bool,
     ) -> None:
         """ENG-2672: a case-trigger-started own-workflow run updating the case
         through the internal cases router (with an executor token, no run
-        context) must not enqueue another case trigger outbox row."""
+        context) must not enqueue another case trigger outbox row, whether or
+        not the trigger is linked to a ``Trigger`` row."""
+        assert svc_role.workspace_id is not None
         entitlements.trigger_targets = trigger_targets
-        trigger = await _add_case_trigger(session, svc_role)
-        assert trigger.workflow_id is not None and trigger.trigger_id is not None
+        if linked:
+            trigger = await _add_case_trigger(session, svc_role)
+            assert trigger.workflow_id is not None and trigger.trigger_id is not None
+            expected_chain_id = trigger.trigger_id
+        else:
+            workflow_id = await _add_workflow(session, svc_role)
+            trigger = CaseTrigger(
+                workspace_id=svc_role.workspace_id,
+                workflow_id=workflow_id,
+                status="online",
+                event_types=["case_updated"],
+                tag_filters=[],
+            )
+            session.add(trigger)
+            await session.commit()
+            assert trigger.trigger_id is None
+            expected_chain_id = trigger.id
+        assert trigger.workflow_id is not None
         own_workflow_id = trigger.workflow_id
 
         # Initial human/external case update fires the case trigger once.
@@ -857,7 +877,7 @@ class TestLoopGuard:
         assert await _outbox_count(session) == 0
         [start_call] = starts.workflow.await_args_list
         dispatched_chain = start_call.kwargs.get("trigger_chain", ())
-        assert dispatched_chain == [trigger.trigger_id]
+        assert dispatched_chain == [expected_chain_id]
 
         response = await _patch_case_as_executor(
             session,

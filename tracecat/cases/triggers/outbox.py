@@ -68,17 +68,24 @@ async def case_trigger_chain(
 
     Reads only when the change has a chain: an agent's tool call costs one
     primary key read for its session's chain, and a chain costs one more
-    read for its triggers' kinds.
+    read for its triggers' kinds (matching either the linked ``Trigger`` row
+    or, for an unlinked online ``CaseTrigger``, its ``CaseTrigger.id``).
     """
     chain = await current_trigger_chain(session, workspace_id)
     if not chain:
         return ()
     has_case_trigger = await session.scalar(
         select(
-            exists().where(
-                Trigger.workspace_id == workspace_id,
-                Trigger.id.in_(chain),
-                Trigger.kind == TriggerKind.CASE_TRIGGER.value,
+            or_(
+                exists().where(
+                    Trigger.workspace_id == workspace_id,
+                    Trigger.id.in_(chain),
+                    Trigger.kind == TriggerKind.CASE_TRIGGER.value,
+                ),
+                exists().where(
+                    CaseTrigger.workspace_id == workspace_id,
+                    CaseTrigger.id.in_(chain),
+                ),
             )
         )
     )
