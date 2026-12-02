@@ -308,8 +308,9 @@ bindings added to it, and its events and tag allowlist are set with
 `case_addons` and `trigger_targets`, not `workflow:update`. It goes online
 with at least one event type and `trigger_targets`; there is no workflow to
 publish.
-Changes made by a workflow run or agent that a case trigger started through
-its bindings do not fire case triggers.
+Changes made by a workflow run or agent that a case trigger started carry the
+trigger chain: triggers already in the chain do not re-fire, and chaining stops
+once the chain reaches the maximum length (10).
 
 ## Workflow tag tools
 

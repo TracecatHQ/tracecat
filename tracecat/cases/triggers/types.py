@@ -83,6 +83,13 @@ class CommentWorkflowPayload(TypedDict):
     tags: list[CaseTriggerTag]
 
 
+class CaseTriggerOutboxExtras(BaseModel):
+    """Trigger chain metadata stored in ``case_trigger_outbox.extras`` when no
+    comment workflow was picked."""
+
+    trigger_chain: list[uuid.UUID] = Field(default_factory=list)
+
+
 class CaseCommentWorkflowTrigger(BaseModel):
     """A workflow a user picked when posting a comment.
 
@@ -116,9 +123,9 @@ class CaseCommentWorkflowTrigger(BaseModel):
     trigger_chain: list[uuid.UUID] = Field(
         default_factory=list,
         description=(
-            "Set when a run or agent a case trigger started posted the "
-            "comment: its trigger chain. The picked run carries it on, and "
-            "the comment fires no case triggers."
+            "The writer's trigger chain, if any. The picked run carries it on, "
+            "and configured case triggers skip any trigger already in it (or "
+            "all of them once the chain is at the maximum length)."
         ),
     )
 

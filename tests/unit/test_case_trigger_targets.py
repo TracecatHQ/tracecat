@@ -52,6 +52,7 @@ from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
 from tracecat.executor.action_gateway.app import create_app
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH
 from tracecat.triggers.dispatch_types import PublishedWorkflow
 from tracecat.triggers.enums import (
     TriggerErrorCode,
@@ -665,7 +666,7 @@ class TestDispatch:
             [exec_id, case_trigger_exec_id(event.id, own_workflow_id)]
         )
 
-    async def test_comment_from_case_trigger_work_fires_no_case_trigger(
+    async def test_comment_from_case_trigger_work_follows_chain_rule(
         self,
         session: AsyncSession,
         svc_role: Role,
@@ -673,16 +674,24 @@ class TestDispatch:
         entitlements: _Entitlements,
         starts: _Starts,
     ) -> None:
-        """A comment that picks a workflow, posted by work a case trigger
-        started, still runs the picked workflow, carrying the chain on, but
-        fires no case trigger."""
+        """A comment that picks a workflow, posted under a trigger chain, runs
+        the picked workflow carrying the chain, skips configured triggers
+        already in the chain, and fires other matching triggers with the
+        extended chain."""
         entitlements.trigger_targets = True
-        trigger = await _add_case_trigger(
+        trigger_a = await _add_case_trigger(
             session, svc_role, event_types=("comment_created",)
         )
-        assert trigger.trigger_id is not None
-        trigger_id = trigger.trigger_id
-        await _bind_agent(session, svc_role, trigger)
+        trigger_b = await _add_case_trigger(
+            session, svc_role, event_types=("comment_created",)
+        )
+        assert trigger_a.trigger_id is not None and trigger_b.trigger_id is not None
+        assert trigger_b.workflow_id is not None
+        trigger_a_id, trigger_b_id = trigger_a.trigger_id, trigger_b.trigger_id
+        trigger_b_workflow_id = trigger_b.workflow_id
+        await _bind_agent(session, svc_role, trigger_a)
+        agent_b = await _bind_agent(session, svc_role, trigger_b)
+        agent_b_binding_id = agent_b.id
         picked_workflow_id = await _add_workflow(session, svc_role)
         exec_id = generate_exec_id(WorkflowUUID.new(picked_workflow_id))
         comment = CaseComment(
@@ -695,9 +704,11 @@ class TestDispatch:
         )
         session.add(comment)
         await session.flush()
-        token = ctx_trigger_chain.set((trigger_id,))
+        token = ctx_trigger_chain.set((trigger_a_id,))
         try:
-            await CaseEventsService(session=session, role=svc_role).create_event(
+            event = await CaseEventsService(
+                session=session, role=svc_role
+            ).create_event(
                 test_case,
                 CommentCreatedEvent(comment_id=comment.id, thread_root_id=comment.id),
                 comment_workflow=CaseCommentWorkflowTrigger(
@@ -714,10 +725,21 @@ class TestDispatch:
 
         await _dispatch_rows()
 
-        assert starts.workflow_exec_ids() == [exec_id]
-        [call] = starts.workflow.await_args_list
-        assert call.kwargs["trigger_chain"] == [trigger_id]
-        starts.agent.assert_not_awaited()
+        expected_b_exec_id = case_trigger_exec_id(event.id, trigger_b_workflow_id)
+        assert sorted(starts.workflow_exec_ids()) == sorted(
+            [exec_id, expected_b_exec_id]
+        )
+        calls_by_exec_id = {
+            call.kwargs["wf_exec_id"]: call for call in starts.workflow.await_args_list
+        }
+        assert calls_by_exec_id[exec_id].kwargs["trigger_chain"] == [trigger_a_id]
+        assert calls_by_exec_id[expected_b_exec_id].kwargs["trigger_chain"] == [
+            trigger_a_id,
+            trigger_b_id,
+        ]
+        [agent_call] = starts.agent.await_args_list
+        assert agent_call.kwargs["target"].binding_id == agent_b_binding_id
+        assert agent_call.kwargs["trigger_chain"] == [trigger_a_id, trigger_b_id]
         assert await _outbox_count(session) == 0
 
 
@@ -732,7 +754,7 @@ async def _patch_case_as_executor(
     workflow_id: uuid.UUID,
     wf_exec_id: str,
     trigger_chain: Sequence[uuid.UUID],
-    summary: str,
+    body: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> httpx.Response:
     """Update a case through the internal router with a signed executor token.
@@ -771,7 +793,7 @@ async def _patch_case_as_executor(
             return await client.patch(
                 f"/internal/cases/{case_id}",
                 headers={"Authorization": f"Bearer {token}"},
-                json={"summary": summary},
+                json=body,
             )
     finally:
         ctx_run.reset(run_reset)
@@ -779,53 +801,59 @@ async def _patch_case_as_executor(
         ctx_trigger_chain.reset(chain_reset)
 
 
+@pytest.mark.usefixtures("bypass_session")
 class TestLoopGuard:
-    async def test_change_by_a_case_trigger_target_fires_no_case_trigger(
-        self, session: AsyncSession, svc_role: Role, test_case: Case
+    async def test_change_with_no_chain_fires_everything_as_before(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
     ) -> None:
-        """A run or agent that a case trigger started through its bindings
-        carries that trigger in its chain; its case changes write no row."""
-        trigger = await _add_case_trigger(session, svc_role)
-        assert trigger.trigger_id is not None
-        token = ctx_trigger_chain.set((trigger.trigger_id,))
-        try:
-            await _update_event(session, svc_role, test_case)
-        finally:
-            ctx_trigger_chain.reset(token)
+        """A user edit with no chain writes extras=None and fires all matching
+        triggers (own workflow and bound targets)."""
+        entitlements.trigger_targets = True
+        trigger_a = await _add_case_trigger(session, svc_role)
+        trigger_b = await _add_case_trigger(session, svc_role)
+        assert trigger_a.workflow_id is not None and trigger_a.trigger_id is not None
+        assert trigger_b.workflow_id is not None and trigger_b.trigger_id is not None
+        wf_a_id, trigger_a_id = trigger_a.workflow_id, trigger_a.trigger_id
+        wf_b_id, trigger_b_id = trigger_b.workflow_id, trigger_b.trigger_id
+        extra_b = await _bind_workflow(session, svc_role, trigger_b)
+        assert extra_b.workflow_id is not None
+        extra_b_id, extra_b_wf_id = extra_b.id, extra_b.workflow_id
+        agent_b = await _bind_agent(session, svc_role, trigger_b)
+        agent_b_id = agent_b.id
 
+        event = await _update_event(session, svc_role, test_case)
+        rows = (await session.scalars(select(CaseTriggerOutbox))).all()
+        assert len(rows) == 1
+        assert rows[0].extras is None
+
+        await _dispatch_rows()
+
+        assert sorted(starts.workflow_exec_ids()) == sorted(
+            [
+                case_trigger_exec_id(event.id, wf_a_id),
+                case_trigger_exec_id(event.id, wf_b_id),
+                trigger_exec_id(extra_b_id, str(event.id), extra_b_wf_id),
+            ]
+        )
+        calls_by_exec_id = {
+            call.kwargs["wf_exec_id"]: call for call in starts.workflow.await_args_list
+        }
+        assert calls_by_exec_id[case_trigger_exec_id(event.id, wf_a_id)].kwargs[
+            "trigger_chain"
+        ] == [trigger_a_id]
+        assert calls_by_exec_id[case_trigger_exec_id(event.id, wf_b_id)].kwargs[
+            "trigger_chain"
+        ] == [trigger_b_id]
+        [agent_call] = starts.agent.await_args_list
+        assert agent_call.kwargs["target"].binding_id == agent_b_id
+        assert agent_call.kwargs["trigger_chain"] == [trigger_b_id]
         assert await _outbox_count(session) == 0
 
-    async def test_change_by_another_kind_of_trigger_still_fires(
-        self, session: AsyncSession, svc_role: Role, test_case: Case
-    ) -> None:
-        """Runs other trigger kinds started fire case triggers as today."""
-        assert svc_role.workspace_id is not None
-        await _add_case_trigger(session, svc_role)
-        other = Trigger(
-            id=uuid.uuid4(),
-            workspace_id=svc_role.workspace_id,
-            kind=TriggerKind.TABLE.value,
-            name="Rows",
-            status="online",
-        )
-        session.add(other)
-        await session.commit()
-        token = ctx_trigger_chain.set((other.id,))
-        try:
-            await _update_event(session, svc_role, test_case)
-        finally:
-            ctx_trigger_chain.reset(token)
-
-        assert await _outbox_count(session) == 1
-
-    async def test_change_with_no_chain_fires_as_today(
-        self, session: AsyncSession, svc_role: Role, test_case: Case
-    ) -> None:
-        await _add_case_trigger(session, svc_role)
-        await _update_event(session, svc_role, test_case)
-        assert await _outbox_count(session) == 1
-
-    @pytest.mark.usefixtures("bypass_session")
     @pytest.mark.parametrize("trigger_targets", [False, True])
     @pytest.mark.parametrize("linked", [True, False])
     async def test_own_workflow_action_updating_case_via_internal_router_does_not_loop(
@@ -841,8 +869,8 @@ class TestLoopGuard:
     ) -> None:
         """ENG-2672: a case-trigger-started own-workflow run updating the case
         through the internal cases router (with an executor token, no run
-        context) must not enqueue another case trigger outbox row, whether or
-        not the trigger is linked to a ``Trigger`` row."""
+        context) must not re-fire its own trigger, with or without
+        ``trigger_targets`` and whether linked or unlinked."""
         assert svc_role.workspace_id is not None
         entitlements.trigger_targets = trigger_targets
         if linked:
@@ -876,7 +904,7 @@ class TestLoopGuard:
         ]
         assert await _outbox_count(session) == 0
         [start_call] = starts.workflow.await_args_list
-        dispatched_chain = start_call.kwargs.get("trigger_chain", ())
+        dispatched_chain = start_call.kwargs["trigger_chain"]
         assert dispatched_chain == [expected_chain_id]
 
         response = await _patch_case_as_executor(
@@ -886,7 +914,7 @@ class TestLoopGuard:
             workflow_id=own_workflow_id,
             wf_exec_id=start_call.kwargs["wf_exec_id"],
             trigger_chain=dispatched_chain,
-            summary="Updated by case-triggered workflow",
+            body={"summary": "Updated by case-triggered workflow"},
             monkeypatch=monkeypatch,
         )
 
@@ -908,7 +936,346 @@ class TestLoopGuard:
         assert latest_event.data.get("new") == "Updated by case-triggered workflow"
         assert latest_event.data.get("wf_exec_id") is None
 
-        # No second outbox row -> no self-trigger loop.
+        # Outbox row carries the chain; dispatch skips A and deletes the row.
+        outbox_rows = (await session.scalars(select(CaseTriggerOutbox))).all()
+        assert len(outbox_rows) == 1
+        assert outbox_rows[0].extras == {"trigger_chain": [str(expected_chain_id)]}
+
+        await _dispatch_rows()
+
+        assert starts.workflow.await_count == 1
+        assert await _outbox_count(session) == 0
+
+    @pytest.mark.parametrize("trigger_targets", [False, True])
+    async def test_a_to_b_to_a_fires_b_once_and_stops_at_second_a(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+        monkeypatch: pytest.MonkeyPatch,
+        trigger_targets: bool,
+    ) -> None:
+        """A → B works (B fires once with [A, B]); B updating the case does
+        not re-fire A or B (A → B → A stops at the second A)."""
+        entitlements.trigger_targets = trigger_targets
+        trigger_a = await _add_case_trigger(
+            session, svc_role, event_types=("case_updated",)
+        )
+        trigger_b = await _add_case_trigger(
+            session, svc_role, event_types=("status_changed",)
+        )
+        assert trigger_a.workflow_id is not None and trigger_a.trigger_id is not None
+        assert trigger_b.workflow_id is not None and trigger_b.trigger_id is not None
+        wf_a_id, trigger_a_id = trigger_a.workflow_id, trigger_a.trigger_id
+        wf_b_id, trigger_b_id = trigger_b.workflow_id, trigger_b.trigger_id
+
+        # Step 1: external case_updated fires A with [A].
+        initial_event = await _update_event(session, svc_role, test_case)
+        await _dispatch_rows()
+
+        assert starts.workflow_exec_ids() == [
+            case_trigger_exec_id(initial_event.id, wf_a_id)
+        ]
+        [call_a] = starts.workflow.await_args_list
+        assert call_a.kwargs["trigger_chain"] == [trigger_a_id]
+
+        # Step 2: A's workflow updates both summary (case_updated) and status
+        # (status_changed) through the internal router. A must not re-fire;
+        # B must fire once carrying [A, B].
+        resp_a = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=wf_a_id,
+            wf_exec_id=call_a.kwargs["wf_exec_id"],
+            trigger_chain=call_a.kwargs["trigger_chain"],
+            body={
+                "summary": "Updated by A",
+                "status": CaseStatus.IN_PROGRESS.value,
+            },
+            monkeypatch=monkeypatch,
+        )
+        assert resp_a.status_code == 200, resp_a.text
+
+        await _dispatch_rows()
+
+        assert starts.workflow.await_count == 2
+        call_b = starts.workflow.await_args_list[1]
+        assert call_b.kwargs["wf_id"] == WorkflowUUID.new(wf_b_id)
+        assert call_b.kwargs["trigger_chain"] == [trigger_a_id, trigger_b_id]
+        assert await _outbox_count(session) == 0
+
+        # Step 3: B's workflow updates summary (matching A) and status
+        # (matching B). Neither A nor B may fire again.
+        resp_b = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=wf_b_id,
+            wf_exec_id=call_b.kwargs["wf_exec_id"],
+            trigger_chain=call_b.kwargs["trigger_chain"],
+            body={
+                "summary": "Updated by B",
+                "status": CaseStatus.RESOLVED.value,
+            },
+            monkeypatch=monkeypatch,
+        )
+        assert resp_b.status_code == 200, resp_b.text
+
+        await _dispatch_rows()
+
+        assert starts.workflow.await_count == 2
+        assert await _outbox_count(session) == 0
+
+    async def test_bound_targets_follow_chain_rule_for_workflows_and_agents(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Bound workflows and agents follow the same chain rule: A → B fires
+        B's workflow and agent targets with [A, B], and neither A nor B
+        re-fires on updates made under [A, B]."""
+        entitlements.trigger_targets = True
+        trigger_a = await _add_case_trigger(
+            session, svc_role, event_types=("case_updated",)
+        )
+        trigger_b = await _add_case_trigger(
+            session, svc_role, event_types=("status_changed",)
+        )
+        assert trigger_a.workflow_id is not None and trigger_a.trigger_id is not None
+        assert trigger_b.workflow_id is not None and trigger_b.trigger_id is not None
+        trigger_a_id, trigger_b_id = trigger_a.trigger_id, trigger_b.trigger_id
+        extra_a = await _bind_workflow(session, svc_role, trigger_a)
+        assert extra_a.workflow_id is not None
+        extra_a_wf_id = extra_a.workflow_id
+        agent_a = await _bind_agent(session, svc_role, trigger_a)
+        agent_a_binding_id = agent_a.id
+        extra_b = await _bind_workflow(session, svc_role, trigger_b)
+        assert extra_b.workflow_id is not None
+        extra_b_id, extra_b_wf_id = extra_b.id, extra_b.workflow_id
+        agent_b = await _bind_agent(session, svc_role, trigger_b)
+        agent_b_binding_id = agent_b.id
+
+        # Step 1: external case_updated fires A's workflows and agent with [A].
+        await _update_event(session, svc_role, test_case)
+        await _dispatch_rows()
+
+        assert starts.workflow.await_count == 2
+        assert starts.agent.await_count == 1
+        assert starts.agent.await_args_list[0].kwargs["target"].binding_id == (
+            agent_a_binding_id
+        )
+        assert starts.agent.await_args_list[0].kwargs["trigger_chain"] == [trigger_a_id]
+        a_extra_call = next(
+            call
+            for call in starts.workflow.await_args_list
+            if call.kwargs["wf_id"] == WorkflowUUID.new(extra_a_wf_id)
+        )
+        assert a_extra_call.kwargs["trigger_chain"] == [trigger_a_id]
+
+        # Step 2: A's bound workflow updates summary + status -> skips A, fires
+        # B's workflows and agent with [A, B].
+        resp_a = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=extra_a_wf_id,
+            wf_exec_id=a_extra_call.kwargs["wf_exec_id"],
+            trigger_chain=a_extra_call.kwargs["trigger_chain"],
+            body={
+                "summary": "Updated by bound A",
+                "status": CaseStatus.IN_PROGRESS.value,
+            },
+            monkeypatch=monkeypatch,
+        )
+        assert resp_a.status_code == 200, resp_a.text
+
+        await _dispatch_rows()
+
+        assert starts.workflow.await_count == 4
+        b_wf_calls = starts.workflow.await_args_list[2:]
+        assert {call.kwargs["wf_id"] for call in b_wf_calls} == {
+            WorkflowUUID.new(trigger_b.workflow_id),
+            WorkflowUUID.new(extra_b_wf_id),
+        }
+        for call in b_wf_calls:
+            assert call.kwargs["trigger_chain"] == [trigger_a_id, trigger_b_id]
+        assert starts.agent.await_count == 2
+        agent_b_call = starts.agent.await_args_list[1]
+        assert agent_b_call.kwargs["target"].binding_id == agent_b_binding_id
+        assert agent_b_call.kwargs["trigger_chain"] == [trigger_a_id, trigger_b_id]
+
+        # Step 3: B's bound workflow (carrying [A, B]) updates summary + status
+        # -> neither A nor B fires again (workflow or agent).
+        b_extra_call = next(
+            call
+            for call in b_wf_calls
+            if call.kwargs["wf_id"] == WorkflowUUID.new(extra_b_wf_id)
+        )
+        assert b_extra_call.kwargs["wf_exec_id"].startswith(
+            WorkflowUUID.new(extra_b_wf_id).short()
+        )
+        assert extra_b_id is not None
+        resp_b = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=extra_b_wf_id,
+            wf_exec_id=b_extra_call.kwargs["wf_exec_id"],
+            trigger_chain=b_extra_call.kwargs["trigger_chain"],
+            body={
+                "summary": "Updated by bound B",
+                "status": CaseStatus.RESOLVED.value,
+            },
+            monkeypatch=monkeypatch,
+        )
+        assert resp_b.status_code == 200, resp_b.text
+
+        await _dispatch_rows()
+
+        assert starts.workflow.await_count == 4
+        assert starts.agent.await_count == 2
+        assert await _outbox_count(session) == 0
+
+    async def test_cross_kind_chain_preserves_table_trigger_and_stops_reentry(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A case update made under a table trigger chain carries that trigger
+        forward into the case-triggered run, and a chain [A, table] still skips
+        A while firing B with [A, table, B]."""
+        assert svc_role.workspace_id is not None
+        trigger_a = await _add_case_trigger(session, svc_role)
+        trigger_b = await _add_case_trigger(
+            session, svc_role, event_types=("status_changed",)
+        )
+        assert trigger_a.workflow_id is not None and trigger_a.trigger_id is not None
+        assert trigger_b.workflow_id is not None and trigger_b.trigger_id is not None
+        table_trigger_id = uuid.uuid4()
+
+        # Table trigger -> case update -> fires A with [table, A].
+        resp_1 = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=trigger_a.workflow_id,
+            wf_exec_id=generate_exec_id(WorkflowUUID.new(trigger_a.workflow_id)),
+            trigger_chain=[table_trigger_id],
+            body={"summary": "Updated by table-triggered run"},
+            monkeypatch=monkeypatch,
+        )
+        assert resp_1.status_code == 200, resp_1.text
+        await _dispatch_rows()
+
+        [call_1] = starts.workflow.await_args_list
+        assert call_1.kwargs["wf_id"] == WorkflowUUID.new(trigger_a.workflow_id)
+        assert call_1.kwargs["trigger_chain"] == [
+            table_trigger_id,
+            trigger_a.trigger_id,
+        ]
+
+        # [A, table] -> case update + status change -> skips A, fires B with
+        # [A, table, B].
+        resp_2 = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=trigger_b.workflow_id,
+            wf_exec_id=generate_exec_id(WorkflowUUID.new(trigger_b.workflow_id)),
+            trigger_chain=[trigger_a.trigger_id, table_trigger_id],
+            body={
+                "summary": "Updated after table hop",
+                "status": CaseStatus.IN_PROGRESS.value,
+            },
+            monkeypatch=monkeypatch,
+        )
+        assert resp_2.status_code == 200, resp_2.text
+        await _dispatch_rows()
+
+        assert starts.workflow.await_count == 2
+        call_2 = starts.workflow.await_args_list[1]
+        assert call_2.kwargs["wf_id"] == WorkflowUUID.new(trigger_b.workflow_id)
+        assert call_2.kwargs["trigger_chain"] == [
+            trigger_a.trigger_id,
+            table_trigger_id,
+            trigger_b.trigger_id,
+        ]
+        assert await _outbox_count(session) == 0
+
+    async def test_chain_at_max_depth_fires_nothing(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """At TRIGGER_CHAIN_MAX_LENGTH, enqueue drops the event (single and
+        batch) and dispatch also skips any row that arrives with a full chain."""
+        trigger = await _add_case_trigger(session, svc_role)
+        assert trigger.workflow_id is not None
+        full_chain = [uuid.uuid4() for _ in range(TRIGGER_CHAIN_MAX_LENGTH)]
+
+        # 1. Single update through the internal router -> dropped at enqueue.
+        response = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=trigger.workflow_id,
+            wf_exec_id=generate_exec_id(WorkflowUUID.new(trigger.workflow_id)),
+            trigger_chain=full_chain,
+            body={"summary": "Updated at max chain depth"},
+            monkeypatch=monkeypatch,
+        )
+        assert response.status_code == 200, response.text
+        assert await _outbox_count(session) == 0
+
+        # 2. Batch create_events at max depth -> dropped at enqueue.
+        token = ctx_trigger_chain.set(tuple(full_chain))
+        try:
+            await CaseEventsService(session=session, role=svc_role).create_events(
+                [(test_case, UpdatedEvent(field="summary", old="a", new="b"))]
+            )
+        finally:
+            ctx_trigger_chain.reset(token)
+        await session.commit()
+        assert await _outbox_count(session) == 0
+
+        # 3. A row reaching dispatch with a full (or over-limit) chain fires
+        # nothing and is cleaned up.
+        event = await CaseEventsService(session=session, role=svc_role).create_event(
+            test_case,
+            UpdatedEvent(field="summary", old="b", new="c"),
+            publish_case_trigger=False,
+        )
+        session.add(
+            CaseTriggerOutbox(
+                workspace_id=test_case.workspace_id,
+                case_id=test_case.id,
+                event_id=event.id,
+                extras={
+                    "trigger_chain": [str(tid) for tid in [*full_chain, uuid.uuid4()]]
+                },
+            )
+        )
+        await session.commit()
+
+        await _dispatch_rows()
+
+        starts.workflow.assert_not_awaited()
+        starts.agent.assert_not_awaited()
         assert await _outbox_count(session) == 0
 
     async def test_non_case_triggered_workflow_action_updating_case_still_fires(
@@ -916,12 +1283,14 @@ class TestLoopGuard:
         session: AsyncSession,
         svc_role: Role,
         test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """An action from a run not started by a case trigger (empty chain)
-        still enqueues case trigger outbox rows through the internal router."""
+        still enqueues and dispatches case triggers through the internal router."""
         trigger = await _add_case_trigger(session, svc_role)
-        assert trigger.workflow_id is not None
+        assert trigger.workflow_id is not None and trigger.trigger_id is not None
 
         response = await _patch_case_as_executor(
             session,
@@ -930,12 +1299,16 @@ class TestLoopGuard:
             workflow_id=trigger.workflow_id,
             wf_exec_id=generate_exec_id(WorkflowUUID.new(trigger.workflow_id)),
             trigger_chain=(),
-            summary="Updated by manual workflow",
+            body={"summary": "Updated by manual workflow"},
             monkeypatch=monkeypatch,
         )
 
         assert response.status_code == 200, response.text
         assert await _outbox_count(session) == 1
+        await _dispatch_rows()
+        [call] = starts.workflow.await_args_list
+        assert call.kwargs["trigger_chain"] == [trigger.trigger_id]
+        assert await _outbox_count(session) == 0
 
 
 # ----- Managing targets and case triggers with no workflow of their own -----
