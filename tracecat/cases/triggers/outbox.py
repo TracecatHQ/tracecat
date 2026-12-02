@@ -68,8 +68,9 @@ async def case_trigger_chain(
 
     Reads only when the change has a chain: an agent's tool call costs one
     primary key read for its session's chain, and a chain costs one more
-    read for its triggers' kinds (matching either the linked ``Trigger`` row
-    or, for an unlinked online ``CaseTrigger``, its ``CaseTrigger.id``).
+    read to check for a case trigger (matching either a ``case_trigger``
+    ``Trigger`` row or a ``CaseTrigger`` row in the workspace, regardless of
+    status).
     """
     chain = await current_trigger_chain(session, workspace_id)
     if not chain:
