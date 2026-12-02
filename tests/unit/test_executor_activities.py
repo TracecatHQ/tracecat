@@ -191,7 +191,11 @@ def activity_mocks() -> Iterator[SimpleNamespace]:
             new_callable=AsyncMock,
         ) as mock_dispatch,
     ):
-        mock_activity.info.return_value = MagicMock(attempt=1)
+        mock_activity.info.return_value = MagicMock(
+            attempt=1,
+            start_to_close_timeout=None,
+            schedule_to_close_timeout=None,
+        )
         mock_activity.heartbeat = MagicMock()
         mock_backend.return_value = MagicMock()
         yield SimpleNamespace(
@@ -237,6 +241,8 @@ class TestExecuteActionActivity:
                 activity_mocks.activity.info.return_value = MagicMock(
                     attempt=1,
                     task_queue="shared-action-queue",
+                    start_to_close_timeout=None,
+                    schedule_to_close_timeout=None,
                 )
                 activity_mocks.dispatch.return_value = {"status": "success"}
                 mock_materialize.return_value = mock_run_action_input.exec_context

@@ -2183,6 +2183,8 @@ class TestRunAgentActivity:
                 "tracecat.agent.executor.activity.SandboxedAgentExecutor"
             ) as mock_executor_cls,
         ):
+            mock_activity.info.return_value.start_to_close_timeout = None
+            mock_activity.info.return_value.schedule_to_close_timeout = None
             mock_activity.heartbeat = MagicMock()
             mock_executor = MagicMock()
             mock_executor.run = AsyncMock(return_value=expected_result)
@@ -2322,6 +2324,8 @@ class TestRunAgentActivity:
                     "tracecat.agent.executor.activity.SandboxedAgentExecutor"
                 ) as mock_executor_cls,
             ):
+                mock_activity.info.return_value.start_to_close_timeout = None
+                mock_activity.info.return_value.schedule_to_close_timeout = None
                 mock_activity.heartbeat = MagicMock()
                 mock_executor = MagicMock()
                 mock_executor.run = AsyncMock(return_value=result)
@@ -2372,6 +2376,8 @@ class TestRunAgentActivity:
                 side_effect=lambda **kwargs: outcomes.append(kwargs["outcome"]),
             ),
         ):
+            mock_activity.info.return_value.start_to_close_timeout = None
+            mock_activity.info.return_value.schedule_to_close_timeout = None
             mock_activity.cancellation_details.return_value = SimpleNamespace(
                 timed_out=timed_out
             )
@@ -2407,6 +2413,8 @@ class TestRunAgentActivity:
                 side_effect=lambda **kwargs: outcomes.append(kwargs["outcome"]),
             ),
         ):
+            mock_activity.info.return_value.start_to_close_timeout = None
+            mock_activity.info.return_value.schedule_to_close_timeout = None
             mock_activity.cancellation_details.return_value = SimpleNamespace(
                 timed_out=timed_out
             )
