@@ -748,10 +748,7 @@ export function CasePanelView({
                 role="tabpanel"
                 id={casePanelPanelId(panelIdPrefix, activePanel)}
                 aria-labelledby={casePanelTabId(panelIdPrefix, activePanel)}
-                className={cn(
-                  "min-h-0 flex-1",
-                  embedded ? "border-t" : "border-l"
-                )}
+                className={cn("min-h-0 flex-1", embedded && "border-t")}
               >
                 <CasePanelContent
                   panel={activePanel}

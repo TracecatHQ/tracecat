@@ -66,9 +66,12 @@ Use these rules for work in `frontend/`.
   table header, and rows share a leading gutter (such as a select checkbox),
   match the gutter width plus gap across every band so the first content column
   starts at the exact same x-offset and keeps equal spacing from the control.
-- Avoid decorative vertical guide lines (`border-l` tree connectors) under
-  collapsible headers; indent nested items cleanly so their leading edge aligns
-  with the parent label instead of adding an extra offset that breaks spacing.
+- Keep shell dividers consistent across sibling tabs and avoid decorative
+  vertical guide lines (`border-l`): do not add a vertical border between a
+  shared icon rail and one tab's panel when sibling tabs omit it (which breaks
+  symmetric spacing around the rail), and indent nested collapsible items
+  cleanly to align with their parent label instead of adding tree-connector
+  borders.
 
 ## Input and focus consistency
 
