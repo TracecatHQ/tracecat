@@ -94,10 +94,13 @@ export function CustomFloatingHandle({
   position,
   className,
 }: HandleProps & React.HTMLProps<HTMLDivElement>) {
+  // Custom nodes must forward the canvas-level `nodesConnectable` themselves.
+  const nodesConnectable = useStore((s) => s.nodesConnectable)
   return (
     <Handle
       type={type}
       position={position}
+      isConnectable={nodesConnectable}
       className={cn(
         "group left-1/2 !size-8 !-translate-x-1/2 !border-none !bg-transparent",
         position === Position.Top && "!-top-8",
