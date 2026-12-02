@@ -399,11 +399,18 @@ def activity_lease_id(info: activity.Info) -> str:
 
 
 def activity_lease_deadline(info: activity.Info, *, fallback: timedelta) -> datetime:
-    """When an activity attempt must end; a lease never outlives it."""
+    """When an activity attempt must end; a lease never outlives it.
+
+    Uses the earlier of the start-to-close and schedule-to-close deadlines when
+    both timeouts are set, falling back to ``now + fallback`` when neither is.
+    """
+    deadlines: list[datetime] = []
     if info.start_to_close_timeout is not None:
-        return info.started_time + info.start_to_close_timeout
+        deadlines.append(info.started_time + info.start_to_close_timeout)
     if info.schedule_to_close_timeout is not None:
-        return info.scheduled_time + info.schedule_to_close_timeout
+        deadlines.append(info.scheduled_time + info.schedule_to_close_timeout)
+    if deadlines:
+        return min(deadlines)
     return datetime.now(UTC) + fallback
 
 

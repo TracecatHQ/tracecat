@@ -293,6 +293,15 @@ async def test_heartbeat_loop_heartbeats_before_renewing() -> None:
         ({}, "run-1:7:2", STARTED + timedelta(seconds=120)),
         (
             {
+                "scheduled_time": STARTED - timedelta(seconds=5),
+                "start_to_close_timeout": timedelta(seconds=120),
+                "schedule_to_close_timeout": timedelta(seconds=30),
+            },
+            "run-1:7:2",
+            STARTED + timedelta(seconds=25),
+        ),
+        (
+            {
                 "workflow_run_id": None,
                 "scheduled_time": STARTED - timedelta(seconds=5),
                 "start_to_close_timeout": None,

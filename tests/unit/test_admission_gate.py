@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -15,6 +15,7 @@ from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, NumberDataPoint
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
+from temporalio.testing import ActivityEnvironment
 
 from tracecat import config
 from tracecat.admission import gate, limits
@@ -789,3 +790,94 @@ async def test_gate_outcomes_are_counted_by_resource_and_reason(
         ("actions", "fail_open", "store_unavailable"): 1,
         ("actions", "fail_open", "breaker_open"): 1,
     }
+
+
+SCHEDULED = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    (
+        "started_offset",
+        "start_to_close",
+        "schedule_to_close",
+        "expected_offset",
+    ),
+    [
+        pytest.param(
+            timedelta(seconds=40),
+            timedelta(seconds=120),
+            timedelta(seconds=90),
+            timedelta(seconds=90),
+            id="both-set-schedule-to-close-earlier",
+        ),
+        pytest.param(
+            timedelta(seconds=10),
+            timedelta(seconds=30),
+            timedelta(seconds=90),
+            timedelta(seconds=40),
+            id="both-set-start-to-close-earlier",
+        ),
+        pytest.param(
+            timedelta(seconds=30),
+            timedelta(seconds=60),
+            timedelta(seconds=90),
+            timedelta(seconds=90),
+            id="both-set-equal",
+        ),
+        pytest.param(
+            timedelta(seconds=20),
+            timedelta(seconds=120),
+            None,
+            timedelta(seconds=140),
+            id="only-start-to-close",
+        ),
+        pytest.param(
+            timedelta(seconds=20),
+            None,
+            timedelta(seconds=90),
+            timedelta(seconds=90),
+            id="only-schedule-to-close",
+        ),
+        pytest.param(
+            timedelta(seconds=10),
+            timedelta(0),
+            timedelta(seconds=90),
+            timedelta(seconds=10),
+            id="zero-start-to-close-is-not-skipped",
+        ),
+    ],
+)
+def test_activity_lease_deadline_picks_earlier_timeout(
+    started_offset: timedelta,
+    start_to_close: timedelta | None,
+    schedule_to_close: timedelta | None,
+    expected_offset: timedelta,
+) -> None:
+    info = replace(
+        ActivityEnvironment.default_info(),
+        scheduled_time=SCHEDULED,
+        started_time=SCHEDULED + started_offset,
+        start_to_close_timeout=start_to_close,
+        schedule_to_close_timeout=schedule_to_close,
+    )
+
+    deadline = gate.activity_lease_deadline(info, fallback=timedelta(minutes=10))
+
+    assert deadline == SCHEDULED + expected_offset
+
+
+def test_activity_lease_deadline_falls_back_when_neither_timeout_is_set() -> None:
+    info = replace(
+        ActivityEnvironment.default_info(),
+        scheduled_time=SCHEDULED,
+        started_time=SCHEDULED,
+        start_to_close_timeout=None,
+        schedule_to_close_timeout=None,
+    )
+    fallback = timedelta(seconds=45)
+
+    before = datetime.now(UTC)
+    deadline = gate.activity_lease_deadline(info, fallback=fallback)
+    after = datetime.now(UTC)
+
+    assert before + fallback <= deadline <= after + fallback
