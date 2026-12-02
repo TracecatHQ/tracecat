@@ -272,8 +272,8 @@ def _trigger_chain_id(trigger: CaseTrigger) -> uuid.UUID:
 def _trigger_in_chain(trigger: CaseTrigger, chain_ids: frozenset[uuid.UUID]) -> bool:
     """Whether this case trigger already appears in the writer's trigger chain.
 
-    Checks both ``CaseTrigger.id`` and ``Trigger.id`` so a trigger that was
-    linked or unlinked while its run was in flight still cannot re-enter.
+    Checks both ``CaseTrigger.id`` and ``Trigger.id`` so an unlinked trigger
+    that is linked while its run is in flight still cannot re-enter.
     """
     if trigger.id in chain_ids:
         return True
@@ -282,26 +282,37 @@ def _trigger_in_chain(trigger: CaseTrigger, chain_ids: frozenset[uuid.UUID]) -> 
 
 def _parse_outbox_extras(
     row: CaseTriggerOutbox,
-) -> tuple[CaseCommentWorkflowTrigger | None, tuple[uuid.UUID, ...]]:
+) -> tuple[CaseCommentWorkflowTrigger | None, tuple[uuid.UUID, ...] | None]:
     """Parse ``row.extras`` into ``(comment_workflow, trigger_chain)``.
 
     ``extras`` is ``None`` for a plain event with an empty chain, a
     ``{"trigger_chain": [...]}`` dict for a plain event made under a chain, or
     a serialized ``CaseCommentWorkflowTrigger`` (which carries its own
     ``trigger_chain``) for a comment that picked a workflow.
+
+    Returns ``trigger_chain=None`` when persisted chain metadata cannot be
+    parsed, so configured trigger dispatch fails closed rather than falling
+    back to an unguarded empty chain.
     """
     if row.extras is None:
         return None, ()
+    if not isinstance(row.extras, dict):
+        logger.warning(
+            "Skipping configured case triggers; non-mapping extras on outbox row",
+            outbox_id=str(row.id),
+            event_id=str(row.event_id),
+        )
+        return None, None
     if set(row.extras) == {"trigger_chain"}:
         try:
             parsed = CaseTriggerOutboxExtras.model_validate(row.extras)
         except ValidationError:
             logger.warning(
-                "Dropping invalid trigger chain from case trigger outbox row",
+                "Skipping configured case triggers; invalid trigger chain on outbox row",
                 outbox_id=str(row.id),
                 event_id=str(row.event_id),
             )
-            return None, ()
+            return None, None
         return None, tuple(parsed.trigger_chain)
     try:
         comment_workflow = CaseCommentWorkflowTrigger.model_validate(row.extras)
@@ -317,7 +328,12 @@ def _parse_outbox_extras(
                     {"trigger_chain": row.extras["trigger_chain"]}
                 )
             except ValidationError:
-                return None, ()
+                logger.warning(
+                    "Skipping configured case triggers; invalid trigger chain on outbox row",
+                    outbox_id=str(row.id),
+                    event_id=str(row.event_id),
+                )
+                return None, None
             return None, tuple(salvaged.trigger_chain)
         return None, ()
     return comment_workflow, tuple(comment_workflow.trigger_chain)
@@ -453,7 +469,16 @@ class CaseTriggerOutboxDispatcher:
             if row is None:
                 return
             comment_workflow, trigger_chain = _parse_outbox_extras(row)
-            if loaded := await _load_event_and_case(session, row):
+            if trigger_chain is None:
+                logger.info(
+                    CASE_TRIGGER_SKIPPED_EVENT,
+                    reason="invalid_chain",
+                    outbox_id=str(row.id),
+                    event_id=str(row.event_id),
+                    case_id=str(row.case_id),
+                    workspace_id=str(row.workspace_id),
+                )
+            elif loaded := await _load_event_and_case(session, row):
                 event, case = loaded
                 role = await self._get_service_role(session, row.workspace_id)
                 # Try every start before failing the row, so one run that

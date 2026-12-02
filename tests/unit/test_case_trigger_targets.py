@@ -1310,6 +1310,89 @@ class TestLoopGuard:
         assert call.kwargs["trigger_chain"] == [trigger.trigger_id]
         assert await _outbox_count(session) == 0
 
+    @pytest.mark.parametrize(
+        "bad_extras",
+        [
+            {"trigger_chain": ["not-a-uuid"]},
+            {"workflow_id": "not-a-uuid", "trigger_chain": "not-a-list"},
+        ],
+    )
+    async def test_invalid_persisted_trigger_chain_fails_closed(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+        bad_extras: dict[str, Any],
+    ) -> None:
+        """Corrupt trigger_chain metadata in CaseTriggerOutbox.extras fails
+        closed (skips configured triggers and deletes the row) instead of
+        falling back to an unguarded empty chain."""
+        await _add_case_trigger(session, svc_role)
+        event = await CaseEventsService(session=session, role=svc_role).create_event(
+            test_case,
+            UpdatedEvent(field="summary", old="a", new="b"),
+            publish_case_trigger=False,
+        )
+        session.add(
+            CaseTriggerOutbox(
+                workspace_id=test_case.workspace_id,
+                case_id=test_case.id,
+                event_id=event.id,
+                extras=bad_extras,
+            )
+        )
+        await session.commit()
+
+        await _dispatch_rows()
+
+        starts.workflow.assert_not_awaited()
+        starts.agent.assert_not_awaited()
+        assert await _outbox_count(session) == 0
+
+    async def test_malformed_comment_extras_salvages_valid_trigger_chain(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+    ) -> None:
+        """If comment workflow fields are invalid but trigger_chain is valid,
+        the chain is still enforced for configured triggers."""
+        trigger_a = await _add_case_trigger(session, svc_role)
+        trigger_b = await _add_case_trigger(session, svc_role)
+        assert trigger_a.trigger_id is not None and trigger_b.trigger_id is not None
+        assert trigger_b.workflow_id is not None
+        event = await CaseEventsService(session=session, role=svc_role).create_event(
+            test_case,
+            UpdatedEvent(field="summary", old="a", new="b"),
+            publish_case_trigger=False,
+        )
+        session.add(
+            CaseTriggerOutbox(
+                workspace_id=test_case.workspace_id,
+                case_id=test_case.id,
+                event_id=event.id,
+                extras={
+                    "workflow_id": "not-a-uuid",
+                    "trigger_chain": [str(trigger_a.trigger_id)],
+                },
+            )
+        )
+        await session.commit()
+
+        await _dispatch_rows()
+
+        [call] = starts.workflow.await_args_list
+        assert call.kwargs["wf_id"] == WorkflowUUID.new(trigger_b.workflow_id)
+        assert call.kwargs["trigger_chain"] == [
+            trigger_a.trigger_id,
+            trigger_b.trigger_id,
+        ]
+        assert await _outbox_count(session) == 0
+
 
 # ----- Managing targets and case triggers with no workflow of their own -----
 
