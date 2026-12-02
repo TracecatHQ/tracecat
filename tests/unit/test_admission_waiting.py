@@ -25,6 +25,7 @@ from tracecat.admission.types import (
 from tracecat.admission.waiting import RunAdmission, remaining_attempts_after_busy
 from tracecat.dsl._converter import get_data_converter
 from tracecat.dsl.workflow_logging import get_workflow_logger
+from tracecat.temporal.patches import WorkflowPatch
 
 
 @dataclass
@@ -33,6 +34,9 @@ class FakeWorkflow:
 
     clock: datetime = field(default_factory=lambda: datetime(2026, 1, 1, tzinfo=UTC))
     sleeps: list[float] = field(default_factory=list)
+    wait_timeouts: list[float] = field(default_factory=list)
+    patches_asked: list[str] = field(default_factory=list)
+    unpatched: set[str] = field(default_factory=set)
     on_sleep: Callable[[], None] | None = None
     free_sleeps: int = 1_000_000
     """Sleeps beyond this many wait for ``sleep_hold``."""
@@ -48,6 +52,10 @@ class FakeWorkflow:
     def uuid4(self) -> uuid.UUID:
         return uuid.UUID(int=self._random.getrandbits(128), version=4)
 
+    def patched(self, patch_id: str) -> bool:
+        self.patches_asked.append(patch_id)
+        return patch_id not in self.unpatched
+
     async def sleep(self, duration: timedelta) -> None:
         self.sleeps.append(duration.total_seconds())
         self.clock += duration
@@ -60,6 +68,8 @@ class FakeWorkflow:
     async def wait_condition(
         self, fn: Callable[[], bool], *, timeout: timedelta | None = None
     ) -> None:
+        if timeout is not None:
+            self.wait_timeouts.append(timeout.total_seconds())
         spins = 0
         while not fn():
             if timeout is not None and spins >= 50:
@@ -82,9 +92,13 @@ def _admission() -> RunAdmission:
     )
 
 
-def _busy(attempt: int = 1) -> dict[str, Any]:
+def _busy(attempt: int = 1, *, queued: bool = False) -> dict[str, Any]:
     return NotAdmitted(
-        resource=ConcurrencyResource.ACTIONS, in_use=1, limit=1, attempt=attempt
+        resource=ConcurrencyResource.ACTIONS,
+        in_use=1,
+        limit=1,
+        attempt=attempt,
+        queued=queued,
     ).model_dump(mode="json")
 
 
@@ -740,3 +754,343 @@ async def test_without_the_wake_the_backoff_is_a_plain_timer(
     await admission.execute(dispatch, max_attempts=1)
 
     assert len(fake.sleeps) == 1
+
+
+@pytest.mark.anyio
+async def test_queued_waiter_uses_flat_60s_fallback(fake: FakeWorkflow) -> None:
+    """A queued refusal waits on a jittered ~60 s fallback instead of the 2-32 s ramp."""
+    admission = _waking_admission()
+    queued_busy = _busy(queued=True)
+    results: list[Any] = [queued_busy, queued_busy, queued_busy, {"type": "inline"}]
+
+    async def dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        return results.pop(0)
+
+    result = await admission.execute(dispatch, max_attempts=1)
+
+    assert result == {"type": "inline"}
+    assert len(fake.wait_timeouts) == 3
+    for delay in fake.wait_timeouts:
+        assert 48.0 <= delay <= 60.0
+    assert fake.patches_asked == [WorkflowPatch.ADMISSION_QUEUED_FALLBACK]
+
+
+@pytest.mark.anyio
+async def test_under_limit_dispatch_never_checks_queued_fallback_patch(
+    fake: FakeWorkflow,
+) -> None:
+    """An under-limit run evaluates zero new patches."""
+    admission = _waking_admission()
+
+    async def dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        return {"type": "inline"}
+
+    assert await admission.execute(dispatch, max_attempts=1) == {"type": "inline"}
+    assert fake.patches_asked == []
+    assert fake.wait_timeouts == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        pytest.param(_busy(queued=False), id="unqueued-for-each"),
+        pytest.param(_deferred().model_dump(mode="json"), id="overload-deferred"),
+    ],
+)
+async def test_unqueued_refusals_keep_exponential_ramp_and_skip_patch(
+    fake: FakeWorkflow, refusal: dict[str, Any]
+) -> None:
+    """for_each and overload deferrals keep the 2-60 s ramp and record no patch."""
+    admission = _waking_admission()
+    results: list[Any] = [refusal, refusal, refusal, {"type": "inline"}]
+
+    async def dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        return results.pop(0)
+
+    assert await admission.execute(dispatch, max_attempts=1) == {"type": "inline"}
+    assert len(fake.wait_timeouts) == 3
+    assert 1.6 <= fake.wait_timeouts[0] <= 2.0
+    assert 3.2 <= fake.wait_timeouts[1] <= 4.0
+    assert 6.4 <= fake.wait_timeouts[2] <= 8.0
+    assert fake.patches_asked == []
+
+
+@pytest.mark.anyio
+async def test_pre_patch_queued_history_keeps_exponential_ramp(
+    fake: FakeWorkflow,
+) -> None:
+    """A pre-patch history seeing queued=True from a newer executor replays unchanged."""
+    fake.unpatched.add(WorkflowPatch.ADMISSION_QUEUED_FALLBACK)
+    admission = _waking_admission()
+    queued_busy = _busy(queued=True)
+    results: list[Any] = [queued_busy, queued_busy, queued_busy, {"type": "inline"}]
+
+    async def dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        return results.pop(0)
+
+    assert await admission.execute(dispatch, max_attempts=1) == {"type": "inline"}
+    assert fake.patches_asked == [WorkflowPatch.ADMISSION_QUEUED_FALLBACK]
+    assert 1.6 <= fake.wait_timeouts[0] <= 2.0
+    assert 3.2 <= fake.wait_timeouts[1] <= 4.0
+    assert 6.4 <= fake.wait_timeouts[2] <= 8.0
+
+
+@pytest.mark.anyio
+async def test_cross_branch_queued_sibling_does_not_delay_unqueued_sibling(
+    fake: FakeWorkflow,
+) -> None:
+    """A queued single-unit sibling must not impose 60 s onto an unqueued sibling."""
+    admission = _waking_admission()
+    q_sleeping = asyncio.Event()
+    real_wait_condition = fake.wait_condition
+
+    async def hold_queued_sleep(
+        fn: Callable[[], bool], *, timeout: timedelta | None = None
+    ) -> None:
+        if timeout is not None and not q_sleeping.is_set():
+            fake.wait_timeouts.append(timeout.total_seconds())
+            q_sleeping.set()
+            # Keep q paused on its 60 s timer until cancelled, leaving
+            # _needs_timer=True and _run_queued=True when u takes the token.
+            await asyncio.Event().wait()
+        await real_wait_condition(fn, timeout=timeout)
+
+    fake.wait_condition = hold_queued_sleep  # type: ignore[method-assign]
+
+    u_calls = 0
+
+    async def q_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        await asyncio.sleep(0)
+        return _busy(queued=True)
+
+    async def u_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        nonlocal u_calls
+        u_calls += 1
+        if u_calls == 1:
+            await asyncio.sleep(0)
+            return _busy(queued=False)
+        if u_calls == 2:
+            return _busy(queued=False)
+        return {"type": "inline", "branch": "unqueued"}
+
+    # Both dispatch pre-block: q bounces with queued=True and starts a 60 s timer;
+    # u bounces with queued=False and waits for the probe token.
+    q_task = asyncio.create_task(admission.execute(q_dispatch, max_attempts=1))
+    u_task = asyncio.create_task(admission.execute(u_dispatch, max_attempts=1))
+    await q_sleeping.wait()
+    # Let u finish its pre-block refusal and enter _take_token().
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    # Cancel q while it holds the token on its 60 s timer; u takes over with
+    # _needs_timer=True and _run_queued=True still set from q.
+    q_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await q_task
+
+    assert await u_task == {"type": "inline", "branch": "unqueued"}
+    # Timer 1 was q (queued -> 48..60 s); timers 2 & 3 were u (unqueued -> 2 s, 4 s).
+    assert len(fake.wait_timeouts) == 3
+    assert 48.0 <= fake.wait_timeouts[0] <= 60.0
+    assert 1.6 <= fake.wait_timeouts[1] <= 2.0
+    assert 3.2 <= fake.wait_timeouts[2] <= 4.0
+
+
+@pytest.mark.anyio
+async def test_cross_branch_queued_sleeps_do_not_advance_unqueued_backoff_step(
+    fake: FakeWorkflow,
+) -> None:
+    """Multiple 60 s queued sleeps leave _backoff_step at 0 for an unqueued sibling."""
+    admission = _waking_admission()
+    q_calls = 0
+    u_calls = 0
+
+    async def q_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        nonlocal q_calls
+        q_calls += 1
+        if q_calls == 1:
+            await asyncio.sleep(0)
+            return _busy(queued=True)
+        if q_calls <= 4:
+            return _busy(queued=True)
+        return {"type": "inline", "branch": "q"}
+
+    async def u_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        nonlocal u_calls
+        u_calls += 1
+        if u_calls == 1:
+            await asyncio.sleep(0)
+            return _busy(queued=False)
+        if u_calls == 2:
+            # Handoff probe after q is admitted: still unqueued busy.
+            return _busy(queued=False)
+        return {"type": "inline", "branch": "u"}
+
+    q_task = asyncio.create_task(admission.execute(q_dispatch, max_attempts=1))
+    u_task = asyncio.create_task(admission.execute(u_dispatch, max_attempts=1))
+    await asyncio.gather(q_task, u_task)
+
+    # First 4 timers: q's 60 s fallbacks. Last timer: u's first unqueued backoff (2 s).
+    assert len(fake.wait_timeouts) == 5
+    for delay in fake.wait_timeouts[:4]:
+        assert 48.0 <= delay <= 60.0
+    assert 1.6 <= fake.wait_timeouts[4] <= 2.0
+
+
+@pytest.mark.anyio
+async def test_cross_branch_wake_consumed_by_unqueued_sibling_invalidates_run_queued(
+    fake: FakeWorkflow,
+) -> None:
+    """If an unqueued sibling consumes the wake and bounces, the queued sibling does not stall 60 s."""
+    admission = _waking_admission()
+    u_on_second_timer = asyncio.Event()
+    u_woken = False
+    q_bounced = asyncio.Event()
+    timers_seen = 0
+    real_wait_condition = fake.wait_condition
+
+    async def script_waits(
+        fn: Callable[[], bool], *, timeout: timedelta | None = None
+    ) -> None:
+        nonlocal timers_seen, u_woken
+        if timeout is not None:
+            timers_seen += 1
+            if timers_seen == 1:
+                # Wait until q has bounced (setting _run_queued=True) before waking u.
+                await q_bounced.wait()
+                u_woken = True
+                admission.wake()
+            elif timers_seen == 2:
+                # Pause u on its second timer so we can cancel it and hand token to q.
+                fake.wait_timeouts.append(timeout.total_seconds())
+                u_on_second_timer.set()
+                await asyncio.Event().wait()
+        await real_wait_condition(fn, timeout=timeout)
+
+    fake.wait_condition = script_waits  # type: ignore[method-assign]
+
+    u_calls = 0
+    q_calls = 0
+
+    async def u_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        nonlocal u_calls
+        u_calls += 1
+        if u_calls == 1:
+            await asyncio.sleep(0)
+            return _busy(queued=False)
+        # Woken probe still can't fit (e.g. wide for_each) -> unqueued refusal.
+        return _busy(queued=False)
+
+    async def q_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        nonlocal q_calls
+        q_calls += 1
+        if q_calls == 1:
+            # Yield twice so both start pre-block, then u bounces first and holds timer 1.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            q_bounced.set()
+            return _busy(queued=True)
+        return {"type": "inline", "branch": "q"}
+
+    u_task = asyncio.create_task(admission.execute(u_dispatch, max_attempts=1))
+    q_task = asyncio.create_task(admission.execute(q_dispatch, max_attempts=1))
+    await u_on_second_timer.wait()
+    assert u_woken is True
+
+    # Cancel u while it waits on timer 2; q takes the token next. Because u's
+    # consumed wake cleared _run_queued, q must use the short ramp, not 60 s.
+    u_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await u_task
+
+    assert await q_task == {"type": "inline", "branch": "q"}
+    assert len(fake.wait_timeouts) == 3
+    assert 1.6 <= fake.wait_timeouts[0] <= 2.0  # u timer 1 (ended by wake)
+    assert 3.2 <= fake.wait_timeouts[1] <= 4.0  # u timer 2 (cancelled)
+    assert 6.4 <= fake.wait_timeouts[2] <= 8.0  # q timer (short ramp, NOT 60 s)
+
+
+@pytest.mark.anyio
+async def test_not_admitted_queued_round_trips_and_defaults_false() -> None:
+    converter = get_data_converter(compression_enabled=False)
+    queued_busy = NotAdmitted(
+        resource=ConcurrencyResource.ACTIONS,
+        in_use=2,
+        limit=2,
+        attempt=1,
+        queued=True,
+    )
+    (decoded,) = await converter.decode(await converter.encode([queued_busy]))
+
+    parsed = parse_not_admitted(decoded)
+    assert parsed == queued_busy
+    assert parsed is not None and parsed.queued is True
+
+    # Pre-field histories omit ``queued`` and decode as False.
+    legacy = {k: v for k, v in decoded.items() if k != "queued"}
+    legacy_parsed = parse_not_admitted(legacy)
+    assert legacy_parsed is not None and legacy_parsed.queued is False
+
+    # Old readers without ``queued`` still parse it as not admitted.
+    old = _NotAdmittedBeforeReason.model_validate(decoded)
+    assert (old.in_use, old.limit, old.attempt) == (2, 2, 1)
+
+
+@pytest.mark.anyio
+async def test_probe_observability_logs_distinguish_timer_wake_and_wake_refused(
+    fake: FakeWorkflow,
+) -> None:
+    """Staging logs distinguish timer probes, wake probes, and wake-then-refused."""
+    log = MagicMock()
+    admission = RunAdmission(
+        resource=ConcurrencyResource.ACTIONS,
+        logger=log,
+        acks_enabled=True,
+        wake_enabled=True,
+    )
+    timer_calls = 0
+    real_wait_condition = fake.wait_condition
+
+    async def script_waits(
+        fn: Callable[[], bool], *, timeout: timedelta | None = None
+    ) -> None:
+        nonlocal timer_calls
+        if timeout is not None:
+            timer_calls += 1
+            if timer_calls in (2, 3):
+                # 2nd wait: wake -> refused; 3rd wait: wake -> admitted.
+                admission.wake()
+        await real_wait_condition(fn, timeout=timeout)
+
+    fake.wait_condition = script_waits  # type: ignore[method-assign]
+    queued_busy = _busy(queued=True)
+    # 1st dispatch: initial refusal
+    # 2nd dispatch (timer): refused
+    # 3rd dispatch (wake): refused (wake-then-refused)
+    # 4th dispatch (wake): admitted
+    results: list[Any] = [queued_busy, queued_busy, queued_busy, {"type": "inline"}]
+
+    async def dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        return results.pop(0)
+
+    assert await admission.execute(dispatch, max_attempts=1) == {"type": "inline"}
+
+    refused = [
+        c.kwargs
+        for c in log.info.call_args_list
+        if c.args[0] == "concurrency.probe_refused"
+    ]
+    assert [r["trigger"] for r in refused] == ["timer", "wake"]
+    assert all(r["queued"] is True for r in refused)
+
+    (admitted,) = [
+        c.kwargs
+        for c in log.info.call_args_list
+        if c.args[0] == "concurrency.admitted_after_wait"
+    ]
+    assert admitted["bounces"] == 3
+    assert admitted["timer_probes"] == 1
+    assert admitted["wake_probes"] == 2
+    assert admitted["wake_refusals"] == 1
+    assert admitted["admitted_by"] == "wake"

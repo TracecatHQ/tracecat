@@ -216,7 +216,14 @@ async def test_admission_takes_the_run_off_the_queue(
     await store.release(org_id, ACTIONS, "held", units=1)
 
     admitted = await store.try_acquire(
-        org_id, ACTIONS, "probe-2", units=1, limit=1, ttl_seconds=30, waiter=stale
+        org_id,
+        ACTIONS,
+        "probe-2",
+        units=1,
+        limit=1,
+        ttl_seconds=30,
+        waiter=stale,
+        dequeue_waiter=True,
     )
 
     assert admitted == Admitted(in_use=1, limit=1)
@@ -243,6 +250,64 @@ async def test_admission_without_a_waiter_leaves_the_queue_alone(
     ) == Admitted(in_use=1, limit=1)
 
     assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [waiter.member()]
+
+
+@pytest.mark.anyio
+async def test_non_probe_admission_leaves_blocked_waiter_on_queue(
+    store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
+) -> None:
+    """An earlier pre-block dispatch or retry getting admitted must not drop the waiter."""
+    run = _waiter("same-run")
+    await _fill(store, org_id, "held")
+    assert await store.try_acquire(
+        org_id, ACTIONS, "blocked-branch", units=1, limit=1, ttl_seconds=30, waiter=run
+    ) == Busy(in_use=1, limit=1)
+    await store.release(org_id, ACTIONS, "held", units=1)
+
+    # Non-probe admission (dequeue_waiter=False) from the same run keeps run queued.
+    assert await store.try_acquire(
+        org_id,
+        ACTIONS,
+        "earlier-dispatch",
+        units=1,
+        limit=1,
+        ttl_seconds=30,
+        waiter=run,
+        dequeue_waiter=False,
+    ) == Admitted(in_use=1, limit=1)
+
+    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [run.member()]
+
+
+@pytest.mark.anyio
+async def test_renew_refreshes_waiter_key_ttl_when_present(
+    store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
+) -> None:
+    """Renewing a held lease refreshes waiter_key TTL without creating missing keys."""
+    w_key = waiter_key(org_id, ACTIONS)
+    await store.try_acquire(org_id, ACTIONS, "held", units=1, limit=1, ttl_seconds=30)
+
+    # No waiter key yet: renew must not create one.
+    assert await store.renew(org_id, ACTIONS, "held", units=1, ttl_seconds=30) is True
+    assert await client.exists(w_key) == 0
+
+    # Queue a waiter and shrink waiter_key TTL to 5 s, then renew the held lease.
+    waiter = _waiter("waiting")
+    assert await store.try_acquire(
+        org_id, ACTIONS, "b1", units=1, limit=1, ttl_seconds=30, waiter=waiter
+    ) == Busy(in_use=1, limit=1)
+    await client.pexpire(w_key, 5_000)
+    assert await client.pttl(w_key) <= 5_000
+
+    # Renewing an expired/missing lease does not refresh waiter_key TTL.
+    assert (
+        await store.renew(org_id, ACTIONS, "missing", units=1, ttl_seconds=30) is False
+    )
+    assert await client.pttl(w_key) <= 5_000
+
+    # Renewing the held lease extends waiter_key TTL back toward _KEY_TTL_MS (180 s).
+    assert await store.renew(org_id, ACTIONS, "held", units=1, ttl_seconds=30) is True
+    assert await client.pttl(w_key) > 100_000
 
 
 @pytest.mark.anyio

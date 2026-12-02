@@ -203,6 +203,7 @@ async def _try_admit(
     units: int,
     deadline: datetime,
     waiter: Waiter | None,
+    dequeue_waiter: bool = False,
 ) -> tuple[Admitted | Busy | Unenforced | Deferred | _Unlimited, Lease | None]:
     try:
         limit = await resolve_limit(org_id, resource)
@@ -232,6 +233,7 @@ async def _try_admit(
                 limit=limit,
                 ttl_seconds=_ttl_seconds(deadline),
                 waiter=waiter,
+                dequeue_waiter=dequeue_waiter,
             )
     except Exception as e:
         if _is_local_failure(e, store):
@@ -290,12 +292,15 @@ async def acquire(
     units: int,
     deadline: datetime,
     waiter: Waiter | None = None,
+    dequeue_waiter: bool = False,
 ) -> Lease | None:
     """Take a lease, or return ``None`` when the work should run uncounted.
 
     Args:
         waiter: The run to queue for a wake on release if the organization is
             at its limit.
+        dequeue_waiter: Remove ``waiter`` from the queue when admitted (active
+            probes only).
 
     Raises:
         NotAdmittedError: The organization is at its limit, or the attempt was
@@ -322,6 +327,7 @@ async def acquire(
             units=max(1, units),
             deadline=deadline,
             waiter=waiter,
+            dequeue_waiter=dequeue_waiter,
         )
         match admission:
             case _Unlimited():
@@ -346,6 +352,7 @@ async def acquire(
                     lease_id=lease_id,
                     in_use=in_use,
                     limit=limit,
+                    queued=waiter is not None,
                 )
                 raise NotAdmittedError(resource=resource, in_use=in_use, limit=limit)
             case Deferred(reason=reason, error=error):

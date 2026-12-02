@@ -31,6 +31,7 @@ from tracecat.admission.types import (
     ADMISSION_WAKE_SIGNAL,
     ConcurrencyResource,
     NotAdmitted,
+    NotAdmittedReason,
 )
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
@@ -315,6 +316,13 @@ class ExecutorActivities:
                 and resource is ConcurrencyResource.ACTIONS
                 and units == 1
             )
+            waiter = _waiter(act_info) if wake_on_release else None
+            # Only the first attempt of an active probe dequeues on admission,
+            # so a pre-block dispatch or Temporal retry never drops a blocked
+            # sibling's waiter entry.
+            dequeue_waiter = (
+                waiter is not None and input.ack_admission and act_attempt == 1
+            )
             try:
                 lease = await gate.acquire(
                     org_id=role.organization_id,
@@ -328,7 +336,8 @@ class ExecutorActivities:
                             + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
                         ),
                     ),
-                    waiter=_waiter(act_info) if wake_on_release else None,
+                    waiter=waiter,
+                    dequeue_waiter=dequeue_waiter,
                 )
             except NotAdmittedError as e:
                 return NotAdmitted(
@@ -337,6 +346,9 @@ class ExecutorActivities:
                     limit=e.limit,
                     attempt=act_attempt,
                     reason=e.reason,
+                    queued=(
+                        waiter is not None and e.reason is NotAdmittedReason.AT_LIMIT
+                    ),
                 )
 
         heartbeat_interval = config.TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL

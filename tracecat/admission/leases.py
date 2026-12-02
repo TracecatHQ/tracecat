@@ -46,9 +46,11 @@ redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
 """
 
 # KEYS: lease set, waiter set
-# ARGV: lease_id, units, limit, ttl_ms, key_ttl_ms, waiter ('' for none)
+# ARGV: lease_id, units, limit, ttl_ms, key_ttl_ms, waiter ('' for none),
+#       dequeue_waiter ('1'|'0')
 # Returns {admitted (0|1), in_use}. A refusal adds the waiter if it isn't queued;
-# an admission removes it.
+# an admission removes it only when dequeue_waiter is '1' (a probe admission), so
+# an earlier pre-block dispatch or retry never drops a blocked run's waiter entry.
 _ACQUIRE_SCRIPT = (
     _PRELUDE
     + """
@@ -58,6 +60,7 @@ local limit = tonumber(ARGV[3])
 local expires = now + tonumber(ARGV[4])
 local key_ttl = tonumber(ARGV[5])
 local waiter = ARGV[6]
+local dequeue_waiter = ARGV[7] == '1'
 
 local held = redis.call('ZSCORE', key, lease_id .. '#0')
 local count = redis.call('ZCARD', key)
@@ -74,15 +77,17 @@ for i = 0, units - 1 do
     redis.call('ZADD', key, expires, lease_id .. '#' .. i)
 end
 redis.call('PEXPIRE', key, key_ttl)
-if waiter ~= '' then
+if waiter ~= '' and dequeue_waiter then
     redis.call('ZREM', KEYS[2], waiter)
 end
 return {1, redis.call('ZCARD', key)}
 """
 )
 
+# KEYS: lease set, waiter set
 # ARGV: lease_id, units, ttl_ms, key_ttl_ms
 # Returns 1 if the lease was still held and is now extended, else 0.
+# Also refreshes waiter_key's TTL if it exists (PEXPIRE on a missing key is a no-op).
 _RENEW_SCRIPT = (
     _PRELUDE
     + """
@@ -98,6 +103,9 @@ for i = 0, units - 1 do
     redis.call('ZADD', key, 'XX', expires, lease_id .. '#' .. i)
 end
 redis.call('PEXPIRE', key, key_ttl)
+if KEYS[2] and KEYS[2] ~= '' then
+    redis.call('PEXPIRE', KEYS[2], key_ttl)
+end
 return 1
 """
 )
@@ -204,6 +212,7 @@ class LeaseStore:
         limit: int,
         ttl_seconds: float,
         waiter: Waiter | None = None,
+        dequeue_waiter: bool = False,
     ) -> Admitted | Busy:
         """Take ``units`` if they fit under ``limit``; idempotent per lease ID.
 
@@ -215,9 +224,12 @@ class LeaseStore:
             limit: The organization's concurrency limit.
             ttl_seconds: Seconds until the lease expires without renewal,
                 capped at ``MAX_LEASE_TTL_SECONDS``.
-            waiter: The run to queue for a wake if this is refused, or to
-                take off the queue if this is admitted. A run is queued once;
-                it keeps its place until a release pops it or it is admitted.
+            waiter: The run to queue for a wake if this is refused. A run is
+                queued once; it keeps its place until a release pops it or a
+                probe admission removes it.
+            dequeue_waiter: Remove ``waiter`` from the queue when this attempt
+                is admitted. Set only for an active probe, so an earlier
+                non-probe dispatch or retry cannot drop a blocked run's waiter.
 
         Returns:
             ``Admitted`` or ``Busy``, each with the count in use.
@@ -231,6 +243,7 @@ class LeaseStore:
                 _ttl_ms(ttl_seconds),
                 _KEY_TTL_MS,
                 waiter.member() if waiter is not None else "",
+                "1" if dequeue_waiter else "0",
             ],
         )
         admitted, in_use = int(result[0]), int(result[1])
@@ -249,7 +262,7 @@ class LeaseStore:
     ) -> bool:
         """Extend a held lease. Returns ``False`` if it had already expired."""
         result = await self._renew(
-            keys=[lease_key(org_id, resource)],
+            keys=[lease_key(org_id, resource), waiter_key(org_id, resource)],
             args=[lease_id, units, _ttl_ms(ttl_seconds), _KEY_TTL_MS],
         )
         return bool(result)
