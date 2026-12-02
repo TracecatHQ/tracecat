@@ -94,9 +94,17 @@ A platform admin console invitation with the `Organization member` role grants t
 
 `Add member` needs `workspace:member:invite` or `org:member:invite`. With `org:member:invite`, an email outside the organization gets an organization invitation with `workspace-editor` on that workspace.
 
+## Change a member's email
+
+With basic auth enabled, an administrator with `org:member:update` can change the email a member signs in with. On the Organization Members page, open the member's row menu, select `Change email`, enter the `New email`, and confirm `Change email and sign out`.
+
+Tracecat signs the member out of every session and marks the new email as unverified. The new email must pass the same domain checks as registration. An email that is already in use or fails those checks returns `400` with the code `invalid_email`. You cannot change the email of a superadmin or of a member who also belongs to another organization.
+
+Members cannot change their own email. The API equivalent is `PATCH /organization/members/{user_id}/email` with `{"email": "<NEW_EMAIL>"}`.
+
 ## Related pages
 
-- See [Basic](/authentication/basic) for email-and-password sign-in, the minimum password length, and changing a password.
+- See [Basic](/authentication/basic) for email-and-password sign-in, the minimum password length, and changing your password.
 - See [Roles and permissions](/manage-platform/rbac) for what each built-in role can do and how to review and change member roles.
 - See [Custom roles and groups](/manage-platform/custom-roles) for inviting a member into groups.
 - See [Environment variables](/self-hosting/environment-variables) for `TRACECAT__AUTH_SUPERADMIN_EMAIL`, `TRACECAT__AUTH_ALLOWED_DOMAINS`, and `TRACECAT__AUTH_MIN_PASSWORD_LENGTH`.
