@@ -4383,7 +4383,7 @@ class CaseTriggerOutbox(WorkspaceModel):
     extras: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,
-        doc="Fields for an explicitly selected comment workflow, if any",
+        doc="Fields for an explicitly selected comment workflow or the writer's trigger chain, if any",
     )
 
 

@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import ColumnElement, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.cases.enums import CaseEventType
-from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
-from tracecat.db.models import CaseEvent, CaseTrigger, CaseTriggerOutbox, Trigger
+from tracecat.cases.triggers.types import (
+    CaseCommentWorkflowTrigger,
+    CaseTriggerOutboxExtras,
+)
+from tracecat.db.models import CaseEvent, CaseTrigger, CaseTriggerOutbox
+from tracecat.logger import logger
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH
 from tracecat.triggers.chain_context import current_trigger_chain
-from tracecat.triggers.enums import TriggerKind
+
+CASE_TRIGGER_SKIPPED_EVENT = "case_trigger.skipped"
+"""Log event for a case trigger event or trigger skipped by the chain guard."""
 
 
 def matching_trigger_event_types(event_type: CaseEventType) -> tuple[str, ...]:
@@ -53,36 +61,11 @@ def is_workflow_originated(event: CaseEvent) -> bool:
     return isinstance(event.data, dict) and bool(event.data.get("wf_exec_id"))
 
 
-async def case_trigger_chain(
-    session: AsyncSession, workspace_id: uuid.UUID
-) -> tuple[uuid.UUID, ...]:
-    """The trigger chain of the change, if a run or agent that a case trigger
-    started made it; otherwise empty.
-
-    Case triggers that start their bound targets give each run and agent
-    session a trigger chain that holds the case trigger. Their case changes do
-    not fire case triggers, so such a target that updates a case cannot
-    trigger itself, or the other targets, in a loop. The ``wf_exec_id`` check
-    (``is_workflow_originated``) does not catch these changes: an action's or
-    an agent tool's case write reaches the API without a run context.
-
-    Reads only when the change has a chain: an agent's tool call costs one
-    primary key read for its session's chain, and a chain costs one more
-    read for its triggers' kinds.
-    """
-    chain = await current_trigger_chain(session, workspace_id)
+def _chain_extras(chain: Sequence[uuid.UUID]) -> dict[str, Any] | None:
+    """Serialize a non-empty trigger chain for ``case_trigger_outbox.extras``."""
     if not chain:
-        return ()
-    has_case_trigger = await session.scalar(
-        select(
-            exists().where(
-                Trigger.workspace_id == workspace_id,
-                Trigger.id.in_(chain),
-                Trigger.kind == TriggerKind.CASE_TRIGGER.value,
-            )
-        )
-    )
-    return chain if has_case_trigger else ()
+        return None
+    return CaseTriggerOutboxExtras(trigger_chain=list(chain)).model_dump(mode="json")
 
 
 async def has_online_trigger(
@@ -106,8 +89,11 @@ async def enqueue_case_trigger(
 
     The row commits or rolls back with the case change. A comment that picks a
     workflow always gets a row; any other event gets one only when the
-    workspace has an online trigger for its event type. Disabling case
-    triggers stops both, as the Redis publisher did.
+    workspace has an online trigger for its event type and the writer's trigger
+    chain is below ``TRIGGER_CHAIN_MAX_LENGTH``. The writer's chain travels on
+    the row so the dispatcher skips triggers already in it and extends the
+    chain on each started run. Disabling case triggers stops both, as the Redis
+    publisher did.
     """
     if not config.TRACECAT__CASE_TRIGGERS_ENABLED:
         return
@@ -118,23 +104,35 @@ async def enqueue_case_trigger(
             session, event.workspace_id, CaseEventType(event.type)
         ):
             return
-        if await case_trigger_chain(session, event.workspace_id):
+        chain = await current_trigger_chain(session, event.workspace_id)
+        if len(chain) >= TRIGGER_CHAIN_MAX_LENGTH:
+            logger.info(
+                CASE_TRIGGER_SKIPPED_EVENT,
+                reason="chain_limit",
+                event_id=str(event.id),
+                case_id=str(event.case_id),
+                workspace_id=str(event.workspace_id),
+                chain=[str(each) for each in chain],
+            )
             return
-    elif chain := await case_trigger_chain(session, event.workspace_id):
-        # The picked workflow still runs, carrying the chain on so its own
-        # case changes fire nothing; the comment fires no case triggers.
-        comment_workflow = comment_workflow.model_copy(
-            update={"trigger_chain": list(chain)}
-        )
+        extras = _chain_extras(chain)
+    else:
+        chain = await current_trigger_chain(session, event.workspace_id)
+        if chain:
+            # The picked workflow still runs, carrying the chain on; configured
+            # case triggers apply the chain rule (no re-entry, depth cap) at
+            # dispatch.
+            comment_workflow = comment_workflow.model_copy(
+                update={"trigger_chain": list(chain[:TRIGGER_CHAIN_MAX_LENGTH])}
+            )
+        extras = comment_workflow.model_dump(mode="json")
 
     session.add(
         CaseTriggerOutbox(
             workspace_id=event.workspace_id,
             case_id=event.case_id,
             event_id=event.id,
-            extras=comment_workflow.model_dump(mode="json")
-            if comment_workflow is not None
-            else None,
+            extras=extras,
         )
     )
 
@@ -148,7 +146,7 @@ async def enqueue_case_triggers(
     online: dict[tuple[uuid.UUID, CaseEventType], bool] = {}
     # The events come from one change, so one writer: checked once a
     # workspace, and only once an event would add a row.
-    originated: dict[uuid.UUID, bool] = {}
+    chains: dict[uuid.UUID, tuple[uuid.UUID, ...]] = {}
     for event in events:
         if is_workflow_originated(event):
             continue
@@ -157,16 +155,26 @@ async def enqueue_case_triggers(
             online[key] = await has_online_trigger(session, *key)
         if not online[key]:
             continue
-        if event.workspace_id not in originated:
-            originated[event.workspace_id] = bool(
-                await case_trigger_chain(session, event.workspace_id)
-            )
-        if not originated[event.workspace_id]:
-            session.add(
-                CaseTriggerOutbox(
-                    workspace_id=event.workspace_id,
-                    case_id=event.case_id,
-                    event_id=event.id,
-                    extras=None,
+        if event.workspace_id not in chains:
+            chain = await current_trigger_chain(session, event.workspace_id)
+            chains[event.workspace_id] = chain
+            if len(chain) >= TRIGGER_CHAIN_MAX_LENGTH:
+                logger.info(
+                    CASE_TRIGGER_SKIPPED_EVENT,
+                    reason="chain_limit",
+                    event_id=str(event.id),
+                    case_id=str(event.case_id),
+                    workspace_id=str(event.workspace_id),
+                    chain=[str(each) for each in chain],
                 )
+        chain = chains[event.workspace_id]
+        if len(chain) >= TRIGGER_CHAIN_MAX_LENGTH:
+            continue
+        session.add(
+            CaseTriggerOutbox(
+                workspace_id=event.workspace_id,
+                case_id=event.case_id,
+                event_id=event.id,
+                extras=_chain_extras(chain),
             )
+        )
