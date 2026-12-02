@@ -184,6 +184,8 @@ export const WorkflowCanvas = React.forwardRef<
   )
   const canUpdateWorkflow = useScopeCheck("workflow:update")
   const lacksUpdateScope = canUpdateWorkflow === false
+  // Read-only viewers can still arrange nodes in their own view; nothing is saved.
+  const isLayoutLocalOnly = isReadOnly || lacksUpdateScope
   const [graphVersion, setGraphVersion] = useState<number>(1)
   const [hydratedWorkflowId, setHydratedWorkflowId] = useState<string | null>(
     null
@@ -399,6 +401,7 @@ export const WorkflowCanvas = React.forwardRef<
     async (params: Edge | Connection) => {
       console.log("Edge connected:", params)
 
+      if (isReadOnly) return
       const targetId = params.target
       const sourceId = params.source
       if (!targetId || !sourceId) return
@@ -459,6 +462,7 @@ export const WorkflowCanvas = React.forwardRef<
       }
     },
     [
+      isReadOnly,
       graphVersion,
       applyGraphOperations,
       updateStateFromGraph,
@@ -776,7 +780,7 @@ export const WorkflowCanvas = React.forwardRef<
         })
       }
 
-      if (operations.length === 0 || lacksUpdateScope) return
+      if (operations.length === 0 || isLayoutLocalOnly) return
 
       try {
         const result = await applyGraphOperations({
@@ -807,13 +811,12 @@ export const WorkflowCanvas = React.forwardRef<
         }
       }
     },
-    [graphVersion, applyGraphOperations, refetchGraph, lacksUpdateScope]
+    [graphVersion, applyGraphOperations, refetchGraph, isLayoutLocalOnly]
   )
 
   const onLayout = useCallback(async () => {
     if (!workflowId) return
-    if (lacksUpdateScope) {
-      // Read-only users get a local-only layout; nothing is saved.
+    if (isLayoutLocalOnly) {
       try {
         const preview = await graphPreviewAutoLayout({
           workspaceId,
@@ -858,7 +861,7 @@ export const WorkflowCanvas = React.forwardRef<
   }, [
     workflowId,
     workspaceId,
-    lacksUpdateScope,
+    isLayoutLocalOnly,
     graphVersion,
     applyGraphOperations,
     refetchGraph,
@@ -1070,7 +1073,6 @@ export const WorkflowCanvas = React.forwardRef<
         onNodesChange={handleNodesChange}
         onEdgesChange={handleEdgesChange}
         onNodeDragStop={onNodesDragStop}
-        nodesDraggable={!isReadOnly}
         nodesConnectable={!isReadOnly}
         edgesReconnectable={!isReadOnly}
         // Managed workflows cannot write the graph, viewport included.
@@ -1097,23 +1099,21 @@ export const WorkflowCanvas = React.forwardRef<
           className="rounded-sm"
           fitViewOptions={activeFitViewOptions}
         />
-        {!isReadOnly && (
-          <Panel position="bottom-right" className="flex items-center gap-1">
-            <Badge
-              variant="outline"
-              className="select-none bg-background text-xs font-normal hover:cursor-default"
-            >
-              Layout
-            </Badge>
-            <Button
-              variant="outline"
-              className="m-0 size-6 p-0 text-xs"
-              onClick={onLayout}
-            >
-              <MoveVerticalIcon className="size-3" strokeWidth={2} />
-            </Button>
-          </Panel>
-        )}
+        <Panel position="bottom-right" className="flex items-center gap-1">
+          <Badge
+            variant="outline"
+            className="select-none bg-background text-xs font-normal hover:cursor-default"
+          >
+            Layout
+          </Badge>
+          <Button
+            variant="outline"
+            className="m-0 size-6 p-0 text-xs"
+            onClick={onLayout}
+          >
+            <MoveVerticalIcon className="size-3" strokeWidth={2} />
+          </Button>
+        </Panel>
         <Panel position="bottom-center" className="mb-4">
           {isReadOnly ? (
             <ToggleConditionsButton />
