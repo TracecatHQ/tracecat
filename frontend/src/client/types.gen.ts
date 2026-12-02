@@ -2441,6 +2441,53 @@ export type AwsSecretsManagerStoreUpdate = {
 }
 
 /**
+ * Events pushed by a platform-owned SNS topic provisioned for one S3 bucket.
+ *
+ * The platform creates a standard SNS topic in ``region`` whose policy allows
+ * only ``bucket`` in ``aws_account_id`` to publish. ``topic_arn`` is read-only
+ * output returned in ``AwsSnsManagedSourceConfigRead`` once provisioned and is
+ * never accepted from callers.
+ */
+export type AwsSnsManagedSourceConfig = {
+  kind: "aws_sns_managed"
+  /**
+   * S3 bucket allowed to publish to the managed topic. Accepts a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.
+   */
+  bucket: string
+  /**
+   * 12-digit AWS account ID that owns the S3 bucket.
+   */
+  aws_account_id: string
+  /**
+   * AWS region of the S3 bucket and managed SNS topic.
+   */
+  region: string
+}
+
+/**
+ * Read view of a managed SNS source, including its provisioned topic ARN.
+ */
+export type AwsSnsManagedSourceConfigRead = {
+  kind: "aws_sns_managed"
+  /**
+   * S3 bucket allowed to publish to the managed topic. Accepts a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.
+   */
+  bucket: string
+  /**
+   * 12-digit AWS account ID that owns the S3 bucket.
+   */
+  aws_account_id: string
+  /**
+   * AWS region of the S3 bucket and managed SNS topic.
+   */
+  region: string
+  /**
+   * ARN of the platform-owned SNS topic once provisioned. Read-only; null while provisioning has not yet created the topic.
+   */
+  topic_arn?: string | null
+}
+
+/**
  * Events pushed by a customer-owned SNS topic, pinned by its ARN.
  */
 export type AwsSnsSourceConfig = {
@@ -6899,20 +6946,20 @@ export type EventGroup_TypeVar_ = {
 
 export type EventSourceCreate = {
   name: string
-  config: AwsSnsSourceConfig
+  config: AwsSnsSourceConfig | AwsSnsManagedSourceConfig
   status?: TriggerStatus
 }
 
 /**
  * How a source's events arrive and are verified.
  */
-export type EventSourceKind = "aws_sns"
+export type EventSourceKind = "aws_sns" | "aws_sns_managed"
 
 export type EventSourceRead = {
   id: string
   kind: EventSourceKind
   name: string
-  config: AwsSnsSourceConfig
+  config: AwsSnsSourceConfig | AwsSnsManagedSourceConfigRead
   status: TriggerStatus
   /**
    * Provisioning state of any platform-managed external resource (pending, ready, failed, deleting). Bring-your-own sources are always ready.
@@ -6940,7 +6987,7 @@ export type EventSourceUpdate = {
   /**
    * Replaces the whole config. The kind cannot change. Changing where events come from resets the subscription to pending.
    */
-  config?: AwsSnsSourceConfig | null
+  config?: AwsSnsSourceConfig | AwsSnsManagedSourceConfig | null
   status?: TriggerStatus | null
 }
 
@@ -32735,6 +32782,10 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: EventSourceRead
+        /**
+         * See detail.code
+         */
+        400: unknown
         /**
          * See detail.code
          */

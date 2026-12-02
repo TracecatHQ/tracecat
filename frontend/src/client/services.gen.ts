@@ -17808,6 +17808,7 @@ export const triggersCreateEventSource = (
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
+      400: "See detail.code",
       409: "See detail.code",
       422: "Validation Error",
     },

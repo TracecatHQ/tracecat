@@ -370,15 +370,27 @@ async def test_valid_notification_queues_one_row(
 
 
 @pytest.mark.parametrize(
-    ("configured_account", "expected_account"),
+    ("kind", "configured_account", "expected_account"),
     [
-        ("999988887777", "999988887777"),
-        ("  999988887777  ", "999988887777"),
-        ("", "123456789012"),
-        ("   ", "123456789012"),
-        (None, "123456789012"),
+        (EventSourceKind.AWS_SNS_MANAGED, "999988887777", "999988887777"),
+        (EventSourceKind.AWS_SNS_MANAGED, "  999988887777  ", "999988887777"),
+        (EventSourceKind.AWS_SNS_MANAGED, "", "123456789012"),
+        (EventSourceKind.AWS_SNS_MANAGED, "   ", "123456789012"),
+        (EventSourceKind.AWS_SNS_MANAGED, None, "123456789012"),
+        # Bring-your-own aws_sns must ignore config['aws_account_id'] so a
+        # customer-owned topic cannot claim another AWS account.
+        (EventSourceKind.AWS_SNS, "999988887777", "123456789012"),
+        (EventSourceKind.AWS_SNS, None, "123456789012"),
     ],
-    ids=["configured", "configured-trimmed", "empty", "blank", "none"],
+    ids=[
+        "managed-configured",
+        "managed-configured-trimmed",
+        "managed-empty",
+        "managed-blank",
+        "managed-none",
+        "byo-ignores-configured-account",
+        "byo-default",
+    ],
 )
 async def test_notification_account_prefers_source_config_over_topic_account(
     client: httpx.AsyncClient,
@@ -386,15 +398,20 @@ async def test_notification_account_prefers_source_config_over_topic_account(
     source: EventSource,
     sign: SignFn,
     aws: respx.MockRouter,
+    kind: EventSourceKind,
     configured_account: str | None,
     expected_account: str,
 ) -> None:
     """Platform-owned topics store the customer's AWS account ID in
-    config['aws_account_id']; bring-your-own sources omit it and fall back to
-    the topic ARN's account."""
+    config['aws_account_id']; bring-your-own sources always use the topic
+    ARN's account."""
     config_data: dict[str, Any] = {"topic_arn": TOPIC}
+    if kind is EventSourceKind.AWS_SNS_MANAGED:
+        config_data["bucket"] = "synthetic-bucket"
+        config_data["region"] = "us-east-1"
     if configured_account is not None:
         config_data["aws_account_id"] = configured_account
+    source.kind = kind.value
     source.config = config_data
     await session.commit()
 
@@ -406,6 +423,86 @@ async def test_notification_account_prefers_source_config_over_topic_account(
     rows = await _outbox(session, source)
     assert len(rows) == 1
     assert rows[0].payload["account"] == expected_account
+
+
+async def test_managed_source_ingest_confirms_signed_and_verifies_topic_and_offline(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Managed SNS sources confirm via signed ConfirmSubscription with
+    AuthenticateOnUnsubscribe=true, reject messages from other topics or before
+    topic_arn is provisioned, and drop notifications with 409 while offline."""
+    confirm_calls: list[dict[str, Any]] = []
+
+    async def _fake_confirm(
+        *, topic: SnsTopic, token: str, authenticated: bool = False
+    ) -> str:
+        confirm_calls.append(
+            {"topic": topic.arn, "token": token, "authenticated": authenticated}
+        )
+        return SUBSCRIPTION_ARN
+
+    monkeypatch.setattr(sns_service, "confirm_subscription", _fake_confirm)
+
+    source.kind = EventSourceKind.AWS_SNS_MANAGED.value
+    source.provisioning_status = ProvisioningStatus.PENDING.value
+    source.status = TriggerStatus.OFFLINE.value
+    source.config = {
+        "bucket": "synthetic-bucket",
+        "aws_account_id": "999988887777",
+        "region": "us-east-1",
+    }
+    await session.commit()
+
+    # Before topic_arn is provisioned, any delivery is refused with topic_mismatch.
+    before_topic = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+    assert before_topic.status_code == 403
+    assert _code(before_topic) == "topic_mismatch"
+
+    # Once topic_arn is persisted, SubscriptionConfirmation runs signed even while
+    # pending/offline.
+    source.config = {**source.config, "topic_arn": TOPIC}
+    await session.commit()
+    confirm_res = await _post(
+        client,
+        source,
+        sign("SubscriptionConfirmation", "You have chosen to subscribe"),
+    )
+    assert confirm_res.status_code == 200, confirm_res.text
+    assert confirm_res.json()["confirmed"] is True
+    assert confirm_calls == [
+        {"topic": TOPIC, "token": "synthetic-token", "authenticated": True}
+    ]
+    await session.refresh(source)
+    assert source.subscription_status == SubscriptionStatus.CONFIRMED.value
+    assert source.subscription_ref == SUBSCRIPTION_ARN
+
+    # Ready but offline -> 409 (dropped, no DLQ).
+    source.provisioning_status = ProvisioningStatus.READY.value
+    await session.commit()
+    offline_res = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+    assert offline_res.status_code == 409
+    assert _code(offline_res) == "source_offline"
+    assert await _outbox(session, source) == []
+
+    # Wrong topic -> 403.
+    source.status = TriggerStatus.ONLINE.value
+    await session.commit()
+    wrong_topic = await _post(
+        client,
+        source,
+        sign("Notification", _s3_message(_s3_record()), topic=OTHER_TOPIC),
+    )
+    assert wrong_topic.status_code == 403
+    assert _code(wrong_topic) == "topic_mismatch"
 
 
 @pytest.mark.parametrize(

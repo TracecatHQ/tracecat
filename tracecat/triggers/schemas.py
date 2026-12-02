@@ -63,6 +63,8 @@ from tracecat.workflow.schedules.schemas import check_cron, check_schedule_spec
 SNS_TOPIC_ARN_PATTERN = (
     r"^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-\d:\d{12}:[A-Za-z0-9_-]{1,256}$"
 )
+AWS_ACCOUNT_ID_PATTERN = r"^\d{12}$"
+AWS_REGION_PATTERN = r"^[a-z]{2}(?:-[a-z]+)+-\d$"
 
 TopicArn = Annotated[
     str,
@@ -71,6 +73,22 @@ TopicArn = Annotated[
     Field(
         description="ARN of the customer's SNS topic. The source accepts no other.",
         examples=["arn:aws:sns:us-east-1:123456789012:bucket-events"],
+    ),
+]
+AwsAccountId = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=AWS_ACCOUNT_ID_PATTERN),
+    Field(
+        description="12-digit AWS account ID that owns the S3 bucket.",
+        examples=["123456789012"],
+    ),
+]
+AwsRegion = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=AWS_REGION_PATTERN),
+    Field(
+        description="AWS region of the S3 bucket and managed SNS topic.",
+        examples=["us-east-1"],
     ),
 ]
 Name = Annotated[
@@ -169,7 +187,63 @@ class AwsSnsSourceConfig(Schema):
         return _normalize_s3_bucket(value, topic_arn=info.data.get("topic_arn"))
 
 
-EventSourceConfig = Annotated[AwsSnsSourceConfig, Field(discriminator="kind")]
+class AwsSnsManagedSourceConfig(Schema):
+    """Events pushed by a platform-owned SNS topic provisioned for one S3 bucket.
+
+    The platform creates a standard SNS topic in ``region`` whose policy allows
+    only ``bucket`` in ``aws_account_id`` to publish. ``topic_arn`` is read-only
+    output returned in ``AwsSnsManagedSourceConfigRead`` once provisioned and is
+    never accepted from callers.
+    """
+
+    kind: Literal[EventSourceKind.AWS_SNS_MANAGED]
+    bucket: str = Field(
+        description="S3 bucket allowed to publish to the managed topic. Accepts"
+        " a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.",
+        examples=["my-bucket"],
+    )
+    aws_account_id: AwsAccountId
+    region: AwsRegion
+
+    @field_validator("bucket", mode="before")
+    @classmethod
+    def _normalize_required_bucket(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        normalized = _normalize_s3_bucket(value, topic_arn=None)
+        if normalized is None:
+            raise ValueError("S3 bucket name is required")
+        return normalized
+
+    @field_validator("region", mode="before")
+    @classmethod
+    def _normalize_region(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+
+class AwsSnsManagedSourceConfigRead(AwsSnsManagedSourceConfig):
+    """Read view of a managed SNS source, including its provisioned topic ARN."""
+
+    topic_arn: str | None = Field(
+        default=None,
+        description="ARN of the platform-owned SNS topic once provisioned."
+        " Read-only; null while provisioning has not yet created the topic.",
+        examples=[
+            "arn:aws:sns:us-east-1:987654321098:tracecat-ingest-0123456789abcdef"
+        ],
+    )
+
+
+EventSourceConfig = Annotated[
+    AwsSnsSourceConfig | AwsSnsManagedSourceConfig,
+    Field(discriminator="kind"),
+]
+EventSourceConfigRead = Annotated[
+    AwsSnsSourceConfig | AwsSnsManagedSourceConfigRead,
+    Field(discriminator="kind"),
+]
 
 
 class EventSourceCreate(Schema):
@@ -192,7 +266,7 @@ class EventSourceRead(Schema):
     id: uuid.UUID
     kind: EventSourceKind
     name: str
-    config: EventSourceConfig
+    config: EventSourceConfigRead
     status: TriggerStatus
     provisioning_status: ProvisioningStatus = Field(
         default=ProvisioningStatus.READY,

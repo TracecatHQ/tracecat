@@ -45,7 +45,8 @@ export function ObjectStorageTriggerForm({
   const [providerKind, setProviderKind] = useState<EventSourceKind>(
     EVENT_SOURCE_PROVIDER_LIST[0].kind
   )
-  const provider = EVENT_SOURCE_PROVIDERS[providerKind]
+  const provider =
+    EVENT_SOURCE_PROVIDERS[providerKind] ?? EVENT_SOURCE_PROVIDER_LIST[0]
   const [draft, setDraft] = useState<ProviderDraft>(provider.emptyDraft)
   const [keyPrefix, setKeyPrefix] = useState("")
   const [formError, setFormError] = useState<string | null>(null)
@@ -155,8 +156,10 @@ export function ObjectStorageTriggerForm({
               value={providerKind}
               onValueChange={(next) => {
                 const kind = next as EventSourceKind
-                setProviderKind(kind)
-                setDraft(EVENT_SOURCE_PROVIDERS[kind].emptyDraft)
+                const nextProvider =
+                  EVENT_SOURCE_PROVIDERS[kind] ?? EVENT_SOURCE_PROVIDER_LIST[0]
+                setProviderKind(nextProvider.kind)
+                setDraft(nextProvider.emptyDraft)
               }}
               disabled={busy}
             >

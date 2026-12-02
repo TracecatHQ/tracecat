@@ -7,6 +7,7 @@ class EventSourceKind(StrEnum):
     """How a source's events arrive and are verified."""
 
     AWS_SNS = "aws_sns"
+    AWS_SNS_MANAGED = "aws_sns_managed"
 
 
 class TriggerKind(StrEnum):

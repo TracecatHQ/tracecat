@@ -8646,6 +8646,98 @@ export const $AwsSecretsManagerStoreUpdate = {
     "Client-supplied fields when updating an AWS Secrets Manager store.",
 } as const
 
+export const $AwsSnsManagedSourceConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "aws_sns_managed",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+      description:
+        "S3 bucket allowed to publish to the managed topic. Accepts a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.",
+      examples: ["my-bucket"],
+    },
+    aws_account_id: {
+      type: "string",
+      pattern: "^\\d{12}$",
+      title: "Aws Account Id",
+      description: "12-digit AWS account ID that owns the S3 bucket.",
+      examples: ["123456789012"],
+    },
+    region: {
+      type: "string",
+      pattern: "^[a-z]{2}(?:-[a-z]+)+-\\d$",
+      title: "Region",
+      description: "AWS region of the S3 bucket and managed SNS topic.",
+      examples: ["us-east-1"],
+    },
+  },
+  type: "object",
+  required: ["kind", "bucket", "aws_account_id", "region"],
+  title: "AwsSnsManagedSourceConfig",
+  description: `Events pushed by a platform-owned SNS topic provisioned for one S3 bucket.
+
+The platform creates a standard SNS topic in \`\`region\`\` whose policy allows
+only \`\`bucket\`\` in \`\`aws_account_id\`\` to publish. \`\`topic_arn\`\` is read-only
+output returned in \`\`AwsSnsManagedSourceConfigRead\`\` once provisioned and is
+never accepted from callers.`,
+} as const
+
+export const $AwsSnsManagedSourceConfigRead = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "aws_sns_managed",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+      description:
+        "S3 bucket allowed to publish to the managed topic. Accepts a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.",
+      examples: ["my-bucket"],
+    },
+    aws_account_id: {
+      type: "string",
+      pattern: "^\\d{12}$",
+      title: "Aws Account Id",
+      description: "12-digit AWS account ID that owns the S3 bucket.",
+      examples: ["123456789012"],
+    },
+    region: {
+      type: "string",
+      pattern: "^[a-z]{2}(?:-[a-z]+)+-\\d$",
+      title: "Region",
+      description: "AWS region of the S3 bucket and managed SNS topic.",
+      examples: ["us-east-1"],
+    },
+    topic_arn: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Topic Arn",
+      description:
+        "ARN of the platform-owned SNS topic once provisioned. Read-only; null while provisioning has not yet created the topic.",
+      examples: [
+        "arn:aws:sns:us-east-1:987654321098:tracecat-ingest-0123456789abcdef",
+      ],
+    },
+  },
+  type: "object",
+  required: ["kind", "bucket", "aws_account_id", "region"],
+  title: "AwsSnsManagedSourceConfigRead",
+  description:
+    "Read view of a managed SNS source, including its provisioned topic ARN.",
+} as const
+
 export const $AwsSnsSourceConfig = {
   properties: {
     kind: {
@@ -22304,12 +22396,16 @@ export const $EventSourceCreate = {
         {
           $ref: "#/components/schemas/AwsSnsSourceConfig",
         },
+        {
+          $ref: "#/components/schemas/AwsSnsManagedSourceConfig",
+        },
       ],
       title: "Config",
       discriminator: {
         propertyName: "kind",
         mapping: {
           aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+          aws_sns_managed: "#/components/schemas/AwsSnsManagedSourceConfig",
         },
       },
     },
@@ -22325,7 +22421,7 @@ export const $EventSourceCreate = {
 
 export const $EventSourceKind = {
   type: "string",
-  enum: ["aws_sns"],
+  enum: ["aws_sns", "aws_sns_managed"],
   title: "EventSourceKind",
   description: "How a source's events arrive and are verified.",
 } as const
@@ -22349,12 +22445,16 @@ export const $EventSourceRead = {
         {
           $ref: "#/components/schemas/AwsSnsSourceConfig",
         },
+        {
+          $ref: "#/components/schemas/AwsSnsManagedSourceConfigRead",
+        },
       ],
       title: "Config",
       discriminator: {
         propertyName: "kind",
         mapping: {
           aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+          aws_sns_managed: "#/components/schemas/AwsSnsManagedSourceConfigRead",
         },
       },
     },
@@ -22458,11 +22558,15 @@ export const $EventSourceUpdate = {
             {
               $ref: "#/components/schemas/AwsSnsSourceConfig",
             },
+            {
+              $ref: "#/components/schemas/AwsSnsManagedSourceConfig",
+            },
           ],
           discriminator: {
             propertyName: "kind",
             mapping: {
               aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+              aws_sns_managed: "#/components/schemas/AwsSnsManagedSourceConfig",
             },
           },
         },

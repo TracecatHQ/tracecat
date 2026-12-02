@@ -54,18 +54,21 @@ TOPIC_ARN_KEY = "topic_arn"
 # The source config key that holds the customer's AWS account ID when the
 # topic is owned by the platform rather than the customer.
 AWS_ACCOUNT_ID_KEY = "aws_account_id"
+_SNS_SOURCE_KINDS = (EventSourceKind.AWS_SNS, EventSourceKind.AWS_SNS_MANAGED)
 
 
 def _event_account(source: IngestSource, topic: SnsTopic) -> str:
     """Return the customer's AWS account ID for emitted events.
 
-    Platform-owned topics live in Tracecat's AWS account and store the
-    customer's account ID in ``config["aws_account_id"]``. Bring-your-own
-    sources omit that key and fall back to the SNS topic's account.
+    Platform-owned topics (``aws_sns_managed``) live in Tracecat's AWS account
+    and store the customer's 12-digit account ID in ``config["aws_account_id"]``.
+    Bring-your-own ``aws_sns`` sources always use the SNS topic's account so a
+    customer-owned topic cannot claim another account.
     """
-    configured = source.config.get(AWS_ACCOUNT_ID_KEY)
-    if isinstance(configured, str) and (cleaned := configured.strip()):
-        return cleaned
+    if source.kind == EventSourceKind.AWS_SNS_MANAGED:
+        configured = source.config.get(AWS_ACCOUNT_ID_KEY)
+        if isinstance(configured, str) and (cleaned := configured.strip()):
+            return cleaned
     return topic.account
 
 
@@ -126,7 +129,12 @@ async def _handle_subscription_confirmation(
     await refuse_if_over(await check_confirmation_rate(source.id))
     # The model guarantees a token on confirmation messages.
     token = envelope.token or ""
-    subscription_arn = await confirm_subscription(topic=topic, token=token)
+    if source.kind == EventSourceKind.AWS_SNS_MANAGED:
+        subscription_arn = await confirm_subscription(
+            topic=topic, token=token, authenticated=True
+        )
+    else:
+        subscription_arn = await confirm_subscription(topic=topic, token=token)
     stmt = (
         update(EventSource)
         .where(
@@ -199,10 +207,8 @@ async def handle_sns_message(
     envelope = parse_envelope(
         body, raw_delivery=raw_delivery, message_type=message_type
     )
-    source = await load_source(
-        EventSourceKind.AWS_SNS, endpoint_token, pin_key=TOPIC_ARN_KEY
-    )
-    if envelope.topic_arn != source.pin_value:
+    source = await load_source(_SNS_SOURCE_KINDS, endpoint_token, pin_key=TOPIC_ARN_KEY)
+    if source.pin_value is None or envelope.topic_arn != source.pin_value:
         raise IngestError(
             IngestErrorCode.TOPIC_MISMATCH, "Topic is not the one this source accepts"
         )

@@ -12,6 +12,8 @@ rechecks the source in a transaction of its own.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -37,23 +39,32 @@ from tracecat.triggers.ingest.types import (
 
 
 async def load_source(
-    kind: EventSourceKind, endpoint_token: str, *, pin_key: str
+    kind: EventSourceKind | Sequence[EventSourceKind],
+    endpoint_token: str,
+    *,
+    pin_key: str,
 ) -> IngestSource:
     """Find the source behind an ingest URL and require the entitlement.
 
     Args:
-        kind: The source kind the route serves.
+        kind: One source kind or a sequence of source kinds the route serves.
         endpoint_token: The token from the URL.
         pin_key: The config key whose value every message is checked against.
 
     Raises:
         IngestError: ``SOURCE_NOT_FOUND`` or ``NOT_ENTITLED``.
     """
+    allowed_kinds = (
+        (kind.value,)
+        if isinstance(kind, EventSourceKind)
+        else tuple(each.value for each in kind)
+    )
     stmt = (
         select(
             EventSource.id,
             EventSource.workspace_id,
             Workspace.organization_id,
+            EventSource.kind,
             EventSource.config[pin_key].astext,
             EventSource.config,
             EventSource.status,
@@ -62,7 +73,7 @@ async def load_source(
         .join(Workspace, Workspace.id == EventSource.workspace_id)
         .where(
             EventSource.endpoint_token == endpoint_token,
-            EventSource.kind == kind.value,
+            EventSource.kind.in_(allowed_kinds),
             EventSource.deleted_at.is_(None),
             EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
@@ -77,6 +88,7 @@ async def load_source(
             source_id,
             workspace_id,
             organization_id,
+            source_kind,
             pin_value,
             config,
             status,
@@ -91,6 +103,7 @@ async def load_source(
         id=source_id,
         workspace_id=workspace_id,
         organization_id=organization_id,
+        kind=EventSourceKind(source_kind),
         status=TriggerStatus(status),
         provisioning_status=ProvisioningStatus(provisioning_status),
         pin_key=pin_key,
@@ -168,6 +181,10 @@ async def _queue_events(source: IngestSource, events: list[ParsedObjectEvent]) -
             new bucket pin), so the provider retries and the message is
             checked against the new config.
     """
+    if source.pin_value is None:
+        raise IngestError(
+            IngestErrorCode.TOPIC_MISMATCH, "Source no longer accepts this topic"
+        )
     # Recheck the source in the insert's transaction. FOR SHARE waits for,
     # and blocks, a concurrent source update, so no event checked against an
     # older config (the old topic, or no bucket pin) is queued after the
