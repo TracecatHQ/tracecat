@@ -294,20 +294,23 @@ class TriggersService(BaseWorkspaceService):
             has_previous=result.has_previous,
         )
 
-    async def get_event_source(self, source_id: uuid.UUID) -> EventSource:
+    async def get_event_source(
+        self, source_id: uuid.UUID, *, for_update: bool = False
+    ) -> EventSource:
         """Get a source of the workspace.
 
         Raises:
             TriggerError: ``not_found`` if the workspace has no such source.
         """
-        source = await self.session.scalar(
-            select(EventSource).where(
-                EventSource.workspace_id == self.workspace_id,
-                EventSource.id == source_id,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
-            )
+        stmt = select(EventSource).where(
+            EventSource.workspace_id == self.workspace_id,
+            EventSource.id == source_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        source = await self.session.scalar(stmt)
         if source is None:
             raise _not_found("Event source")
         return source
@@ -386,7 +389,7 @@ class TriggersService(BaseWorkspaceService):
                 kind, or ``conflict`` as for create.
         """
         await self._lock_config()
-        source = await self.get_event_source(source_id)
+        source = await self.get_event_source(source_id, for_update=True)
         current = _source_config(source)
         moves_feed = params.config is not None and _source_identity(
             params.config

@@ -14,6 +14,7 @@ from tracecat.authz.enums import OwnerType
 from tracecat.authz.membership import lock_role_changes
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.service import CaseFieldsService
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import (
     AgentPreset,
@@ -283,18 +284,21 @@ class WorkspaceService(BaseOrgService):
 
         # Refuse workspace deletion while any managed SNS source row (live or
         # still tearing down) exists so ON DELETE CASCADE cannot drop the row
-        # before the background worker deletes its AWS SNS topic.
+        # before the background worker deletes its AWS SNS topic. Check under
+        # RLS bypass so org-scoped callers under TRACECAT__RLS_MODE=enforce
+        # cannot miss workspace-scoped event_source rows.
         await lock_trigger_config(self.session, workspace.id)
-        has_managed_sns = await self.session.scalar(
-            with_deleted(
-                select(EventSource.id)
-                .where(
-                    EventSource.workspace_id == workspace.id,
-                    EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
+        async with get_async_session_bypass_rls_context_manager() as rls_session:
+            has_managed_sns = await rls_session.scalar(
+                with_deleted(
+                    select(EventSource.id)
+                    .where(
+                        EventSource.workspace_id == workspace.id,
+                        EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
+                    )
+                    .limit(1)
                 )
-                .limit(1)
             )
-        )
         if has_managed_sns is not None:
             raise TracecatManagementError(
                 "Cannot delete this workspace while managed SNS event sources"

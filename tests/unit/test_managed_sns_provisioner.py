@@ -24,6 +24,7 @@ from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.db.models import EventOutbox, EventSource, Organization, Workspace
 from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import TracecatManagementError, TracecatValidationError
+from tracecat.organization import management as org_management
 from tracecat.organization.management import delete_organization_with_cleanup
 from tracecat.triggers.enums import (
     EventSourceKind,
@@ -69,6 +70,7 @@ from tracecat.triggers.schemas import (
 )
 from tracecat.triggers.service import TriggersService, read_event_source
 from tracecat.triggers.types import event_source_endpoint_url
+from tracecat.workspaces import service as workspaces_service
 from tracecat.workspaces.service import WorkspaceService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
@@ -91,10 +93,13 @@ class _TopicRecord:
 
 
 class FakeManagedSnsClient:
-    """In-memory stub of the 8 worker SNS actions with fault injection."""
+    """In-memory stub of the 8 worker SNS actions (+ STS identity) with fault injection."""
 
-    def __init__(self, *, account_id: str = PLATFORM_ACCOUNT) -> None:
+    def __init__(
+        self, *, account_id: str = PLATFORM_ACCOUNT, partition: str = "aws"
+    ) -> None:
         self.account_id = account_id
+        self.partition = partition
         self.topics: dict[str, _TopicRecord] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail_next: dict[str, ManagedSnsClientError] = {}
@@ -198,17 +203,19 @@ class FakeManagedSnsClient:
             raise ManagedSnsClientError(
                 action="Subscribe", code="NotFound", retryable=False
             )
-        sub_arn = (
-            f"{topic_arn}:{uuid.uuid4()}"
-            if self.auto_confirm_subscriptions
-            else "PendingConfirmation"
+        # AWS SNS Subscribe(ReturnSubscriptionArn=True) always returns a real
+        # subscription ARN even while ListSubscriptionsByTopic reports
+        # PendingConfirmation until ConfirmSubscription succeeds.
+        returned_arn = f"{topic_arn}:{uuid.uuid4()}"
+        stored_arn = (
+            returned_arn if self.auto_confirm_subscriptions else "PendingConfirmation"
         )
         record.subscriptions.append(
             SnsSubscription(
-                subscription_arn=sub_arn, protocol="https", endpoint=endpoint
+                subscription_arn=stored_arn, protocol="https", endpoint=endpoint
             )
         )
-        return sub_arn
+        return returned_arn
 
     async def unsubscribe(self, *, region: str, subscription_arn: str) -> None:
         self.calls.append(
@@ -226,6 +233,11 @@ class FakeManagedSnsClient:
         self.calls.append(("DeleteTopic", {"region": region, "topic_arn": topic_arn}))
         self._maybe_fail("DeleteTopic")
         self.topics.pop(topic_arn, None)
+
+    async def get_caller_identity(self) -> tuple[str, str]:
+        self.calls.append(("GetCallerIdentity", {}))
+        self._maybe_fail("GetCallerIdentity")
+        return (self.partition, self.account_id)
 
 
 def _managed(
@@ -262,6 +274,12 @@ def bind_bypass_rls_session(
 
     monkeypatch.setattr(
         managed_sns_service, "get_async_session_bypass_rls_context_manager", _session_cm
+    )
+    monkeypatch.setattr(
+        workspaces_service, "get_async_session_bypass_rls_context_manager", _session_cm
+    )
+    monkeypatch.setattr(
+        org_management, "get_async_session_bypass_rls_context_manager", _session_cm
     )
 
 
@@ -456,6 +474,13 @@ async def test_update_managed_source_policy_preserves_topic_arn_and_forbids_regi
     assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
     await session.refresh(source)
     original_topic_arn = source.config["topic_arn"]
+    assert source.subscription_status == SubscriptionStatus.PENDING.value
+    # Once SNS confirms, reconciliation syncs DB status to confirmed.
+    assert (
+        await provisioner.reconcile_ready_source(source.id)
+        is ReconcileReadyOutcome.REPAIRED
+    )
+    await session.refresh(source)
     assert source.subscription_status == SubscriptionStatus.CONFIRMED.value
 
     # Changing region is refused.
@@ -795,6 +820,10 @@ async def test_reconciler_repairs_missing_subscription_and_policy_drift(
     fake.auto_confirm_subscriptions = True
     provisioner = ManagedSnsProvisioner(fake)
     assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
+    assert (
+        await provisioner.reconcile_ready_source(source.id)
+        is ReconcileReadyOutcome.REPAIRED
+    )
     await session.refresh(source)
     topic_arn = source.config["topic_arn"]
     assert source.subscription_status == SubscriptionStatus.CONFIRMED.value
@@ -1198,14 +1227,29 @@ async def test_aioboto3_client_uses_only_permitted_actions_and_paginates() -> No
             recorded_calls.append("delete_topic")
             raise ClientError({"Error": {"Code": "NotFound"}}, "DeleteTopic")
 
+    class _FakeStsApi:
+        async def __aenter__(self) -> _FakeStsApi:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def get_caller_identity(self) -> dict[str, str]:
+            recorded_calls.append("get_caller_identity")
+            return {
+                "Account": PLATFORM_ACCOUNT,
+                "Arn": f"arn:aws:sts::{PLATFORM_ACCOUNT}:assumed-role/worker/1",
+            }
+
     class _FakeSession:
         def client(
-            self, service_name: str, *, region_name: str, config: Any
-        ) -> _FakeSnsApi:
-            assert service_name == "sns"
-            return _FakeSnsApi()
+            self, service_name: str, *, region_name: str | None = None, config: Any
+        ) -> _FakeSnsApi | _FakeStsApi:
+            assert service_name in {"sns", "sts"}
+            return _FakeStsApi() if service_name == "sts" else _FakeSnsApi()
 
     client = Aioboto3ManagedSnsClient(session=_FakeSession())  # type: ignore[arg-type]
+    assert await client.get_caller_identity() == ("aws", PLATFORM_ACCOUNT)
     arn = await client.create_topic(
         region="us-east-1",
         name=f"{TOPIC_PREFIX}abc",
@@ -1238,4 +1282,170 @@ async def test_aioboto3_client_uses_only_permitted_actions_and_paginates() -> No
         "subscribe",
         "unsubscribe",
         "delete_topic",
+        "get_caller_identity",
     }
+
+
+async def test_crash_after_create_topic_followed_by_delete_still_cleans_up_aws_topic(
+    service: TriggersService, session: AsyncSession, managed_sns_enabled: None
+) -> None:
+    """Crash after CreateTopic before DB persist + user delete must not orphan the topic."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Crash then delete", config=_managed())
+    )
+    fake = FakeManagedSnsClient()
+    precreated_arn = await fake.create_topic(
+        region="us-east-1",
+        name=managed_topic_name(source.id),
+        tags=managed_topic_tags(source_id=source.id, workspace_id=source.workspace_id),
+    )
+    assert source.config.get("topic_arn") is None
+
+    await service.delete_event_source(source.id)
+    provisioner = ManagedSnsProvisioner(fake)
+
+    # Transient STS error keeps the deleting row so teardown retries cleanly.
+    fake.fail_next["GetCallerIdentity"] = ManagedSnsClientError(
+        action="GetCallerIdentity", code="ServiceUnavailable", retryable=True
+    )
+    assert await provisioner.teardown_source(source.id) is TeardownOutcome.RETRYING
+    assert precreated_arn in fake.topics
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == source.id))
+        )
+        is not None
+    )
+
+    # Next teardown derives the deterministic ARN via STS and deletes the AWS topic.
+    assert await provisioner.teardown_source(source.id) is TeardownOutcome.TORN_DOWN
+    assert fake.topics == {}
+    assert any(c[0] == "GetCallerIdentity" for c in fake.calls)
+    assert any(
+        c[0] == "DeleteTopic" and c[1]["topic_arn"] == precreated_arn
+        for c in fake.calls
+    )
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == source.id))
+        )
+        is None
+    )
+
+
+async def test_subscribe_returning_arn_keeps_subscription_pending_until_confirmed(
+    service: TriggersService, session: AsyncSession, managed_sns_enabled: None
+) -> None:
+    """Subscribe(ReturnSubscriptionArn=True) returns an ARN even while pending."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Pending sub", config=_managed())
+    )
+    fake = FakeManagedSnsClient()
+    fake.auto_confirm_subscriptions = False
+    provisioner = ManagedSnsProvisioner(fake)
+
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
+    await session.refresh(source)
+    assert source.provisioning_status == ProvisioningStatus.READY.value
+    assert source.subscription_status == SubscriptionStatus.PENDING.value
+    assert source.subscription_ref is None
+
+
+async def test_persist_topic_arn_takes_config_lock_and_update_uses_row_lock(
+    service: TriggersService,
+    session: AsyncSession,
+    managed_sns_enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_persist_topic_arn acquires lock_trigger_config and update_event_source locks the row."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Lock check", config=_managed())
+    )
+    locked_workspaces: list[uuid.UUID] = []
+    real_lock = managed_sns_service.lock_trigger_config
+
+    async def _recording_lock(sess: AsyncSession, workspace_id: uuid.UUID) -> None:
+        locked_workspaces.append(workspace_id)
+        await real_lock(sess, workspace_id)
+
+    monkeypatch.setattr(managed_sns_service, "lock_trigger_config", _recording_lock)
+    fake = FakeManagedSnsClient()
+    provisioner = ManagedSnsProvisioner(fake)
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
+    assert source.workspace_id in locked_workspaces
+
+    for_update_flags: list[bool] = []
+    real_get = TriggersService.get_event_source
+
+    async def _recording_get(
+        self: TriggersService, source_id: uuid.UUID, *, for_update: bool = False
+    ) -> EventSource:
+        for_update_flags.append(for_update)
+        return await real_get(self, source_id, for_update=for_update)
+
+    monkeypatch.setattr(TriggersService, "get_event_source", _recording_get)
+    updated = await service.update_event_source(
+        source.id, EventSourceUpdate(config=_managed(bucket="updated-bucket"))
+    )
+    assert for_update_flags == [True]
+    assert updated.config["topic_arn"] in fake.topics
+
+
+async def test_org_and_workspace_delete_guards_use_rls_bypass_session(
+    service: TriggersService,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    managed_sns_enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both delete guards query EventSource via bypass-RLS so org roles see workspace rows."""
+    second_ws = Workspace(
+        name="second-ws-rls", organization_id=svc_workspace.organization_id
+    )
+    session.add(second_ws)
+    await session.commit()
+
+    await service.create_event_source(
+        EventSourceCreate(name="RLS guard", config=_managed())
+    )
+
+    bypass_calls: list[str] = []
+
+    def _counting_cm(label: str) -> Any:
+        @asynccontextmanager
+        async def _cm() -> AsyncIterator[AsyncSession]:
+            bypass_calls.append(label)
+            yield session
+
+        return _cm
+
+    monkeypatch.setattr(
+        workspaces_service,
+        "get_async_session_bypass_rls_context_manager",
+        _counting_cm("workspace"),
+    )
+    monkeypatch.setattr(
+        org_management,
+        "get_async_session_bypass_rls_context_manager",
+        _counting_cm("org"),
+    )
+
+    org_role = Role(
+        type="service",
+        service_id="tracecat-service",
+        organization_id=svc_workspace.organization_id,
+        workspace_id=None,
+        scopes=ADMIN_SCOPES,
+    )
+    ws_service = WorkspaceService(session=session, role=org_role)
+    with pytest.raises(TracecatManagementError, match="managed SNS event sources"):
+        await ws_service.delete_workspace(svc_workspace.id)
+
+    org = await session.get(Organization, svc_workspace.organization_id)
+    assert org is not None
+    with pytest.raises(TracecatValidationError, match="managed SNS event sources"):
+        await delete_organization_with_cleanup(
+            session, organization=org, operator_user_id=None
+        )
+
+    assert bypass_calls == ["workspace", "org"]

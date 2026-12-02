@@ -13,7 +13,9 @@ The background worker role is granted only these eight SNS actions on
 
 Account-wide list actions (``sns:ListTopics``, ``sns:ListSubscriptions``) and
 ``sns:ListTagsForResource`` are intentionally absent from the IAM contract and
-are never called here.
+are never called here. ``sts:GetCallerIdentity`` (used only as a teardown
+fallback when a deleting row has no persisted ``topic_arn`` yet) requires no
+IAM permissions in AWS.
 """
 
 from __future__ import annotations
@@ -132,6 +134,15 @@ class ManagedSnsClient(Protocol):
 
     async def delete_topic(self, *, region: str, topic_arn: str) -> None:
         """Delete a topic, treating ``NotFound`` as already deleted."""
+        ...
+
+    async def get_caller_identity(self) -> tuple[str, str]:
+        """Return ``(partition, account_id)`` for the worker's AWS identity.
+
+        Uses ``sts:GetCallerIdentity``, which requires no IAM permissions in
+        AWS, so teardown can reconstruct a deterministic topic ARN if a crash
+        occurred between ``CreateTopic`` and persisting ``topic_arn``.
+        """
         ...
 
 
@@ -302,3 +313,25 @@ class Aioboto3ManagedSnsClient:
             raise _wrap_client_error("DeleteTopic", exc) from None
         except BotoCoreError as exc:
             raise _wrap_botocore_error("DeleteTopic", exc) from None
+
+    async def get_caller_identity(self) -> tuple[str, str]:
+        try:
+            async with self._session.client(
+                "sts", config=_WORKER_SNS_CLIENT_CONFIG
+            ) as sts:
+                response = await sts.get_caller_identity()
+        except ClientError as exc:
+            raise _wrap_client_error("GetCallerIdentity", exc) from None
+        except BotoCoreError as exc:
+            raise _wrap_botocore_error("GetCallerIdentity", exc) from None
+        account_id = str(response.get("Account") or "")
+        caller_arn = str(response.get("Arn") or "")
+        parts = caller_arn.split(":")
+        partition = parts[1] if len(parts) >= 2 and parts[1] else "aws"
+        if not account_id:
+            raise ManagedSnsClientError(
+                action="GetCallerIdentity",
+                code="InvalidResponse",
+                retryable=True,
+            )
+        return (partition, account_id)

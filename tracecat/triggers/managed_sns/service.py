@@ -19,6 +19,7 @@ from sqlalchemy import delete, func, or_, select, update
 
 from tracecat import config
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import EventSource
 from tracecat.db.soft_delete import with_deleted
 from tracecat.logger import logger
@@ -351,9 +352,49 @@ class ManagedSnsProvisioner:
         ):
             return TeardownOutcome.SKIPPED
 
-        topic_arn = source.config.get(TOPIC_ARN_KEY)
-        region_hint = str(source.config.get("region") or "unknown")
-        if isinstance(topic_arn, str) and topic_arn:
+        raw_topic_arn = source.config.get(TOPIC_ARN_KEY)
+        configured_region = source.config.get("region")
+        region_hint = (
+            configured_region
+            if isinstance(configured_region, str) and configured_region
+            else "unknown"
+        )
+        topic_arn: str | None = (
+            raw_topic_arn if isinstance(raw_topic_arn, str) and raw_topic_arn else None
+        )
+        if (
+            topic_arn is None
+            and isinstance(configured_region, str)
+            and configured_region
+        ):
+            # Crash recovery: CreateTopic may have succeeded in AWS before the
+            # worker crashed prior to persisting topic_arn. Derive the exact
+            # deterministic ARN via sts:GetCallerIdentity (no IAM permission
+            # required) and clean up idempotently (NotFound is a no-op).
+            try:
+                partition, account_id = await self.client.get_caller_identity()
+            except ManagedSnsClientError as exc:
+                error_text = format_provisioning_error(exc, region=configured_region)
+                logger.warning(
+                    "Managed SNS teardown could not resolve caller identity;"
+                    " keeping row for retry",
+                    source_id=str(source.id),
+                    workspace_id=str(source.workspace_id),
+                    region=configured_region,
+                    action=exc.action,
+                    code=exc.code,
+                    retryable=exc.retryable,
+                )
+                await self._record_teardown_error(
+                    source.id, source.workspace_id, error_text
+                )
+                return TeardownOutcome.RETRYING
+            topic_arn = (
+                f"arn:{partition}:sns:{configured_region}:{account_id}:"
+                f"{managed_topic_name(source.id)}"
+            )
+
+        if topic_arn is not None:
             if not is_managed_topic_arn(topic_arn, source_id=source.id):
                 logger.error(
                     "Refusing to tear down SNS topic outside managed prefix",
@@ -656,13 +697,17 @@ class ManagedSnsProvisioner:
                 current_status=source.provisioning_status,
             )
             return _SUBSCRIPTION_BLOCKED
-        sub_arn = await self.client.subscribe(
+        # ReturnSubscriptionArn=True returns an ARN even while the subscription
+        # is still PendingConfirmation. Never mark confirmed here: only the API
+        # ConfirmSubscription handler (or a confirmed entry in
+        # ListSubscriptionsByTopic) transitions subscription_status to confirmed.
+        await self.client.subscribe(
             region=topic.region,
             topic_arn=topic.arn,
             endpoint=endpoint_url,
             delivery_policy=MANAGED_SNS_DELIVERY_POLICY,
         )
-        return sub_arn if _is_confirmed_arn(sub_arn) else None
+        return None
 
     async def _reconcile_subscription(
         self,
@@ -786,6 +831,10 @@ class ManagedSnsProvisioner:
     ) -> bool:
         """Save ``topic_arn`` into ``event_source.config``; return True if still live."""
         async with get_async_session_bypass_rls_context_manager() as session:
+            # Same lock order as TriggersService.update_event_source and
+            # delete_event_source so a concurrent config update cannot overwrite
+            # the newly persisted topic_arn with a stale snapshot.
+            await lock_trigger_config(session, workspace_id)
             source = await session.scalar(
                 with_deleted(
                     select(EventSource)

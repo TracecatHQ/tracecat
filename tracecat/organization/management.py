@@ -227,16 +227,21 @@ async def delete_organization_with_cleanup(
     for workspace_id in workspace_ids:
         await lock_trigger_config(session, workspace_id)
     if workspace_ids:
-        has_managed_sns = await session.scalar(
-            with_deleted(
-                select(EventSource.id)
-                .where(
-                    EventSource.workspace_id.in_(workspace_ids),
-                    EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
+        # Check under RLS bypass after locking every workspace's trigger config:
+        # DELETE /organization runs with an org-scoped role (workspace_id=NULL),
+        # which cannot see workspace-scoped event_source rows under
+        # TRACECAT__RLS_MODE=enforce.
+        async with get_async_session_bypass_rls_context_manager() as rls_session:
+            has_managed_sns = await rls_session.scalar(
+                with_deleted(
+                    select(EventSource.id)
+                    .where(
+                        EventSource.workspace_id.in_(workspace_ids),
+                        EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
+                    )
+                    .limit(1)
                 )
-                .limit(1)
             )
-        )
         if has_managed_sns is not None:
             raise TracecatValidationError(
                 "Cannot delete this organization while managed SNS event"
