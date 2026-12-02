@@ -534,7 +534,10 @@ test("busy search settings ask to try again without refreshing", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: ENABLE }))
   await waitFor(() =>
     expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Search settings are busy" })
+      expect.objectContaining({
+        title: "Search settings are busy",
+        variant: "warning",
+      })
     )
   )
   expect(toast).toHaveBeenCalledTimes(1)

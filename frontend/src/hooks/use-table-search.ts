@@ -99,7 +99,7 @@ export function useTableSearch(workspaceId: string, tableId: string) {
         title: "Search settings are busy",
         description:
           "Other changes are in progress in this workspace. Try again shortly.",
-        variant: "destructive",
+        variant: "warning",
       })
       return
     }
