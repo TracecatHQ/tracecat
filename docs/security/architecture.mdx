@@ -128,7 +128,7 @@ Custom code runs on shared infrastructure, so isolation cannot depend on that co
 | Authentication and tenant access | Steal or replay user credentials.<br/>Steal service-account credentials or personal access tokens.<br/>Call API or MCP endpoints as the victim.<br/>Sign in with a stolen credential from outside the corporate network.<br/>Probe identifiers from another workspace. | Authenticate before tenant resolution.<br/>Enforce SSO and RBAC.<br/>Require a security key or passkey at sign-in.<br/>Deny sign-in and API access from addresses outside the organization's IP allowlist.<br/>Record IP, user agent, and last-seen time per session so administrators can spot and revoke unexpected sessions.<br/>Scope service accounts.<br/>Apply tenant scope and PostgreSQL row-level policies. |
 | Multi-tenant code execution | Submit hostile Python, custom actions, agents, or local MCP processes.<br/>Read files or process state.<br/>Escape the executor.<br/>Reach another run, tenant, or platform service. | nsjail enabled by default on full-isolation profiles.<br/>User, process, mount, IPC, hostname, and network namespaces.<br/>Read-only runtime and scoped mounts.<br/>Syscall, cgroup, file, and process limits. |
 | Credential and downstream access | Read stored secrets.<br/>Capture provider credentials.<br/>Reuse a credential outside its intended workspace or tool. | Encrypted credential storage.<br/>Execution-time credential broker.<br/>Short-lived JWTs scoped to the run, workspace, model, and allowed tools.<br/>Trusted services add provider credentials outside the sandbox. |
-| OAuth and MCP access | Steal an OAuth grant or personal access token.<br/>Use the MCP endpoint with the victim's permissions.<br/>Hide activity across many connections. | Authenticated OAuth flows.<br/>OAuth connections inherit the user's effective permissions.<br/>Personal access tokens remain workspace-scoped.<br/>Connections, tokens, and external MCP calls stay visible by user. |
+| OAuth and MCP access | Steal an OAuth grant or personal access token.<br/>Use the MCP endpoint with the victim's permissions.<br/>Hide activity across many connections. | Authenticated OAuth flows.<br/>OAuth connections inherit the user's effective permissions.<br/>Personal access tokens remain workspace-scoped.<br/>Connections and tokens stay visible by user, with MCP client, IP address, and first and last connection time. |
 | Run data and durable state | Read workflow or agent inputs and outputs.<br/>Tamper with queued work.<br/>Use oversized payloads to expand durable history. | Application-level encryption for Temporal payloads.<br/>Workspace-scoped encryption context.<br/>Automatic externalization of large payloads to object storage.<br/>Small scoped references remain in workflow state. |
 | Configuration and supply chain | Publish a malicious integration.<br/>Widen access or network policy.<br/>Persist an unsafe workflow or agent configuration. | RBAC and platform audit events.<br/>Versioned workflow and agent configuration.<br/>Immutable published versions.<br/>Custom registry rollback to any commit.<br/>Registry lock on published workflows.<br/>Workspace Git sync, review, and rollback. |
 | Platform availability | Fork processes.<br/>Fill storage.<br/>Exhaust memory or CPU.<br/>Block shared workers with long-running code. | Sandbox wall-time and CPU limits.<br/>cgroup memory enforcement.<br/>File-size and process-count limits.<br/>Temporal cancellation and retry controls. |
@@ -415,7 +415,7 @@ External MCP clients such as coding agents authenticate to Tracecat and call too
 
 - OAuth connections inherit the user's effective Tracecat permissions.
 - Personal access tokens remain workspace-scoped.
-- The MCP access page groups connections, tokens, and external tool calls by user.
+- The MCP access page groups connections and tokens by user, and workspace administrators can revoke any user's token.
 - Per-profile scope reduction below user permissions is on the roadmap.
 
 ## Trusted agent execution
@@ -487,7 +487,7 @@ Tracecat separates audit signals by administrative scope and runtime source.
 | [Platform audit logs](/audit-logs/platform) | Platform administrators acting above any organization | Platform-scoped HTTPS webhook, separate from every organization sink | Who changed platform settings, users, organizations, tiers, or the registry? |
 | [Organization audit logs](/audit-logs/organization) | Users and service accounts, scoped to an organization and workspace | Organization HTTPS webhook | Who changed this resource, from where, and did it succeed? |
 | [Organization agent logs](/audit-logs/agents) | Agent runs inside the sandbox | OTLP export through the trusted gateway | Which models, tools, and approvals did the agent use? |
-| [MCP access logs](/audit-logs/mcp-access) | External MCP clients calling Tracecat as a user | Workspace MCP access page | Which client invoked which tool as which user, and did it succeed? |
+| [MCP access logs](/audit-logs/mcp-access) | External MCP clients calling Tracecat as a user | Workspace MCP access page | Which MCP clients connect as which user, from which IP address, and with which OAuth grant or token? |
 
 <Info>
   Audit events record operations, not content.

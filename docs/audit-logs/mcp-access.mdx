@@ -1,14 +1,29 @@
 ---
 title: "MCP access logs"
-description: "Review OAuth connections, personal access tokens, and external MCP client activity in a workspace."
+description: "Review which MCP clients connect to a workspace as each user, from which IP address, and with which OAuth grant or personal access token."
 ---
 
-This page is a work in progress.
+External MCP clients connect to Tracecat and call tools as a real user. Review their connections and tokens from the workspace sidebar under `MCP access`.
 
-External MCP clients connect to Tracecat and call tools as a real user. Review their connections, tokens, and activity from the workspace sidebar under **MCP access**.
+## What the page shows
+
+The page lists one row per user. Expand a user to see two tables:
+
+- `Connections`: One row per MCP client, IP address, and credential, with the `MCP client`, `IP address`, `Auth`, `First connected`, and `Last connected` columns. Tracecat records a connection when the client initializes an MCP session.
+- `MCP API tokens`: The user's personal access tokens, with `Name`, `Status`, `Token`, `Created`, `Expires`, and `Last used`.
+
+Filter by status (`Active`, `Inactive`, or `All`) and by auth (`All auth`, `API tokens`, or `OAuth`). `Active` is selected by default. Search matches users, MCP clients, and IP addresses.
+
+OAuth connections belong to the organization, so a user's OAuth connections appear in every workspace that user can access.
+
+## Who sees what
+
+- Users without `workspace:update` see only their own connections and tokens, and can revoke their own tokens.
+- Users with `workspace:update` see every user with MCP access to the workspace, and can revoke any user's token.
 
 ## Related pages
 
+- See [Tracecat MCP](/automations/tracecat-mcp#personal-access-tokens) to create a personal access token.
 - See [Organization audit logs](/audit-logs/organization) to stream token issuance and revocation to your SIEM.
 - See [Platform audit logs](/audit-logs/platform) to capture administration above the organization boundary.
 - See [Architecture](/security/architecture) for the permission model behind MCP connections.
