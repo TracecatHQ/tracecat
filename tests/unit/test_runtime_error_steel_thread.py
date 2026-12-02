@@ -79,6 +79,7 @@ class _BoundaryPolicyExpectation:
     kind: RuntimeErrorKind
     retry_disposition: RetryDisposition
     retry_policy: str
+    expected_max_attempts: int
 
 
 def _transport_error() -> HTTPClientError:
@@ -93,7 +94,8 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorOwner.PLATFORM,
         RuntimeErrorKind.STORAGE_MATERIALIZATION_TRANSPORT_UNAVAILABLE,
         RetryDisposition.RETRYABLE,
-        "activity:fail_fast",
+        "activity:retry_idempotent",
+        3,
     ),
     _BoundaryPolicyExpectation(
         "return.expression",
@@ -102,7 +104,8 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorOwner.USER,
         RuntimeErrorKind.WORKFLOW_EXPRESSION_INVALID,
         RetryDisposition.NON_RETRYABLE,
-        "activity:fail_fast",
+        "activity:retry_idempotent",
+        3,
     ),
     _BoundaryPolicyExpectation(
         "return.persistence",
@@ -111,7 +114,8 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorOwner.PLATFORM,
         RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE,
         RetryDisposition.RETRYABLE,
-        "activity:fail_fast",
+        "activity:retry_idempotent",
+        3,
     ),
     _BoundaryPolicyExpectation(
         "child_result.materialization",
@@ -120,7 +124,8 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorOwner.PLATFORM,
         RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA,
         RetryDisposition.NON_RETRYABLE,
-        "activity:fail_fast",
+        "activity:retry_idempotent",
+        3,
     ),
     _BoundaryPolicyExpectation(
         "child_result.persistence",
@@ -129,7 +134,8 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorOwner.PLATFORM,
         RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE,
         RetryDisposition.RETRYABLE,
-        "activity:fail_fast",
+        "activity:retry_idempotent",
+        3,
     ),
     _BoundaryPolicyExpectation(
         "gather.materialization",
@@ -138,7 +144,8 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorOwner.PLATFORM,
         RuntimeErrorKind.STORAGE_MATERIALIZATION_TRANSPORT_UNAVAILABLE,
         RetryDisposition.RETRYABLE,
-        "activity:fail_fast",
+        "activity:retry_idempotent",
+        3,
     ),
     _BoundaryPolicyExpectation(
         "gather.persistence",
@@ -147,7 +154,8 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorOwner.PLATFORM,
         RuntimeErrorKind.WORKFLOW_RUNTIME_INVARIANT_VIOLATION,
         RetryDisposition.NON_RETRYABLE,
-        "activity:fail_fast",
+        "activity:retry_idempotent",
+        3,
     ),
     _BoundaryPolicyExpectation(
         "agent.input",
@@ -157,6 +165,7 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorKind.WORKFLOW_AGENT_INPUT_INVALID,
         RetryDisposition.NON_RETRYABLE,
         "activity:fail_fast",
+        1,
     ),
     _BoundaryPolicyExpectation(
         "agent.preparation",
@@ -166,6 +175,7 @@ _REMAINING_BOUNDARY_POLICIES: tuple[_BoundaryPolicyExpectation, ...] = (
         RuntimeErrorKind.WORKFLOW_AGENT_PREPARATION_FAILED,
         RetryDisposition.RETRYABLE,
         "activity:fail_fast",
+        1,
     ),
 )
 
@@ -184,7 +194,10 @@ def test_remaining_runtime_boundary_policy_inventory(
     assert classification.owner is expectation.owner
     assert classification.kind is expectation.kind
     assert classification.retry_disposition is expectation.retry_disposition
-    assert RETRY_POLICIES[expectation.retry_policy].maximum_attempts == 1
+    assert (
+        RETRY_POLICIES[expectation.retry_policy].maximum_attempts
+        == expectation.expected_max_attempts
+    )
 
 
 @pytest.mark.parametrize(

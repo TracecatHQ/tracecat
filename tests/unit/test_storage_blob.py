@@ -2,9 +2,13 @@
 
 import asyncio
 import base64
+import gc
 import hashlib
 import os
+import subprocess
+import sys
 import threading
+import weakref
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -683,6 +687,225 @@ class TestS3Operations:
                 None, None, None
             )
             assert len(blob_module._STORAGE_CLIENTS) == 0
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+    def test_fork_preserves_inherited_storage_client_without_unclosed_warning(
+        self,
+    ) -> None:
+        """Forked children keep inherited clients unfinalized and build fresh ones."""
+        script = """
+import asyncio
+import gc
+import os
+import traceback
+import weakref
+from tracecat.storage import blob
+
+loop = asyncio.new_event_loop()
+asyncio.set_event_loop(loop)
+
+async def warm_parent_client() -> tuple[int, int, weakref.ReferenceType[object]]:
+    async with blob.get_storage_client() as parent_client:
+        parent_session = await parent_client._endpoint.http_session._get_session(None)
+        return id(parent_client), id(parent_session), weakref.ref(parent_session)
+
+parent_client_id, parent_session_id, parent_session_ref = loop.run_until_complete(
+    warm_parent_client()
+)
+
+pid = os.fork()
+if pid == 0:
+    try:
+        gc.collect()
+        assert len(blob._STORAGE_CLIENTS) == 0
+        inherited_session = parent_session_ref()
+        assert inherited_session is not None
+        assert not inherited_session.closed
+        del inherited_session
+
+        async def use_child_client() -> None:
+            async with blob.get_storage_client() as child_client:
+                child_session = await child_client._endpoint.http_session._get_session(
+                    None
+                )
+                assert id(child_client) != parent_client_id
+                assert id(child_session) != parent_session_id
+                url = await child_client.generate_presigned_url(
+                    "get_object",
+                    Params={"Bucket": "example-bucket", "Key": "child.txt"},
+                    ExpiresIn=60,
+                )
+                assert "example-bucket" in url
+
+        asyncio.run(use_child_client())
+        assert len(blob._STORAGE_CLIENTS) == 0
+    except BaseException:
+        traceback.print_exc()
+        os._exit(1)
+    os._exit(0)
+
+_, status = os.waitpid(pid, 0)
+assert os.waitstatus_to_exitcode(status) == 0
+
+async def verify_parent_client() -> None:
+    async with blob.get_storage_client() as parent_client_after:
+        assert id(parent_client_after) == parent_client_id
+        parent_session_after = (
+            parent_client_after._endpoint.http_session._sessions[None]
+        )
+        assert id(parent_session_after) == parent_session_id
+        assert not parent_session_after.closed
+        url = await parent_client_after.generate_presigned_url(
+            "get_object",
+            Params={"Bucket": "example-bucket", "Key": "parent.txt"},
+            ExpiresIn=60,
+        )
+        assert "example-bucket" in url
+
+    await blob.close_storage_client_cache()
+
+loop.run_until_complete(verify_parent_client())
+loop.close()
+"""
+        env = {
+            **os.environ,
+            # Avoid macOS _scproxy/CoreFoundation proxy lookups spawning
+            # threads before os.fork().
+            "NO_PROXY": "*",
+            "no_proxy": "*",
+            "TRACECAT__BLOB_STORAGE_ENDPOINT": "",
+            "AWS_DEFAULT_REGION": "us-east-1",
+            "AWS_REGION": "us-east-1",
+            "AWS_ACCESS_KEY_ID": "testing",
+            "AWS_SECRET_ACCESS_KEY": "testing",
+        }
+        result = subprocess.run(
+            [sys.executable, "-W", "default", "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 0, f"stderr:\n{result.stderr}"
+        assert "Unclosed client session" not in result.stderr
+        assert "Unclosed connector" not in result.stderr
+        assert "ResourceWarning" not in result.stderr
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
+    def test_uvloop_subprocess_with_pass_fds_does_not_emit_unclosed_warning(
+        self,
+    ) -> None:
+        """uvloop fork+exec subprocesses (pass_fds) do not finalize inherited S3 clients."""
+        script = """
+import asyncio
+import sys
+import tempfile
+import uvloop
+from tracecat.storage import blob
+
+async def main() -> None:
+    async with blob.get_storage_client() as parent_client:
+        parent_session = await parent_client._endpoint.http_session._get_session(None)
+        parent_client_id = id(parent_client)
+        parent_session_id = id(parent_session)
+    del parent_client, parent_session
+
+    with tempfile.TemporaryFile() as log_file:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "pass",
+            start_new_session=True,
+            pass_fds=(log_file.fileno(),),
+        )
+        assert await process.wait() == 0
+
+    async with blob.get_storage_client() as parent_client_after:
+        assert id(parent_client_after) == parent_client_id
+        parent_session_after = (
+            parent_client_after._endpoint.http_session._sessions[None]
+        )
+        assert id(parent_session_after) == parent_session_id
+        assert not parent_session_after.closed
+
+    await blob.close_storage_client_cache()
+
+uvloop.run(main())
+"""
+        env = {
+            **os.environ,
+            # Avoid macOS _scproxy/CoreFoundation proxy lookups spawning
+            # threads before os.fork().
+            "NO_PROXY": "*",
+            "no_proxy": "*",
+            "TRACECAT__BLOB_STORAGE_ENDPOINT": "",
+            "AWS_DEFAULT_REGION": "us-east-1",
+            "AWS_REGION": "us-east-1",
+            "AWS_ACCESS_KEY_ID": "testing",
+            "AWS_SECRET_ACCESS_KEY": "testing",
+        }
+        result = subprocess.run(
+            [sys.executable, "-W", "default", "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+            check=False,
+        )
+        assert result.returncode == 0, f"stderr:\n{result.stderr}"
+        assert "Unclosed client session" not in result.stderr
+        assert "Unclosed connector" not in result.stderr
+        assert "ResourceWarning" not in result.stderr
+
+    def test_reset_storage_client_cache_after_fork_retains_entries_across_nested_forks(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """After-fork reset retains inherited entries across nested forks without finalizing."""
+        inherited: list[blob_module._StorageClientEntry] = []
+        monkeypatch.setattr(blob_module, "_INHERITED_STORAGE_CLIENTS", inherited)
+
+        finalized: list[str] = []
+
+        class FakeClient:
+            pass
+
+        loop_1 = asyncio.new_event_loop()
+        loop_2 = asyncio.new_event_loop()
+        try:
+            client_1: Any = FakeClient()
+            weakref.finalize(client_1, finalized.append, "client_1")
+            entry_1 = blob_module._StorageClientEntry(client=client_1)
+            blob_module._STORAGE_CLIENTS[loop_1] = entry_1
+            blob_module._STORAGE_CLIENT_CLOSE_HOOK_LOOPS.add(loop_1)
+            del client_1
+
+            blob_module._reset_storage_client_cache_after_fork()
+            gc.collect()
+
+            assert len(blob_module._STORAGE_CLIENTS) == 0
+            assert len(blob_module._STORAGE_CLIENT_CLOSE_HOOK_LOOPS) == 0
+            assert inherited == [entry_1]
+            assert finalized == []
+
+            # A second fork in the child must preserve both previously inherited
+            # and newly created entries.
+            client_2: Any = FakeClient()
+            weakref.finalize(client_2, finalized.append, "client_2")
+            entry_2 = blob_module._StorageClientEntry(client=client_2)
+            blob_module._STORAGE_CLIENTS[loop_2] = entry_2
+            del client_2
+
+            blob_module._reset_storage_client_cache_after_fork()
+            blob_module.clear_storage_session_cache()
+            gc.collect()
+
+            assert len(blob_module._STORAGE_CLIENTS) == 0
+            assert inherited == [entry_1, entry_2]
+            assert finalized == []
+        finally:
+            loop_1.close()
+            loop_2.close()
 
     @pytest.mark.anyio
     async def test_upload_file_from_path_uses_bounded_transfer_config(

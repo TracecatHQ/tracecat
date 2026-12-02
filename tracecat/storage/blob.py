@@ -114,7 +114,13 @@ def _safe_storage_error_code(value: object) -> str | None:
 # Shared S3/MinIO client config: explicit standard-mode retries so transient
 # failures (throttling, 5xx, connection resets) are retried with backoff instead
 # of surfacing on the first error.
+# Size the connection pool against the default worker concurrency
+# (TEMPORAL__THREADPOOL_MAX_WORKERS / TEMPORAL__MAX_CONCURRENT_ACTIVITIES = 100)
+# because sync DSL activities share one background I/O loop and S3 client
+# instead of creating one client (10 connections each) per worker thread.
+_STORAGE_CLIENT_MAX_POOL_CONNECTIONS = 100
 _STORAGE_CLIENT_CONFIG = AioConfig(
+    max_pool_connections=_STORAGE_CLIENT_MAX_POOL_CONNECTIONS,
     retries={
         # botocore's "max_attempts" means retries-after-initial; use
         # "total_max_attempts" so the knob is the total request count.
@@ -157,6 +163,28 @@ _STORAGE_CLIENT_CLOSE_HOOK_LOOPS: weakref.WeakSet[asyncio.AbstractEventLoop] = (
     weakref.WeakSet()
 )
 _STORAGE_CLIENTS_LOCK = threading.RLock()
+# Retain inherited storage clients when resetting the child cache so the fork
+# hook does not finalize them: finalizing emits aiohttp "Unclosed client
+# session" / "Unclosed connector" warnings and can touch sockets shared with
+# the parent. Forked children must still exit via os._exit() or exec, because
+# normal interpreter shutdown clears module globals and runs finalizers.
+_INHERITED_STORAGE_CLIENTS: list[_StorageClientEntry] = []
+
+
+def _reset_storage_client_cache_after_fork() -> None:
+    global _STORAGE_CLIENTS_LOCK
+    _STORAGE_CLIENTS_LOCK = threading.RLock()
+    _INHERITED_STORAGE_CLIENTS.extend(
+        entry
+        for entry in _STORAGE_CLIENTS.values()
+        if entry.context is not None or entry.client is not None
+    )
+    _STORAGE_CLIENTS.clear()
+    _STORAGE_CLIENT_CLOSE_HOOK_LOOPS.clear()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_storage_client_cache_after_fork)
 
 
 def _create_storage_client_context() -> AbstractAsyncContextManager[S3Client]:

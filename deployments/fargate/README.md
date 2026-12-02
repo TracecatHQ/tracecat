@@ -39,6 +39,16 @@ Workflows reach AWS through the `AWS_ROLE_ARN` key in a protected `aws` or `amaz
 
 Set `executor_deny_same_account_assume_role = false` only for a single-account self-hosted install whose AWS integration roles live in this account. That reopens the hole: every workspace user can then assume any role in this account whose trust policy names the account root or the executor task role and doesn't require a different `ExternalId`, so keep other roles in that account from trusting either. The setting doesn't change cross-account assumption; the target role's trust policy, including its `ExternalId` condition, still decides it.
 
+### Managed SNS topics (operator setup)
+
+Not yet active: this module wires the settings and scoped IAM policy for platform-owned SNS topics ahead of runtime provisioning. When `managed_sns_enabled = false` (default), Terraform adds no managed SNS resources or environment variables.
+
+- `managed_sns_enabled` (default `false`): creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` (`modules/ecs/iam.tf`), leaving `worker` and `agent-worker` on `<iam_name_prefix>APIWorkerTaskRole` without SNS permissions. Turning this on changes the task role name for `api` and `background-worker`; update anything outside this module (such as custom bucket policies or out-of-band IAM policies) that names `<iam_name_prefix>APIWorkerTaskRole`.
+- `managed_sns_allowed_regions` (default `[]`): AWS region codes passed as `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` when enabled (empty allows no regions).
+- `managed_sns_topic_prefix` (default `"tracecat-ingest-"`): 6 to 64 character topic name prefix used for `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and the prefix-scoped IAM ARN `arn:<partition>:sns:*:<account>:<prefix>*`. Give each stack in the same AWS account a unique, non-overlapping prefix.
+
+Bring-your-own SNS event sources (`aws_sns`) need none of these settings, and customer-owned topics must not use the managed prefix. See `docs/snippets/environment-variables.mdx` (Managed SNS topics) for the full IAM action list and runtime settings (including `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE`, overridable via `extra_environment`).
+
 ## Default sizing
 
 - `api_cpu=2048`

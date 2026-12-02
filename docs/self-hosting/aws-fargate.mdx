@@ -149,6 +149,20 @@ terraform apply
 
 With the Deny off, every workspace user can assume any role in that account whose trust policy names the account root or the executor task role and doesn't require a different `ExternalId`. Keep other roles in that account from trusting either. Cross-account roles are unaffected by this setting; their trust policy, including its `ExternalId` condition, still applies.
 
+## Managed SNS topics (operator setup)
+
+Not yet active: this Terraform configuration wires the environment variables and scoped IAM policy for platform-owned SNS topics, and runtime provisioning ships in a follow-up release.
+
+Leave `managed_sns_enabled` set to `false` (the default) unless you are preparing an operator rollout. With the switch off, Terraform adds no managed SNS resources or environment variables. Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) need none of these variables, and customer-owned topics must not use the managed prefix.
+
+When `managed_sns_enabled = true`, Terraform configures:
+
+- Dedicated task role: creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` to it. These two services stop using `<iam_name_prefix>APIWorkerTaskRole`, so update any custom IAM or bucket policy that names that role.
+- Variables passed: sets `managed_sns_allowed_regions` (default `[]`) and `managed_sns_topic_prefix` (default `"tracecat-ingest-"`) on `api`, `background-worker`, and `mcp`.
+- Multi-stack isolation: when several stacks share one AWS account, set a unique, non-overlapping `managed_sns_topic_prefix` per stack.
+
+See [Managed SNS topics (operator setup)](/self-hosting/environment-variables#managed-sns-topics-operator-setup) for the required IAM actions, `sns:Subscribe` restrictions, and environment variable details.
+
 ## FAQ
 
 <AccordionGroup>

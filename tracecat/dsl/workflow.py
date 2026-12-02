@@ -576,7 +576,7 @@ class DSLWorkflow:
                         key=trigger_key(str(self.workspace_id), self.wf_exec_id),
                     ),
                     start_to_close_timeout=timedelta(seconds=10),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             except ActivityError as e:
                 match cause := e.cause:
@@ -842,7 +842,7 @@ class DSLWorkflow:
                 DSLActivities.evaluate_single_expression_activity,
                 args=(retry_until.strip(), ctx),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
             if not isinstance(retry_until_result, bool):
                 try:
@@ -1386,7 +1386,7 @@ class DSLWorkflow:
                     key=key,
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
 
             runtime_config = prepared.get_config(0)
@@ -1492,7 +1492,7 @@ class DSLWorkflow:
                 ),
             ),
             start_to_close_timeout=timedelta(seconds=60),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
         return collection
 
@@ -1710,7 +1710,7 @@ class DSLWorkflow:
                 obj=self.dsl.returns, operand=operand, key=key
             ),
             start_to_close_timeout=self.start_to_close_timeout,
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
 
     async def _load_published_workflow_definition(
@@ -2003,7 +2003,7 @@ class DSLWorkflow:
                     DSLActivities.evaluate_single_expression_activity,
                     args=(task.environment, new_context),
                     start_to_close_timeout=timedelta(seconds=60),
-                    retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                    retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                 )
             # Create a new run context with the overridden environment
             run_context = self.run_context.model_copy(

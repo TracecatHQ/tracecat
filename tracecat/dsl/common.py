@@ -1509,6 +1509,13 @@ RETRY_POLICIES = {
         maximum_attempts=1,
         non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
     ),
+    "activity:retry_idempotent": RetryPolicy(
+        # Retry transient failures (worker OOMKill/timeout, storage transport
+        # errors) for pure/idempotent DSL activities while failing fast on
+        # user/expression/validation errors.
+        maximum_attempts=3,
+        non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
+    ),
     "activity:fail_slow": RetryPolicy(maximum_attempts=6),
     "workflow:fail_fast": RetryPolicy(
         # XXX: Do not set max attempts to 0, it will default to unlimited

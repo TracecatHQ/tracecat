@@ -1359,7 +1359,7 @@ class DSLScheduler:
                     key=collection_key,
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
         except ActivityError as e:
             match cause := e.cause:
@@ -1576,7 +1576,7 @@ class DSLScheduler:
                             ),
                         ),
                         start_to_close_timeout=timedelta(seconds=60),
-                        retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                        retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
                     )
                     parent_action_context[task.ref] = TaskResult(
                         result=finalized.result,
@@ -1659,7 +1659,7 @@ class DSLScheduler:
                     ),
                 ),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
         except Exception as e:
             raise ApplicationError(
@@ -1752,7 +1752,7 @@ class DSLScheduler:
                 error_strategy=gather_args.error_strategy,
             ),
             start_to_close_timeout=timedelta(seconds=120),
-            retry_policy=RETRY_POLICIES["activity:fail_fast"],
+            retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
         )
 
         self.logger.debug(
@@ -1966,7 +1966,7 @@ class DSLScheduler:
                 DSLActivities.evaluate_single_expression_activity,
                 args=(expression, context),
                 start_to_close_timeout=timedelta(seconds=60),
-                retry_policy=RETRY_POLICIES["activity:fail_fast"],
+                retry_policy=RETRY_POLICIES["activity:retry_idempotent"],
             )
         except ActivityError as e:
             # Capture the ApplicationError from the activity so we can fail the wf

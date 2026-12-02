@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from temporalio import activity
 
 from tracecat import config
+from tracecat.concurrency import cooperative, cooperative_every
 from tracecat.logger import logger
 from tracecat.storage import blob
 from tracecat.storage.object import (
@@ -38,7 +39,7 @@ from tracecat.storage.object import (
 )
 from tracecat.storage.utils import (
     cached_blob_download,
-    compute_sha256,
+    compute_sha256_async,
     deserialize_object,
     serialize_object,
 )
@@ -148,7 +149,7 @@ async def store_collection(
             items=chunk_items,
         )
         chunk_bytes = serialize_object(chunk.model_dump())
-        chunk_sha256 = compute_sha256(chunk_bytes)
+        chunk_sha256 = await compute_sha256_async(chunk_bytes)
         chunk_key = content_addressed_key(f"{prefix}/chunks/{i}.json", chunk_sha256)
 
         await blob.upload_file(
@@ -180,7 +181,7 @@ async def store_collection(
     manifest_bytes = serialize_object(
         manifest.model_dump(exclude={"chunks": {"__all__": {"created_at"}}})
     )
-    manifest_sha256 = compute_sha256(manifest_bytes)
+    manifest_sha256 = await compute_sha256_async(manifest_bytes)
     manifest_key = content_addressed_key(f"{prefix}/manifest.json", manifest_sha256)
 
     await blob.upload_file(
@@ -216,6 +217,9 @@ async def store_collection(
     )
 
 
+_COLLECTION_MATERIALIZE_YIELD_EVERY = 64
+
+
 async def _fetch_manifest(collection: CollectionObject) -> CollectionManifestV1:
     """Fetch and parse the manifest for a collection."""
     content = await cached_blob_download(
@@ -224,8 +228,7 @@ async def _fetch_manifest(collection: CollectionObject) -> CollectionManifestV1:
         key=collection.manifest_ref.key,
     )
 
-    # Verify integrity
-    actual_sha256 = compute_sha256(content)
+    actual_sha256 = await compute_sha256_async(content)
     if actual_sha256 != collection.manifest_ref.sha256:
         raise ValueError(
             f"Manifest integrity check failed: expected {collection.manifest_ref.sha256}, "
@@ -244,8 +247,7 @@ async def _fetch_chunk(ref: ObjectRef) -> CollectionChunkV1:
         key=ref.key,
     )
 
-    # Verify integrity
-    actual_sha256 = compute_sha256(content)
+    actual_sha256 = await compute_sha256_async(content)
     if actual_sha256 != ref.sha256:
         raise ValueError(
             f"Chunk integrity check failed: expected {ref.sha256}, got {actual_sha256}"
@@ -307,7 +309,7 @@ async def get_collection_page(
     end_chunk = (end - 1) // collection.chunk_size
 
     items: list[Any] = []
-    for chunk_idx in range(start_chunk, end_chunk + 1):
+    async for chunk_idx in cooperative(range(start_chunk, end_chunk + 1)):
         chunk = await _fetch_chunk(manifest.chunks[chunk_idx])
 
         # Calculate slice within this chunk
@@ -380,9 +382,12 @@ async def materialize_collection_values(
     if collection.element_kind == "value":
         return items
 
-    # element_kind == "stored_object": retrieve each handle
+    # element_kind == "stored_object": retrieve each handle, yielding periodically
+    # so large inline-handle collections cannot monopolize the shared I/O loop.
     values: list[Any] = []
-    for item in items:
+    async for item in cooperative_every(
+        items, every=_COLLECTION_MATERIALIZE_YIELD_EVERY
+    ):
         stored = StoredObjectValidator.validate_python(item)
         value = await retrieve_stored_object(stored)
         values.append(value)

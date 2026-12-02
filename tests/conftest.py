@@ -65,7 +65,7 @@ from tracecat.db.models import (
     PlatformRegistryVersion,
     Workspace,
 )
-from tracecat.dsl.action import DSLActivities
+from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
 from tracecat.dsl.client import get_temporal_client
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities, new_sandbox_runner
@@ -431,6 +431,13 @@ def clear_ctx_role_context() -> Iterator[None]:
     ctx_role.set(None)
     yield
     ctx_role.set(None)
+
+
+@pytest.fixture(autouse=True, scope="function")
+def shutdown_shared_run_sync_loop() -> Iterator[None]:
+    """Shut down the shared sync-activity I/O loop and its cached S3 client between tests."""
+    yield
+    shutdown_run_sync_loop()
 
 
 @pytest.fixture(autouse=True, scope="session")

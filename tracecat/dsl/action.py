@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import os
 import threading
-import weakref
 from collections.abc import Callable, Coroutine, Mapping
 from typing import Any, Never, cast
 
@@ -24,6 +25,7 @@ from tracecat.agent.common.types import MCPServerConfig
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.auth.types import Role
 from tracecat.common import is_iterable
+from tracecat.concurrency import cooperative_every
 from tracecat.contexts import ctx_role
 from tracecat.dsl.common import (
     MAX_LOOP_ITERATIONS,
@@ -104,39 +106,186 @@ from tracecat.temporal.errors import (
 from tracecat.temporal.exceptions import UserError
 from tracecat.validation.schemas import ValidationDetail
 
-_thread_local = threading.local()
+_RUN_SYNC_POLL_INTERVAL_SECONDS = 0.5
+_RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS = 30.0
+_COLLECTION_LOOP_YIELD_EVERY = 64
 
 
 class SubflowDefinitionNotFoundError(UserError):
     """A requested child workflow definition could not be resolved."""
 
 
-def _close_asyncio_runner(runner: asyncio.Runner) -> None:
-    try:
-        runner.close()
-    except Exception as e:
-        logger.warning(
-            "Failed to close thread-local asyncio runner",
-            error=e,
-        )
+class _SharedIOLoop:
+    """Single lazily-started background event loop shared by sync DSL activities.
 
+    Sync DSL activities run in a ``ThreadPoolExecutor`` so CPU-bound expression
+    evaluation and ``orjson`` serialization cannot trip Temporal's main-loop
+    workflow deadlock detector. Sharing one background event loop across all
+    activity threads keeps a single cached S3 client (via
+    ``tracecat.storage.blob._STORAGE_CLIENTS``) instead of one per thread, while
+    propagating the caller's ``contextvars`` per call via
+    ``asyncio.run_coroutine_threadsafe``.
+    """
 
-# ThreadPoolExecutor clears thread locals when worker threads exit; closing the
-# runner there lets storage loop-close hooks drain clients without per-call churn.
-class _ThreadLocalRunner:
     def __init__(self) -> None:
-        runner = asyncio.Runner()
-        runner.__enter__()  # create & keep loop
-        self._runner = runner
-        self._finalizer = weakref.finalize(self, _close_asyncio_runner, runner)
-        self._finalizer.atexit = False
+        self._lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
 
-    def run[T: Any](self, coro: Coroutine[Any, Any, T]) -> T:
-        return self._runner.run(coro)
+    def _start_loop_locked(self) -> asyncio.AbstractEventLoop:
+        ready = threading.Event()
+        started_loop: asyncio.AbstractEventLoop | None = None
+        start_error: BaseException | None = None
 
-    def close(self) -> None:
-        if self._finalizer.alive:
-            self._finalizer()
+        def _thread_main() -> None:
+            nonlocal started_loop, start_error
+            loop: asyncio.AbstractEventLoop | None = None
+            try:
+                # Can fail with OSError (e.g. EMFILE/ENFILE) when allocating
+                # selector/self-pipe FDs; capture it so ready.wait() never hangs.
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                started_loop = loop
+                loop.call_soon(ready.set)
+                loop.run_forever()
+            except BaseException as exc:
+                if not ready.is_set():
+                    start_error = exc
+                    ready.set()
+                else:
+                    logger.warning(
+                        "Shared DSL I/O event loop terminated unexpectedly",
+                        error=exc,
+                    )
+            finally:
+                if loop is not None:
+                    # Detach before draining so callers woken by task
+                    # cancellation start a fresh loop instead of submitting to
+                    # this closing one. Skip when startup failed since
+                    # _start_loop_locked still holds _lock while joining.
+                    if start_error is None:
+                        with self._lock:
+                            if self._loop is loop:
+                                self._loop = None
+                                self._thread = None
+                    self._drain_and_close_loop(loop)
+
+        thread = threading.Thread(
+            target=_thread_main,
+            name="dsl-sync-io-loop",
+            daemon=True,
+        )
+        thread.start()
+        ready.wait()
+        if start_error is not None or started_loop is None:
+            thread.join(timeout=5.0)
+            raise RuntimeError(
+                "Failed to start shared DSL I/O event loop"
+            ) from start_error
+
+        self._loop = started_loop
+        self._thread = thread
+        return self._loop
+
+    @staticmethod
+    def _drain_and_close_loop(loop: asyncio.AbstractEventLoop) -> None:
+        try:
+            # Flush any run_coroutine_threadsafe callbacks queued before _loop
+            # was detached so their tasks exist before we cancel pending work.
+            loop.call_soon(loop.stop)
+            loop.run_forever()
+            pending = asyncio.all_tasks(loop)
+            if pending:
+                for task in pending:
+                    task.cancel()
+                loop.run_until_complete(
+                    asyncio.gather(*pending, return_exceptions=True)
+                )
+            loop.run_until_complete(loop.shutdown_asyncgens())
+            loop.run_until_complete(loop.shutdown_default_executor())
+        except Exception as exc:
+            logger.warning(
+                "Failed while draining shared DSL I/O event loop",
+                error=exc,
+            )
+        finally:
+            try:
+                # Triggers blob._ensure_storage_client_loop_close_hook to close
+                # the cached S3 client on this loop before original close().
+                loop.close()
+            except Exception as exc:
+                logger.warning(
+                    "Failed to close shared DSL I/O event loop",
+                    error=exc,
+                )
+            asyncio.set_event_loop(None)
+
+    def submit[T: Any](
+        self, coro: Coroutine[Any, Any, T]
+    ) -> concurrent.futures.Future[T]:
+        with self._lock:
+            loop = self._loop
+            thread = self._thread
+            if (
+                loop is None
+                or thread is None
+                or not thread.is_alive()
+                or loop.is_closed()
+            ):
+                loop = self._start_loop_locked()
+            try:
+                # Submit while holding the lock so every queued callback is
+                # ordered strictly before any concurrent shutdown()'s loop.stop().
+                return asyncio.run_coroutine_threadsafe(coro, loop)
+            except RuntimeError:
+                if not loop.is_closed():
+                    raise
+                loop = self._start_loop_locked()
+                return asyncio.run_coroutine_threadsafe(coro, loop)
+
+    def shutdown(self, timeout: float = _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS) -> None:
+        with self._lock:
+            loop = self._loop
+            thread = self._thread
+            self._loop = None
+            self._thread = None
+            if loop is not None and not loop.is_closed():
+                try:
+                    loop.call_soon_threadsafe(loop.stop)
+                except RuntimeError:
+                    # Loop already closed concurrently.
+                    pass
+
+        if thread is None or thread is threading.current_thread():
+            return
+
+        thread.join(timeout=timeout)
+        if thread.is_alive():
+            logger.warning(
+                "Timed out waiting for shared DSL I/O event loop thread to stop",
+                timeout_seconds=timeout,
+            )
+
+    def _reset_after_fork(self) -> None:
+        self._lock = threading.Lock()
+        self._loop = None
+        self._thread = None
+
+
+_shared_io_loop = _SharedIOLoop()
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_shared_io_loop._reset_after_fork)
+
+
+def shutdown_run_sync_loop(
+    timeout: float = _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS,
+) -> None:
+    """Stop and close the shared background I/O loop used by ``run_sync``.
+
+    Closing the loop drains any cached storage client bound to it. Subsequent
+    ``run_sync`` calls lazily start a fresh loop.
+    """
+    _shared_io_loop.shutdown(timeout=timeout)
 
 
 async def _resolve_mcp_integrations(
@@ -412,12 +561,47 @@ class PrepareSubflowActivityInput(BaseModel):
 
 
 def run_sync[T: Any](coro: Coroutine[Any, Any, T]) -> T:
-    """Run a coroutine in the current thread."""
-    runner = getattr(_thread_local, "runner", None)
-    if runner is None:
-        runner = _ThreadLocalRunner()
-        _thread_local.runner = runner
-    return runner.run(coro)
+    """Run an async coroutine on the shared background I/O loop from a sync thread.
+
+    Propagates the calling thread's ``contextvars`` snapshot per call, polls
+    ``future.result`` so Temporal's asynchronous thread cancellation can fire,
+    and cancels the scheduled task if the calling thread is interrupted.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        coro.close()
+        raise RuntimeError("run_sync() cannot be called from a running event loop")
+
+    try:
+        future = _shared_io_loop.submit(coro)
+    except BaseException:
+        coro.close()
+        raise
+
+    try:
+        while not future.done():
+            concurrent.futures.wait((future,), timeout=_RUN_SYNC_POLL_INTERVAL_SECONDS)
+        return future.result()
+    except concurrent.futures.CancelledError as exc:
+        # The shared background loop terminated/drained while this call was in
+        # flight (Temporal activity cancellation injects
+        # temporalio.exceptions.CancelledError directly into this thread).
+        # Raise a retryable classified error so activity_error_boundary keeps
+        # retryability and Temporal can retry on a fresh loop.
+        raise_application_error_from_classification(
+            RuntimeErrorClassification.platform(
+                kind=RuntimeErrorKind.RUNTIME_UNCLASSIFIED,
+                message="Shared DSL I/O event loop stopped before the operation completed",
+                retry_disposition=RetryDisposition.RETRYABLE,
+                cause=exc,
+            )
+        )
+    except BaseException:
+        future.cancel()
+        raise
 
 
 def _dump_chunk_ref(stored: StoredObject) -> dict[str, Any]:
@@ -429,7 +613,9 @@ async def _store_collection_as_refs(prefix: str, items: list[Any]) -> Collection
     """Store collection items as StoredObject handles and persist refs in chunks."""
     storage = get_object_storage()
     refs: list[dict[str, Any]] = []
-    for i, item in enumerate(items):
+    async for i, item in cooperative_every(
+        enumerate(items), every=_COLLECTION_LOOP_YIELD_EVERY
+    ):
         stored = await storage.store(collection_item_key(prefix, i), item)
         refs.append(_dump_chunk_ref(stored))
     return await store_collection(prefix, refs, element_kind="stored_object")
@@ -895,7 +1081,9 @@ class DSLActivities:
         storage = get_object_storage()
         if config.TRACECAT__RESULT_EXTERNALIZATION_ENABLED:
             refs: list[dict[str, Any]] = []
-            for i, obj in enumerate(input.collection):
+            async for i, obj in cooperative_every(
+                enumerate(input.collection), every=_COLLECTION_LOOP_YIELD_EVERY
+            ):
                 with activity_error_boundary(_materialization_error_classification):
                     value = await storage.retrieve(obj)
                 with activity_error_boundary(_result_persistence_error_classification):
@@ -910,8 +1098,12 @@ class DSLActivities:
                     element_kind="stored_object",
                 )
 
+        values: list[Any] = []
         with activity_error_boundary(_materialization_error_classification):
-            values = [await storage.retrieve(obj) for obj in input.collection]
+            async for obj in cooperative_every(
+                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
+            ):
+                values.append(await storage.retrieve(obj))
         return InlineObject(data=values, typename="list")
 
     @staticmethod
@@ -928,8 +1120,12 @@ class DSLActivities:
         Returns the CollectionObject handle and any partitioned errors.
         """
         storage = get_object_storage()
+        values: list[Any] = []
         with activity_error_boundary(_materialization_error_classification):
-            values = [await storage.retrieve(obj) for obj in input.collection]
+            async for obj in cooperative_every(
+                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
+            ):
+                values.append(await storage.retrieve(obj))
 
         if input.drop_nulls:
             values = [v for v in values if v is not None]
