@@ -162,8 +162,14 @@ def test_fallback_session_title_uses_first_usable_line_with_limits() -> None:
     assert (
         fallback_session_title('\n""\n  "Check Okta logins"  ') == "Check Okta logins"
     )
-    assert fallback_session_title("a" * (TITLE_MAX_CHARS + 10)) == "a" * TITLE_MAX_CHARS
+    assert (
+        fallback_session_title("Hi\nChat 1\n---\nCheck Okta logins")
+        == "Check Okta logins"
+    )
+    long_line = f"Investigate {'a' * TITLE_MAX_CHARS}"
+    assert fallback_session_title(long_line) == long_line[:TITLE_MAX_CHARS]
     assert fallback_session_title('  \n""\n  ') is None
+    assert fallback_session_title("Hi\nNew Chat\nAlert") is None
 
 
 def test_extract_chat_completion_content_handles_reasoning_model_responses() -> None:

@@ -85,7 +85,9 @@ def sanitize_session_title(raw_title: str) -> str | None:
 def fallback_session_title(user_prompt: str) -> str | None:
     """Build a plain truncated title from the first usable line of ``user_prompt``."""
     for line in user_prompt.splitlines():
-        if candidate := sanitize_session_title(line):
+        if (candidate := sanitize_session_title(line)) and not is_broken_session_title(
+            candidate
+        ):
             return candidate
     return None
 
