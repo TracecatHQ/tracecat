@@ -836,6 +836,11 @@ class CaseTriggerOutboxDispatcher:
                 else None,
                 # The trigger row that lists this case trigger, if it has one.
                 trigger_id=trigger.trigger_id,
+                trigger_chain=(
+                    extend_trigger_chain((), trigger.trigger_id)
+                    if trigger.trigger_id is not None
+                    else ()
+                ),
             )
         except WorkflowAlreadyStartedError:
             logger.info(

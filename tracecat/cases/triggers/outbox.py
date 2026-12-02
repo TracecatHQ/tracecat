@@ -59,10 +59,10 @@ async def case_trigger_chain(
     """The trigger chain of the change, if a run or agent that a case trigger
     started made it; otherwise empty.
 
-    Case triggers that start their bound targets give each run and agent
-    session a trigger chain that holds the case trigger. Their case changes do
-    not fire case triggers, so such a target that updates a case cannot
-    trigger itself, or the other targets, in a loop. The ``wf_exec_id`` check
+    Case triggers give each workflow run and agent session they start a
+    trigger chain that holds the case trigger. Their case changes do not fire
+    case triggers, so a run or agent that updates a case cannot trigger
+    itself, or other targets, in a loop. The ``wf_exec_id`` check
     (``is_workflow_originated``) does not catch these changes: an action's or
     an agent tool's case write reaches the API without a run context.
 

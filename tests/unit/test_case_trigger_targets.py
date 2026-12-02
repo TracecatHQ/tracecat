@@ -9,15 +9,17 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Iterator, Sequence
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tracecat.auth.executor_tokens import mint_executor_token
 from tracecat.auth.types import Role
 from tracecat.cases.enums import CaseEventType, CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.event_schemas import CommentCreatedEvent, UpdatedEvent
@@ -33,7 +35,8 @@ from tracecat.cases.triggers.types import (
     AGENT_CASE_EVENT_NOTICE,
     CaseCommentWorkflowTrigger,
 )
-from tracecat.contexts import ctx_trigger_chain
+from tracecat.contexts import ctx_agent_session_id, ctx_run, ctx_trigger_chain
+from tracecat.db.engine import get_async_session
 from tracecat.db.models import (
     AgentPreset,
     Case,
@@ -46,6 +49,7 @@ from tracecat.db.models import (
     Workflow,
 )
 from tracecat.exceptions import EntitlementRequired, ScopeDeniedError
+from tracecat.executor.action_gateway.app import create_app
 from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.dispatch_types import PublishedWorkflow
@@ -350,10 +354,11 @@ class TestDispatch:
         starts: _Starts,
     ) -> None:
         """With the entitlement, a trigger whose only target is its own
-        workflow starts it as today: same run ID, no trigger chain."""
+        workflow starts it as today with the same run ID and carries its
+        trigger chain so its own case updates cannot loop."""
         entitlements.trigger_targets = True
         trigger = await _add_case_trigger(session, svc_role)
-        assert trigger.workflow_id is not None
+        assert trigger.workflow_id is not None and trigger.trigger_id is not None
         own_workflow_id = trigger.workflow_id
         event = await _update_event(session, svc_role, test_case)
 
@@ -363,7 +368,7 @@ class TestDispatch:
             case_trigger_exec_id(event.id, own_workflow_id)
         ]
         [call] = starts.workflow.await_args_list
-        assert "trigger_chain" not in call.kwargs
+        assert call.kwargs["trigger_chain"] == [trigger.trigger_id]
         assert call.kwargs["trigger_id"] == trigger.trigger_id
         starts.agent.assert_not_awaited()
         assert await _outbox_count(session) == 0
@@ -379,7 +384,7 @@ class TestDispatch:
         """Decision 2a: extra targets stop, the own workflow keeps running,
         and a trigger with no workflow of its own starts nothing."""
         trigger = await _add_case_trigger(session, svc_role)
-        assert trigger.workflow_id is not None
+        assert trigger.workflow_id is not None and trigger.trigger_id is not None
         own_workflow_id = trigger.workflow_id
         await _bind_workflow(session, svc_role, trigger)
         await _bind_agent(session, svc_role, trigger)
@@ -392,6 +397,8 @@ class TestDispatch:
         assert starts.workflow_exec_ids() == [
             case_trigger_exec_id(event.id, own_workflow_id)
         ]
+        [call] = starts.workflow.await_args_list
+        assert call.kwargs["trigger_chain"] == [trigger.trigger_id]
         starts.agent.assert_not_awaited()
         assert await _outbox_count(session) == 0
         # Checked once for the batch, not per trigger.
@@ -426,6 +433,8 @@ class TestDispatch:
         assert starts.workflow_exec_ids() == [
             case_trigger_exec_id(event.id, workflow_id)
         ]
+        [call] = starts.workflow.await_args_list
+        assert call.kwargs["trigger_chain"] == ()
         assert Entitlement.TRIGGER_TARGETS not in entitlements.checked
 
     async def test_extra_workflow_and_agent_each_start_once(
@@ -715,6 +724,61 @@ class TestDispatch:
 # ----- Loop guard -----
 
 
+async def _patch_case_as_executor(
+    session: AsyncSession,
+    *,
+    role: Role,
+    case_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    wf_exec_id: str,
+    trigger_chain: Sequence[uuid.UUID],
+    summary: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> httpx.Response:
+    """Update a case through the internal router with a signed executor token.
+
+    Mirrors what a workflow action sends to the Action Gateway: verified
+    executor JWT (carrying ``trigger_chain``) and no in-process ``ctx_run``.
+    """
+    assert role.workspace_id is not None
+    monkeypatch.setattr(
+        "tracecat.auth.credentials._get_workspace_org_id",
+        AsyncMock(return_value=role.organization_id),
+    )
+    token = mint_executor_token(
+        workspace_id=role.workspace_id,
+        user_id=None,
+        execution_origin="workflow",
+        root_action="core.cases.update_case",
+        wf_id=str(WorkflowUUID.new(workflow_id)),
+        wf_exec_id=wf_exec_id,
+        trigger_chain=trigger_chain,
+    )
+    app = create_app()
+
+    async def _override_session() -> AsyncSession:
+        return session
+
+    app.dependency_overrides[get_async_session] = _override_session
+    chain_reset = ctx_trigger_chain.set(())
+    agent_reset = ctx_agent_session_id.set(None)
+    run_reset = ctx_run.set(None)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client:
+            return await client.patch(
+                f"/internal/cases/{case_id}",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"summary": summary},
+            )
+    finally:
+        ctx_run.reset(run_reset)
+        ctx_agent_session_id.reset(agent_reset)
+        ctx_trigger_chain.reset(chain_reset)
+
+
 class TestLoopGuard:
     async def test_change_by_a_case_trigger_target_fires_no_case_trigger(
         self, session: AsyncSession, svc_role: Role, test_case: Case
@@ -759,6 +823,98 @@ class TestLoopGuard:
     ) -> None:
         await _add_case_trigger(session, svc_role)
         await _update_event(session, svc_role, test_case)
+        assert await _outbox_count(session) == 1
+
+    @pytest.mark.usefixtures("bypass_session")
+    @pytest.mark.parametrize("trigger_targets", [False, True])
+    async def test_own_workflow_action_updating_case_via_internal_router_does_not_loop(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        entitlements: _Entitlements,
+        starts: _Starts,
+        monkeypatch: pytest.MonkeyPatch,
+        trigger_targets: bool,
+    ) -> None:
+        """ENG-2672: a case-trigger-started own-workflow run updating the case
+        through the internal cases router (with an executor token, no run
+        context) must not enqueue another case trigger outbox row."""
+        entitlements.trigger_targets = trigger_targets
+        trigger = await _add_case_trigger(session, svc_role)
+        assert trigger.workflow_id is not None and trigger.trigger_id is not None
+        own_workflow_id = trigger.workflow_id
+
+        # Initial human/external case update fires the case trigger once.
+        event = await _update_event(session, svc_role, test_case)
+        assert await _outbox_count(session) == 1
+
+        await _dispatch_rows()
+
+        assert starts.workflow_exec_ids() == [
+            case_trigger_exec_id(event.id, own_workflow_id)
+        ]
+        assert await _outbox_count(session) == 0
+        [start_call] = starts.workflow.await_args_list
+        dispatched_chain = start_call.kwargs.get("trigger_chain", ())
+        assert dispatched_chain == [trigger.trigger_id]
+
+        response = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=own_workflow_id,
+            wf_exec_id=start_call.kwargs["wf_exec_id"],
+            trigger_chain=dispatched_chain,
+            summary="Updated by case-triggered workflow",
+            monkeypatch=monkeypatch,
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json()["summary"] == "Updated by case-triggered workflow"
+
+        # Confirm CasesService.update_case emitted a case_updated event without
+        # wf_exec_id (so is_workflow_originated could not have suppressed it).
+        latest_event = await session.scalar(
+            select(CaseEvent)
+            .where(
+                CaseEvent.case_id == test_case.id,
+                CaseEvent.type == CaseEventType.CASE_UPDATED,
+            )
+            .order_by(CaseEvent.surrogate_id.desc())
+        )
+        assert latest_event is not None
+        assert latest_event.data is not None
+        assert latest_event.data.get("new") == "Updated by case-triggered workflow"
+        assert latest_event.data.get("wf_exec_id") is None
+
+        # No second outbox row -> no self-trigger loop.
+        assert await _outbox_count(session) == 0
+
+    async def test_non_case_triggered_workflow_action_updating_case_still_fires(
+        self,
+        session: AsyncSession,
+        svc_role: Role,
+        test_case: Case,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """An action from a run not started by a case trigger (empty chain)
+        still enqueues case trigger outbox rows through the internal router."""
+        trigger = await _add_case_trigger(session, svc_role)
+        assert trigger.workflow_id is not None
+
+        response = await _patch_case_as_executor(
+            session,
+            role=svc_role,
+            case_id=test_case.id,
+            workflow_id=trigger.workflow_id,
+            wf_exec_id=generate_exec_id(WorkflowUUID.new(trigger.workflow_id)),
+            trigger_chain=(),
+            summary="Updated by manual workflow",
+            monkeypatch=monkeypatch,
+        )
+
+        assert response.status_code == 200, response.text
         assert await _outbox_count(session) == 1
 
 
