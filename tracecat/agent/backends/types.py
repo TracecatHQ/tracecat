@@ -19,6 +19,7 @@ from tracecat.agent.types import AgentConfig
 from tracecat.auth.types import Role
 from tracecat.db.models import AgentSession, AgentSessionHistory
 from tracecat.exceptions import TracecatConflictError
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 
 class SessionDispatchUncertain(RuntimeError):
@@ -151,6 +152,9 @@ class SessionWorkflowContext:
     timeout_seconds: int | None = None
     max_requests: int | None = None
     max_tool_calls: int | None = None
+    # Environment the turn's tools resolve secrets from. A workflow agent
+    # action sets its own; chat turns use the default.
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT
     # Where the turn's prompt entered the session, recorded on its history row.
     origin: UserMessageOrigin = UserMessageOrigin.TRACECAT
     # The prompt's author when it is not the role's user: a linked channel sender.

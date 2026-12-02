@@ -13,6 +13,7 @@ from tracecat.dsl.schemas import (
     MaterializedExecutionContext,
     RunContext,
 )
+from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
 from tracecat.secrets.service import SecretsService
@@ -177,17 +178,53 @@ class TestSecretsWithEnvironmentOverride:
 
 
 @pytest.mark.parametrize(
-    ("task_environment", "materialized", "expected"),
+    ("task_environment", "default_environment", "materialized", "expected"),
     [
-        (None, {}, "default"),
-        ("override", {}, "override"),
-        ("  override  ", {}, "override"),
-        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": "from_trigger"}}, "from_trigger"),
+        (None, "default", {}, "default"),
+        (None, "", {}, "default"),
+        (None, "   ", {}, "default"),
+        ("override", "default", {}, "override"),
+        ("  override  ", "default", {}, "override"),
+        (
+            "${{ TRIGGER.env }}",
+            "default",
+            {"TRIGGER": {"env": "from_trigger"}},
+            "from_trigger",
+        ),
+        (
+            "${{ TRIGGER.env }}",
+            "default",
+            {"TRIGGER": {"env": "staging "}},
+            "staging ",
+        ),
     ],
 )
 def test_resolve_environment_task_overrides_default(
     task_environment: str | None,
+    default_environment: str,
     materialized: MaterializedExecutionContext,
     expected: str,
 ) -> None:
-    assert _resolve_environment(task_environment, "default", materialized) == expected
+    assert (
+        _resolve_environment(task_environment, default_environment, materialized)
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("task_environment", "materialized"),
+    [
+        ("", {}),
+        ("   ", {}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {}}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": None}}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": "   "}}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": 123}}),
+    ],
+)
+def test_resolve_environment_rejects_empty_or_non_string_values(
+    task_environment: str,
+    materialized: MaterializedExecutionContext,
+) -> None:
+    with pytest.raises(TracecatValidationError):
+        _resolve_environment(task_environment, "staging", materialized)

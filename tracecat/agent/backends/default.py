@@ -88,6 +88,7 @@ class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
         )
         return AgentWorkflowArgs(
             role=context.role,
+            environment=context.environment,
             harness_type=HarnessType(context.harness_type or self.default_harness),
             agent_args=args,
             title=context.title,

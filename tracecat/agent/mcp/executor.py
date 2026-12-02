@@ -49,6 +49,7 @@ from tracecat.identifiers import WorkflowUUID
 from tracecat.identifiers.workflow import ExecutionUUID
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.storage.object import (
     StoredObject,
     StoredObjectValidator,
@@ -159,6 +160,7 @@ async def execute_action(
         action_name,
         args,
         registry_lock,
+        environment=claims.environment,
         agent_session_id=claims.session_id,
         # Resource tools run internal core actions, never customer tunnels.
         tunnel=None if granted_by else claims.tool_tunnels.get(action_name),
@@ -226,7 +228,7 @@ def build_run_input(
     run_id: UUID | None = None,
     execution_id: UUID | None = None,
     logical_time: datetime | None = None,
-    environment: str = "default",
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     agent_session_id: UUID | None = None,
     tunnel: str | None = None,
 ) -> RunActionInput:

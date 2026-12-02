@@ -37,6 +37,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.logger import logger
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.temporal.errors import raise_application_error_from_classification
 
 _MAX_STORED_ERROR_LENGTH = 2_000
@@ -97,6 +98,7 @@ async def prepare_comment_agent_invocation_activity(
             role=session_service.execution_role,
             config=config,
             tools=_without_comment_reply_actions(prepared_turn.tools),
+            environment=DEFAULT_SECRETS_ENVIRONMENT,
         )
     return PrepareCommentAgentInvocationResult(turn=turn)
 

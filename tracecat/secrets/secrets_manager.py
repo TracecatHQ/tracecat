@@ -135,10 +135,14 @@ def _inject_runtime_aws_external_id(secrets: dict[str, Any]) -> None:
 async def get_action_secrets(
     secret_exprs: builtins.set[str],
     action_secrets: builtins.set[RegistrySecretType],
+    *,
+    environment: str | None = None,
 ) -> dict[str, Any]:
     """Resolve an action's secrets and OAuth tokens."""
     resolved = await resolve_action_secrets(
-        secret_exprs=secret_exprs, action_secrets=action_secrets
+        secret_exprs=secret_exprs,
+        action_secrets=action_secrets,
+        environment=environment,
     )
     return resolved.values
 
@@ -146,8 +150,13 @@ async def get_action_secrets(
 async def resolve_action_secrets(
     secret_exprs: builtins.set[str],
     action_secrets: builtins.set[RegistrySecretType],
+    *,
+    environment: str | None = None,
 ) -> ActionSecrets:
-    """Resolve an action's secrets and OAuth tokens, with the earliest token expiry."""
+    """Resolve an action's secrets and OAuth tokens, with the earliest token expiry.
+
+    Basic secrets come from ``environment`` when given, else the run context.
+    """
     # Handle secrets from the task args
     args_secrets = secret_exprs
     # Get oauth integrations from the action secrets
@@ -217,7 +226,7 @@ async def resolve_action_secrets(
     partial = False
     async with AuthSandbox(
         secrets=all_basic_secrets,
-        environment=get_runtime_env(),
+        environment=environment if environment is not None else get_runtime_env(),
         optional_secrets=optional_basic_secrets,
     ) as sandbox:
         secrets |= sandbox.secrets.copy()
