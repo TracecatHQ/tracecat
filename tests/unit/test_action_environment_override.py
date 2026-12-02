@@ -13,6 +13,7 @@ from tracecat.dsl.schemas import (
     MaterializedExecutionContext,
     RunContext,
 )
+from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
 from tracecat.secrets.service import SecretsService
@@ -191,3 +192,22 @@ def test_resolve_environment_task_overrides_default(
     expected: str,
 ) -> None:
     assert _resolve_environment(task_environment, "default", materialized) == expected
+
+
+@pytest.mark.parametrize(
+    ("task_environment", "materialized"),
+    [
+        ("", {}),
+        ("   ", {}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {}}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": None}}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": "   "}}),
+        ("${{ TRIGGER.env }}", {"TRIGGER": {"env": 123}}),
+    ],
+)
+def test_resolve_environment_rejects_empty_or_non_string_values(
+    task_environment: str,
+    materialized: MaterializedExecutionContext,
+) -> None:
+    with pytest.raises(TracecatValidationError):
+        _resolve_environment(task_environment, "staging", materialized)

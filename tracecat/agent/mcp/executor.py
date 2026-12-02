@@ -47,6 +47,7 @@ from tracecat.identifiers import WorkflowUUID
 from tracecat.identifiers.workflow import ExecutionUUID
 from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.storage.object import (
     StoredObject,
     StoredObjectValidator,
@@ -202,7 +203,7 @@ def build_run_input(
     run_id: UUID | None = None,
     execution_id: UUID | None = None,
     logical_time: datetime | None = None,
-    environment: str = "default",
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     agent_session_id: UUID | None = None,
     tunnel: str | None = None,
 ) -> RunActionInput:

@@ -11,6 +11,7 @@ from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.types import DeferredToolApprovalResult
 from tracecat.auth.types import Role
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.triggers.chain import TriggerChain
 
 
@@ -25,7 +26,7 @@ class AgentWorkflowArgs(BaseModel):
     role: Role
     agent_args: RunAgentArgs
     environment: str = Field(
-        default="default",
+        default=DEFAULT_SECRETS_ENVIRONMENT,
         description="Environment used to resolve secrets for this agent run's tools.",
     )
     # Session metadata

@@ -226,7 +226,7 @@ async def resolve_action_secrets(
     partial = False
     async with AuthSandbox(
         secrets=all_basic_secrets,
-        environment=environment or get_runtime_env(),
+        environment=environment if environment is not None else get_runtime_env(),
         optional_secrets=optional_basic_secrets,
     ) as sandbox:
         secrets |= sandbox.secrets.copy()

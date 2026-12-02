@@ -2120,7 +2120,6 @@ class DurableAgentWorkflow:
         service_role: Role,
         logical_time: datetime,
         tool_tunnels: dict[str, str] | None,
-        environment: str,
     ) -> Any:
         """Run one approved registry tool activity, raced against a user cancel.
 
@@ -2137,7 +2136,7 @@ class DurableAgentWorkflow:
                 service_role=service_role,
                 logical_time=logical_time,
                 agent_session_id=self.session_id,
-                environment=environment,
+                environment=self.environment,
                 tool_tunnels=tool_tunnels,
             )
         )
@@ -2218,7 +2217,6 @@ class DurableAgentWorkflow:
                             service_role=service_role,
                             logical_time=logical_time,
                             tool_tunnels=mcp_build_result.tool_tunnels,
-                            environment=self.environment,
                         ),
                         max_attempts=1,
                         interrupt=lambda: self._cancel_requested,

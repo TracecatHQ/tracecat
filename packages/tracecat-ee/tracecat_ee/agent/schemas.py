@@ -9,6 +9,7 @@ from tracecat.agent.common.types import (
 )
 from tracecat.agent.subagents import AgentSubagentsConfig
 from tracecat.agent.types import OutputType
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 # ``extra="ignore"`` keeps Temporal activity replay working after the legacy
 # ``use_workspace_credentials`` field was dropped — in-flight workflow history
@@ -21,7 +22,7 @@ class AgentActionArgs(BaseModel):
     model_config = _BASE_CONFIG
 
     user_prompt: str
-    environment: str = "default"
+    environment: str = Field(default=DEFAULT_SECRETS_ENVIRONMENT)
     model_name: str
     model_provider: str
     catalog_id: uuid.UUID | None = None
@@ -90,7 +91,7 @@ class PresetAgentActionArgs(BaseModel):
     preset: str
     preset_version: int | None = None
     user_prompt: str
-    environment: str = "default"
+    environment: str = Field(default=DEFAULT_SECRETS_ENVIRONMENT)
     actions: list[str] | None = None
     instructions: str | None = None
     output_type: OutputType | None = None

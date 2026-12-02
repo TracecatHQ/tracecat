@@ -4,7 +4,9 @@ import asyncio
 import concurrent.futures
 import os
 import threading
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Never, cast
 
 import dateparser
@@ -14,7 +16,6 @@ from temporalio.exceptions import ApplicationError
 from tracecat_ee.agent.schemas import AgentActionArgs, PresetAgentActionArgs
 from tracecat_registry import secrets as registry_secrets
 from tracecat_registry.integrations.agents.slack import (
-    PreparedSlackbotPrompt,
     SlackbotContext,
     finalize_slackbot,
     prepare_slackbot,
@@ -81,6 +82,7 @@ from tracecat.runtime.errors import (
     RuntimeErrorOwner,
 )
 from tracecat.secrets import secrets_manager
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.storage.collection import (
     materialize_collection_values,
     store_collection,
@@ -300,9 +302,19 @@ async def _resolve_mcp_integrations(
     return servers or []
 
 
+@dataclass(frozen=True, slots=True)
+class _EvaluatedAgentArgs:
+    """Evaluated agent action arguments paired with their resolved environment."""
+
+    args: dict[str, Any]
+    environment: str
+
+
 async def _slackbot_secret_context(
     *, role: Role, registry_lock: RegistryLock | None, environment: str
 ) -> dict[str, str]:
+    if not environment or not environment.strip():
+        raise TracecatValidationError("Action environment must be a non-empty string")
     if registry_lock is None:
         raise ApplicationError(
             "Registry lock is required for the Slackbot interface",
@@ -341,46 +353,19 @@ async def _slackbot_secret_context(
     return {"SLACK_BOT_TOKEN": token}
 
 
-async def _prepare_slackbot_agent_action(
-    evaled_args: dict[str, Any],
-    *,
-    input: BuildAgentArgsActivityInput,
-    environment: str,
-) -> PreparedSlackbotPrompt:
+@asynccontextmanager
+async def _slackbot_secret_scope(
+    *, role: Role, registry_lock: RegistryLock | None, environment: str
+) -> AsyncIterator[None]:
+    """Bind the resolved Slackbot secret context for the duration of a call."""
     secret_context = await _slackbot_secret_context(
-        role=input.role,
-        registry_lock=input.registry_lock,
+        role=role,
+        registry_lock=registry_lock,
         environment=environment,
     )
     token = registry_secrets.set_context(secret_context)
     try:
-        return await prepare_slackbot(
-            event=evaled_args.get("event"),
-            prompt=evaled_args["prompt"],
-            instructions=evaled_args["instructions"],
-            channel_id=evaled_args["channel_id"],
-            actions=evaled_args.get("actions"),
-            limit_messages=evaled_args.get("limit_messages", 5),
-        )
-    finally:
-        registry_secrets.reset_context(token)
-
-
-async def _finalize_slackbot_action(
-    context: SlackbotContext,
-    *,
-    succeeded: bool,
-    input: BuildAgentArgsActivityInput | FinalizeSlackbotActivityInput,
-    environment: str,
-) -> None:
-    secret_context = await _slackbot_secret_context(
-        role=input.role,
-        registry_lock=input.registry_lock,
-        environment=environment,
-    )
-    token = registry_secrets.set_context(secret_context)
-    try:
-        await finalize_slackbot(context, succeeded=succeeded)
+        yield
     finally:
         registry_secrets.reset_context(token)
 
@@ -420,8 +405,14 @@ def _resolve_environment(
         return default_environment
     env = task_environment.strip()
     if is_template_only(env):
-        expr = TemplateExpression(env, operand=materialized)
-        return expr.result()
+        resolved = TemplateExpression(env, operand=materialized).result()
+        if not isinstance(resolved, str) or not resolved.strip():
+            raise TracecatValidationError(
+                "Action environment expression must resolve to a non-empty string"
+            )
+        return resolved.strip()
+    if not env:
+        raise TracecatValidationError("Action environment must be a non-empty string")
     return env
 
 
@@ -499,7 +490,7 @@ class FinalizeSlackbotActivityInput(BaseModel):
     registry_lock: RegistryLock
     context: SlackbotContext
     succeeded: bool
-    environment: str = "default"
+    environment: str = Field(default=DEFAULT_SECRETS_ENVIRONMENT)
 
 
 class EvaluateTemplatedObjectActivityInput(BaseModel):
@@ -1162,10 +1153,9 @@ class DSLActivities:
     ) -> AgentActionArgs:
         """Build AgentActionArgs via the shared _evaluate_agent_args helper."""
         with activity_error_boundary(_agent_preparation_error_classification):
-            evaled_args, environment = await _evaluate_agent_args(input)
-            await _apply_mcp_servers(evaled_args, input=input)
-            evaled_args["environment"] = environment
-            return AgentActionArgs(**evaled_args)
+            evaluated = await _evaluate_agent_args(input)
+            await _apply_mcp_servers(evaluated.args, input=input)
+            return AgentActionArgs(**evaluated.args, environment=evaluated.environment)
 
     @staticmethod
     @activity.defn
@@ -1174,48 +1164,55 @@ class DSLActivities:
     ) -> PreparedSlackbot:
         """Build Slackbot agent args and the Slack context for finalization."""
         with activity_error_boundary(_agent_preparation_error_classification):
-            evaled_args, environment = await _evaluate_agent_args(input)
-            prepared = await _prepare_slackbot_agent_action(
-                evaled_args, input=input, environment=environment
-            )
-            try:
-                for key in ("event", "prompt", "channel_id", "limit_messages"):
-                    evaled_args.pop(key, None)
-                evaled_args["user_prompt"] = prepared.user_prompt
-                evaled_args["instructions"] = prepared.instructions
-                evaled_args["actions"] = prepared.actions
-                await _apply_mcp_servers(evaled_args, input=input)
-                evaled_args["environment"] = environment
-                return PreparedSlackbot(
-                    args=AgentActionArgs(**evaled_args),
-                    context=prepared.context,
+            evaluated = await _evaluate_agent_args(input)
+            evaled_args = evaluated.args
+            async with _slackbot_secret_scope(
+                role=input.role,
+                registry_lock=input.registry_lock,
+                environment=evaluated.environment,
+            ):
+                prepared = await prepare_slackbot(
+                    event=evaled_args.get("event"),
+                    prompt=evaled_args["prompt"],
+                    instructions=evaled_args["instructions"],
+                    channel_id=evaled_args["channel_id"],
+                    actions=evaled_args.get("actions"),
+                    limit_messages=evaled_args.get("limit_messages", 5),
                 )
-            except BaseException:
-                # Slack was already acked; clear it even on cancellation.
                 try:
-                    await _finalize_slackbot_action(
-                        prepared.context,
-                        succeeded=False,
-                        input=input,
-                        environment=environment,
+                    for key in ("event", "prompt", "channel_id", "limit_messages"):
+                        evaled_args.pop(key, None)
+                    evaled_args["user_prompt"] = prepared.user_prompt
+                    evaled_args["instructions"] = prepared.instructions
+                    evaled_args["actions"] = prepared.actions
+                    await _apply_mcp_servers(evaled_args, input=input)
+                    return PreparedSlackbot(
+                        args=AgentActionArgs(
+                            **evaled_args, environment=evaluated.environment
+                        ),
+                        context=prepared.context,
                     )
-                except Exception as exc:
-                    logger.warning(
-                        "Slack cleanup after prep failure failed", error=str(exc)
-                    )
-                raise
+                except BaseException:
+                    # Slack was already acked; clear it even on cancellation.
+                    try:
+                        await finalize_slackbot(prepared.context, succeeded=False)
+                    except Exception as exc:
+                        logger.warning(
+                            "Slack cleanup after prep failure failed", error=str(exc)
+                        )
+                    raise
 
     @staticmethod
     @activity.defn
     async def finalize_slackbot_activity(
         input: FinalizeSlackbotActivityInput,
     ) -> None:
-        await _finalize_slackbot_action(
-            input.context,
-            succeeded=input.succeeded,
-            input=input,
+        async with _slackbot_secret_scope(
+            role=input.role,
+            registry_lock=input.registry_lock,
             environment=input.environment,
-        )
+        ):
+            await finalize_slackbot(input.context, succeeded=input.succeeded)
 
     @staticmethod
     @activity.defn
@@ -1224,9 +1221,10 @@ class DSLActivities:
     ) -> PresetAgentActionArgs:
         """Build PresetAgentActionArgs via the shared _evaluate_agent_args helper."""
         with activity_error_boundary(_agent_preparation_error_classification):
-            evaled_args, environment = await _evaluate_agent_args(input)
-            evaled_args["environment"] = environment
-            return PresetAgentActionArgs(**evaled_args)
+            evaluated = await _evaluate_agent_args(input)
+            return PresetAgentActionArgs(
+                **evaluated.args, environment=evaluated.environment
+            )
 
     @staticmethod
     @activity.defn
@@ -1341,7 +1339,7 @@ class DSLActivities:
 
 async def _evaluate_agent_args(
     input: BuildAgentArgsActivityInput,
-) -> tuple[dict[str, Any], str]:
+) -> _EvaluatedAgentArgs:
     """Resolve environment and VARS, materialize the operand, and evaluate templated args."""
     operand = input.operand
     materialized = await materialize_context(operand)
@@ -1365,7 +1363,9 @@ async def _evaluate_agent_args(
     evaluated_args = await asyncio.to_thread(
         eval_templated_object, args, operand=materialized
     )
-    return evaluated_args, environment
+    # Action args must never override the server-resolved environment.
+    evaluated_args.pop("environment", None)
+    return _EvaluatedAgentArgs(args=evaluated_args, environment=environment)
 
 
 def _subflow_error_classification(error: Exception) -> RuntimeErrorClassification:

@@ -304,13 +304,47 @@ class TestBuildAgentArgsActivity:
             new_callable=AsyncMock,
             return_value={"models": {"claude": "claude-sonnet-4-5-20250929"}},
         ) as mock_get_vars:
-            await DSLActivities.build_agent_args_activity(input)
+            result = await DSLActivities.build_agent_args_activity(input)
 
         mock_get_vars.assert_called_once_with(
             variable_exprs={"models"},
             environment="staging",
             role=role,
         )
+        assert result.environment == "staging"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("preset", [False, True], ids=["agent", "preset-agent"])
+    async def test_action_args_cannot_override_resolved_environment(
+        self, role: Role, preset: bool
+    ):
+        """An environment key in action args must not override the resolved environment."""
+        args = (
+            {"preset": "my-preset", "user_prompt": "Hello", "environment": "prod"}
+            if preset
+            else {
+                "user_prompt": "Hello",
+                "model_name": "claude-sonnet-4-5-20250929",
+                "model_provider": "anthropic",
+                "environment": "prod",
+            }
+        )
+        input = BuildAgentArgsActivityInput(
+            args=args,
+            operand=_make_context(),
+            role=role,
+            task_environment=None,
+            default_environment="staging",
+        )
+        build_activity = (
+            DSLActivities.build_preset_agent_args_activity
+            if preset
+            else DSLActivities.build_agent_args_activity
+        )
+
+        result = await build_activity(input)
+
+        assert result.environment == "staging"
 
     @pytest.mark.anyio
     async def test_preserves_enable_thinking_flag(self, role: Role):

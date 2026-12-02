@@ -1058,17 +1058,19 @@ def test_build_approved_tool_run_input_is_deterministic() -> None:
         execution_id=execution_id,
         logical_time=logical_time,
         agent_session_id=agent_session_id,
-        environment="default",
+        environment="environment_a",
     )
 
     assert result.task.action == "core_http_request"
     assert result.task.args == {"url": "https://example.com"}
+    assert result.task.environment is None
     assert result.run_context.wf_id == WorkflowUUID.from_uuid(workflow_id)
     assert result.run_context.wf_run_id == run_id
     assert (
         result.run_context.wf_exec_id
         == f"{WorkflowUUID.from_uuid(workflow_id).short()}/{ExecutionUUID.from_uuid(execution_id).short()}"
     )
+    assert result.run_context.environment == "environment_a"
     assert result.run_context.logical_time == logical_time
     assert result.agent_session_id == agent_session_id
 

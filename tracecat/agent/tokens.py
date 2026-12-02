@@ -28,6 +28,7 @@ from tracecat.agent.mcp.utils import canonical_mcp_tool_name
 from tracecat.auth.secrets import get_service_key
 from tracecat.identifiers import OrganizationID, UserID, WorkspaceID
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
 # -----------------------------------------------------------------------------
 # MCP Token (for tool execution)
@@ -114,7 +115,7 @@ class MCPTokenClaims(BaseModel):
     """Optional parent durable agent run ID for correlation."""
     organization_id: OrganizationID
     """Organization UUID for authorization context."""
-    environment: str = "default"
+    environment: str = Field(default=DEFAULT_SECRETS_ENVIRONMENT)
     """Environment used to resolve secrets for registry tool execution."""
     allowed_actions: list[str]
     """Set of allowed action names (e.g., {"tools.slack.post_message", "core.http_request"})."""
@@ -160,7 +161,7 @@ def mint_mcp_token(
     allowed_actions: list[str],
     session_id: uuid.UUID,
     registry_lock: RegistryLock,
-    environment: str = "default",
+    environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     deferred_actions: list[str] | None = None,
     user_id: UserID | None = None,
     parent_agent_workflow_id: str | None = None,
