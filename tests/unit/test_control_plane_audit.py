@@ -222,7 +222,9 @@ async def _workflow_update(mp: pytest.MonkeyPatch, role: Role):
     workflow_id = WorkflowUUID.new_uuid4()
     session = _session()
     session.execute.return_value = SimpleNamespace(
-        scalar_one=MagicMock(return_value=SimpleNamespace(id=workflow_id))
+        scalar_one=MagicMock(
+            return_value=SimpleNamespace(id=workflow_id, status="offline")
+        )
     )
     service = WorkflowsManagementService(cast(Any, session), role=role)
     await service.update_workflow(workflow_id, WorkflowUpdate(status="online"))
