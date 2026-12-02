@@ -102,7 +102,10 @@ from tracecat.workflow.actions.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.enums import WorkflowEventType
-from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.service import (
+    WorkflowEventsService,
+    changed_workflow_fields,
+)
 from tracecat.workflow.executions.enums import ExecutionType, TriggerType
 from tracecat.workflow.executions.rerun import (
     WorkflowRerunPlan,
@@ -668,15 +671,17 @@ class WorkflowsManagementService(BaseWorkspaceService):
         if "expects" in set_fields:
             workflow.expects_order = expects_key_order(set_fields["expects"])
 
+        changed = changed_workflow_fields(workflow, set_fields)
         for key, value in set_fields.items():
             # Safe because params has been validated
             setattr(workflow, key, value)
         self.session.add(workflow)
-        WorkflowEventsService(self.session, role=self.role).add_event(
-            workflow_uuid,
-            WorkflowEventType.WORKFLOW_UPDATED,
-            {"changed_fields": sorted(set_fields)},
-        )
+        if changed:
+            WorkflowEventsService(self.session, role=self.role).add_event(
+                workflow_uuid,
+                WorkflowEventType.WORKFLOW_UPDATED,
+                {"changed_fields": changed},
+            )
         await self.session.commit()
         await self.session.refresh(workflow)
         return workflow

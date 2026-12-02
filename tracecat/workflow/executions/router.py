@@ -1063,6 +1063,12 @@ async def create_workflow_execution_view(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow execution not found",
         )
+    exec_service = await WorkflowExecutionsService.connect(role=role)
+    if await exec_service.get_execution(execution_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workflow execution not found",
+        )
     event = await WorkflowEventsService(session, role=role).record_run_viewed(
         wf_id, execution_id
     )

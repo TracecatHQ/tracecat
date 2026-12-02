@@ -451,7 +451,12 @@ from tracecat.workflow.case_triggers.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
+from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workflow.events.schemas import WorkflowActivity
+from tracecat.workflow.events.service import (
+    WorkflowEventsService,
+    changed_workflow_fields,
+)
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
@@ -2581,6 +2586,12 @@ async def _apply_workflow_yaml_update(
         )
 
     update_data = update_params.model_dump(exclude_unset=True)
+    if changed := changed_workflow_fields(workflow, update_data):
+        WorkflowEventsService(service.session, role=role).add_event(
+            workflow_id,
+            WorkflowEventType.WORKFLOW_UPDATED,
+            {"changed_fields": changed},
+        )
     if update_data:
         for key, value in update_data.items():
             setattr(workflow, key, value)
