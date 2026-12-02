@@ -45,6 +45,8 @@ class ExecutorTokenPayload(BaseModel):
     execution_origin: ExecutionOrigin | None = None
     root_action: str | None = None
     agent_session_id: SessionID | None = None
+    tool_call_id: str | None = None
+    """The model's tool call ID for an agent tool call; None otherwise."""
     wf_id: str
     wf_exec_id: str
     trigger_chain: TriggerChain = Field(default_factory=list)
@@ -60,6 +62,8 @@ class ExecutorTokenPayload(BaseModel):
             raise ValueError(
                 "agent_session_id requires the tracecat-mcp agent execution origin"
             )
+        if self.tool_call_id is not None and self.agent_session_id is None:
+            raise ValueError("tool_call_id requires agent_session_id")
         return self
 
 
@@ -71,6 +75,7 @@ def mint_executor_token(
     execution_origin: ExecutionOrigin | None = None,
     root_action: str | None = None,
     agent_session_id: SessionID | None = None,
+    tool_call_id: str | None = None,
     wf_id: str,
     wf_exec_id: str,
     ttl_seconds: int | None = None,
@@ -80,7 +85,8 @@ def mint_executor_token(
 
     ``trigger_chain`` is the run's trigger chain, carried as a claim so the
     API handling the action's calls can read it; the token is signed, so the
-    action cannot change it.
+    action cannot change it. ``tool_call_id`` names the agent tool call that
+    runs the action, so a change it makes can be traced to that call.
     """
     if agent_session_id is not None and (
         execution_origin != "agent" or service_id != "tracecat-mcp"
@@ -88,6 +94,8 @@ def mint_executor_token(
         raise ValueError(
             "agent_session_id requires the tracecat-mcp agent execution origin"
         )
+    if tool_call_id is not None and agent_session_id is None:
+        raise ValueError("tool_call_id requires agent_session_id")
     if len(trigger_chain) > TRIGGER_CHAIN_MAX_LENGTH:
         raise TriggerChainTooLongError(
             f"A trigger chain holds at most {TRIGGER_CHAIN_MAX_LENGTH} triggers"
@@ -113,6 +121,8 @@ def mint_executor_token(
         payload["root_action"] = root_action
     if agent_session_id is not None:
         payload["agent_session_id"] = str(agent_session_id)
+    if tool_call_id is not None:
+        payload["tool_call_id"] = tool_call_id
     if trigger_chain:
         payload["trigger_chain"] = [str(trigger_id) for trigger_id in trigger_chain]
 

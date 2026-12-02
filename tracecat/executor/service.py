@@ -161,17 +161,17 @@ def _mint_action_executor_token(input: RunActionInput, role: Role) -> str:
     if role.workspace_id is None:
         raise ValueError("workspace_id is required for action execution")
     execution_origin = _execution_origin_for_role(role)
+    agent_session_id = input.agent_session_id if execution_origin == "agent" else None
     return mint_executor_token(
         workspace_id=role.workspace_id,
         user_id=role.user_id,
         service_id=role.service_id,
         execution_origin=execution_origin,
         root_action=input.task.action,
-        agent_session_id=(
-            input.agent_session_id if execution_origin == "agent" else None
-        ),
+        agent_session_id=agent_session_id,
+        tool_call_id=input.tool_call_id if agent_session_id is not None else None,
         wf_id=str(input.run_context.wf_id),
-        wf_exec_id=str(input.run_context.wf_run_id),
+        wf_exec_id=str(input.run_context.wf_exec_id),
         ttl_seconds=_action_token_ttl_seconds(input),
         trigger_chain=input.run_context.trigger_chain,
     )

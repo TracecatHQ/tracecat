@@ -50,7 +50,13 @@ from tracecat.auth.users import (
 from tracecat.authz.controls import has_scope
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.authz.service import workspace_membership_exists
-from tracecat.contexts import ctx_agent_session_id, ctx_role, ctx_trigger_chain
+from tracecat.contexts import (
+    ExecutorProvenance,
+    ctx_agent_session_id,
+    ctx_executor_provenance,
+    ctx_role,
+    ctx_trigger_chain,
+)
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.engine import AuthSession, get_async_session_auth_context_manager
 from tracecat.db.models import (
@@ -778,6 +784,15 @@ async def _authenticate_executor(
 
     ctx_agent_session_id.set(token_payload.agent_session_id)
     ctx_trigger_chain.set(tuple(token_payload.trigger_chain))
+    ctx_executor_provenance.set(
+        ExecutorProvenance(
+            wf_id=token_payload.wf_id,
+            wf_exec_id=token_payload.wf_exec_id,
+            execution_origin=token_payload.execution_origin,
+            agent_session_id=token_payload.agent_session_id,
+            tool_call_id=token_payload.tool_call_id,
+        )
+    )
     return role
 
 
@@ -834,6 +849,7 @@ async def _role_dependency(
     # repopulate these values below.
     ctx_agent_session_id.set(None)
     ctx_trigger_chain.set(())
+    ctx_executor_provenance.set(None)
 
     # Dispatch to appropriate auth handler
     role: Role | None = None
@@ -1532,6 +1548,7 @@ async def authenticated_user_only(
     """
     ctx_agent_session_id.set(None)
     ctx_trigger_chain.set(())
+    ctx_executor_provenance.set(None)
     role = Role(
         type="user",
         user_id=user.id,

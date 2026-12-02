@@ -23,12 +23,20 @@ from tracecat.cases.enums import (
     CaseEventType,
 )
 from tracecat.cases.event_schemas import (
+    AssigneeChangedEventRead,
+    CaseEventActor,
+    CaseEventRead,
     CaseEventVariant,
     CaseViewedEvent,
+    CommentDeletedEventRead,
+    CommentReplyDeletedEventRead,
+    TaskAssigneeChangedEventRead,
 )
 from tracecat.cases.triggers.outbox import enqueue_case_trigger, enqueue_case_triggers
 from tracecat.cases.triggers.types import CaseCommentWorkflowTrigger
-from tracecat.db.models import Case, CaseEvent
+from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.service import ChangeSetService
+from tracecat.db.models import Case, CaseEvent, ChangeSet
 from tracecat.service import BaseWorkspaceService
 
 CASE_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
@@ -58,6 +66,7 @@ class CaseEventsService(BaseWorkspaceService):
             session=self.session,
             role=self.role,
         )
+        self.change_sets = ChangeSetService(session=self.session, role=self.role)
 
     async def list_events(self, case: Case) -> Sequence[CaseEvent]:
         """List all events for a case."""
@@ -71,6 +80,43 @@ class CaseEventsService(BaseWorkspaceService):
         )
         result = await self.session.execute(statement)
         return result.scalars().all()
+
+    async def list_event_reads(
+        self, case: Case
+    ) -> tuple[list[CaseEventRead], set[uuid.UUID]]:
+        """List a case's events with their actors, for API and MCP responses.
+
+        Returns:
+            The events, newest first, and the IDs of every user they mention
+            (actors, people they ran on behalf of, assignees, comment authors).
+        """
+        db_events = await self.list_events(case)
+        change_sets = await self.change_sets.get_many(
+            [e.change_set_id for e in db_events if e.change_set_id is not None]
+        )
+        user_ids: set[uuid.UUID] = set()
+        events: list[CaseEventRead] = []
+        for db_evt in db_events:
+            change_set = (
+                change_sets.get(db_evt.change_set_id)
+                if db_evt.change_set_id is not None
+                else None
+            )
+            actor = _event_actor(db_evt, change_set)
+            evt = CaseEventRead.model_validate(
+                {
+                    "type": db_evt.type,
+                    "user_id": db_evt.user_id,
+                    "created_at": db_evt.created_at,
+                    "actor": actor,
+                    **db_evt.data,
+                }
+            )
+            user_ids.update(_referenced_user_ids(evt))
+            if actor.on_behalf_of_user_id is not None:
+                user_ids.add(actor.on_behalf_of_user_id)
+            events.append(evt)
+        return events, user_ids
 
     async def create_event(
         self,
@@ -96,6 +142,7 @@ class CaseEventsService(BaseWorkspaceService):
             type=event.type,
             data=event.model_dump(exclude={"type"}, mode="json"),
             user_id=None if system_generated else self.role.user_id,
+            change_set_id=await self.change_sets.current_id(system=system_generated),
         )
         self.session.add(db_event)
         await self.session.flush()
@@ -147,6 +194,7 @@ class CaseEventsService(BaseWorkspaceService):
         """
         if not items:
             return []
+        change_set_id = await self.change_sets.current_id()
         db_events = [
             CaseEvent(
                 workspace_id=self.workspace_id,
@@ -154,6 +202,7 @@ class CaseEventsService(BaseWorkspaceService):
                 type=event.type,
                 data=event.model_dump(exclude={"type"}, mode="json"),
                 user_id=self.role.user_id,
+                change_set_id=change_set_id,
             )
             for case, event in items
         ]
@@ -214,3 +263,50 @@ class CaseEventsService(BaseWorkspaceService):
                 return None
 
         return await self.create_event(case=case, event=CaseViewedEvent())
+
+
+def _event_actor(event: CaseEvent, change_set: ChangeSet | None) -> CaseEventActor:
+    """The actor of an event, from its change set or, for older events, its user."""
+    if change_set is None:
+        return CaseEventActor(
+            actor_type=(
+                ChangeActorType.USER
+                if event.user_id is not None
+                else ChangeActorType.UNKNOWN
+            ),
+            actor_id=event.user_id,
+            on_behalf_of_user_id=event.user_id,
+        )
+    return CaseEventActor(
+        actor_type=change_set.actor_type,
+        actor_id=change_set.actor_id,
+        on_behalf_of_user_id=change_set.on_behalf_of_user_id,
+        channel=change_set.channel,
+        wf_id=change_set.wf_id,
+        wf_exec_id=change_set.wf_exec_id,
+        agent_session_id=change_set.agent_session_id,
+        agent_preset_id=change_set.agent_preset_id,
+        agent_preset_version_id=change_set.agent_preset_version_id,
+        tool_call_id=change_set.tool_call_id,
+    )
+
+
+def _referenced_user_ids(evt: CaseEventRead) -> set[uuid.UUID]:
+    """User IDs an event names in its own fields."""
+    user_ids: set[uuid.UUID] = set()
+    match evt.root:
+        case (
+            AssigneeChangedEventRead(old=old, new=new)
+            | TaskAssigneeChangedEventRead(old=old, new=new)
+        ):
+            user_ids.update(uid for uid in (old, new) if uid is not None)
+        case (
+            CommentDeletedEventRead(author_id=author_id)
+            | CommentReplyDeletedEventRead(author_id=author_id)
+        ) if author_id is not None:
+            user_ids.add(author_id)
+        case _:
+            pass
+    if evt.root.user_id is not None:
+        user_ids.add(evt.root.user_id)
+    return user_ids
