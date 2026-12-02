@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod"
+import type { Editor } from "@tiptap/react"
 import { Loader2Icon, PencilIcon, SaveIcon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useForm } from "react-hook-form"
@@ -19,12 +20,15 @@ interface CasePanelDescriptionProps {
   caseData: CaseRead
   updateCase: (caseData: CaseUpdate) => Promise<unknown>
   compact?: boolean
+  /** Receives the editor instance (or `null` when it unmounts). */
+  onEditorReady?: (editor: Editor | null) => void
 }
 
 export function CasePanelDescription({
   caseData,
   updateCase,
   compact = false,
+  onEditorReady,
 }: CasePanelDescriptionProps) {
   const [isMacPlatform, setIsMacPlatform] = useState(false)
   const workspaceId = useWorkspaceId()
@@ -174,6 +178,7 @@ export function CasePanelDescription({
                     onBlur={handleBlur}
                     toolbarStatus={toolbarStatus}
                     imageTarget={{ caseId: caseData.id, workspaceId }}
+                    onEditorReady={onEditorReady}
                   />
                 </FormControl>
               </FormItem>

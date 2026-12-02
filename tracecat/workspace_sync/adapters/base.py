@@ -61,6 +61,7 @@ type WorkspaceSpecField = Literal[
     "case_durations",
     "variables",
     "secret_metadata",
+    "response_actions",
 ]
 
 

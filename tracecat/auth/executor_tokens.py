@@ -1,15 +1,22 @@
 from __future__ import annotations
 
+import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Self
 
 import jwt
 from jwt import PyJWTError
-from pydantic import BaseModel, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from tracecat import config
 from tracecat.auth.secrets import get_service_key
 from tracecat.identifiers import InternalServiceID, SessionID, UserID, WorkspaceID
+from tracecat.triggers.chain import (
+    TRIGGER_CHAIN_MAX_LENGTH,
+    TriggerChain,
+    TriggerChainTooLongError,
+)
 
 ExecutionOrigin = Literal["agent", "workflow"]
 """Trusted entry point that initiated an executor action."""
@@ -40,6 +47,9 @@ class ExecutorTokenPayload(BaseModel):
     agent_session_id: SessionID | None = None
     wf_id: str
     wf_exec_id: str
+    trigger_chain: TriggerChain = Field(default_factory=list)
+    """The run's trigger chain (``tracecat.triggers.chain``). The claim is
+    absent when the chain is empty; more than the maximum fails verification."""
 
     @model_validator(mode="after")
     def validate_agent_session_provenance(self) -> Self:
@@ -64,13 +74,23 @@ def mint_executor_token(
     wf_id: str,
     wf_exec_id: str,
     ttl_seconds: int | None = None,
+    trigger_chain: Sequence[uuid.UUID] = (),
 ) -> str:
-    """Create a signed executor JWT scoped to a specific workflow execution."""
+    """Create a signed executor JWT scoped to a specific workflow execution.
+
+    ``trigger_chain`` is the run's trigger chain, carried as a claim so the
+    API handling the action's calls can read it; the token is signed, so the
+    action cannot change it.
+    """
     if agent_session_id is not None and (
         execution_origin != "agent" or service_id != "tracecat-mcp"
     ):
         raise ValueError(
             "agent_session_id requires the tracecat-mcp agent execution origin"
+        )
+    if len(trigger_chain) > TRIGGER_CHAIN_MAX_LENGTH:
+        raise TriggerChainTooLongError(
+            f"A trigger chain holds at most {TRIGGER_CHAIN_MAX_LENGTH} triggers"
         )
 
     now = datetime.now(UTC)
@@ -93,6 +113,8 @@ def mint_executor_token(
         payload["root_action"] = root_action
     if agent_session_id is not None:
         payload["agent_session_id"] = str(agent_session_id)
+    if trigger_chain:
+        payload["trigger_chain"] = [str(trigger_id) for trigger_id in trigger_chain]
 
     return jwt.encode(payload, get_service_key(), algorithm="HS256")
 

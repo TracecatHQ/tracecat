@@ -14,7 +14,6 @@ class Entitlement(StrEnum):
     SERVICE_ACCOUNTS = "service_accounts"
     WORKSPACE_CHAT = "workspace_chat"
     MULTI_WORKSPACE = "multi_workspace"
-    WATCHTOWER = "watchtower"
     EXTERNAL_SECRET_STORES = "external_secret_stores"
     AGENT_CHANNELS = "agent_channels"
     SEMANTIC_SEARCH = "semantic_search"
@@ -23,3 +22,17 @@ class Entitlement(StrEnum):
     AGENT_RUNTIME_PREVIEW = "agent_runtime_preview"
     AGENT_RUNTIME_WORKFLOWS = "agent_runtime_workflows"
     AGENT_CHANNELS_PREVIEW = "agent_channels_preview"
+    OBJECT_TRIGGERS = "object_triggers"
+    TRIGGER_TARGETS = "trigger_targets"
+    TABLE_TRIGGERS = "table_triggers"
+    CUSTOM_BRANDING = "custom_branding"
+    CUSTOM_VIEWS = "custom_views"
+
+
+class ConcurrencyLimitName(StrEnum):
+    """Per-organization concurrency limits, named after their tier fields."""
+
+    MAX_CONCURRENT_WORKFLOWS = "max_concurrent_workflows"
+    MAX_CONCURRENT_ACTIONS = "max_concurrent_actions"
+    MAX_CONCURRENT_TOOL_CALLS = "max_concurrent_tool_calls"
+    MAX_CONCURRENT_AGENT_TURNS = "max_concurrent_agent_turns"

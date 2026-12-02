@@ -7,11 +7,14 @@ dispatched from DSL workflows.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
+from datetime import timedelta
+from typing import Any, Final
 
+from opentelemetry import metrics
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, is_cancelled_exception
+from temporalio.service import RPCError, RPCStatusCode
 from tenacity import (
     AsyncRetrying,
     retry_if_exception_type,
@@ -20,6 +23,15 @@ from tenacity import (
 )
 
 from tracecat import config
+from tracecat.admission import gate
+from tracecat.admission.gate import Lease, NotAdmittedError
+from tracecat.admission.leases import Waiter
+from tracecat.admission.types import (
+    ADMISSION_ACK_SIGNAL,
+    ADMISSION_WAKE_SIGNAL,
+    ConcurrencyResource,
+    NotAdmitted,
+)
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
 from tracecat.contexts import ctx_logger, ctx_role, ctx_run
@@ -52,21 +64,137 @@ from tracecat.temporal.errors import (
     raise_application_error_from_classification,
 )
 
+_METER = metrics.get_meter("tracecat.executor")
+_ACTIONS = _METER.create_counter(
+    "executor.actions",
+    description=(
+        "Action activity attempts that returned or failed on this executor; "
+        "Temporal retries count again."
+    ),
+)
 
-async def _heartbeat_loop(interval: int, task_ref: str, action_name: str) -> None:
-    """Send periodic heartbeats to Temporal until cancelled.
+LEASE_RENEW_INTERVAL_SECONDS: Final = 30
+"""Longest gap between lease renewals; well under the 90 s lease expiry."""
+
+ADMISSION_ACK_TIMEOUT_SECONDS: Final = 2.0
+"""Ceiling for the admission signal; the run falls back to probe completion."""
+
+ADMISSION_WAKE_TIMEOUT_SECONDS: Final = 2.0
+"""Ceiling for waking a blocked run; the run falls back to its backoff timer."""
+
+ADMISSION_WAKE_MAX_SKIPS: Final = 3
+"""Closed runs a wake skips, popping the next waiter each time, before giving up."""
+
+
+async def _heartbeat_loop(
+    interval: float,
+    task_ref: str,
+    action_name: str,
+    *,
+    send_heartbeats: bool = True,
+    renew: Callable[[], Awaitable[None]] | None = None,
+) -> None:
+    """Send periodic heartbeats to Temporal, and renew a lease, until cancelled.
 
     Runs as a background asyncio task alongside the long-running
     dispatch_action() call. Cancelled by the caller when dispatch completes.
+    Each tick heartbeats first, so a slow renewal never delays a heartbeat.
+    ``renew`` must not raise.
     """
-    elapsed = 0
+    elapsed = 0.0
     try:
         while True:
             await asyncio.sleep(interval)
             elapsed += interval
-            activity.heartbeat(f"{action_name} ({task_ref}): {elapsed}s elapsed")
+            if send_heartbeats:
+                activity.heartbeat(f"{action_name} ({task_ref}): {elapsed:g}s elapsed")
+            if renew is not None:
+                await renew()
     except asyncio.CancelledError:
         pass
+
+
+async def _ack_admission(info: activity.Info) -> None:
+    """Tell a waiting run that its probe was admitted. Never raises."""
+    if not info.workflow_id:
+        return
+    try:
+        handle = activity.client().get_workflow_handle(
+            info.workflow_id, run_id=info.workflow_run_id
+        )
+        async with asyncio.timeout(ADMISSION_ACK_TIMEOUT_SECONDS):
+            await handle.signal(ADMISSION_ACK_SIGNAL, info.activity_id)
+    except Exception as e:
+        logger.warning(
+            "concurrency.ack_failed",
+            workflow_id=info.workflow_id,
+            activity_id=info.activity_id,
+            error=str(e),
+        )
+
+
+def _waiter(info: activity.Info) -> Waiter | None:
+    """This attempt's run, to queue for a wake if it isn't admitted."""
+    if not info.workflow_id or not info.workflow_run_id:
+        return None
+    return Waiter(workflow_id=info.workflow_id, run_id=info.workflow_run_id)
+
+
+async def _wake_waiter(lease: Lease, waiter: Waiter) -> None:
+    """Signal a run blocked at the limit that this release freed units. Never raises.
+
+    A run that has closed is skipped for the next waiter. Any other failure
+    leaves the wake to the run's own backoff timer.
+    """
+    skips = 0
+    try:
+        async with asyncio.timeout(ADMISSION_WAKE_TIMEOUT_SECONDS):
+            while True:
+                handle = activity.client().get_workflow_handle(
+                    waiter.workflow_id, run_id=waiter.run_id
+                )
+                try:
+                    await handle.signal(ADMISSION_WAKE_SIGNAL)
+                    return
+                except RPCError as e:
+                    # Closed or missing runs are NOT_FOUND; anything else is ambiguous.
+                    if e.status is not RPCStatusCode.NOT_FOUND:
+                        raise
+                if skips >= ADMISSION_WAKE_MAX_SKIPS:
+                    return
+                skips += 1
+                next_waiter = await lease.store.pop_waiter(lease.org_id, lease.resource)
+                if next_waiter is None:
+                    return
+                waiter = next_waiter
+    except Exception as e:
+        logger.warning(
+            "concurrency.wake_failed",
+            org_id=str(lease.org_id),
+            resource=lease.resource.value,
+            workflow_id=waiter.workflow_id,
+            run_id=waiter.run_id,
+            error=str(e),
+        )
+
+
+def _for_each_width() -> int:
+    return max(1, config.TRACECAT__EXECUTOR_FOR_EACH_MAX_CONCURRENCY)
+
+
+async def _stop_heartbeat_and_release(
+    heartbeat_task: asyncio.Task[None] | None, lease: Lease | None
+) -> None:
+    """Stop heartbeats and renewal, release the lease, and wake a waiter (never raises)."""
+    if heartbeat_task is not None:
+        heartbeat_task.cancel()
+        try:
+            await heartbeat_task
+        except asyncio.CancelledError:
+            pass
+    if lease is not None:
+        if (waiter := await lease.release(pop_waiter=True)) is not None:
+            await _wake_waiter(lease, waiter)
 
 
 def _source_capture(
@@ -116,10 +244,12 @@ class ExecutorActivities:
     @activity.defn
     async def execute_action_activity(
         input: RunActionInput, role: Role
-    ) -> StoredObject:
+    ) -> StoredObject | NotAdmitted:
         """Execute an action on the ExecutorWorker.
 
         This activity runs on 'shared-action-queue' and handles:
+        - The organization's action concurrency limit (returns
+          ``NotAdmitted``, having executed nothing, when it is full)
         - Rate limit retries (tenacity)
         - for_each loop execution (via dispatch_action)
         - Sandboxed action execution
@@ -167,22 +297,89 @@ class ExecutorActivities:
             retry_policy=task.retry_policy,
             input=input,
         )
-        with platform_span("tracecat.action.materialize_inputs"):
-            materialized_input = input.model_copy(
-                update={"exec_context": await materialize_context(input.exec_context)}
+        # Take the lease before any effect or S3 read, so not admitting is cheap.
+        # Agent tool calls count against their own limit.
+        lease: Lease | None = None
+        if role.organization_id is not None:
+            resource = (
+                ConcurrencyResource.ACTIONS
+                if input.agent_session_id is None
+                else ConcurrencyResource.TOOL_CALLS
             )
+            units = _for_each_width() if task.for_each else 1
+            # Only single-unit action dispatches from a run that handles the
+            # wake are queued. A wider for_each would be woken by every
+            # one-unit release and bounce; it waits on its backoff timer.
+            wake_on_release = (
+                input.wake_on_release
+                and resource is ConcurrencyResource.ACTIONS
+                and units == 1
+            )
+            try:
+                lease = await gate.acquire(
+                    org_id=role.organization_id,
+                    resource=resource,
+                    lease_id=gate.activity_lease_id(act_info),
+                    units=units,
+                    deadline=gate.activity_lease_deadline(
+                        act_info,
+                        fallback=timedelta(
+                            seconds=config.TRACECAT__EXECUTOR_CLIENT_TIMEOUT
+                            + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
+                        ),
+                    ),
+                    waiter=_waiter(act_info) if wake_on_release else None,
+                )
+            except NotAdmittedError as e:
+                return NotAdmitted(
+                    resource=e.resource,
+                    in_use=e.in_use,
+                    limit=e.limit,
+                    attempt=act_attempt,
+                    reason=e.reason,
+                )
 
         heartbeat_interval = config.TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL
+        send_heartbeats = heartbeat_interval > 0
 
         # Run a background heartbeat task for the full activity lifetime
         # (including tenacity backoff sleeps) so Temporal can detect a dead
-        # worker without waiting for start_to_close_timeout.
+        # worker without waiting for start_to_close_timeout. The same task
+        # renews the lease, so it starts before materialization.
         heartbeat_task: asyncio.Task[None] | None = None
-        if heartbeat_interval > 0:
-            activity.heartbeat(f"{action_name} ({task.ref}) starting")
-            heartbeat_task = asyncio.create_task(
-                _heartbeat_loop(heartbeat_interval, task.ref, action_name)
+        if send_heartbeats or lease is not None:
+            tick = (
+                heartbeat_interval if send_heartbeats else LEASE_RENEW_INTERVAL_SECONDS
             )
+            if lease is not None:
+                tick = min(tick, LEASE_RENEW_INTERVAL_SECONDS)
+            if send_heartbeats:
+                activity.heartbeat(f"{action_name} ({task.ref}) starting")
+            heartbeat_task = asyncio.create_task(
+                _heartbeat_loop(
+                    tick,
+                    task.ref,
+                    action_name,
+                    send_heartbeats=send_heartbeats,
+                    renew=lease.renew if lease is not None else None,
+                )
+            )
+
+        try:
+            if input.ack_admission:
+                await _ack_admission(act_info)
+            with platform_span("tracecat.action.materialize_inputs"):
+                materialized_input = input.model_copy(
+                    update={
+                        "exec_context": await materialize_context(input.exec_context)
+                    }
+                )
+        except BaseException as e:
+            await _stop_heartbeat_and_release(heartbeat_task, lease)
+            # Already classified at the materialization boundary; only count it.
+            if isinstance(e, Exception) and not is_cancelled_exception(e):
+                _ACTIONS.add(1, {"outcome": "failed"})
+            raise
 
         try:
             with activity_error_boundary(
@@ -211,10 +408,14 @@ class ExecutorActivities:
                         },
                     ):
                         result = await dispatch_action(
-                            backend=backend, input=materialized_input
+                            backend=backend,
+                            input=materialized_input,
+                            max_concurrency=(
+                                lease.units if lease is not None else None
+                            ),
                         )
 
-                    if heartbeat_interval > 0:
+                    if send_heartbeats:
                         activity.heartbeat(
                             f"{action_name} ({task.ref}) completed, storing result"
                         )
@@ -233,10 +434,12 @@ class ExecutorActivities:
                             result_persistence_error_classification
                         ):
                             stored = await get_object_storage().store(key, result)
+                    _ACTIONS.add(1, {"outcome": "succeeded"})
                     return stored
         except Exception as e:
             if is_cancelled_exception(e):
                 raise
+            _ACTIONS.add(1, {"outcome": "failed"})
             classification = classify_execute_action_error(e, action_name=action_name)
             log.bind(
                 error_owner=classification.owner,
@@ -281,12 +484,7 @@ class ExecutorActivities:
                 ),
             )
         finally:
-            if heartbeat_task is not None:
-                heartbeat_task.cancel()
-                try:
-                    await heartbeat_task
-                except asyncio.CancelledError:
-                    pass
+            await _stop_heartbeat_and_release(heartbeat_task, lease)
 
         # Unreachable: AsyncRetrying either returns in the loop or raises RetryError
         # (caught by Exception handler above) when retries are exhausted

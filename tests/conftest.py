@@ -65,7 +65,7 @@ from tracecat.db.models import (
     PlatformRegistryVersion,
     Workspace,
 )
-from tracecat.dsl.action import DSLActivities
+from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
 from tracecat.dsl.client import get_temporal_client
 from tracecat.dsl.interceptor import RuntimeErrorAttributionInterceptor
 from tracecat.dsl.worker import get_activities, new_sandbox_runner
@@ -125,6 +125,36 @@ MCP_TOKEN_REVOKER_MIGRATION = (
     / "versions"
     / "c4e8a2f6d9b1_revoke_mcp_refresh_tokens_on_any_granted_org.py"
 )
+
+
+_MIGRATIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+# Migrations whose database trigger keeps a kind's ``trigger`` row in step with
+# its settings table.
+TRIGGER_SYNC_MIGRATIONS = (
+    _MIGRATIONS / "61ebd010e726_link_schedules_to_triggers.py",
+    _MIGRATIONS / "fa8c621ea06a_link_webhooks_to_triggers.py",
+    _MIGRATIONS / "9620041994d1_link_case_triggers_to_triggers.py",
+    _MIGRATIONS / "9ee742b54399_add_table_triggers.py",
+)
+
+
+def _install_trigger_sync(conn: Any) -> None:
+    """Install the production triggers that keep trigger rows in step.
+
+    One per trigger kind with its own settings table (schedules, webhooks,
+    case triggers, table triggers).
+    The SQL comes from the migrations that define them, as for the MCP token
+    revoker below.
+    """
+    for path in TRIGGER_SYNC_MIGRATIONS:
+        spec = importlib.util.spec_from_file_location(path.stem, path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Unable to load {path}")
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        conn.execute(text(migration.SYNC_FUNCTION_SQL))
+        conn.execute(text(migration.DROP_SYNC_TRIGGER_SQL))
+        conn.execute(text(migration.SYNC_TRIGGER_SQL))
 
 
 def _install_membership_token_revoker(conn: Any) -> None:
@@ -403,6 +433,13 @@ def clear_ctx_role_context() -> Iterator[None]:
     ctx_role.set(None)
 
 
+@pytest.fixture(autouse=True, scope="function")
+def shutdown_shared_run_sync_loop() -> Iterator[None]:
+    """Shut down the shared sync-activity I/O loop and its cached S3 client between tests."""
+    yield
+    shutdown_run_sync_loop()
+
+
 @pytest.fixture(autouse=True, scope="session")
 def monkeysession(request: pytest.FixtureRequest):
     mpatch = pytest.MonkeyPatch()
@@ -469,6 +506,7 @@ def db() -> Iterator[None]:
             Base.metadata.create_all(conn)
             _install_case_number_allocator(conn)
             _install_membership_token_revoker(conn)
+            _install_trigger_sync(conn)
         yield
     finally:
         if test_engine is not None:
@@ -505,6 +543,7 @@ def default_org(db: None, env_sandbox: None) -> Iterator[None]:
             Base.metadata.create_all(conn)
             _install_case_number_allocator(conn)
             _install_membership_token_revoker(conn)
+            _install_trigger_sync(conn)
 
         with Session(sync_engine) as session:
             base_org_slug = f"test-org-{TEST_ORG_ID.hex[:8]}"
@@ -766,11 +805,11 @@ def registry_version_with_manifest(default_org: None) -> Iterator[None]:
                 "implementation": create_case_impl,
             }
 
-            # core.cases.create_task (case add-on gated)
+            # core.cases.create_task
             create_task_impl = {
                 "type": "udf",
                 "url": origin,
-                "module": "tracecat_registry.core.ee.tasks",
+                "module": "tracecat_registry.core.tasks",
                 "name": "create_task",
             }
             manifest_actions["core.cases.create_task"] = {
@@ -782,7 +821,6 @@ def registry_version_with_manifest(default_org: None) -> Iterator[None]:
                 "display_group": "Cases",
                 "interface": {"expects": {}, "returns": None},
                 "implementation": create_task_impl,
-                "options": {"required_entitlements": ["case_addons"]},
             }
 
             # core.cases.get_case_metrics (case add-on gated)

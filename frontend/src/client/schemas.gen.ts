@@ -1389,6 +1389,33 @@ export const $AgentBackendRead = {
   description: "An enabled installed backend available for session creation.",
 } as const
 
+export const $AgentBindingTarget = {
+  properties: {
+    type: {
+      type: "string",
+      const: "agent",
+      title: "Type",
+    },
+    agent_preset_id: {
+      type: "string",
+      format: "uuid",
+      title: "Agent Preset Id",
+    },
+    instruction: {
+      type: "string",
+      maxLength: 20000,
+      minLength: 1,
+      title: "Instruction",
+      description:
+        "What the agent should do with each event. The event itself is added to the first message as data, never as instructions.",
+    },
+  },
+  type: "object",
+  required: ["type", "agent_preset_id", "instruction"],
+  title: "AgentBindingTarget",
+  description: "Start a new session of the agent preset's current version.",
+} as const
+
 export const $AgentCancelControl = {
   properties: {
     type: {
@@ -1596,6 +1623,11 @@ export const $AgentChannelBotRead = {
       description:
         "Inbound event URL; None when the bot's events arrive over a socket.",
     },
+    channel_access_policy: {
+      $ref: "#/components/schemas/ChannelAccessPolicy",
+      description:
+        "Who may act in the bot's channels, for every agent it serves.",
+    },
     created_at: {
       type: "string",
       format: "date-time",
@@ -1621,6 +1653,7 @@ export const $AgentChannelBotRead = {
     "provider_tenant_id",
     "provider_app_id",
     "endpoint_url",
+    "channel_access_policy",
     "created_at",
     "updated_at",
     "details",
@@ -1664,6 +1697,18 @@ export const $AgentChannelBotUpdate = {
         },
       ],
       description: "Must name the bot's provider.",
+    },
+    channel_access_policy: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChannelAccessPolicy",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Who may act in the bot's channels, for every agent it serves.",
     },
   },
   additionalProperties: false,
@@ -1853,6 +1898,222 @@ export const $AgentChannelTokenUpdate = {
   type: "object",
   title: "AgentChannelTokenUpdate",
   description: "Request schema for updating an external channel token.",
+} as const
+
+export const $AgentChannelUserRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    provider: {
+      type: "string",
+      title: "Provider",
+    },
+    provider_tenant_id: {
+      type: "string",
+      title: "Provider Tenant Id",
+    },
+    provider_user_id: {
+      type: "string",
+      title: "Provider User Id",
+    },
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    provider_email: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Email",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "provider",
+    "provider_tenant_id",
+    "provider_user_id",
+    "user_id",
+    "provider_email",
+  ],
+  title: "AgentChannelUserRead",
+  description: "A linked provider user.",
+} as const
+
+export const $AgentChannelWorkspaceRouteRead = {
+  properties: {
+    bot_id: {
+      type: "string",
+      format: "uuid",
+      title: "Bot Id",
+    },
+    provider: {
+      $ref: "#/components/schemas/ChannelBotProvider",
+    },
+    app_owner: {
+      $ref: "#/components/schemas/ChannelBotAppOwner",
+    },
+    provider_channel_id: {
+      type: "string",
+      title: "Provider Channel Id",
+    },
+    routed: {
+      type: "boolean",
+      title: "Routed",
+      description:
+        "A platform install's route; False for a channel the bot is in without one, answered by its default agent.",
+    },
+    agent_preset_id: {
+      type: "string",
+      format: "uuid",
+      title: "Agent Preset Id",
+    },
+    agent_name: {
+      type: "string",
+      title: "Agent Name",
+    },
+    channel_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Channel Name",
+      description:
+        "The channel's name in the provider now; None when the lookup did not find it.",
+    },
+    is_private: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Is Private",
+    },
+    is_member: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Is Member",
+      description:
+        "Whether the bot is in the channel; None when the lookup could not tell.",
+    },
+    name_unavailable: {
+      type: "boolean",
+      title: "Name Unavailable",
+      description:
+        "The bot's channels were not looked up: it is not running, or the provider call failed.",
+    },
+  },
+  type: "object",
+  required: [
+    "bot_id",
+    "provider",
+    "app_owner",
+    "provider_channel_id",
+    "routed",
+    "agent_preset_id",
+    "agent_name",
+    "channel_name",
+    "is_private",
+    "is_member",
+    "name_unavailable",
+  ],
+  title: "AgentChannelWorkspaceRouteRead",
+  description:
+    "A channel a workspace bot answers in, and the agent that answers there.",
+} as const
+
+export const $AgentChannelWorkspaceRoutesPage = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentChannelWorkspaceRouteRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    listing_failures: {
+      items: {
+        $ref: "#/components/schemas/ChannelBotListingFailure",
+      },
+      type: "array",
+      title: "Listing Failures",
+      description:
+        "Running bots whose channels could not be listed; the same on every page.",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "AgentChannelWorkspaceRoutesPage",
 } as const
 
 export const $AgentControlReceipt = {
@@ -2729,9 +2990,174 @@ export const $AgentPreset = {
   title: "AgentPreset",
 } as const
 
+export const $AgentPresetApproverKind = {
+  type: "string",
+  enum: ["user", "group", "role"],
+} as const
+
+export const $AgentPresetApproverRead = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/AgentPresetApproverKind",
+    },
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    email: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Email",
+      description: "Set for users only.",
+    },
+  },
+  type: "object",
+  required: ["kind", "id", "name"],
+  title: "AgentPresetApproverRead",
+  description: "An approver or approver option with its display name.",
+} as const
+
+export const $AgentPresetApproverRef = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/AgentPresetApproverKind",
+    },
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+  },
+  type: "object",
+  required: ["kind", "id"],
+  title: "AgentPresetApproverRef",
+  description: "A user, group, or role named as an approver.",
+} as const
+
+export const $AgentPresetApproversUpdate = {
+  properties: {
+    approvers: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetApproverRef",
+      },
+      type: "array",
+      maxItems: 10000,
+      title: "Approvers",
+    },
+  },
+  type: "object",
+  required: ["approvers"],
+  title: "AgentPresetApproversUpdate",
+  description:
+    "Approvers to add to or remove from a preset; repeats collapse to one.",
+} as const
+
 export const $AgentPresetCapability = {
   type: "string",
   enum: ["approvals", "subagents", "internet_access"],
+} as const
+
+export const $AgentPresetChannelTool = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      type: "string",
+      title: "Description",
+    },
+    requires_approval: {
+      type: "boolean",
+      title: "Requires Approval",
+      description: "Default when `tool_approvals` has no rule for `name`.",
+    },
+  },
+  type: "object",
+  required: ["name", "title", "description", "requires_approval"],
+  title: "AgentPresetChannelTool",
+  description: "One tool an agent's channel connection grants.",
+} as const
+
+export const $AgentPresetChannelToolGroup = {
+  properties: {
+    provider: {
+      type: "string",
+      title: "Provider",
+      description: "Provider id, such as `slack`.",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "Provider display name.",
+    },
+    label: {
+      type: "string",
+      title: "Label",
+      description: "Which connection, such as `as @Tracecat`.",
+    },
+    tools: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetChannelTool",
+      },
+      type: "array",
+      title: "Tools",
+    },
+    supersedes: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Supersedes",
+      description:
+        "Registry action namespaces the agent does not use while connected.",
+    },
+  },
+  type: "object",
+  required: ["provider", "title", "label", "tools"],
+  title: "AgentPresetChannelToolGroup",
+  description:
+    "Tools one provider connection grants the agent in channel conversations.",
+} as const
+
+export const $AgentPresetChannelToolsRead = {
+  properties: {
+    groups: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetChannelToolGroup",
+      },
+      type: "array",
+      title: "Groups",
+    },
+    failed_plugins: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Failed Plugins",
+      description:
+        "Plugins that failed to load or answer; their groups are missing.",
+    },
+  },
+  type: "object",
+  title: "AgentPresetChannelToolsRead",
+  description:
+    "Tools granted by the agent's channel connections; empty when it has none.",
 } as const
 
 export const $AgentPresetCreate = {
@@ -4709,6 +5135,87 @@ export const $AgentSessionCapabilities = {
   description: "Optional controls the session's backend supports.",
 } as const
 
+export const $AgentSessionChannelDestinationsRead = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/ChannelDestination",
+      },
+      type: "array",
+      title: "Items",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "AgentSessionChannelDestinationsRead",
+  description:
+    "Where the session's thread can open: a DM, recent channels, then the rest.",
+} as const
+
+export const $AgentSessionChannelSyncRead = {
+  properties: {
+    available: {
+      type: "boolean",
+      title: "Available",
+      description:
+        "The session has a channel thread, or can open one when synced",
+    },
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+      description:
+        "Messages sent in Tracecat post to the thread, and its replies",
+    },
+    linked: {
+      type: "boolean",
+      title: "Linked",
+      description: "The session has a channel thread already",
+      default: false,
+    },
+    thread: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SessionChannelThread",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The linked thread's channel; None without a thread or channel bot reads",
+    },
+  },
+  type: "object",
+  required: ["available", "enabled"],
+  title: "AgentSessionChannelSyncRead",
+  description: "Whether the session's messages sync with a channel thread.",
+} as const
+
+export const $AgentSessionChannelSyncUpdate = {
+  properties: {
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+    },
+    destination: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChannelDestinationRef",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Where to open the thread of a session that has none",
+    },
+  },
+  type: "object",
+  required: ["enabled"],
+  title: "AgentSessionChannelSyncUpdate",
+  description:
+    "Turn channel sync on or off; turning it on never replays earlier turns.",
+} as const
+
 export const $AgentSessionCreate = {
   properties: {
     id: {
@@ -4879,7 +5386,7 @@ Determines the context and behavior of the session:
 - AGENT_PRESET_BUILDER: Builder chat for editing/configuring a preset
 - WORKSPACE_CHAT: Workspace-level chat assistant (wire value: copilot)
 - WORKFLOW: Workflow-initiated agent run (from action)
-- APPROVAL: Inbox approval continuation (hidden from main chat list)
+- APPROVAL: Approval continuation (hidden from main chat list)
 - EXTERNAL_CHANNEL: External channel session (e.g. Slack thread)`,
 } as const
 
@@ -4914,6 +5421,35 @@ export const $AgentSessionForkRequest = {
   type: "object",
   title: "AgentSessionForkRequest",
   description: "Request schema for forking an agent session.",
+} as const
+
+export const $AgentSessionItemStatus = {
+  type: "string",
+  enum: ["pending", "completed", "failed"],
+  title: "AgentSessionItemStatus",
+  description: "Status of a session search item.",
+} as const
+
+export const $AgentSessionItemType = {
+  type: "string",
+  enum: ["approval", "agent_run"],
+  title: "AgentSessionItemType",
+  description: "Types of session search items.",
+} as const
+
+export const $AgentSessionPendingCount = {
+  properties: {
+    count: {
+      type: "integer",
+      minimum: 0,
+      title: "Count",
+      description: "Number of sessions with a pending approval",
+    },
+  },
+  type: "object",
+  required: ["count"],
+  title: "AgentSessionPendingCount",
+  description: "Count of sessions waiting on an approval.",
 } as const
 
 export const $AgentSessionPendingRead = {
@@ -4998,6 +5534,12 @@ export const $AgentSessionRead = {
         },
       ],
       title: "Channel Context",
+    },
+    channel_linked: {
+      type: "boolean",
+      title: "Channel Linked",
+      description: "The session is linked to a channel thread; set by the list",
+      default: false,
     },
     tools: {
       anyOf: [
@@ -5237,6 +5779,12 @@ export const $AgentSessionReadVercel = {
         },
       ],
       title: "Channel Context",
+    },
+    channel_linked: {
+      type: "boolean",
+      title: "Channel Linked",
+      description: "The session is linked to a channel thread; set by the list",
+      default: false,
     },
     tools: {
       anyOf: [
@@ -5485,6 +6033,12 @@ export const $AgentSessionReadWithMessages = {
       ],
       title: "Channel Context",
     },
+    channel_linked: {
+      type: "boolean",
+      title: "Channel Linked",
+      description: "The session is linked to a channel thread; set by the list",
+      default: false,
+    },
     tools: {
       anyOf: [
         {
@@ -5669,6 +6223,153 @@ export const $AgentSessionReadWithMessages = {
   description: "Response schema for agent session with message history.",
 } as const
 
+export const $AgentSessionSearchItem = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+      description: "Session ID",
+    },
+    type: {
+      $ref: "#/components/schemas/AgentSessionItemType",
+      description: "Type of item",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "Display title",
+    },
+    preview: {
+      type: "string",
+      title: "Preview",
+      description: "Preview text",
+    },
+    status: {
+      $ref: "#/components/schemas/AgentSessionItemStatus",
+      description: "Item status",
+    },
+    status_group: {
+      $ref: "#/components/schemas/AgentSessionStatusGroup",
+      description: "Display status, as accepted by the status filter",
+    },
+    unread: {
+      type: "boolean",
+      title: "Unread",
+      description: "Whether the item is unread",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "Creation timestamp",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+      description: "Last update timestamp",
+    },
+    workflow: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowSummary",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Associated workflow",
+    },
+    trigger: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerSummary",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Trigger that started the agent_preset session when the caller has trigger:read; id, name, and kind are set only when the caller can read that trigger in this workspace and are None otherwise",
+    },
+    created_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/UserSummary",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "User who created the source entity (None for automation-initiated items)",
+    },
+    source_id: {
+      type: "string",
+      format: "uuid",
+      title: "Source Id",
+      description: "ID of the source entity",
+    },
+    source_type: {
+      type: "string",
+      title: "Source Type",
+      description: "Type of source entity (e.g., agent_session)",
+    },
+    metadata: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Metadata",
+      description: "Type-specific metadata",
+    },
+    channel_thread: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SessionChannelThread",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The channel of the session's linked provider thread, if any",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "type",
+    "title",
+    "preview",
+    "status",
+    "status_group",
+    "unread",
+    "created_at",
+    "updated_at",
+    "source_id",
+    "source_type",
+  ],
+  title: "AgentSessionSearchItem",
+  description: "One session in a session search result.",
+} as const
+
+export const $AgentSessionStatusGroup = {
+  type: "string",
+  enum: ["approval_required", "running", "error", "completed"],
+  title: "AgentSessionStatusGroup",
+  description: `Display status of a listed session.
+
+Derived from approval state and live workflow execution status, so
+membership cannot be expressed as a pure SQL filter.`,
+} as const
+
 export const $AgentSessionUpdate = {
   properties: {
     title: {
@@ -5778,6 +6479,224 @@ export const $AgentSessionUpdate = {
   type: "object",
   title: "AgentSessionUpdate",
   description: "Request schema for updating an agent session.",
+} as const
+
+export const $AgentSessionViewOrder = {
+  type: "string",
+  enum: ["updated_at", "created_at"],
+} as const
+
+export const $AgentSessionViewQuery = {
+  properties: {
+    search: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 200,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Search",
+    },
+    status: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/AgentSessionStatusGroup",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+    },
+    entity_type: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionEntity",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    created_by: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "string",
+          const: "me",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created By",
+      description: "A user ID, or `me` for whoever opens the view.",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+    },
+    updated: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    created: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "AgentSessionViewQuery",
+  description:
+    "The filters a session view applies to `/agent/sessions/search`.",
+} as const
+
+export const $AgentSessionViewRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+      description: "A UUID for saved views, or a built-in view ID.",
+    },
+    kind: {
+      $ref: "#/components/schemas/ViewKind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+    },
+    owner_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Owner Id",
+    },
+    query: {
+      $ref: "#/components/schemas/AgentSessionViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Columns",
+    },
+    can_edit: {
+      type: "boolean",
+      title: "Can Edit",
+      description:
+        "Whether the requesting user may rename, change, or delete it.",
+    },
+    pinned: {
+      type: "boolean",
+      title: "Pinned",
+      default: false,
+    },
+    pin_position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pin Position",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created At",
+    },
+    updated_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "name", "visibility", "query", "can_edit"],
+  title: "ViewRead[AgentSessionViewQuery, AgentSessionViewOrder]",
 } as const
 
 export const $AgentSettingsRead = {
@@ -6213,6 +7132,42 @@ export const $AppSettingsUpdate = {
   description: "Settings for OAuth authentication.",
 } as const
 
+export const $AppVersionRead = {
+  properties: {
+    version: {
+      type: "string",
+      title: "Version",
+    },
+    commit: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Commit",
+    },
+    built_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Built At",
+    },
+  },
+  type: "object",
+  required: ["version"],
+  title: "AppVersionRead",
+  description: "Version and build metadata of the running Tracecat deployment.",
+} as const
+
 export const $ApprovalDecision = {
   properties: {
     tool_call_id: {
@@ -6404,6 +7359,41 @@ export const $ApprovalSubmission = {
   required: ["approvals"],
   title: "ApprovalSubmission",
   description: "Request model for submitting approval decisions.",
+} as const
+
+export const $ApproverNotAllowedErrorBody = {
+  properties: {
+    code: {
+      type: "string",
+      const: "approver_not_allowed",
+      title: "Code",
+      default: "approver_not_allowed",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["message"],
+  title: "ApproverNotAllowedErrorBody",
+} as const
+
+export const $ApproverNotAllowedResponse = {
+  properties: {
+    detail: {
+      type: "string",
+      title: "Detail",
+    },
+    error: {
+      $ref: "#/components/schemas/ApproverNotAllowedErrorBody",
+    },
+  },
+  type: "object",
+  required: ["detail", "error"],
+  title: "ApproverNotAllowedResponse",
+  description:
+    "HTTP 403 body when the agent's approver policy refuses the decider.",
 } as const
 
 export const $Artifact = {
@@ -7152,68 +8142,6 @@ export const $AwsAssumeRoleAccessRead = {
     "Workspace-scoped AWS AssumeRole details shown in the credentials UI.",
 } as const
 
-export const $AwsSecretJsonField = {
-  properties: {
-    key: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$",
-      title: "Key",
-    },
-    field: {
-      type: "string",
-      maxLength: 255,
-      minLength: 1,
-      title: "Field",
-    },
-  },
-  type: "object",
-  required: ["key", "field"],
-  title: "AwsSecretJsonField",
-  description: "One declared output key sourced from a top-level JSON field.",
-} as const
-
-export const $AwsSecretKeyMapping = {
-  properties: {
-    mode: {
-      $ref: "#/components/schemas/AwsSecretMappingMode",
-    },
-    keys: {
-      items: {
-        type: "string",
-        pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$",
-      },
-      type: "array",
-      maxItems: 100,
-      title: "Keys",
-    },
-    fields: {
-      items: {
-        $ref: "#/components/schemas/AwsSecretJsonField",
-      },
-      type: "array",
-      maxItems: 100,
-      title: "Fields",
-    },
-  },
-  type: "object",
-  required: ["mode"],
-  title: "AwsSecretKeyMapping",
-  description: `Declares how a remote AWS secret value maps onto output keys.
-
-\`\`whole_string\`\` maps the entire \`\`SecretString\`\` onto exactly one key.
-\`\`json\`\` maps selected top-level string fields onto declared keys.`,
-} as const
-
-export const $AwsSecretMappingMode = {
-  type: "string",
-  enum: ["whole_string", "json"],
-  title: "AwsSecretMappingMode",
-  description:
-    "How an AWS Secrets Manager value maps onto declared secret keys.",
-} as const
-
 export const $AwsSecretReferenceCreate = {
   properties: {
     name: {
@@ -7269,14 +8197,15 @@ export const $AwsSecretReferenceCreate = {
       title: "Remote Reference",
     },
     key_mapping: {
-      $ref: "#/components/schemas/AwsSecretKeyMapping",
+      $ref: "#/components/schemas/SecretKeyMapping",
     },
   },
   type: "object",
   required: ["name", "store_id", "remote_reference", "key_mapping"],
   title: "AwsSecretReferenceCreate",
-  description:
-    "Create a workspace custom secret backed by AWS Secrets Manager.",
+  description: `Create a workspace custom secret backed by AWS Secrets Manager.
+
+Deprecated: use :class:\`SecretReferenceCreate\`.`,
 } as const
 
 export const $AwsSecretReferenceUpdate = {
@@ -7363,7 +8292,7 @@ export const $AwsSecretReferenceUpdate = {
     key_mapping: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AwsSecretKeyMapping",
+          $ref: "#/components/schemas/SecretKeyMapping",
         },
         {
           type: "null",
@@ -7373,31 +8302,9 @@ export const $AwsSecretReferenceUpdate = {
   },
   type: "object",
   title: "AwsSecretReferenceUpdate",
-  description:
-    "Update an AWS-backed workspace secret. Values are never accepted.",
-} as const
+  description: `Update an AWS-backed workspace secret. Values are never accepted.
 
-export const $AwsSecretResolutionErrorCode = {
-  type: "string",
-  enum: [
-    "store_disabled",
-    "store_not_authorized",
-    "assume_role_failed",
-    "access_denied",
-    "not_found",
-    "decryption_failed",
-    "throttled",
-    "timeout",
-    "binary_value",
-    "malformed_json",
-    "missing_field",
-    "non_string_field",
-    "invalid_mapping",
-    "region_mismatch",
-    "unknown",
-  ],
-  title: "AwsSecretResolutionErrorCode",
-  description: "Sanitized failure classes for AWS Secrets Manager resolution.",
+Deprecated: use :class:\`SecretReferenceUpdate\`.`,
 } as const
 
 export const $AwsSecretsManagerStoreConfig = {
@@ -7478,6 +8385,12 @@ export const $AwsSecretsManagerStoreCreate = {
 
 export const $AwsSecretsManagerStoreUpdate = {
   properties: {
+    provider: {
+      type: "string",
+      const: "aws_secrets_manager",
+      title: "Provider",
+      default: "aws_secrets_manager",
+    },
     role_arn: {
       anyOf: [
         {
@@ -7509,6 +8422,44 @@ export const $AwsSecretsManagerStoreUpdate = {
   title: "AwsSecretsManagerStoreUpdate",
   description:
     "Client-supplied fields when updating an AWS Secrets Manager store.",
+} as const
+
+export const $AwsSnsSourceConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "aws_sns",
+      title: "Kind",
+    },
+    topic_arn: {
+      type: "string",
+      pattern:
+        "^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-\\d:\\d{12}:[A-Za-z0-9_-]{1,256}$",
+      title: "Topic Arn",
+      description:
+        "ARN of the customer's SNS topic. The source accepts no other.",
+      examples: ["arn:aws:sns:us-east-1:123456789012:bucket-events"],
+    },
+    bucket: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Bucket",
+      description:
+        "Accept events for this S3 bucket only. A bucket name or ARN (in the topic's partition), saved as the name. Null or omitted accepts every bucket that publishes to the topic. It checks the bucket named in each message, so it adds to the topic policy's `aws:SourceArn` and `aws:SourceAccount` conditions and does not replace them.",
+      examples: ["my-bucket"],
+    },
+  },
+  type: "object",
+  required: ["kind", "topic_arn"],
+  title: "AwsSnsSourceConfig",
+  description:
+    "Events pushed by a customer-owned SNS topic, pinned by its ARN.",
 } as const
 
 export const $AzureAICatalogCreate = {
@@ -7576,6 +8527,121 @@ export const $AzureAICatalogUpdate = {
   type: "object",
   required: ["model_provider", "azure_ai_model_name"],
   title: "AzureAICatalogUpdate",
+} as const
+
+export const $AzureKeyVaultStoreConfig = {
+  properties: {
+    provider: {
+      type: "string",
+      const: "azure_key_vault",
+      title: "Provider",
+      default: "azure_key_vault",
+    },
+    vault_url: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Vault Url",
+    },
+    tenant_id: {
+      type: "string",
+      format: "uuid",
+      title: "Tenant Id",
+    },
+    client_id: {
+      type: "string",
+      format: "uuid",
+      title: "Client Id",
+    },
+  },
+  type: "object",
+  required: ["vault_url", "tenant_id", "client_id"],
+  title: "AzureKeyVaultStoreConfig",
+  description: `Persisted provider configuration for an Azure Key Vault store.
+
+The service principal's client secret is not part of the config; it is
+stored encrypted in the store's \`\`encrypted_access_token\`\` column.`,
+} as const
+
+export const $AzureKeyVaultStoreCreate = {
+  properties: {
+    provider: {
+      type: "string",
+      const: "azure_key_vault",
+      title: "Provider",
+    },
+    vault_url: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Vault Url",
+    },
+    tenant_id: {
+      type: "string",
+      format: "uuid",
+      title: "Tenant Id",
+    },
+    client_id: {
+      type: "string",
+      format: "uuid",
+      title: "Client Id",
+    },
+  },
+  type: "object",
+  required: ["provider", "vault_url", "tenant_id", "client_id"],
+  title: "AzureKeyVaultStoreCreate",
+  description: "Client-supplied fields when creating an Azure Key Vault store.",
+} as const
+
+export const $AzureKeyVaultStoreUpdate = {
+  properties: {
+    provider: {
+      type: "string",
+      const: "azure_key_vault",
+      title: "Provider",
+    },
+    vault_url: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Vault Url",
+    },
+    tenant_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Tenant Id",
+    },
+    client_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Client Id",
+    },
+  },
+  type: "object",
+  required: ["provider"],
+  title: "AzureKeyVaultStoreUpdate",
+  description: "Client-supplied fields when updating an Azure Key Vault store.",
 } as const
 
 export const $AzureOpenAICatalogCreate = {
@@ -7975,6 +9041,101 @@ export const $BitbucketTokenCredentialsStatus = {
   title: "BitbucketTokenCredentialsStatus",
 } as const
 
+export const $BitwardenSecretsManagerStoreConfig = {
+  properties: {
+    provider: {
+      type: "string",
+      const: "bitwarden_secrets_manager",
+      title: "Provider",
+      default: "bitwarden_secrets_manager",
+    },
+    server: {
+      type: "string",
+      maxLength: 2048,
+      minLength: 2,
+      title: "Server",
+    },
+    organization_id: {
+      type: "string",
+      format: "uuid",
+      title: "Organization Id",
+    },
+  },
+  type: "object",
+  required: ["server", "organization_id"],
+  title: "BitwardenSecretsManagerStoreConfig",
+  description: `Persisted provider configuration for a Bitwarden Secrets Manager store.
+
+The machine-account access token is not part of the config; it is stored
+encrypted in the store's \`\`encrypted_access_token\`\` column.`,
+} as const
+
+export const $BitwardenSecretsManagerStoreCreate = {
+  properties: {
+    provider: {
+      type: "string",
+      const: "bitwarden_secrets_manager",
+      title: "Provider",
+    },
+    server: {
+      type: "string",
+      maxLength: 2048,
+      minLength: 2,
+      title: "Server",
+    },
+    organization_id: {
+      type: "string",
+      format: "uuid",
+      title: "Organization Id",
+    },
+  },
+  type: "object",
+  required: ["provider", "server", "organization_id"],
+  title: "BitwardenSecretsManagerStoreCreate",
+  description:
+    "Client-supplied fields when creating a Bitwarden Secrets Manager store.",
+} as const
+
+export const $BitwardenSecretsManagerStoreUpdate = {
+  properties: {
+    provider: {
+      type: "string",
+      const: "bitwarden_secrets_manager",
+      title: "Provider",
+    },
+    server: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+          minLength: 2,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Server",
+    },
+    organization_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Organization Id",
+    },
+  },
+  type: "object",
+  required: ["provider"],
+  title: "BitwardenSecretsManagerStoreUpdate",
+  description:
+    "Client-supplied fields when updating a Bitwarden Secrets Manager store.",
+} as const
+
 export const $Body_auth_reset_forgot_password = {
   properties: {
     email: {
@@ -8189,6 +9350,160 @@ export const $BooleanApprovalDecision = {
   required: ["value", "metadata"],
   title: "BooleanApprovalDecision",
   description: "Persisted boolean decision enriched with submission metadata.",
+} as const
+
+export const $BrandingRead = {
+  properties: {
+    logo: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Logo",
+      description: "Logo as a data URL",
+    },
+    primary_color_light: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Primary Color Light",
+      description: "Light mode primary color as #RRGGBB",
+    },
+    primary_color_dark: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Primary Color Dark",
+      description: "Dark mode primary color as #RRGGBB",
+    },
+    terms_enabled: {
+      type: "boolean",
+      title: "Terms Enabled",
+      description: "Whether to show the terms notice on sign-in",
+      default: true,
+    },
+  },
+  type: "object",
+  title: "BrandingRead",
+  description: `Effective branding for an organization, safe to show before sign-in.
+
+Unset fields mean the Tracecat default. Organizations without the
+\`\`custom_branding\`\` entitlement always get the defaults.`,
+} as const
+
+export const $BrandingSettingsRead = {
+  properties: {
+    branding_logo: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branding Logo",
+    },
+    branding_primary_color_light: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branding Primary Color Light",
+    },
+    branding_primary_color_dark: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branding Primary Color Dark",
+    },
+    branding_terms_enabled: {
+      type: "boolean",
+      title: "Branding Terms Enabled",
+      default: true,
+    },
+  },
+  type: "object",
+  title: "BrandingSettingsRead",
+  description: "Organization branding settings.",
+} as const
+
+export const $BrandingSettingsUpdate = {
+  properties: {
+    branding_logo: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branding Logo",
+      description:
+        "Logo as a base64 data URL (PNG, JPEG, WebP, or SVG, at most 256 KB). Null restores the Tracecat logo.",
+    },
+    branding_primary_color_light: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branding Primary Color Light",
+      description:
+        "Primary color in light mode as #RRGGBB. Null uses the default.",
+    },
+    branding_primary_color_dark: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Branding Primary Color Dark",
+      description:
+        "Primary color in dark mode as #RRGGBB. Null uses the default.",
+    },
+    branding_terms_enabled: {
+      type: "boolean",
+      title: "Branding Terms Enabled",
+      description: "Whether sign-in and sign-up pages show the terms notice.",
+      default: true,
+    },
+  },
+  type: "object",
+  title: "BrandingSettingsUpdate",
+  description: "Organization branding settings.",
 } as const
 
 export const $BuildEdition = {
@@ -8723,6 +10038,20 @@ export const $CaseCommentCreate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to run. It must be a response action.",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description: "Response action to run. Takes precedence over workflow_id.",
     },
   },
   type: "object",
@@ -8969,6 +10298,19 @@ export const $CaseCommentWorkflowRead = {
       ],
       title: "Alias",
     },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action the comment ran instead of a workflow. Its run has no workflow to open.",
+    },
     wf_exec_id: {
       anyOf: [
         {
@@ -9013,6 +10355,16 @@ export const $CaseCreate = {
     },
     severity: {
       $ref: "#/components/schemas/CaseSeverity",
+    },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     fields: {
       anyOf: [
@@ -10722,6 +12074,9 @@ export const $CaseEventRead = {
       $ref: "#/components/schemas/SeverityChangedEventRead",
     },
     {
+      $ref: "#/components/schemas/VerdictChangedEventRead",
+    },
+    {
       $ref: "#/components/schemas/FieldChangedEventRead",
     },
     {
@@ -10842,8 +12197,132 @@ export const $CaseEventRead = {
       task_status_changed: "#/components/schemas/TaskStatusChangedEventRead",
       task_workflow_changed:
         "#/components/schemas/TaskWorkflowChangedEventRead",
+      verdict_changed: "#/components/schemas/VerdictChangedEventRead",
     },
   },
+} as const
+
+export const $CaseEventTriggerConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "case_trigger",
+      title: "Kind",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+      description:
+        "The workflow whose case trigger this is, or null for a case trigger with no workflow of its own. Fixed after create.",
+    },
+    event_types: {
+      items: {
+        $ref: "#/components/schemas/CaseEventType",
+      },
+      type: "array",
+      title: "Event Types",
+      description:
+        "Case event types that start the targets. Must not be empty while the trigger is online.",
+    },
+    tag_filters: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tag Filters",
+      description:
+        "Case tag refs. When set, only events on cases with one of these tags start the targets. Empty matches every case.",
+    },
+  },
+  type: "object",
+  required: ["kind"],
+  title: "CaseEventTriggerConfig",
+  description: `Start the trigger's targets for each case event of the chosen types.
+
+With \`\`workflow_id\`\`, the settings of that workflow's case trigger
+(\`\`/workflows/{id}/case-trigger\`\`), which the trigger shows and edits.
+Every workflow has one case trigger; it becomes a trigger when it is
+turned on, or when it is created as one here (it may stay offline).
+Deleting the trigger turns the case trigger off and keeps it. The
+workflow is always one of its targets.
+
+Without \`\`workflow_id\`\`, a case trigger of its own that starts only the
+targets bound to it; creating one needs the \`\`trigger_targets\`\` plan
+feature. Deleting the trigger deletes it.
+
+Settings left out of a create or update keep the case trigger's saved
+values. Needs the \`\`case_addons\`\` plan feature.`,
+} as const
+
+export const $CaseEventTriggerConfigRead = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "case_trigger",
+      title: "Kind",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+      description:
+        "The workflow whose case trigger this is, or null for a case trigger with no workflow of its own",
+    },
+    case_trigger_id: {
+      type: "string",
+      format: "uuid",
+      title: "Case Trigger Id",
+      description: "The case trigger's ID, which does not change",
+    },
+    event_types: {
+      items: {
+        $ref: "#/components/schemas/CaseEventType",
+      },
+      type: "array",
+      title: "Event Types",
+      description: "Case event types that start the targets",
+    },
+    tag_filters: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Tag Filters",
+      description:
+        "Case tag refs that limit which cases match. Empty matches all.",
+    },
+  },
+  type: "object",
+  required: [
+    "kind",
+    "workflow_id",
+    "case_trigger_id",
+    "event_types",
+    "tag_filters",
+  ],
+  title: "CaseEventTriggerConfigRead",
+  description: `The case trigger as \`\`/workflows/{id}/case-trigger\`\` shows it.
+
+Readable only with \`\`workflow:read\`\` and the \`\`case_addons\`\` plan
+feature, as on the workflow page.`,
 } as const
 
 export const $CaseEventType = {
@@ -10856,6 +12335,7 @@ export const $CaseEventType = {
     "case_viewed",
     "priority_changed",
     "severity_changed",
+    "verdict_changed",
     "status_changed",
     "fields_changed",
     "assignee_changed",
@@ -11431,6 +12911,13 @@ itself is gone. \`\`is_index\`\` is not populated here; read the table directly
 when unique-index state matters.`,
 } as const
 
+export const $CaseListLayout = {
+  type: "string",
+  enum: ["minimal", "columns"],
+  title: "CaseListLayout",
+  description: "How the cases page lays out the case list.",
+} as const
+
 export const $CaseParentRead = {
   properties: {
     id: {
@@ -11781,6 +13268,13 @@ export const $CaseQuery = {
       description: "The ordinary filter population matches no cases.",
       default: false,
     },
+    cap_broad_matches: {
+      type: "boolean",
+      title: "Cap Broad Matches",
+      description:
+        "Bound the work for a search_mode search that matches more than 10,000 cases. Search status counts stop at 10,000 and report capped, and relevance order ranks only the 10,000 newest matches; older matches are left out. Column orders still return every match, and include_count's total_estimate stays exact.",
+      default: false,
+    },
   },
   additionalProperties: false,
   type: "object",
@@ -11863,6 +13357,16 @@ export const $CaseRead = {
     },
     severity: {
       $ref: "#/components/schemas/CaseSeverity",
+    },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     description: {
       type: "string",
@@ -12008,6 +13512,16 @@ export const $CaseReadMinimal = {
     severity: {
       $ref: "#/components/schemas/CaseSeverity",
     },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
     assignee: {
       anyOf: [
         {
@@ -12141,9 +13655,26 @@ export const $CaseSearchAggregateRead = {
     total: {
       type: "integer",
       title: "Total",
+      description:
+        "Number of matching cases. When capped is true, more cases match and this is the cap.",
     },
     status_groups: {
-      $ref: "#/components/schemas/CaseStatusGroupCounts",
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseStatusGroupCounts",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Matching cases per status. Null when capped is true.",
+    },
+    capped: {
+      type: "boolean",
+      title: "Capped",
+      description:
+        "True when a keyword search matched more cases than the count cap (10,000), so counting stopped there.",
+      default: false,
     },
   },
   type: "object",
@@ -12198,6 +13729,7 @@ export const $CaseSearchOrder = {
     "updated_at",
     "priority",
     "severity",
+    "verdict",
     "status",
     "tasks",
     "id",
@@ -12544,6 +14076,13 @@ export const $CaseSearchRequest = {
       type: "boolean",
       title: "Match None",
       description: "The ordinary filter population matches no cases.",
+      default: false,
+    },
+    cap_broad_matches: {
+      type: "boolean",
+      title: "Cap Broad Matches",
+      description:
+        "Bound the work for a search_mode search that matches more than 10,000 cases. Search status counts stop at 10,000 and report capped, and relevance order ranks only the 10,000 newest matches; older matches are left out. Column orders still return every match, and include_count's total_estimate stays exact.",
       default: false,
     },
     order_by: {
@@ -13023,6 +14562,21 @@ export const $CaseTaskCreate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to attach. It must be a response action.",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description:
+        "Response action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -13106,6 +14660,31 @@ export const $CaseTaskRead = {
         },
       ],
       title: "Workflow Id",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action the task runs, when its response action is an action.",
     },
     default_trigger_values: {
       anyOf: [
@@ -13216,6 +14795,21 @@ export const $CaseTaskUpdate = {
         },
       ],
       title: "Workflow Id",
+      description: "Workflow to attach. It must be a response action.",
+    },
+    response_action_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Response Action Id",
+      description:
+        "Response action to attach. Takes precedence over workflow_id.",
     },
     default_trigger_values: {
       anyOf: [
@@ -13425,6 +15019,17 @@ export const $CaseUpdate = {
         },
       ],
     },
+    verdict: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Set to null to clear the verdict.",
+    },
     fields: {
       anyOf: [
         {
@@ -13478,6 +15083,30 @@ export const $CaseUpdate = {
   },
   type: "object",
   title: "CaseUpdate",
+} as const
+
+export const $CaseVerdict = {
+  type: "string",
+  enum: [
+    "unknown",
+    "false_positive",
+    "true_positive",
+    "disregard",
+    "suspicious",
+    "benign",
+    "test",
+  ],
+  title: "CaseVerdict",
+  description: `Case verdict values aligned with OCSF Incident Finding verdict.
+
+Values:
+    UNKNOWN (0): The type is unknown
+    FALSE_POSITIVE (1): The incident is a false positive
+    TRUE_POSITIVE (2): The incident is a true positive
+    DISREGARD (3): The incident can be disregarded as it is unimportant, an error or accident
+    SUSPICIOUS (4): The incident is suspicious
+    BENIGN (5): The incident is benign
+    TEST (6): The incident is a test`,
 } as const
 
 export const $CaseVersionActorRead = {
@@ -13694,6 +15323,16 @@ export const $CaseViewCreate = {
         },
       ],
     },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   additionalProperties: false,
   type: "object",
@@ -13769,6 +15408,18 @@ export const $CaseViewDetail = {
         },
       ],
       title: "Columns",
+    },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The view's case list layout, or null to use the viewer's own.",
     },
     can_edit: {
       type: "boolean",
@@ -13975,6 +15626,18 @@ export const $CaseViewRead = {
       ],
       title: "Columns",
     },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "The view's case list layout, or null to use the viewer's own.",
+    },
     can_edit: {
       type: "boolean",
       title: "Can Edit",
@@ -14116,13 +15779,24 @@ export const $CaseViewUpdate = {
         },
       ],
     },
+    layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   additionalProperties: false,
   type: "object",
   title: "CaseViewUpdate",
   description: `Change a saved view. Omitted fields stay as they are.
 
-\`\`order_by\`\`, \`\`sort\`\`, and \`\`columns\`\` accept \`\`null\`\` to clear them.`,
+\`\`order_by\`\`, \`\`sort\`\`, \`\`columns\`\`, and \`\`layout\`\` accept \`\`null\`\` to
+clear them.`,
 } as const
 
 export const $CaseViewVisibility = {
@@ -14381,6 +16055,51 @@ export const $CatalogMappingSelection = {
     "User-selected target catalog row for one source catalog reference.",
 } as const
 
+export const $ChannelAccessPolicy = {
+  type: "string",
+  enum: ["linked_only", "linked_approvals", "open"],
+  title: "ChannelAccessPolicy",
+  description:
+    "Who may act on an agent through a channel; set per bot, never versioned.",
+} as const
+
+export const $ChannelBotAppManifest = {
+  properties: {
+    filename: {
+      type: "string",
+      title: "Filename",
+    },
+    media_type: {
+      type: "string",
+      title: "Media Type",
+    },
+    encoding: {
+      type: "string",
+      enum: ["text", "base64"],
+      title: "Encoding",
+    },
+    content: {
+      type: "string",
+      title: "Content",
+    },
+    create_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Create Url",
+    },
+  },
+  type: "object",
+  required: ["filename", "media_type", "encoding", "content", "create_url"],
+  title: "ChannelBotAppManifest",
+  description: "What an admin takes to the provider to create a bot's app.",
+} as const
+
 export const $ChannelBotAppOwner = {
   type: "string",
   enum: ["workspace", "platform"],
@@ -14502,6 +16221,27 @@ export const $ChannelBotInstallResult = {
   title: "ChannelBotInstallResult",
 } as const
 
+export const $ChannelBotListingFailure = {
+  properties: {
+    bot_id: {
+      type: "string",
+      format: "uuid",
+      title: "Bot Id",
+    },
+    needs_reinstall: {
+      type: "boolean",
+      title: "Needs Reinstall",
+      description:
+        "The bot's app lacks the scopes to list channels until it is reinstalled.",
+    },
+  },
+  type: "object",
+  required: ["bot_id", "needs_reinstall"],
+  title: "ChannelBotListingFailure",
+  description:
+    "A running bot whose channels the provider would not list, so it has no channel rows.",
+} as const
+
 export const $ChannelBotPlatformApp = {
   properties: {
     provider: {
@@ -14535,9 +16275,12 @@ export const $ChannelBotPlatformAppSetup = {
       ],
       title: "Request Url",
     },
+    manifest: {
+      $ref: "#/components/schemas/ChannelBotAppManifest",
+    },
   },
   type: "object",
-  required: ["transport", "oauth_redirect_url", "request_url"],
+  required: ["transport", "oauth_redirect_url", "request_url", "manifest"],
   title: "ChannelBotPlatformAppSetup",
   description:
     "What a platform admin pastes into the deployment's own provider app.",
@@ -14615,6 +16358,193 @@ export const $ChannelBotTransport = {
   title: "ChannelBotTransport",
   description:
     "How a bot's events arrive: posted to our endpoint, or read from a provider socket.",
+} as const
+
+export const $ChannelDestination = {
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["direct_message", "channel"],
+      title: "Kind",
+    },
+    id: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description: "The channel's id; None for a DM",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+      description: "The channel's name, without its prefix",
+    },
+    recent: {
+      type: "boolean",
+      title: "Recent",
+      description: "The user's sessions synced here lately",
+      default: false,
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["kind", "name"],
+  title: "ChannelDestination",
+  description: "A place the session's bot can open its thread, for the picker.",
+} as const
+
+export const $ChannelDestinationRef = {
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["direct_message", "channel"],
+      title: "Kind",
+    },
+    id: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description: "The channel's id; None for a DM",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["kind"],
+  title: "ChannelDestinationRef",
+  description:
+    "Where to open a session's thread: a channel by id, or a DM to the opting-in user.",
+} as const
+
+export const $ChannelLinkSignInRead = {
+  properties: {
+    sign_in_url: {
+      type: "string",
+      title: "Sign In Url",
+    },
+  },
+  type: "object",
+  required: ["sign_in_url"],
+  title: "ChannelLinkSignInRead",
+  description: "Where to send the browser to prove the provider identity.",
+} as const
+
+export const $ChannelMessage = {
+  properties: {
+    provider: {
+      $ref: "#/components/schemas/ChannelBotProvider",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    sender: {
+      $ref: "#/components/schemas/ChannelMessageSender",
+    },
+    thread: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/EarlierThread",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    quoted: {
+      items: {
+        $ref: "#/components/schemas/QuotedMessage",
+      },
+      type: "array",
+      title: "Quoted",
+      default: [],
+    },
+    quoted_omitted: {
+      type: "integer",
+      title: "Quoted Omitted",
+      default: 0,
+    },
+    people: {
+      items: {
+        $ref: "#/components/schemas/ChannelPerson",
+      },
+      type: "array",
+      title: "People",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["provider", "text", "sender"],
+  title: "ChannelMessage",
+} as const
+
+export const $ChannelMessageSender = {
+  properties: {
+    provider_user_id: {
+      type: "string",
+      title: "Provider User Id",
+    },
+    provider_team_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Team Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+  },
+  type: "object",
+  required: ["provider_user_id"],
+  title: "ChannelMessageSender",
+} as const
+
+export const $ChannelPerson = {
+  properties: {
+    provider_user_id: {
+      type: "string",
+      title: "Provider User Id",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    linked: {
+      type: "boolean",
+      title: "Linked",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["provider_user_id", "name"],
+  title: "ChannelPerson",
+  description:
+    "A display name for a provider user the message refers to, by raw ID.",
 } as const
 
 export const $ChannelType = {
@@ -14717,6 +16647,28 @@ export const $ChatMessage = {
       ],
       title: "Created At",
       description: "When the agent runtime recorded the message",
+    },
+    channel_message: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChannelMessage",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "The channel message a user message's text renders, decoded",
+    },
+    author: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/MessageAuthor",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "The Tracecat user who sent a user message, when recorded",
     },
   },
   type: "object",
@@ -15771,6 +17723,70 @@ export const $CommitInfo = {
   title: "CommitInfo",
 } as const
 
+export const $ConcurrencyLimitName = {
+  type: "string",
+  enum: [
+    "max_concurrent_workflows",
+    "max_concurrent_actions",
+    "max_concurrent_tool_calls",
+    "max_concurrent_agent_turns",
+  ],
+  title: "ConcurrencyLimitName",
+  description:
+    "Per-organization concurrency limits, named after their tier fields.",
+} as const
+
+export const $ConcurrencyLimitRead = {
+  properties: {
+    name: {
+      $ref: "#/components/schemas/ConcurrencyLimitName",
+      description: "The limit's tier field name",
+    },
+    limit: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Limit",
+      description: "Effective limit. None = unlimited",
+    },
+    in_use: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "In Use",
+      description: "Units in use when read. None = unknown (not zero)",
+    },
+    observed_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Observed At",
+      description: "When usage was read. None when usage is unknown",
+    },
+  },
+  type: "object",
+  required: ["name"],
+  title: "ConcurrencyLimitRead",
+  description:
+    "One per-organization concurrency limit with its observed usage.",
+} as const
+
 export const $Condition_Input = {
   properties: {
     field: {
@@ -16112,6 +18128,69 @@ export const $CursorPaginatedResponse_AgentChannelRouteRead_ = {
   title: "CursorPaginatedResponse[AgentChannelRouteRead]",
 } as const
 
+export const $CursorPaginatedResponse_AgentChannelUserRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentChannelUserRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[AgentChannelUserRead]",
+} as const
+
 export const $CursorPaginatedResponse_AgentFolderRead_ = {
   properties: {
     items: {
@@ -16173,6 +18252,69 @@ export const $CursorPaginatedResponse_AgentFolderRead_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[AgentFolderRead]",
+} as const
+
+export const $CursorPaginatedResponse_AgentPresetApproverRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentPresetApproverRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[AgentPresetApproverRead]",
 } as const
 
 export const $CursorPaginatedResponse_AgentPresetVersionReadMinimal_ = {
@@ -16299,6 +18441,132 @@ export const $CursorPaginatedResponse_AgentPresetWorkflowReference_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[AgentPresetWorkflowReference]",
+} as const
+
+export const $CursorPaginatedResponse_AgentSessionSearchItem_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentSessionSearchItem",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[AgentSessionSearchItem]",
+} as const
+
+export const $CursorPaginatedResponse_AgentSessionViewRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentSessionViewRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[AgentSessionViewRead]",
 } as const
 
 export const $CursorPaginatedResponse_AgentTagRead_ = {
@@ -16679,6 +18947,69 @@ export const $CursorPaginatedResponse_ChannelBotChannel_ = {
   title: "CursorPaginatedResponse[ChannelBotChannel]",
 } as const
 
+export const $CursorPaginatedResponse_EventSourceRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/EventSourceRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[EventSourceRead]",
+} as const
+
 export const $CursorPaginatedResponse_FormIntakeRead_ = {
   properties: {
     items: {
@@ -16994,69 +19325,6 @@ export const $CursorPaginatedResponse_FormUserRead_ = {
   title: "CursorPaginatedResponse[FormUserRead]",
 } as const
 
-export const $CursorPaginatedResponse_InboxItemRead_ = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/InboxItemRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-      description: "Cursor for next page",
-    },
-    prev_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Prev Cursor",
-      description: "Cursor for previous page",
-    },
-    has_more: {
-      type: "boolean",
-      title: "Has More",
-      description: "Whether more items exist",
-      default: false,
-    },
-    has_previous: {
-      type: "boolean",
-      title: "Has Previous",
-      description: "Whether previous items exist",
-      default: false,
-    },
-    total_estimate: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Total Estimate",
-      description: "Estimated total count from table statistics",
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "CursorPaginatedResponse[InboxItemRead]",
-} as const
-
 export const $CursorPaginatedResponse_LibrarySkillRead_ = {
   properties: {
     items: {
@@ -17118,6 +19386,69 @@ export const $CursorPaginatedResponse_LibrarySkillRead_ = {
   type: "object",
   required: ["items"],
   title: "CursorPaginatedResponse[LibrarySkillRead]",
+} as const
+
+export const $CursorPaginatedResponse_MCPAccessUserRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/MCPAccessUserRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[MCPAccessUserRead]",
 } as const
 
 export const $CursorPaginatedResponse_MCPPersonalAccessTokenRead_ = {
@@ -17813,6 +20144,69 @@ export const $CursorPaginatedResponse_WorkflowRunReadMinimal_ = {
   title: "CursorPaginatedResponse[WorkflowRunReadMinimal]",
 } as const
 
+export const $CursorPaginatedResponse_WorkflowRunViewRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/WorkflowRunViewRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "CursorPaginatedResponse[WorkflowRunViewRead]",
+} as const
+
 export const $CustomOAuthProviderCreate = {
   properties: {
     name: {
@@ -18285,6 +20679,11 @@ export const $DSLRunArgs = {
       title: "Fixed Action Results",
       description:
         "Results reused from a previous run, keyed by action ref. Matching root-scope actions use these instead of executing.",
+    },
+    trigger_chain: {
+      $ref: "#/components/schemas/TriggerChain",
+      description:
+        "The triggers that led to this run, oldest first. Read only for a run without a parent; a child run takes its parent's chain.",
     },
   },
   type: "object",
@@ -18818,6 +21217,64 @@ export const $DynamicToolUIPartOutputError = {
   title: "DynamicToolUIPartOutputError",
 } as const
 
+export const $EarlierThread = {
+  properties: {
+    messages: {
+      items: {
+        $ref: "#/components/schemas/EarlierThreadMessage",
+      },
+      type: "array",
+      title: "Messages",
+    },
+    has_parent: {
+      type: "boolean",
+      title: "Has Parent",
+      default: true,
+    },
+    older_omitted: {
+      type: "boolean",
+      title: "Older Omitted",
+      default: false,
+    },
+    later_omitted: {
+      type: "boolean",
+      title: "Later Omitted",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["messages"],
+  title: "EarlierThread",
+  description: `Thread messages before this mention that the session has not seen, or a
+forward's source thread.`,
+} as const
+
+export const $EarlierThreadMessage = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    is_bot: {
+      type: "boolean",
+      title: "Is Bot",
+      default: false,
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    forwarded: {
+      type: "boolean",
+      title: "Forwarded",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["author", "text"],
+  title: "EarlierThreadMessage",
+} as const
+
 export const $EditorActionRead = {
   properties: {
     type: {
@@ -19005,13 +21462,6 @@ export const $EffectiveEntitlements = {
       description: "Whether multiple workspaces per organization are enabled",
       default: false,
     },
-    watchtower: {
-      type: "boolean",
-      title: "Watchtower",
-      description:
-        "Whether Watchtower agent monitoring is enabled (agent sessions, tool-call telemetry, and controls)",
-      default: false,
-    },
     external_secret_stores: {
       type: "boolean",
       title: "External secret stores",
@@ -19065,6 +21515,41 @@ export const $EffectiveEntitlements = {
       title: "Agent channels preview",
       description:
         "Whether the organization uses the channel bot API in place of legacy agent channels",
+      default: false,
+    },
+    object_triggers: {
+      type: "boolean",
+      title: "Object triggers",
+      description:
+        "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
+      default: false,
+    },
+    trigger_targets: {
+      type: "boolean",
+      title: "Trigger targets",
+      description:
+        "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
+      default: false,
+    },
+    table_triggers: {
+      type: "boolean",
+      title: "Table triggers",
+      description:
+        "Whether inserted and updated table rows may start workflows and agents",
+      default: false,
+    },
+    custom_branding: {
+      type: "boolean",
+      title: "Custom branding",
+      description:
+        "Whether the organization may set its own logo, primary colors, and sign-in page terms notice",
+      default: false,
+    },
+    custom_views: {
+      type: "boolean",
+      title: "Custom views",
+      description:
+        "Whether users may save custom views of workflow runs and agent sessions",
       default: false,
     },
   },
@@ -19228,6 +21713,35 @@ export const $EmbeddingModelRead = {
     "Public metadata needed for status and bounded chunk preparation.",
 } as const
 
+export const $Entitlement = {
+  type: "string",
+  enum: [
+    "custom_registry",
+    "git_sync",
+    "agent_addons",
+    "case_addons",
+    "rbac_addons",
+    "service_accounts",
+    "workspace_chat",
+    "multi_workspace",
+    "external_secret_stores",
+    "agent_channels",
+    "semantic_search",
+    "forms",
+    "tunnels",
+    "agent_runtime_preview",
+    "agent_runtime_workflows",
+    "agent_channels_preview",
+    "object_triggers",
+    "trigger_targets",
+    "table_triggers",
+    "custom_branding",
+    "custom_views",
+  ],
+  title: "Entitlement",
+  description: "Available feature entitlements.",
+} as const
+
 export const $EntitlementsDict = {
   properties: {
     custom_registry: {
@@ -19272,12 +21786,6 @@ export const $EntitlementsDict = {
       type: "boolean",
       title: "Multi-workspace",
       description: "Whether multiple workspaces per organization are enabled",
-    },
-    watchtower: {
-      type: "boolean",
-      title: "Watchtower",
-      description:
-        "Whether Watchtower agent monitoring is enabled (agent sessions, tool-call telemetry, and controls)",
     },
     external_secret_stores: {
       type: "boolean",
@@ -19325,6 +21833,36 @@ export const $EntitlementsDict = {
       title: "Agent channels preview",
       description:
         "Whether the organization uses the channel bot API in place of legacy agent channels",
+    },
+    object_triggers: {
+      type: "boolean",
+      title: "Object triggers",
+      description:
+        "Whether object storage events (S3 object created, over SNS) may start workflows and agents",
+    },
+    trigger_targets: {
+      type: "boolean",
+      title: "Trigger targets",
+      description:
+        "Whether a schedule, webhook or case trigger may start targets other than its own workflow, and exist without one",
+    },
+    table_triggers: {
+      type: "boolean",
+      title: "Table triggers",
+      description:
+        "Whether inserted and updated table rows may start workflows and agents",
+    },
+    custom_branding: {
+      type: "boolean",
+      title: "Custom branding",
+      description:
+        "Whether the organization may set its own logo, primary colors, and sign-in page terms notice",
+    },
+    custom_views: {
+      type: "boolean",
+      title: "Custom views",
+      description:
+        "Whether users may save custom views of workflow runs and agent sessions",
     },
   },
   type: "object",
@@ -19529,6 +22067,204 @@ export const $EventGroup_TypeVar_ = {
     "action_input",
   ],
   title: "EventGroup[TypeVar]",
+} as const
+
+export const $EventSourceCreate = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Name",
+    },
+    config: {
+      oneOf: [
+        {
+          $ref: "#/components/schemas/AwsSnsSourceConfig",
+        },
+      ],
+      title: "Config",
+      discriminator: {
+        propertyName: "kind",
+        mapping: {
+          aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+        },
+      },
+    },
+    status: {
+      $ref: "#/components/schemas/TriggerStatus",
+      default: "offline",
+    },
+  },
+  type: "object",
+  required: ["name", "config"],
+  title: "EventSourceCreate",
+} as const
+
+export const $EventSourceKind = {
+  type: "string",
+  enum: ["aws_sns"],
+  title: "EventSourceKind",
+  description: "How a source's events arrive and are verified.",
+} as const
+
+export const $EventSourceRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    kind: {
+      $ref: "#/components/schemas/EventSourceKind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    config: {
+      oneOf: [
+        {
+          $ref: "#/components/schemas/AwsSnsSourceConfig",
+        },
+      ],
+      title: "Config",
+      discriminator: {
+        propertyName: "kind",
+        mapping: {
+          aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+        },
+      },
+    },
+    status: {
+      $ref: "#/components/schemas/TriggerStatus",
+    },
+    provisioning_status: {
+      $ref: "#/components/schemas/ProvisioningStatus",
+      description:
+        "Provisioning state of any platform-managed external resource (pending, ready, failed, deleting). Bring-your-own sources are always ready.",
+      default: "ready",
+    },
+    provisioning_error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provisioning Error",
+      description:
+        "Last provisioning or teardown error, if any. Null for callers without trigger:update.",
+    },
+    subscription_status: {
+      $ref: "#/components/schemas/SubscriptionStatus",
+    },
+    subscription_ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Subscription Ref",
+      description:
+        "The provider's subscription ID, e.g. the SNS subscription ARN. Null for callers without trigger:update.",
+    },
+    endpoint_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Endpoint Url",
+      description:
+        "Point the feed (e.g. the SNS subscription) at this HTTPS URL. It does not change. Null for callers without trigger:update.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "kind",
+    "name",
+    "config",
+    "status",
+    "subscription_status",
+    "subscription_ref",
+    "endpoint_url",
+    "created_at",
+    "updated_at",
+  ],
+  title: "EventSourceRead",
+} as const
+
+export const $EventSourceUpdate = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    config: {
+      anyOf: [
+        {
+          oneOf: [
+            {
+              $ref: "#/components/schemas/AwsSnsSourceConfig",
+            },
+          ],
+          discriminator: {
+            propertyName: "kind",
+            mapping: {
+              aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+            },
+          },
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Config",
+      description:
+        "Replaces the whole config. The kind cannot change. Changing where events come from resets the subscription to pending.",
+    },
+    status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  title: "EventSourceUpdate",
 } as const
 
 export const $ExecutionContext = {
@@ -23345,189 +26081,6 @@ export const $IPAllowlistCheckResult = {
   title: "IPAllowlistCheckResult",
 } as const
 
-export const $InboxChannelThread = {
-  properties: {
-    bot_id: {
-      type: "string",
-      format: "uuid",
-      title: "Bot Id",
-      description: "Channel bot the thread is linked on",
-    },
-    provider: {
-      $ref: "#/components/schemas/ChannelBotProvider",
-      description: "The bot's provider",
-    },
-    provider_channel_id: {
-      type: "string",
-      title: "Provider Channel Id",
-      description: "The provider's channel ID",
-    },
-  },
-  type: "object",
-  required: ["bot_id", "provider", "provider_channel_id"],
-  title: "InboxChannelThread",
-  description: "The provider channel a session's linked thread is in.",
-} as const
-
-export const $InboxGroup = {
-  type: "string",
-  enum: ["review_required", "running", "error", "completed"],
-  title: "InboxGroup",
-  description: `Display groups for inbox items.
-
-Groups are derived from approval state and live workflow execution status,
-so membership cannot be expressed as a pure SQL filter.`,
-} as const
-
-export const $InboxItemRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-      description: "Unique inbox item ID",
-    },
-    type: {
-      $ref: "#/components/schemas/InboxItemType",
-      description: "Type of inbox item",
-    },
-    title: {
-      type: "string",
-      title: "Title",
-      description: "Display title",
-    },
-    preview: {
-      type: "string",
-      title: "Preview",
-      description: "Preview text",
-    },
-    status: {
-      $ref: "#/components/schemas/InboxItemStatus",
-      description: "Item status",
-    },
-    unread: {
-      type: "boolean",
-      title: "Unread",
-      description: "Whether the item is unread",
-    },
-    created_at: {
-      type: "string",
-      format: "date-time",
-      title: "Created At",
-      description: "Creation timestamp",
-    },
-    updated_at: {
-      type: "string",
-      format: "date-time",
-      title: "Updated At",
-      description: "Last update timestamp",
-    },
-    workflow: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/WorkflowSummary",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description: "Associated workflow",
-    },
-    created_by: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/UserSummary",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description:
-        "User who created the source entity (None for automation-initiated items)",
-    },
-    source_id: {
-      type: "string",
-      format: "uuid",
-      title: "Source Id",
-      description: "ID of the source entity",
-    },
-    source_type: {
-      type: "string",
-      title: "Source Type",
-      description: "Type of source entity (e.g., agent_session)",
-    },
-    metadata: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Metadata",
-      description: "Type-specific metadata",
-    },
-    channel_thread: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/InboxChannelThread",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description:
-        "The channel of the session's linked provider thread, if any",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "type",
-    "title",
-    "preview",
-    "status",
-    "unread",
-    "created_at",
-    "updated_at",
-    "source_id",
-    "source_type",
-  ],
-  title: "InboxItemRead",
-  description: "Read model for inbox items.",
-} as const
-
-export const $InboxItemStatus = {
-  type: "string",
-  enum: ["pending", "completed", "failed"],
-  title: "InboxItemStatus",
-  description: "Status of inbox items.",
-} as const
-
-export const $InboxItemType = {
-  type: "string",
-  enum: ["approval", "agent_run"],
-  title: "InboxItemType",
-  description: "Types of inbox items.",
-} as const
-
-export const $InboxPendingCount = {
-  properties: {
-    count: {
-      type: "integer",
-      minimum: 0,
-      title: "Count",
-      description: "Number of pending inbox items",
-    },
-  },
-  type: "object",
-  required: ["count"],
-  title: "InboxPendingCount",
-  description: "Count of pending inbox items that require attention.",
-} as const
-
 export const $InferredColumn = {
   properties: {
     csv_header: {
@@ -24695,6 +27248,105 @@ export const $LibrarySkillSourceRead = {
     "Library group, maintainer, and optional upstream location of a skill.",
 } as const
 
+export const $LockedTriggerCount = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/TriggerKind",
+    },
+    entitlement: {
+      $ref: "#/components/schemas/Entitlement",
+      description: "The plan feature the kind needs",
+    },
+    count: {
+      type: "integer",
+      title: "Count",
+      description: "How many such triggers match the list's filters",
+    },
+  },
+  type: "object",
+  required: ["kind", "entitlement", "count"],
+  title: "LockedTriggerCount",
+  description: `Triggers of one kind that a list leaves out because the plan lacks
+the kind's feature.`,
+} as const
+
+export const $LoginMethodsRead = {
+  properties: {
+    password: {
+      type: "boolean",
+      title: "Password",
+      description:
+        "Whether the user can sign in with, and change, a local password",
+    },
+  },
+  type: "object",
+  required: ["password"],
+  title: "LoginMethodsRead",
+  description:
+    "Sign-in methods the current user can manage from their account settings.",
+} as const
+
+export const $MCPAccessStatus = {
+  type: "string",
+  enum: ["active", "inactive"],
+  title: "MCPAccessStatus",
+} as const
+
+export const $MCPAccessUserRead = {
+  properties: {
+    user_id: {
+      type: "string",
+      format: "uuid",
+      title: "User Id",
+    },
+    email: {
+      type: "string",
+      title: "Email",
+    },
+    is_active: {
+      type: "boolean",
+      title: "Is Active",
+    },
+    last_connected_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Connected At",
+    },
+    tokens: {
+      items: {
+        $ref: "#/components/schemas/MCPPersonalAccessTokenRead",
+      },
+      type: "array",
+      title: "Tokens",
+    },
+    oauth_clients: {
+      items: {
+        $ref: "#/components/schemas/MCPOAuthClientRead",
+      },
+      type: "array",
+      title: "Oauth Clients",
+    },
+    connections: {
+      items: {
+        $ref: "#/components/schemas/MCPClientConnectionRead",
+      },
+      type: "array",
+      title: "Connections",
+    },
+  },
+  type: "object",
+  required: ["user_id", "email", "is_active"],
+  title: "MCPAccessUserRead",
+  description: "MCP credentials and connections for one user.",
+} as const
+
 export const $MCPAuthType = {
   type: "string",
   enum: ["OAUTH2", "CUSTOM", "NONE"],
@@ -24770,6 +27422,87 @@ export const $MCPCatalogConnectResponse = {
   required: ["status"],
   title: "MCPCatalogConnectResponse",
   description: "Response for connecting a platform MCP catalog entry.",
+} as const
+
+export const $MCPClientConnectionRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    credential_type: {
+      $ref: "#/components/schemas/MCPCredentialType",
+    },
+    credential_id: {
+      type: "string",
+      title: "Credential Id",
+    },
+    credential_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Credential Name",
+    },
+    client_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Client Name",
+    },
+    client_version: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Client Version",
+    },
+    ip_address: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ip Address",
+    },
+    first_seen_at: {
+      type: "string",
+      format: "date-time",
+      title: "First Seen At",
+    },
+    last_seen_at: {
+      type: "string",
+      format: "date-time",
+      title: "Last Seen At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "credential_type",
+    "credential_id",
+    "first_seen_at",
+    "last_seen_at",
+  ],
+  title: "MCPClientConnectionRead",
+  description: "One user, MCP client and IP address combination.",
 } as const
 
 export const $MCPConfigField = {
@@ -24969,6 +27702,12 @@ export const $MCPConnectionSpec = {
       stdio_none: "#/components/schemas/MCPStdioNoneConnectionSpec",
     },
   },
+} as const
+
+export const $MCPCredentialType = {
+  type: "string",
+  enum: ["mcp_token", "oauth_client"],
+  title: "MCPCredentialType",
 } as const
 
 export const $MCPHTTPCustomConnectionSpec = {
@@ -25894,6 +28633,44 @@ export const $MCPIntegrationUpdate = {
   type: "object",
   title: "MCPIntegrationUpdate",
   description: "Request model for updating an MCP integration.",
+} as const
+
+export const $MCPOAuthClientRead = {
+  properties: {
+    client_id: {
+      type: "string",
+      title: "Client Id",
+    },
+    client_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Client Name",
+    },
+    first_seen_at: {
+      type: "string",
+      format: "date-time",
+      title: "First Seen At",
+    },
+    last_seen_at: {
+      type: "string",
+      format: "date-time",
+      title: "Last Seen At",
+    },
+    is_active: {
+      type: "boolean",
+      title: "Is Active",
+    },
+  },
+  type: "object",
+  required: ["client_id", "first_seen_at", "last_seen_at", "is_active"],
+  title: "MCPOAuthClientRead",
+  description: "An OAuth client a user connected to the MCP server with.",
 } as const
 
 export const $MCPPackageOption = {
@@ -27681,6 +30458,46 @@ the parser, persistence, and API read schema — shares one exhaustive,
 type-checked domain of valid target kinds.`,
 } as const
 
+export const $MessageAuthor = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    email: {
+      type: "string",
+      title: "Email",
+    },
+    first_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "First Name",
+    },
+    last_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Name",
+    },
+  },
+  type: "object",
+  required: ["id", "email"],
+  title: "MessageAuthor",
+  description: "The Tracecat user who sent a message.",
+} as const
+
 export const $MessageKind = {
   type: "string",
   enum: [
@@ -28164,6 +30981,67 @@ This is a typed reference that replaces large payloads in workflow context.
 Only dereference ObjectRef instances created by Tracecat - never arbitrary URIs.`,
 } as const
 
+export const $ObjectStorageTriggerConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "object_storage",
+      title: "Kind",
+    },
+    source_id: {
+      type: "string",
+      format: "uuid",
+      title: "Source Id",
+      description: "The event source to read object events from",
+    },
+    key_prefix: {
+      type: "string",
+      maxLength: 1024,
+      title: "Key Prefix",
+      description:
+        "Only keys starting with this fire. Empty matches every key.",
+      default: "",
+    },
+  },
+  type: "object",
+  required: ["kind", "source_id"],
+  title: "ObjectStorageTriggerConfig",
+  description:
+    "Fire once for each object created in a source whose key matches.",
+} as const
+
+export const $ObjectStorageTriggerConfigRead = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "object_storage",
+      title: "Kind",
+    },
+    source_id: {
+      type: "string",
+      format: "uuid",
+      title: "Source Id",
+      description: "The event source to read object events from",
+    },
+    key_prefix: {
+      type: "string",
+      maxLength: 1024,
+      title: "Key Prefix",
+      description:
+        "Only keys starting with this fire. Empty matches every key.",
+      default: "",
+    },
+    source_name: {
+      type: "string",
+      title: "Source Name",
+      description: "The event source's display name",
+    },
+  },
+  type: "object",
+  required: ["kind", "source_id", "source_name"],
+  title: "ObjectStorageTriggerConfigRead",
+} as const
+
 export const $OrClause_Input = {
   properties: {
     or: {
@@ -28344,6 +31222,20 @@ export const $OrgMemberDetail = {
   ],
   title: "OrgMemberDetail",
   description: "Detailed member info for /me and update endpoints.",
+} as const
+
+export const $OrgMemberEmailUpdate = {
+  properties: {
+    email: {
+      type: "string",
+      format: "email",
+      title: "Email",
+    },
+  },
+  type: "object",
+  required: ["email"],
+  title: "OrgMemberEmailUpdate",
+  description: "New sign-in email for an organization member.",
 } as const
 
 export const $OrgMemberGroupRead = {
@@ -28527,6 +31419,50 @@ export const $OrgMemberStatus = {
   type: "string",
   enum: ["active", "inactive", "invited"],
   title: "OrgMemberStatus",
+} as const
+
+export const $OrgMemberUpdate = {
+  properties: {
+    role: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/UserRole",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    first_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "First Name",
+    },
+    last_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Name",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "OrgMemberUpdate",
+  description: `Member fields an organization admin may update.
+
+Email has its own endpoint because changing it signs the member out.
+Passwords are never set by an admin.`,
 } as const
 
 export const $OrgMemberWorkspaceRead = {
@@ -28842,6 +31778,24 @@ export const $OrgUpdate = {
   description: "Update organization request.",
 } as const
 
+export const $OrganizationLimitsRead = {
+  properties: {
+    concurrency: {
+      items: {
+        $ref: "#/components/schemas/ConcurrencyLimitRead",
+      },
+      type: "array",
+      title: "Concurrency",
+      description: "Each concurrency limit with its observed usage",
+    },
+  },
+  type: "object",
+  required: ["concurrency"],
+  title: "OrganizationLimitsRead",
+  description:
+    "Concurrency limits and observed usage for the current organization.",
+} as const
+
 export const $OrganizationSecretRead = {
   properties: {
     id: {
@@ -28971,6 +31925,28 @@ export const $OrganizationTierRead = {
       ],
       title: "Max Concurrent Actions",
     },
+    max_concurrent_tool_calls: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Tool Calls",
+    },
+    max_concurrent_agent_turns: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Agent Turns",
+    },
     api_rate_limit: {
       anyOf: [
         {
@@ -29066,6 +32042,8 @@ export const $OrganizationTierRead = {
     "max_concurrent_workflows",
     "max_action_executions_per_workflow",
     "max_concurrent_actions",
+    "max_concurrent_tool_calls",
+    "max_concurrent_agent_turns",
     "api_rate_limit",
     "api_burst_capacity",
     "entitlement_overrides",
@@ -29097,6 +32075,7 @@ export const $OrganizationTierUpdate = {
       anyOf: [
         {
           type: "integer",
+          exclusiveMinimum: 0,
         },
         {
           type: "null",
@@ -29119,12 +32098,37 @@ export const $OrganizationTierUpdate = {
       anyOf: [
         {
           type: "integer",
+          exclusiveMinimum: 0,
         },
         {
           type: "null",
         },
       ],
       title: "Max Concurrent Actions",
+    },
+    max_concurrent_tool_calls: {
+      anyOf: [
+        {
+          type: "integer",
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Tool Calls",
+    },
+    max_concurrent_agent_turns: {
+      anyOf: [
+        {
+          type: "integer",
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Agent Turns",
     },
     api_rate_limit: {
       anyOf: [
@@ -29639,6 +32643,45 @@ export const $Page_ManagedWorkspaceRead_ = {
   title: "Page[ManagedWorkspaceRead]",
 } as const
 
+export const $Page_ResponseActionRead_ = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/ResponseActionRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Next-page cursor",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Previous-page cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "Page[ResponseActionRead]",
+} as const
+
 export const $Page_SecretStoreRead_ = {
   properties: {
     items: {
@@ -29860,6 +32903,28 @@ export const $ParentChangedEventRead = {
   title: "ParentChangedEventRead",
   description:
     "Event for when a case is grouped under, moved to, or removed from a parent.",
+} as const
+
+export const $PasswordChange = {
+  properties: {
+    current_password: {
+      type: "string",
+      minLength: 1,
+      format: "password",
+      title: "Current Password",
+      writeOnly: true,
+    },
+    new_password: {
+      type: "string",
+      minLength: 1,
+      format: "password",
+      title: "New Password",
+      writeOnly: true,
+    },
+  },
+  type: "object",
+  required: ["current_password", "new_password"],
+  title: "PasswordChange",
 } as const
 
 export const $PayloadChangedEventRead = {
@@ -30981,6 +34046,17 @@ export const $ProviderScopes = {
   description: "Scope metadata for a provider.",
 } as const
 
+export const $ProvisioningStatus = {
+  type: "string",
+  enum: ["pending", "ready", "failed", "deleting"],
+  title: "ProvisioningStatus",
+  description: `Lifecycle state of an event source's platform-managed external resource.
+
+Bring-your-own sources (\`\`aws_sns\`\`) have no platform-managed resource and
+stay \`\`ready\`\`. Managed sources start \`\`pending\`\`, transition to \`\`ready\`\`
+or \`\`failed\`\`, and move to \`\`deleting\`\` during asynchronous teardown.`,
+} as const
+
 export const $PullDiagnostic = {
   properties: {
     workflow_path: {
@@ -31243,6 +34319,85 @@ export const $PushStatus = {
   enum: ["committed", "no_op"],
   title: "PushStatus",
   description: "Status of a push/commit operation.",
+} as const
+
+export const $QuotedMessage = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/QuotedMessageKind",
+    },
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    author_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Author Id",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    is_preview: {
+      type: "boolean",
+      title: "Is Preview",
+      default: false,
+    },
+    where: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Where",
+    },
+    link: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Link",
+    },
+    thread: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/EarlierThread",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    thread_available: {
+      type: "boolean",
+      title: "Thread Available",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["kind", "author", "text"],
+  title: "QuotedMessage",
+  description: "A message attached to this one, such as a forward.",
+} as const
+
+export const $QuotedMessageKind = {
+  type: "string",
+  enum: ["forwarded", "quoted_reply"],
+  title: "QuotedMessageKind",
 } as const
 
 export const $RateLimitEvent = {
@@ -32325,6 +35480,53 @@ export const $RegistryStatusResponse = {
   description: "Registry health status.",
 } as const
 
+export const $RelativeTimeFilter = {
+  properties: {
+    preset: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 32,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Preset",
+      description: "A relative window owned by the UI, such as `1d` or `1w`.",
+    },
+    start: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Start",
+    },
+    end: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "End",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "RelativeTimeFilter",
+  description:
+    "A time window: a relative preset the UI resolves, or fixed bounds.",
+} as const
+
 export const $RelativeTimeUnit = {
   type: "string",
   enum: ["hour", "day", "week", "month"],
@@ -32674,6 +35876,399 @@ export const $ResourceRef = {
     "Reference to a single resource by type and either source or local id.",
 } as const
 
+export const $ResponseActionCreate = {
+  properties: {
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+      description:
+        "Registry action name, for example `tools.slack.post_message`.",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+      description:
+        "Inputs the response action runs with. For an action they are its arguments, and values may be expressions over `TRIGGER`, the inputs the task or comment runs it with. For a workflow they are the base of its trigger payload.",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+      description:
+        "Display title. Defaults to the title of the workflow or registry action.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+      description:
+        "Description. Defaults to the description of the workflow or registry action.",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionCreate",
+  description:
+    "Add a workflow or a registry action to the workspace's response actions.",
+} as const
+
+export const $ResponseActionKind = {
+  type: "string",
+  enum: ["workflow", "action"],
+  title: "ResponseActionKind",
+  description: "What a response action runs.",
+} as const
+
+export const $ResponseActionRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    kind: {
+      $ref: "#/components/schemas/ResponseActionKind",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+    },
+    workflow_alias: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Alias",
+    },
+    workflow_published: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Published",
+      description:
+        "Whether the workflow has a published version. Null for actions.",
+    },
+    action_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Name",
+    },
+    action_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Type",
+      description: `\`udf\` or \`template\`. Null for workflows.`,
+    },
+    action_group: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Group",
+    },
+    available: {
+      type: "boolean",
+      title: "Available",
+      description: "False when the action is no longer in the registry.",
+      default: true,
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+    task_count: {
+      type: "integer",
+      title: "Task Count",
+      description: "Case tasks that use it.",
+      default: 0,
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "title", "created_at", "updated_at"],
+  title: "ResponseActionRead",
+  description:
+    "A workflow or registry action that case tasks and comment commands may run.",
+} as const
+
+export const $ResponseActionRunCreate = {
+  properties: {
+    inputs: {
+      anyOf: [
+        {},
+        {
+          type: "null",
+        },
+      ],
+      title: "Inputs",
+    },
+    case_task_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Task Id",
+      description:
+        "Case task that started this run; the run is listed under it.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionRunCreate",
+} as const
+
+export const $ResponseActionSortBy = {
+  type: "string",
+  enum: ["name", "created_at", "updated_at"],
+  title: "ResponseActionSortBy",
+} as const
+
+export const $ResponseActionUpdate = {
+  properties: {
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+      description:
+        "Display title. Defaults to the title of the workflow or registry action. Null restores the default.",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2000,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+      description:
+        "Description. Defaults to the description of the workflow or registry action. Null restores the default.",
+    },
+    args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Args",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^(lucide:[a-z0-9-]+|logo:[a-z0-9_.]+)$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Custom icon for a workflow: `lucide:<icon name>` (for example `lucide:shield-check`) or `logo:<icon key>` (for example `logo:tools.slack`).",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionUpdate",
+  description: "Fields left out of the request keep their current value.",
+} as const
+
 export const $ResultMessage = {
   properties: {
     subtype: {
@@ -32854,6 +36449,66 @@ export const $ResultMessage = {
   title: "ResultMessage",
 } as const
 
+export const $RetitleJobRead = {
+  properties: {
+    id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description:
+        "Run identifier for the background retitle job, or null when idle",
+    },
+    status: {
+      type: "string",
+      enum: ["idle", "running", "completed", "failed"],
+      title: "Status",
+      description: "Current lifecycle state of the background retitle job",
+      default: "idle",
+    },
+    total: {
+      type: "integer",
+      title: "Total",
+      description: "Total broken-title sessions discovered for this run",
+      default: 0,
+    },
+    processed: {
+      type: "integer",
+      title: "Processed",
+      description: "Number of sessions processed so far",
+      default: 0,
+    },
+    renamed: {
+      type: "integer",
+      title: "Renamed",
+      description: "Number of sessions renamed so far",
+      default: 0,
+    },
+    skipped: {
+      type: "integer",
+      title: "Skipped",
+      description:
+        "Number of sessions skipped (no prompt, changed concurrently, or model returned no valid title)",
+      default: 0,
+    },
+    failed: {
+      type: "integer",
+      title: "Failed",
+      description: "Number of sessions that failed to regenerate",
+      default: 0,
+    },
+  },
+  type: "object",
+  title: "RetitleJobRead",
+  description:
+    "Resource representation of a workspace chat retitle background job.",
+} as const
+
 export const $Role = {
   properties: {
     type: {
@@ -32948,6 +36603,7 @@ export const $Role = {
         "tracecat-runner",
         "tracecat-schedule-runner",
         "tracecat-service",
+        "tracecat-triggers",
         "tracecat-ui",
       ],
       title: "Service Id",
@@ -33505,6 +37161,16 @@ export const $RunActionInput = {
       ],
       title: "Agent Session Id",
     },
+    ack_admission: {
+      type: "boolean",
+      title: "Ack Admission",
+      default: false,
+    },
+    wake_on_release: {
+      type: "boolean",
+      title: "Wake On Release",
+      default: false,
+    },
     registry_lock: {
       $ref: "#/components/schemas/RegistryLock",
     },
@@ -33600,6 +37266,9 @@ export const $RunContext = {
         },
       ],
       title: "Tunnel",
+    },
+    trigger_chain: {
+      $ref: "#/components/schemas/TriggerChain",
     },
   },
   type: "object",
@@ -34096,6 +37765,231 @@ export const $ScheduleSearch = {
   },
   type: "object",
   title: "ScheduleSearch",
+} as const
+
+export const $ScheduleTriggerConfig = {
+  properties: {
+    cron: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cron",
+      description: "A cron expression. Set this or `every`.",
+    },
+    every: {
+      anyOf: [
+        {
+          type: "string",
+          format: "duration",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Every",
+      description: "ISO 8601 interval. Set this or `cron`.",
+    },
+    offset: {
+      anyOf: [
+        {
+          type: "string",
+          format: "duration",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Offset",
+      description:
+        "ISO 8601 delay before the first interval run. Interval only.",
+    },
+    start_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Start At",
+      description: "ISO 8601 datetime before which it does not run",
+    },
+    end_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "End At",
+      description: "ISO 8601 datetime after which it stops",
+    },
+    timeout: {
+      type: "number",
+      minimum: 0,
+      title: "Timeout",
+      description: "Most seconds each run may take. 0 means no timeout.",
+      default: 0,
+    },
+    inputs: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Inputs",
+      description: "The workflow's trigger inputs for each run",
+    },
+    kind: {
+      type: "string",
+      const: "schedule",
+      title: "Kind",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+      ],
+      title: "Workflow Id",
+      description: "The workflow the schedule runs. Fixed after create.",
+    },
+  },
+  type: "object",
+  required: ["kind", "workflow_id"],
+  title: "ScheduleTriggerConfig",
+  description: `Run a workflow on a cron expression or a fixed interval.
+
+The settings of the workflow's schedule (\`\`/schedules\`\`), which the
+trigger shows and edits. Until schedules start their targets through
+bindings, the trigger's one target is this workflow and cannot change.`,
+} as const
+
+export const $ScheduleTriggerConfigRead = {
+  properties: {
+    cron: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cron",
+      description: "A cron expression. Set this or `every`.",
+    },
+    every: {
+      anyOf: [
+        {
+          type: "string",
+          format: "duration",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Every",
+      description: "ISO 8601 interval. Set this or `cron`.",
+    },
+    offset: {
+      anyOf: [
+        {
+          type: "string",
+          format: "duration",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Offset",
+      description:
+        "ISO 8601 delay before the first interval run. Interval only.",
+    },
+    start_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Start At",
+      description: "ISO 8601 datetime before which it does not run",
+    },
+    end_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "End At",
+      description: "ISO 8601 datetime after which it stops",
+    },
+    timeout: {
+      type: "number",
+      minimum: 0,
+      title: "Timeout",
+      description: "Most seconds each run may take. 0 means no timeout.",
+      default: 0,
+    },
+    inputs: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Inputs",
+      description: "The workflow's trigger inputs for each run",
+    },
+    kind: {
+      type: "string",
+      const: "schedule",
+      title: "Kind",
+    },
+    workflow_id: {
+      type: "string",
+      title: "Workflow Id",
+      description: "The workflow the schedule runs",
+    },
+    schedule_id: {
+      type: "string",
+      title: "Schedule Id",
+      description: "The schedule's ID in `/schedules`, which does not change",
+    },
+  },
+  type: "object",
+  required: ["kind", "workflow_id", "schedule_id"],
+  title: "ScheduleTriggerConfigRead",
 } as const
 
 export const $ScheduleUpdate = {
@@ -35474,6 +39368,60 @@ export const $SecretDefinition = {
   description: "Aggregated secret definition from registry actions.",
 } as const
 
+export const $SecretJsonField = {
+  properties: {
+    key: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$",
+      title: "Key",
+    },
+    field: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Field",
+    },
+  },
+  type: "object",
+  required: ["key", "field"],
+  title: "SecretJsonField",
+  description: "One declared output key sourced from a top-level JSON field.",
+} as const
+
+export const $SecretKeyMapping = {
+  properties: {
+    mode: {
+      $ref: "#/components/schemas/SecretMappingMode",
+    },
+    keys: {
+      items: {
+        type: "string",
+        pattern: "^[a-zA-Z_][a-zA-Z0-9_]*$",
+      },
+      type: "array",
+      maxItems: 100,
+      title: "Keys",
+    },
+    fields: {
+      items: {
+        $ref: "#/components/schemas/SecretJsonField",
+      },
+      type: "array",
+      maxItems: 100,
+      title: "Fields",
+    },
+  },
+  type: "object",
+  required: ["mode"],
+  title: "SecretKeyMapping",
+  description: `Declares how a remote secret value maps onto output keys.
+
+\`\`whole_string\`\` maps the entire remote string onto exactly one key.
+\`\`json\`\` maps selected top-level string fields onto declared keys.`,
+} as const
+
 export const $SecretKeyValue = {
   properties: {
     key: {
@@ -35490,6 +39438,13 @@ export const $SecretKeyValue = {
   type: "object",
   required: ["key", "value"],
   title: "SecretKeyValue",
+} as const
+
+export const $SecretMappingMode = {
+  type: "string",
+  enum: ["whole_string", "json"],
+  title: "SecretMappingMode",
+  description: "How an external secret value maps onto declared secret keys.",
 } as const
 
 export const $SecretRead = {
@@ -35585,7 +39540,7 @@ export const $SecretRead = {
     remote_key_mapping: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AwsSecretKeyMapping",
+          $ref: "#/components/schemas/SecretKeyMapping",
         },
         {
           type: "null",
@@ -35702,7 +39657,7 @@ export const $SecretReferenceCheckResult = {
     error_code: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AwsSecretResolutionErrorCode",
+          $ref: "#/components/schemas/SecretResolutionErrorCode",
         },
         {
           type: "null",
@@ -35734,11 +39689,212 @@ export const $SecretReferenceCheckResult = {
   description: "Outcome of a reference check. Never contains the remote value.",
 } as const
 
+export const $SecretReferenceCreate = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 100,
+      pattern: "^[a-z_][a-z0-9_]*$",
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    environment: {
+      type: "string",
+      maxLength: 100,
+      minLength: 1,
+      title: "Environment",
+      default: "default",
+    },
+    tags: {
+      anyOf: [
+        {
+          additionalProperties: {
+            type: "string",
+          },
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Tags",
+    },
+    store_id: {
+      type: "string",
+      format: "uuid",
+      title: "Store Id",
+    },
+    remote_reference: {
+      type: "string",
+      maxLength: 2048,
+      minLength: 1,
+      title: "Remote Reference",
+    },
+    key_mapping: {
+      $ref: "#/components/schemas/SecretKeyMapping",
+    },
+  },
+  type: "object",
+  required: ["name", "store_id", "remote_reference", "key_mapping"],
+  title: "SecretReferenceCreate",
+  description: `Create a workspace custom secret backed by an external store.
+
+The store's provider validates \`\`remote_reference\`\` when it is saved.`,
+} as const
+
+export const $SecretReferenceUpdate = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 100,
+          pattern: "^[a-z_][a-z0-9_]*$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    environment: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 100,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Environment",
+    },
+    tags: {
+      anyOf: [
+        {
+          additionalProperties: {
+            type: "string",
+          },
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Tags",
+    },
+    store_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Store Id",
+    },
+    remote_reference: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Remote Reference",
+    },
+    key_mapping: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/SecretKeyMapping",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  title: "SecretReferenceUpdate",
+  description:
+    "Update an externally backed workspace secret. Values are never accepted.",
+} as const
+
+export const $SecretResolutionErrorCode = {
+  type: "string",
+  enum: [
+    "store_disabled",
+    "store_not_authorized",
+    "assume_role_failed",
+    "access_denied",
+    "not_found",
+    "decryption_failed",
+    "throttled",
+    "timeout",
+    "binary_value",
+    "malformed_json",
+    "missing_field",
+    "non_string_field",
+    "invalid_mapping",
+    "region_mismatch",
+    "unknown",
+    "auth_failed",
+    "unavailable",
+    "invalid_reference",
+    "credential_missing",
+  ],
+  title: "SecretResolutionErrorCode",
+  description: `Sanitized failure classes for external secret resolution.
+
+Values appear in API responses and the generated client, so existing
+members are never renamed or merged; providers add codes instead.`,
+} as const
+
 export const $SecretSource = {
   type: "string",
-  enum: ["local", "aws_secrets_manager"],
+  enum: [
+    "local",
+    "aws_secrets_manager",
+    "bitwarden_secrets_manager",
+    "azure_key_vault",
+  ],
   title: "SecretSource",
-  description: "Where a workspace secret's values live.",
+  description: `Where a workspace secret's values live.
+
+Every external member has the same value as its store's
+:class:\`SecretStoreProvider\`, so rows, API responses and synced YAML name
+the provider.`,
 } as const
 
 export const $SecretStoreAuthorizationCreate = {
@@ -35808,7 +39964,18 @@ export const $SecretStoreCreate = {
       default: "aws_secrets_manager",
     },
     config: {
-      $ref: "#/components/schemas/AwsSecretsManagerStoreCreate",
+      oneOf: [
+        {
+          $ref: "#/components/schemas/AwsSecretsManagerStoreCreate",
+        },
+        {
+          $ref: "#/components/schemas/BitwardenSecretsManagerStoreCreate",
+        },
+        {
+          $ref: "#/components/schemas/AzureKeyVaultStoreCreate",
+        },
+      ],
+      title: "Config",
     },
     enabled: {
       type: "boolean",
@@ -35820,6 +39987,21 @@ export const $SecretStoreCreate = {
       title: "All Workspaces",
       description: "Allow all current and future workspaces.",
       default: false,
+    },
+    access_token: {
+      anyOf: [
+        {
+          type: "string",
+          format: "password",
+          writeOnly: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Access Token",
+      description:
+        "Access token, for providers that need one. Stored encrypted and never returned.",
     },
   },
   type: "object",
@@ -35973,7 +40155,7 @@ export const $SecretStoreMappingSelection = {
 
 export const $SecretStoreProvider = {
   type: "string",
-  enum: ["aws_secrets_manager"],
+  enum: ["aws_secrets_manager", "bitwarden_secrets_manager", "azure_key_vault"],
   title: "SecretStoreProvider",
   description: "Supported external secret store providers.",
 } as const
@@ -36009,7 +40191,18 @@ export const $SecretStoreRead = {
       $ref: "#/components/schemas/SecretStoreProvider",
     },
     config: {
-      $ref: "#/components/schemas/AwsSecretsManagerStoreConfig",
+      oneOf: [
+        {
+          $ref: "#/components/schemas/AwsSecretsManagerStoreConfig",
+        },
+        {
+          $ref: "#/components/schemas/BitwardenSecretsManagerStoreConfig",
+        },
+        {
+          $ref: "#/components/schemas/AzureKeyVaultStoreConfig",
+        },
+      ],
+      title: "Config",
     },
     enabled: {
       type: "boolean",
@@ -36018,6 +40211,13 @@ export const $SecretStoreRead = {
     all_workspaces: {
       type: "boolean",
       title: "All Workspaces",
+    },
+    access_token_set: {
+      type: "boolean",
+      title: "Access Token Set",
+      description:
+        "Whether the store has an access token. The token itself is never returned.",
+      default: false,
     },
     tracecat_aws_account_id: {
       anyOf: [
@@ -36181,12 +40381,23 @@ export const $SecretStoreUpdate = {
     config: {
       anyOf: [
         {
-          $ref: "#/components/schemas/AwsSecretsManagerStoreUpdate",
+          oneOf: [
+            {
+              $ref: "#/components/schemas/AwsSecretsManagerStoreUpdate",
+            },
+            {
+              $ref: "#/components/schemas/BitwardenSecretsManagerStoreUpdate",
+            },
+            {
+              $ref: "#/components/schemas/AzureKeyVaultStoreUpdate",
+            },
+          ],
         },
         {
           type: "null",
         },
       ],
+      title: "Config",
     },
     enabled: {
       anyOf: [
@@ -36204,6 +40415,21 @@ export const $SecretStoreUpdate = {
       title: "All Workspaces",
       description: "Allow all current and future workspaces.",
       default: false,
+    },
+    access_token: {
+      anyOf: [
+        {
+          type: "string",
+          format: "password",
+          writeOnly: true,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Access Token",
+      description:
+        "Replace the access token. Omit to leave it unchanged. Never returned.",
     },
   },
   type: "object",
@@ -36931,6 +41157,55 @@ export const $ServiceAccountUpdate = {
   },
   type: "object",
   title: "ServiceAccountUpdate",
+} as const
+
+export const $SessionChannelThread = {
+  properties: {
+    bot_id: {
+      type: "string",
+      format: "uuid",
+      title: "Bot Id",
+      description: "Channel bot the thread is linked on",
+    },
+    provider: {
+      $ref: "#/components/schemas/ChannelBotProvider",
+      description: "The bot's provider",
+    },
+    provider_channel_id: {
+      type: "string",
+      title: "Provider Channel Id",
+      description: "The provider's channel ID",
+    },
+    provider_bot_user_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Provider Bot User Id",
+      description: "The bot's own provider user ID, as mentions name it",
+    },
+    thread_url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Thread Url",
+      description:
+        "Link that opens the thread in the provider, when one can be built",
+    },
+  },
+  type: "object",
+  required: ["bot_id", "provider", "provider_channel_id"],
+  title: "SessionChannelThread",
+  description: "The provider channel a session's linked thread is in.",
 } as const
 
 export const $SessionMfaState = {
@@ -39149,6 +43424,13 @@ export const $SubCasesRemovedEventRead = {
   description: "Event for when sub-cases are removed from this case.",
 } as const
 
+export const $SubscriptionStatus = {
+  type: "string",
+  enum: ["pending", "confirmed"],
+  title: "SubscriptionStatus",
+  description: "State of the provider subscription that feeds an event source.",
+} as const
+
 export const $SyncDiffPage = {
   properties: {
     items: {
@@ -39491,6 +43773,7 @@ export const $SyncResourceType = {
     "case_duration",
     "variable",
     "secret_metadata",
+    "response_action",
   ],
   title: "SyncResourceType",
   description: `Kind of workspace resource that can be synced to and from Git.
@@ -40772,6 +45055,115 @@ export const $TableSearchSelectionErrorResponse = {
   description: "Invalid column selection or malformed request parameters.",
 } as const
 
+export const $TableTriggerConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "table",
+      title: "Kind",
+    },
+    table_id: {
+      type: "string",
+      format: "uuid",
+      title: "Table Id",
+      description: "The table whose rows fire it",
+    },
+    operations: {
+      items: {
+        $ref: "#/components/schemas/TableTriggerOperation",
+      },
+      type: "array",
+      minItems: 1,
+      title: "Operations",
+      description: "The row changes it fires on: `insert`, `update` or both",
+    },
+    filter: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Filter-Input",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Only rows matching this filter fire, checked against the row as written. Uses the filter language of table queries, over the table's column names and `created_at` or `updated_at`. Null matches every row.",
+    },
+  },
+  type: "object",
+  required: ["kind", "table_id", "operations"],
+  title: "TableTriggerConfig",
+  description: `Fire once for each inserted or updated row of a table that matches.
+
+Needs the \`\`table_triggers\`\` plan feature, and \`\`table:read\`\`. The table
+is fixed after create.`,
+} as const
+
+export const $TableTriggerConfigRead = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "table",
+      title: "Kind",
+    },
+    table_id: {
+      type: "string",
+      format: "uuid",
+      title: "Table Id",
+      description: "The table whose rows fire it",
+    },
+    operations: {
+      items: {
+        $ref: "#/components/schemas/TableTriggerOperation",
+      },
+      type: "array",
+      minItems: 1,
+      title: "Operations",
+      description: "The row changes it fires on: `insert`, `update` or both",
+    },
+    filter: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/Filter-Output",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Only rows matching this filter fire, checked against the row as written. Uses the filter language of table queries, over the table's column names and `created_at` or `updated_at`. Null matches every row.",
+    },
+    table_name: {
+      type: "string",
+      title: "Table Name",
+      description: "The table's name",
+    },
+    filter_error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Filter Error",
+      description:
+        "Set when the filter no longer fits the table, for example after a column it uses was deleted. The trigger then matches no rows until its filter is replaced. A deleted column shows as its ID.",
+    },
+  },
+  type: "object",
+  required: ["kind", "table_id", "operations", "table_name"],
+  title: "TableTriggerConfigRead",
+} as const
+
+export const $TableTriggerOperation = {
+  type: "string",
+  enum: ["insert", "update"],
+  title: "TableTriggerOperation",
+  description: "A row change a ``table`` trigger fires on.",
+} as const
+
 export const $TableUpdate = {
   properties: {
     name: {
@@ -41847,6 +46239,7 @@ export const $TierCreate = {
       anyOf: [
         {
           type: "integer",
+          exclusiveMinimum: 0,
         },
         {
           type: "null",
@@ -41869,12 +46262,37 @@ export const $TierCreate = {
       anyOf: [
         {
           type: "integer",
+          exclusiveMinimum: 0,
         },
         {
           type: "null",
         },
       ],
       title: "Max Concurrent Actions",
+    },
+    max_concurrent_tool_calls: {
+      anyOf: [
+        {
+          type: "integer",
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Tool Calls",
+    },
+    max_concurrent_agent_turns: {
+      anyOf: [
+        {
+          type: "integer",
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Agent Turns",
     },
     api_rate_limit: {
       anyOf: [
@@ -41963,6 +46381,28 @@ export const $TierRead = {
       ],
       title: "Max Concurrent Actions",
     },
+    max_concurrent_tool_calls: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Tool Calls",
+    },
+    max_concurrent_agent_turns: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Agent Turns",
+    },
     api_rate_limit: {
       anyOf: [
         {
@@ -42018,6 +46458,8 @@ export const $TierRead = {
     "max_concurrent_workflows",
     "max_action_executions_per_workflow",
     "max_concurrent_actions",
+    "max_concurrent_tool_calls",
+    "max_concurrent_agent_turns",
     "api_rate_limit",
     "api_burst_capacity",
     "entitlements",
@@ -42050,6 +46492,7 @@ export const $TierUpdate = {
       anyOf: [
         {
           type: "integer",
+          exclusiveMinimum: 0,
         },
         {
           type: "null",
@@ -42072,12 +46515,37 @@ export const $TierUpdate = {
       anyOf: [
         {
           type: "integer",
+          exclusiveMinimum: 0,
         },
         {
           type: "null",
         },
       ],
       title: "Max Concurrent Actions",
+    },
+    max_concurrent_tool_calls: {
+      anyOf: [
+        {
+          type: "integer",
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Tool Calls",
+    },
+    max_concurrent_agent_turns: {
+      anyOf: [
+        {
+          type: "integer",
+          exclusiveMinimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Max Concurrent Agent Turns",
     },
     api_rate_limit: {
       anyOf: [
@@ -42597,11 +47065,830 @@ export const $Trigger = {
   title: "Trigger",
 } as const
 
+export const $TriggerBindingCreate = {
+  properties: {
+    target: {
+      oneOf: [
+        {
+          $ref: "#/components/schemas/WorkflowBindingTarget",
+        },
+        {
+          $ref: "#/components/schemas/AgentBindingTarget",
+        },
+      ],
+      title: "Target",
+      discriminator: {
+        propertyName: "type",
+        mapping: {
+          agent: "#/components/schemas/AgentBindingTarget",
+          workflow: "#/components/schemas/WorkflowBindingTarget",
+        },
+      },
+    },
+    status: {
+      $ref: "#/components/schemas/TriggerStatus",
+      default: "online",
+    },
+  },
+  type: "object",
+  required: ["target"],
+  title: "TriggerBindingCreate",
+} as const
+
+export const $TriggerBindingRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    trigger_id: {
+      type: "string",
+      format: "uuid",
+      title: "Trigger Id",
+    },
+    target_type: {
+      $ref: "#/components/schemas/TriggerTargetType",
+    },
+    target_id: {
+      type: "string",
+      format: "uuid",
+      title: "Target Id",
+      description: "The workflow or agent preset ID",
+    },
+    target_name: {
+      type: "string",
+      title: "Target Name",
+      description: "The workflow title or agent preset name",
+    },
+    instruction: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Instruction",
+    },
+    status: {
+      $ref: "#/components/schemas/TriggerStatus",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "trigger_id",
+    "target_type",
+    "target_id",
+    "target_name",
+    "instruction",
+    "status",
+    "created_at",
+    "updated_at",
+  ],
+  title: "TriggerBindingRead",
+} as const
+
+export const $TriggerBindingUpdate = {
+  properties: {
+    status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    instruction: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+          description:
+            "What the agent should do with each event. The event itself is added to the first message as data, never as instructions.",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Instruction",
+      description: "Agent bindings only.",
+    },
+  },
+  type: "object",
+  title: "TriggerBindingUpdate",
+} as const
+
+export const $TriggerChain = {
+  items: {
+    type: "string",
+    format: "uuid",
+  },
+  type: "array",
+  maxItems: 10,
+} as const
+
+export const $TriggerCreate = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Name",
+    },
+    config: {
+      oneOf: [
+        {
+          $ref: "#/components/schemas/ObjectStorageTriggerConfig",
+        },
+        {
+          $ref: "#/components/schemas/ScheduleTriggerConfig",
+        },
+        {
+          $ref: "#/components/schemas/WebhookTriggerConfig",
+        },
+        {
+          $ref: "#/components/schemas/CaseEventTriggerConfig",
+        },
+        {
+          $ref: "#/components/schemas/TableTriggerConfig",
+        },
+      ],
+      title: "Config",
+      discriminator: {
+        propertyName: "kind",
+        mapping: {
+          case_trigger: "#/components/schemas/CaseEventTriggerConfig",
+          object_storage: "#/components/schemas/ObjectStorageTriggerConfig",
+          schedule: "#/components/schemas/ScheduleTriggerConfig",
+          table: "#/components/schemas/TableTriggerConfig",
+          webhook: "#/components/schemas/WebhookTriggerConfig",
+        },
+      },
+    },
+    status: {
+      $ref: "#/components/schemas/TriggerStatus",
+      description:
+        "Offline when omitted, except for a webhook or a case trigger: it already exists and keeps its current status unless this is given.",
+      default: "offline",
+    },
+  },
+  type: "object",
+  required: ["name", "config"],
+  title: "TriggerCreate",
+} as const
+
+export const $TriggerKind = {
+  type: "string",
+  enum: ["object_storage", "schedule", "webhook", "case_trigger", "table"],
+  title: "TriggerKind",
+  description:
+    "What a trigger listens to. Each kind has its own source and config.",
+} as const
+
+export const $TriggerKindCount = {
+  properties: {
+    kind: {
+      $ref: "#/components/schemas/TriggerKind",
+    },
+    count: {
+      type: "integer",
+      title: "Count",
+    },
+  },
+  type: "object",
+  required: ["kind", "count"],
+  title: "TriggerKindCount",
+  description:
+    "How many triggers of one kind the workspace has that a list can show.",
+} as const
+
+export const $TriggerListResponse = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TriggerRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+    locked: {
+      items: {
+        $ref: "#/components/schemas/LockedTriggerCount",
+      },
+      type: "array",
+      title: "Locked",
+      description:
+        "Triggers matching the filters that are not listed because the plan lacks their kind's feature, counted per kind. They are kept and come back when the plan has the feature again.",
+    },
+    counts: {
+      items: {
+        $ref: "#/components/schemas/TriggerKindCount",
+      },
+      type: "array",
+      title: "Counts",
+      description:
+        "The workspace's triggers per kind the caller can list, ignoring every filter. Kinds with none are left out.",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "TriggerListResponse",
+} as const
+
+export const $TriggerRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    kind: {
+      $ref: "#/components/schemas/TriggerKind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    status: {
+      $ref: "#/components/schemas/TriggerStatus",
+    },
+    config: {
+      oneOf: [
+        {
+          $ref: "#/components/schemas/ObjectStorageTriggerConfigRead",
+        },
+        {
+          $ref: "#/components/schemas/ScheduleTriggerConfigRead",
+        },
+        {
+          $ref: "#/components/schemas/WebhookTriggerConfigRead",
+        },
+        {
+          $ref: "#/components/schemas/CaseEventTriggerConfigRead",
+        },
+        {
+          $ref: "#/components/schemas/TableTriggerConfigRead",
+        },
+      ],
+      title: "Config",
+      discriminator: {
+        propertyName: "kind",
+        mapping: {
+          case_trigger: "#/components/schemas/CaseEventTriggerConfigRead",
+          object_storage: "#/components/schemas/ObjectStorageTriggerConfigRead",
+          schedule: "#/components/schemas/ScheduleTriggerConfigRead",
+          table: "#/components/schemas/TableTriggerConfigRead",
+          webhook: "#/components/schemas/WebhookTriggerConfigRead",
+        },
+      },
+    },
+    bindings: {
+      items: {
+        $ref: "#/components/schemas/TriggerBindingRead",
+      },
+      type: "array",
+      title: "Bindings",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+    },
+    updated_at: {
+      type: "string",
+      format: "date-time",
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "kind",
+    "name",
+    "status",
+    "config",
+    "bindings",
+    "created_at",
+    "updated_at",
+  ],
+  title: "TriggerRead",
+} as const
+
+export const $TriggerRunOrigin = {
+  properties: {
+    trigger_id: {
+      type: "string",
+      format: "uuid",
+      title: "Trigger Id",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description: "Null if the trigger was deleted since",
+    },
+    kind: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerKind",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  required: ["trigger_id"],
+  title: "TriggerRunOrigin",
+  description: "The trigger that started a run or an agent session.",
+} as const
+
+export const $TriggerRunRead = {
+  properties: {
+    target_type: {
+      $ref: "#/components/schemas/TriggerTargetType",
+    },
+    target_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Target Name",
+      description:
+        "The workflow's title (null if it was deleted), or for an agent run the agent preset's name, falling back to the session's title if the preset was deleted (null if the session was too)",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The run's Temporal workflow ID",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Workflow Id",
+      description: "The workflow, for a workflow run",
+    },
+    session_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Session Id",
+      description: "The agent session, for an agent run",
+    },
+    agent_preset_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Agent Preset Id",
+      description: "The session's agent preset, for an agent run",
+    },
+    status: {
+      type: "string",
+      enum: [
+        "RUNNING",
+        "COMPLETED",
+        "FAILED",
+        "CANCELED",
+        "TERMINATED",
+        "CONTINUED_AS_NEW",
+        "TIMED_OUT",
+      ],
+      title: "Status",
+    },
+    start_time: {
+      type: "string",
+      format: "date-time",
+      title: "Start Time",
+    },
+    close_time: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Close Time",
+    },
+  },
+  type: "object",
+  required: ["target_type", "wf_exec_id", "status", "start_time"],
+  title: "TriggerRunRead",
+  description:
+    "One run a trigger started: a workflow run or an agent session's turn.",
+} as const
+
+export const $TriggerRunsPage = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TriggerRunRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "TriggerRunsPage",
+  description:
+    "A page of a trigger's runs, open runs first, then by close time.",
+} as const
+
+export const $TriggerStatus = {
+  type: "string",
+  enum: ["online", "offline"],
+  title: "TriggerStatus",
+  description: "Whether a source, trigger or binding takes part in dispatch.",
+} as const
+
+export const $TriggerStoppedEventRead = {
+  properties: {
+    attempts: {
+      type: "integer",
+      title: "Attempts",
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+      description: "The last attempt's error, credentials redacted",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the event was received",
+    },
+  },
+  type: "object",
+  required: ["attempts", "created_at"],
+  title: "TriggerStoppedEventRead",
+  description: `An event that stopped retrying after the attempt cap. The event itself
+is not returned.`,
+} as const
+
+export const $TriggerStoppedEventsPage = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/TriggerStoppedEventRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "TriggerStoppedEventsPage",
+  description: "A page of a trigger's stopped events, newest first.",
+} as const
+
+export const $TriggerSummary = {
+  properties: {
+    id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Id",
+      description:
+        "Trigger ID, or None if the trigger cannot be read in this workspace",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description:
+        "Trigger name, or None if the trigger cannot be read in this workspace",
+    },
+    kind: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerKind",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Trigger kind, or None if the trigger cannot be read in this workspace",
+    },
+  },
+  type: "object",
+  title: "TriggerSummary",
+  description: `Summary of the trigger that started an \`\`agent_preset\`\` session.
+
+\`\`id\`\`, \`\`name\`\`, and \`\`kind\`\` are populated only when the trigger exists
+in the caller's workspace and the caller can read it; otherwise all three
+are \`\`None\`\`.`,
+} as const
+
+export const $TriggerTargetType = {
+  type: "string",
+  enum: ["workflow", "agent"],
+  title: "TriggerTargetType",
+  description: "What a trigger binding starts.",
+} as const
+
 export const $TriggerType = {
   type: "string",
-  enum: ["manual", "scheduled", "webhook", "case", "form"],
+  enum: [
+    "manual",
+    "scheduled",
+    "webhook",
+    "case",
+    "form",
+    "object_storage",
+    "table",
+  ],
   title: "TriggerType",
   description: "Trigger type for a workflow execution.",
+} as const
+
+export const $TriggerUpdate = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+    },
+    config: {
+      anyOf: [
+        {
+          oneOf: [
+            {
+              $ref: "#/components/schemas/ObjectStorageTriggerConfig",
+            },
+            {
+              $ref: "#/components/schemas/ScheduleTriggerConfig",
+            },
+            {
+              $ref: "#/components/schemas/WebhookTriggerConfig",
+            },
+            {
+              $ref: "#/components/schemas/CaseEventTriggerConfig",
+            },
+            {
+              $ref: "#/components/schemas/TableTriggerConfig",
+            },
+          ],
+          discriminator: {
+            propertyName: "kind",
+            mapping: {
+              case_trigger: "#/components/schemas/CaseEventTriggerConfig",
+              object_storage: "#/components/schemas/ObjectStorageTriggerConfig",
+              schedule: "#/components/schemas/ScheduleTriggerConfig",
+              table: "#/components/schemas/TableTriggerConfig",
+              webhook: "#/components/schemas/WebhookTriggerConfig",
+            },
+          },
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Config",
+      description:
+        "Replaces the whole config. Its kind must be the trigger's kind, which never changes after create.",
+    },
+    status: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/TriggerStatus",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  type: "object",
+  title: "TriggerUpdate",
 } as const
 
 export const $TunnelAvailabilityRead = {
@@ -43472,6 +48759,13 @@ export const $UserMessage = {
   title: "UserMessage",
 } as const
 
+export const $UserMessageOrigin = {
+  type: "string",
+  enum: ["tracecat", "channel"],
+  title: "UserMessageOrigin",
+  description: "Where a user message entered the session.",
+} as const
+
 export const $UserRead = {
   properties: {
     id: {
@@ -43868,6 +49162,53 @@ export const $UserSearchRead = {
   description: "Identity fields returned by the org-scoped user email search.",
 } as const
 
+export const $UserSelfUpdate = {
+  properties: {
+    first_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "First Name",
+    },
+    last_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Name",
+    },
+    settings: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Settings",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "UserSelfUpdate",
+  description: `Profile fields a user may change on their own account.
+
+Password changes go through the dedicated endpoint, which requires the
+current password. Email changes are admin-only because the new address
+isn't verified.`,
+} as const
+
 export const $UserSummary = {
   properties: {
     id: {
@@ -43909,7 +49250,7 @@ export const $UserSummary = {
   type: "object",
   required: ["id", "email"],
   title: "UserSummary",
-  description: "Summary of a user for inbox item context.",
+  description: "Summary of a user for session item context.",
 } as const
 
 export const $UserUpdate = {
@@ -44446,6 +49787,72 @@ export const $VercelChatRequest = {
   description: "Vercel AI SDK format request with structured UI messages.",
 } as const
 
+export const $VerdictChangedEventRead = {
+  properties: {
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description: "The execution ID of the workflow that triggered the event.",
+    },
+    type: {
+      type: "string",
+      const: "verdict_changed",
+      title: "Type",
+      default: "verdict_changed",
+    },
+    old: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    new: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseVerdict",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description: "The user who performed the action.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "The timestamp of the event.",
+    },
+  },
+  type: "object",
+  required: ["old", "new", "created_at"],
+  title: "VerdictChangedEventRead",
+  description: "Event for when a case verdict is set, changed, or cleared.",
+} as const
+
 export const $VersionDiff = {
   properties: {
     base_version_id: {
@@ -44571,6 +49978,294 @@ export const $VertexAICatalogUpdate = {
   title: "VertexAICatalogUpdate",
 } as const
 
+export const $ViewColumns = {
+  items: {
+    type: "string",
+  },
+  type: "array",
+  maxItems: 100,
+} as const
+
+export const $ViewCreate_AgentSessionViewQuery_AgentSessionViewOrder_ = {
+  properties: {
+    name: {
+      $ref: "#/components/schemas/ViewName",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+      default: "personal",
+    },
+    query: {
+      $ref: "#/components/schemas/AgentSessionViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["name", "query"],
+  title: "ViewCreate[AgentSessionViewQuery, AgentSessionViewOrder]",
+} as const
+
+export const $ViewCreate_WorkflowRunViewQuery_WorkflowRunViewOrder_ = {
+  properties: {
+    name: {
+      $ref: "#/components/schemas/ViewName",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+      default: "personal",
+    },
+    query: {
+      $ref: "#/components/schemas/WorkflowRunViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["name", "query"],
+  title: "ViewCreate[WorkflowRunViewQuery, WorkflowRunViewOrder]",
+} as const
+
+export const $ViewKind = {
+  type: "string",
+  enum: ["builtin", "custom"],
+} as const
+
+export const $ViewName = {
+  type: "string",
+  maxLength: 255,
+  minLength: 1,
+} as const
+
+export const $ViewPinUpdate = {
+  properties: {
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+          maximum: 10000,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description: "Sidebar position. Omit to add the view at the end.",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "ViewPinUpdate",
+  description: "Where to put a pinned view in the sidebar.",
+} as const
+
+export const $ViewSort = {
+  type: "string",
+  enum: ["asc", "desc"],
+} as const
+
+export const $ViewUpdate_AgentSessionViewQuery_AgentSessionViewOrder_ = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewName",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    visibility: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewVisibility",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    query: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewQuery",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentSessionViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "ViewUpdate[AgentSessionViewQuery, AgentSessionViewOrder]",
+} as const
+
+export const $ViewUpdate_WorkflowRunViewQuery_WorkflowRunViewOrder_ = {
+  properties: {
+    name: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewName",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    visibility: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewVisibility",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    query: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewQuery",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewColumns",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "ViewUpdate[WorkflowRunViewQuery, WorkflowRunViewOrder]",
+} as const
+
+export const $ViewVisibility = {
+  type: "string",
+  enum: ["personal", "workspace"],
+  title: "ViewVisibility",
+  description: "Who can see a saved view.",
+} as const
+
 export const $WaitResultOutput = {
   anyOf: [
     {
@@ -44597,636 +50292,6 @@ export const $WaitStrategy = {
   type: "string",
   enum: ["wait", "detach"],
   title: "WaitStrategy",
-} as const
-
-export const $WatchtowerAgentListResponse = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/WatchtowerAgentRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-    },
-    has_more: {
-      type: "boolean",
-      title: "Has More",
-      default: false,
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "WatchtowerAgentListResponse",
-  description: "Paginated response for Watchtower agents.",
-} as const
-
-export const $WatchtowerAgentRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    organization_id: {
-      type: "string",
-      format: "uuid",
-      title: "Organization Id",
-    },
-    fingerprint_hash: {
-      type: "string",
-      title: "Fingerprint Hash",
-    },
-    agent_type: {
-      $ref: "#/components/schemas/WatchtowerAgentType",
-    },
-    agent_source: {
-      type: "string",
-      title: "Agent Source",
-    },
-    agent_icon_key: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Agent Icon Key",
-    },
-    raw_user_agent: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Raw User Agent",
-    },
-    raw_client_info: {
-      anyOf: [
-        {
-          additionalProperties: true,
-          type: "object",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Raw Client Info",
-    },
-    auth_client_id: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Auth Client Id",
-    },
-    last_user_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Last User Id",
-    },
-    last_user_email: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Last User Email",
-    },
-    last_user_name: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Last User Name",
-    },
-    first_seen_at: {
-      type: "string",
-      format: "date-time",
-      title: "First Seen At",
-    },
-    last_seen_at: {
-      type: "string",
-      format: "date-time",
-      title: "Last Seen At",
-    },
-    blocked_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Blocked At",
-    },
-    blocked_reason: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Blocked Reason",
-    },
-    status: {
-      $ref: "#/components/schemas/WatchtowerAgentStatus",
-    },
-    active_session_count: {
-      type: "integer",
-      title: "Active Session Count",
-      default: 0,
-    },
-    inactive_session_count: {
-      type: "integer",
-      title: "Inactive Session Count",
-      default: 0,
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "organization_id",
-    "fingerprint_hash",
-    "agent_type",
-    "agent_source",
-    "agent_icon_key",
-    "raw_user_agent",
-    "raw_client_info",
-    "auth_client_id",
-    "last_user_id",
-    "last_user_email",
-    "last_user_name",
-    "first_seen_at",
-    "last_seen_at",
-    "blocked_at",
-    "blocked_reason",
-    "status",
-  ],
-  title: "WatchtowerAgentRead",
-  description: "Watchtower agent row for monitor list views.",
-} as const
-
-export const $WatchtowerAgentSessionListResponse = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/WatchtowerAgentSessionRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-    },
-    has_more: {
-      type: "boolean",
-      title: "Has More",
-      default: false,
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "WatchtowerAgentSessionListResponse",
-  description: "Paginated response for Watchtower sessions.",
-} as const
-
-export const $WatchtowerAgentSessionRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    organization_id: {
-      type: "string",
-      format: "uuid",
-      title: "Organization Id",
-    },
-    agent_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Agent Id",
-    },
-    session_state: {
-      type: "string",
-      title: "Session State",
-    },
-    auth_transaction_id: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Auth Transaction Id",
-    },
-    auth_client_id: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Auth Client Id",
-    },
-    oauth_callback_seen_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Oauth Callback Seen At",
-    },
-    agent_session_id: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Agent Session Id",
-    },
-    initialize_seen_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Initialize Seen At",
-    },
-    user_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "User Id",
-    },
-    user_email: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "User Email",
-    },
-    user_name: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "User Name",
-    },
-    workspace_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Workspace Id",
-    },
-    first_seen_at: {
-      type: "string",
-      format: "date-time",
-      title: "First Seen At",
-    },
-    last_seen_at: {
-      type: "string",
-      format: "date-time",
-      title: "Last Seen At",
-    },
-    revoked_at: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Revoked At",
-    },
-    revoked_reason: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Revoked Reason",
-    },
-    status: {
-      $ref: "#/components/schemas/WatchtowerAgentSessionStatus",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "organization_id",
-    "agent_id",
-    "session_state",
-    "auth_transaction_id",
-    "auth_client_id",
-    "oauth_callback_seen_at",
-    "agent_session_id",
-    "initialize_seen_at",
-    "user_id",
-    "user_email",
-    "user_name",
-    "workspace_id",
-    "first_seen_at",
-    "last_seen_at",
-    "revoked_at",
-    "revoked_reason",
-    "status",
-  ],
-  title: "WatchtowerAgentSessionRead",
-  description: "Watchtower agent session row for monitor list views.",
-} as const
-
-export const $WatchtowerAgentSessionStatus = {
-  type: "string",
-  enum: ["active", "idle", "revoked"],
-  title: "WatchtowerAgentSessionStatus",
-  description: "Derived status for Watchtower agent sessions in monitor APIs.",
-} as const
-
-export const $WatchtowerAgentStatus = {
-  type: "string",
-  enum: ["active", "idle", "blocked"],
-  title: "WatchtowerAgentStatus",
-  description: "Derived status for Watchtower agents in monitor APIs.",
-} as const
-
-export const $WatchtowerAgentToolCallListResponse = {
-  properties: {
-    items: {
-      items: {
-        $ref: "#/components/schemas/WatchtowerAgentToolCallRead",
-      },
-      type: "array",
-      title: "Items",
-    },
-    next_cursor: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Next Cursor",
-    },
-    has_more: {
-      type: "boolean",
-      title: "Has More",
-      default: false,
-    },
-  },
-  type: "object",
-  required: ["items"],
-  title: "WatchtowerAgentToolCallListResponse",
-  description: "Paginated response for Watchtower tool calls.",
-} as const
-
-export const $WatchtowerAgentToolCallRead = {
-  properties: {
-    id: {
-      type: "string",
-      format: "uuid",
-      title: "Id",
-    },
-    organization_id: {
-      type: "string",
-      format: "uuid",
-      title: "Organization Id",
-    },
-    agent_id: {
-      type: "string",
-      format: "uuid",
-      title: "Agent Id",
-    },
-    agent_session_id: {
-      type: "string",
-      format: "uuid",
-      title: "Agent Session Id",
-    },
-    workspace_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Workspace Id",
-    },
-    tool_name: {
-      type: "string",
-      title: "Tool Name",
-    },
-    call_status: {
-      $ref: "#/components/schemas/WatchtowerToolCallStatus",
-    },
-    latency_ms: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Latency Ms",
-    },
-    args_redacted: {
-      additionalProperties: true,
-      type: "object",
-      title: "Args Redacted",
-    },
-    error_redacted: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Error Redacted",
-    },
-    called_at: {
-      type: "string",
-      format: "date-time",
-      title: "Called At",
-    },
-  },
-  type: "object",
-  required: [
-    "id",
-    "organization_id",
-    "agent_id",
-    "agent_session_id",
-    "workspace_id",
-    "tool_name",
-    "call_status",
-    "latency_ms",
-    "args_redacted",
-    "error_redacted",
-    "called_at",
-  ],
-  title: "WatchtowerAgentToolCallRead",
-  description: "Watchtower tool-call event row.",
-} as const
-
-export const $WatchtowerAgentType = {
-  type: "string",
-  enum: [
-    "claude_code",
-    "codex",
-    "cursor",
-    "windsurf",
-    "opencode",
-    "openclaw",
-    "unknown",
-  ],
-  title: "WatchtowerAgentType",
-  description: "Normalized local-agent classifications stored by Watchtower.",
-} as const
-
-export const $WatchtowerDisableAgentRequest = {
-  properties: {
-    reason: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 2000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reason",
-    },
-  },
-  type: "object",
-  title: "WatchtowerDisableAgentRequest",
-  description: "Request payload for disabling an agent.",
-} as const
-
-export const $WatchtowerRevokeAgentSessionRequest = {
-  properties: {
-    reason: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 2000,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Reason",
-    },
-  },
-  type: "object",
-  title: "WatchtowerRevokeAgentSessionRequest",
-  description: "Request payload for session revocation.",
-} as const
-
-export const $WatchtowerToolCallStatus = {
-  type: "string",
-  enum: ["success", "error", "timeout", "rejected", "blocked"],
-  title: "WatchtowerToolCallStatus",
-  description: "Tool call result status for Watchtower monitor APIs.",
 } as const
 
 export const $WebAuthnAuthenticationVerify = {
@@ -45548,6 +50613,13 @@ export const $WebhookRead = {
       title: "Include Headers",
       default: false,
     },
+    awaitable: {
+      type: "boolean",
+      title: "Awaitable",
+      description:
+        "Wait mode. Off: the webhook starts every target of its trigger, and /wait and /draft answer 409.",
+      default: true,
+    },
     workflow_id: {
       type: "string",
       title: "Workflow Id",
@@ -45675,6 +50747,153 @@ export const $WebhookStoredObjectInlineResponse = {
   type: "object",
   required: ["kind", "value"],
   title: "WebhookStoredObjectInlineResponse",
+} as const
+
+export const $WebhookTriggerConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "webhook",
+      title: "Kind",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+      ],
+      title: "Workflow Id",
+      description: "The workflow whose webhook this is. Fixed after create.",
+    },
+    methods: {
+      items: {
+        $ref: "#/components/schemas/WebhookMethod",
+      },
+      type: "array",
+      minItems: 1,
+      title: "Methods",
+      description: "HTTP methods the webhook accepts",
+    },
+    allowlisted_cidrs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Allowlisted Cidrs",
+      description:
+        "IPv4 addresses or CIDR ranges allowed to call the webhook. Empty allows every address.",
+    },
+    include_headers: {
+      type: "boolean",
+      title: "Include Headers",
+      description:
+        "Pass request headers and metadata to the workflow, not only the body",
+      default: false,
+    },
+    awaitable: {
+      type: "boolean",
+      title: "Awaitable",
+      description:
+        "Wait mode. On: the webhook starts its own workflow only, and its /wait and /draft URLs work. Off: it starts every online target, and /wait and /draft answer 409. Turning it off needs the trigger_targets plan feature; turning it on needs the webhook's own workflow to be its only target.",
+      default: true,
+    },
+  },
+  type: "object",
+  required: ["kind", "workflow_id"],
+  title: "WebhookTriggerConfig",
+  description: `Run a workflow for each request to its webhook URL.
+
+The settings of the workflow's webhook (\`\`/workflows/{id}/webhook\`\`),
+which the trigger shows and edits. Every workflow has one webhook; it
+becomes a trigger when it is turned on. Until webhooks start their targets
+through bindings, the trigger's one target is this workflow and cannot
+change. The API key is managed on the workflow's webhook only. Settings
+left out of a create or update keep the webhook's saved values.`,
+} as const
+
+export const $WebhookTriggerConfigRead = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "webhook",
+      title: "Kind",
+    },
+    workflow_id: {
+      type: "string",
+      title: "Workflow Id",
+      description: "The workflow the webhook runs",
+    },
+    webhook_id: {
+      type: "string",
+      format: "uuid",
+      title: "Webhook Id",
+      description: "The webhook's ID, which does not change",
+    },
+    methods: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Methods",
+      description: "HTTP methods the webhook accepts",
+    },
+    allowlisted_cidrs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Allowlisted Cidrs",
+      description: "Addresses allowed to call the webhook. Empty allows all.",
+    },
+    include_headers: {
+      type: "boolean",
+      title: "Include Headers",
+    },
+    awaitable: {
+      type: "boolean",
+      title: "Awaitable",
+      description:
+        "Wait mode: on, the webhook starts its own workflow only and /wait works; off, it starts every online target",
+    },
+    url: {
+      type: "string",
+      title: "Url",
+      description: "The webhook URL. It contains the webhook's secret.",
+    },
+    api_key: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WebhookApiKeyRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "The webhook's API key, if it has one (preview only)",
+    },
+  },
+  type: "object",
+  required: [
+    "kind",
+    "workflow_id",
+    "webhook_id",
+    "methods",
+    "allowlisted_cidrs",
+    "include_headers",
+    "awaitable",
+    "url",
+    "api_key",
+  ],
+  title: "WebhookTriggerConfigRead",
+  description: `The webhook as \`\`/workflows/{id}/webhook\`\` shows it.
+
+Readable only with \`\`workflow:read\`\`, the scope that shows the same URL on
+the workflow page.`,
 } as const
 
 export const $WebhookUpdate = {
@@ -45851,6 +51070,34 @@ export const $WorkflowArtifact = {
   required: ["id", "title", "color"],
   title: "WorkflowArtifact",
   description: "Workflow artifact shown in artifact-capable chat surfaces.",
+} as const
+
+export const $WorkflowBindingTarget = {
+  properties: {
+    type: {
+      type: "string",
+      const: "workflow",
+      title: "Type",
+    },
+    workflow_id: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "wf_[0-9a-zA-Z]+",
+        },
+        {
+          type: "string",
+          pattern: "wf-[0-9a-f]{32}",
+        },
+      ],
+      title: "Workflow Id",
+    },
+  },
+  type: "object",
+  required: ["type", "workflow_id"],
+  title: "WorkflowBindingTarget",
+  description:
+    "Start the workflow's published definition with the event as its input.",
 } as const
 
 export const $WorkflowCommitResponse = {
@@ -48653,7 +53900,8 @@ export const $WorkflowRunReadMinimal = {
         },
       ],
       title: "Workflow Id",
-      description: "Short workflow ID parsed from workflow execution ID.",
+      description:
+        "Short workflow ID parsed from workflow execution ID. Null for a run of a response action that runs a registry action.",
     },
     workflow_title: {
       anyOf: [
@@ -48665,7 +53913,8 @@ export const $WorkflowRunReadMinimal = {
         },
       ],
       title: "Workflow Title",
-      description: "Workflow title from workspace metadata when available.",
+      description:
+        "Workflow title from workspace metadata when available, or the title of the registry action a response action ran.",
     },
     workflow_alias: {
       anyOf: [
@@ -48693,6 +53942,270 @@ export const $WorkflowRunReadMinimal = {
     "trigger_type",
   ],
   title: "WorkflowRunReadMinimal",
+} as const
+
+export const $WorkflowRunViewOrder = {
+  type: "string",
+  enum: ["start_time", "close_time"],
+} as const
+
+export const $WorkflowRunViewQuery = {
+  properties: {
+    search: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 200,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Search",
+    },
+    relation: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowExecutionRelationFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    status: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            enum: [
+              "RUNNING",
+              "COMPLETED",
+              "FAILED",
+              "CANCELED",
+              "TERMINATED",
+              "CONTINUED_AS_NEW",
+              "TIMED_OUT",
+            ],
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+    },
+    status_mode: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowExecutionStatusFilterMode",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    trigger: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/TriggerType",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Trigger",
+    },
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "string",
+          const: "me",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "Who started the run: a user ID, or `me` for whoever opens the view.",
+    },
+    start_time: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    close_time: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/RelativeTimeFilter",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    duration_gte_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Gte Seconds",
+    },
+    duration_lte_seconds: {
+      anyOf: [
+        {
+          type: "integer",
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Duration Lte Seconds",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "WorkflowRunViewQuery",
+  description:
+    "The filters a run view applies to `/workflow-executions/search`.",
+} as const
+
+export const $WorkflowRunViewRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+      description: "A UUID for saved views, or a built-in view ID.",
+    },
+    kind: {
+      $ref: "#/components/schemas/ViewKind",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    visibility: {
+      $ref: "#/components/schemas/ViewVisibility",
+    },
+    owner_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Owner Id",
+    },
+    query: {
+      $ref: "#/components/schemas/WorkflowRunViewQuery",
+    },
+    order_by: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/WorkflowRunViewOrder",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    sort: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ViewSort",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    columns: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Columns",
+    },
+    can_edit: {
+      type: "boolean",
+      title: "Can Edit",
+      description:
+        "Whether the requesting user may rename, change, or delete it.",
+    },
+    pinned: {
+      type: "boolean",
+      title: "Pinned",
+      default: false,
+    },
+    pin_position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Pin Position",
+    },
+    created_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Created At",
+    },
+    updated_at: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Updated At",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "name", "visibility", "query", "can_edit"],
+  title: "ViewRead[WorkflowRunViewQuery, WorkflowRunViewOrder]",
 } as const
 
 export const $WorkflowSchedule = {
@@ -48809,11 +54322,24 @@ export const $WorkflowSummary = {
       title: "Alias",
       description: "Workflow alias",
     },
+    wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Exec Id",
+      description:
+        "Execution ID of the workflow run that last started a turn on the session; None for sessions recorded before runs were tracked",
+    },
   },
   type: "object",
   required: ["id", "title"],
   title: "WorkflowSummary",
-  description: "Summary of a workflow for inbox item context.",
+  description: "Summary of a workflow for session item context.",
 } as const
 
 export const $WorkflowSyncPullRequest = {
@@ -49719,8 +55245,16 @@ export const $WorkspaceSecretStoreRead = {
       $ref: "#/components/schemas/SecretStoreProvider",
     },
     region: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Region",
+      description: "AWS region of the store. Set for AWS stores only.",
     },
     enabled: {
       type: "boolean",
@@ -49728,7 +55262,7 @@ export const $WorkspaceSecretStoreRead = {
     },
   },
   type: "object",
-  required: ["id", "name", "provider", "region", "enabled"],
+  required: ["id", "name", "provider", "enabled"],
   title: "WorkspaceSecretStoreRead",
   description:
     "Workspace view of an authorized store. Never exposes the external ID.",
@@ -49828,6 +55362,16 @@ export const $WorkspaceSettingsRead = {
         },
       ],
       title: "Close Sub Cases With Parent",
+    },
+    default_case_layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
     },
     effective_allowed_attachment_extensions: {
       items: {
@@ -49965,6 +55509,18 @@ export const $WorkspaceSettingsUpdate = {
       title: "Close Sub Cases With Parent",
       description:
         "Whether closing or resolving a parent case also closes its open sub-cases and fills their empty required-on-closure fields and dropdowns from the parent. Defaults to true.",
+    },
+    default_case_layout: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseListLayout",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
     },
   },
   type: "object",

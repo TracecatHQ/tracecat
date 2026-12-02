@@ -225,38 +225,19 @@ export function getExecutionStatusIcon(
     case "RUNNING":
       return <Spinner className={className} />
     case "COMPLETED":
-      return (
-        <CircleCheck
-          className={cn(
-            "border-none border-emerald-500 fill-emerald-500 stroke-white",
-            className
-          )}
-        />
-      )
+      return <CircleCheck className={cn("text-green-600", className)} />
     case "FAILED":
-      return <CircleX className={cn("fill-rose-500 stroke-white", className)} />
+      return <CircleX className={cn("text-red-600", className)} />
     case "CANCELED":
-      return (
-        <CircleMinusIcon
-          className={cn("fill-orange-500 stroke-white", className)}
-        />
-      )
+      return <CircleMinusIcon className={cn("text-orange-500", className)} />
     case "TERMINATED":
-      return (
-        <CircleMinusIcon
-          className={cn("fill-rose-500 stroke-white", className)}
-        />
-      )
+      return <CircleMinusIcon className={cn("text-red-600", className)} />
     case "CONTINUED_AS_NEW":
-      return (
-        <CircleArrowRightIcon
-          className={cn("fill-blue-500 stroke-white", className)}
-        />
-      )
+      return <CircleArrowRightIcon className={cn("text-blue-500", className)} />
     case "TIMED_OUT":
       return (
         <AlarmClockOffIcon
-          className={cn("stroke-rose-500", className)}
+          className={cn("stroke-red-600", className)}
           strokeWidth={2.5}
         />
       )

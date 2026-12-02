@@ -2,6 +2,7 @@ import base64
 import binascii
 import logging
 import os
+import re
 import uuid
 from enum import StrEnum
 from ipaddress import IPv4Network, IPv6Network, ip_network
@@ -169,40 +170,30 @@ TRACECAT__CHILD_WORKFLOW_DISPATCH_WINDOW = bound_env(
 )
 """Hard cap on concurrent child workflow dispatches for looped subflow execution."""
 
-TRACECAT__WORKFLOW_PERMIT_MAX_WAIT_SECONDS = int(
-    os.environ.get("TRACECAT__WORKFLOW_PERMIT_MAX_WAIT_SECONDS") or 300
-)
-"""Maximum seconds to wait for a workflow concurrency permit before failing."""
-
-TRACECAT__WORKFLOW_PERMIT_BACKOFF_BASE_SECONDS = float(
-    os.environ.get("TRACECAT__WORKFLOW_PERMIT_BACKOFF_BASE_SECONDS") or 1
-)
-"""Base backoff in seconds when retrying workflow permit acquisition."""
-
-TRACECAT__WORKFLOW_PERMIT_BACKOFF_MAX_SECONDS = float(
-    os.environ.get("TRACECAT__WORKFLOW_PERMIT_BACKOFF_MAX_SECONDS") or 30
-)
-"""Maximum backoff in seconds when retrying workflow permit acquisition."""
-
-TRACECAT__WORKFLOW_PERMIT_HEARTBEAT_SECONDS = float(
-    os.environ.get("TRACECAT__WORKFLOW_PERMIT_HEARTBEAT_SECONDS") or 60
-)
-"""Interval in seconds between workflow permit heartbeat refreshes."""
-
-TRACECAT__PERMIT_TTL_SECONDS = int(
-    os.environ.get("TRACECAT__PERMIT_TTL_SECONDS") or 300
-)
-"""TTL in seconds for workflow/action concurrency permits before stale pruning."""
-
-TRACECAT__ACTION_PERMIT_MAX_WAIT_SECONDS = int(
-    os.environ.get("TRACECAT__ACTION_PERMIT_MAX_WAIT_SECONDS") or 120
-)
-"""Maximum seconds to wait for an action concurrency permit before failing."""
-
 TRACECAT__TIER_LIMITS_CACHE_TTL_SECONDS = int(
     os.environ.get("TRACECAT__TIER_LIMITS_CACHE_TTL_SECONDS") or 30
 )
 """TTL in seconds for cached per-organization effective tier limits."""
+
+# === Admission overload detection (ENG-2619) === #
+TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS = bound_env(
+    "TRACECAT__ADMISSION_OVERLOAD_LOOP_LAG_SECONDS",
+    0.25,
+    lower=0.01,
+    upper=10.0,
+)
+"""Event-loop lag at or above which a Redis timeout in the admission gate counts as
+executor overload, not a Redis outage: the work is deferred instead of run uncounted."""
+
+# === Agent concurrency limits (ENG-2564) === #
+TRACECAT__AGENT_TOOL_CALL_CAPACITY_WAIT_SECONDS = bound_env(
+    "TRACECAT__AGENT_TOOL_CALL_CAPACITY_WAIT_SECONDS",
+    5.0,
+    lower=0.0,
+    upper=60.0,
+)
+"""How long a live agent tool call waits for its organization's concurrent tool-call
+limit before the model gets a retryable "capacity busy" tool error."""
 
 TRACECAT__EXECUTOR_QUEUE = os.environ.get(
     "TRACECAT__EXECUTOR_QUEUE", "shared-action-queue"
@@ -318,6 +309,7 @@ TRACECAT__SERVICE_ROLES_WHITELIST = [
     "tracecat-schedule-runner",
     "tracecat-case-triggers",
     "tracecat-case-duration-sync",
+    "tracecat-triggers",
     "tracecat-ui",
 ]
 TRACECAT__DEFAULT_USER_ID = uuid.UUID(int=0)
@@ -481,6 +473,17 @@ TRACECAT__DB_AGENT_RUNTIME_PASSWORD = (
 )
 """Password that ``tracecat.db.roles bootstrap --login password`` sets on ``agent_runtime``."""
 
+TRACECAT__DB_MIGRATOR_ROLE = (
+    os.environ.get("TRACECAT__DB_MIGRATOR_ROLE") or ""
+).strip() or "migrator"
+"""Name of the migrations' login role in ``tracecat db roles``. Defaults to ``migrator``."""
+TRACECAT__DB_APP_ROLE = (os.environ.get("TRACECAT__DB_APP_ROLE") or "").strip() or "app"
+"""Name of the app components' login role in ``tracecat db roles``. Defaults to ``app``."""
+TRACECAT__DB_AGENT_RUNTIME_ROLE = (
+    os.environ.get("TRACECAT__DB_AGENT_RUNTIME_ROLE") or ""
+).strip() or "agent_runtime"
+"""Name of the agent runtime's login role in ``tracecat db roles``. Defaults to ``agent_runtime``."""
+
 TRACECAT__DB_PASS__ARN = os.environ.get("TRACECAT__DB_PASS__ARN")
 """(AWS only) ARN of the secret to connect to the database with."""
 
@@ -513,6 +516,38 @@ TRACECAT__DB_AUTH_MAX_OVERFLOW = int(
     os.environ.get("TRACECAT__DB_AUTH_MAX_OVERFLOW") or 5
 )
 """The maximum number of overflow connections for the authentication pool."""
+
+# === Per-org DB session gate === #
+TRACECAT__DB_ORG_SESSION_CAP = (
+    int(cap) if (cap := os.environ.get("TRACECAT__DB_ORG_SESSION_CAP")) else None
+)
+"""Concurrent action gateway operations one organization may run per process.
+
+Unset (the default) means no limit. A unit is one gateway operation. Leave
+headroom for other orgs:
+
+    cap x peak executor processes (including surge and draining)
+        x connections per operation <= PgDog backends - headroom
+
+Every gateway route runs on its request session, so an operation usually holds
+1 connection. Some hold more for a short time:
+
+- 2: table semantic search opens its own sessions one at a time; a cold
+  per-process cache (audit settings, start-rate limits) reads on its own
+  session; case batch updates and failed audited operations write their audit
+  events on their own session, so an audit error cannot abort the operation's
+  transaction; case comment agent dispatch runs after commit on its own session.
+- 3: one of those own-session audit events while the audit-settings cache is
+  cold (30 s TTL per org), because the cache read opens a session inside it.
+
+Sessions outside the gateway are not counted. Regions differ: EU is tightest
+(PgDog 2 x 60 = 120 backends).
+"""
+if TRACECAT__DB_ORG_SESSION_CAP is not None and TRACECAT__DB_ORG_SESSION_CAP < 1:
+    raise ValueError(
+        "TRACECAT__DB_ORG_SESSION_CAP must be at least 1 "
+        f"(got {TRACECAT__DB_ORG_SESSION_CAP}); unset it for no limit"
+    )
 
 
 # === Auth config === #
@@ -1336,6 +1371,21 @@ Applies to workspace, agent preset, preset builder, case and external channel
 (Slack) sessions, including case-comment and MCP preset runs, for organizations
 entitled to non-default backends. Workflow runs keep the built-in backend."""
 
+# === Workflow start pacing === #
+TRACECAT__WORKFLOW_START_PACING_LIMITS_CACHE_SECONDS = max(
+    0.0,
+    float(
+        os.environ.get("TRACECAT__WORKFLOW_START_PACING_LIMITS_CACHE_SECONDS") or 30.0
+    ),
+)
+"""How long the API process caches an org's start rate and burst."""
+
+TEMPORAL__MAX_CACHED_WORKFLOWS = int(
+    os.environ.get("TEMPORAL__MAX_CACHED_WORKFLOWS") or 1000
+)
+"""Workflows the DSL worker keeps cached in memory (Temporal SDK default 1000).
+Lower it to bound worker memory; 0 disables the cache and sticky queues."""
+
 # === Rate Limiting === #
 TRACECAT__RATE_LIMIT_ENABLED = env_bool("TRACECAT__RATE_LIMIT_ENABLED", default=True)
 """Whether rate limiting is enabled for the executor service."""
@@ -1641,6 +1691,15 @@ Set it on the API and the background worker: the API stops writing outbox
 rows, and the background worker's dispatcher leaves queued rows in place.
 """
 
+TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT = max(
+    1, int(os.environ.get("TRACECAT__TABLE_TRIGGER_CHAIN_LIMIT") or 10)
+)
+"""Longest trigger chain a table row write still fires triggers for. Defaults to 10.
+
+A write made by a run whose chain already holds this many triggers queues
+nothing. Values above the chain's maximum length (10) act as 10.
+"""
+
 TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY = max(
     1, int(os.environ.get("TRACECAT__CASE_TRIGGER_DISPATCH_CONCURRENCY") or 8)
 )
@@ -1650,45 +1709,89 @@ Each row in flight holds up to two database connections on the background
 worker, so the dispatcher uses at most twice this many.
 """
 
-TRACECAT__CASE_TRIGGERS_STREAM_KEY = os.environ.get(
-    "TRACECAT__CASE_TRIGGERS_STREAM_KEY", "case-events"
+TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE = max(
+    1, int(os.environ.get("TRACECAT__TRIGGERS_INGEST_RATE_LIMIT_PER_MINUTE") or 6000)
 )
-"""Redis stream key for case events."""
+"""Notifications one event source may deliver per minute. Defaults to 6000.
 
-TRACECAT__CASE_TRIGGERS_GROUP = os.environ.get(
-    "TRACECAT__CASE_TRIGGERS_GROUP", "case-triggers"
-)
-"""Redis consumer group for case trigger processing."""
+Past the cap, ingest answers 503 so SNS retries later. It is the loop guard for
+a workflow that writes under the prefix it watches.
+"""
 
-TRACECAT__CASE_TRIGGERS_BLOCK_MS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_BLOCK_MS") or 2000
-)
-"""XREADGROUP block timeout in milliseconds."""
+# === Managed SNS event sources === #
+# Matches AWS_REGION_PATTERN in tracecat/secrets/schemas.py and the region part
+# of SNS_TOPIC_ARN_PATTERN in tracecat/triggers/schemas.py.
+_AWS_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d$")
+# Standard SNS topic names allow 1..256 ASCII letters, digits, hyphens, and
+# underscores. Requiring 6..64 characters prevents overly broad IAM ARN prefixes
+# (such as a single character), leaves room for a generated suffix, and blocks
+# ARN wildcards or delimiters (`*`, `:`, `/`).
+_MANAGED_SNS_TOPIC_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{5,63}$")
 
-TRACECAT__CASE_TRIGGERS_BATCH = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_BATCH") or 100
-)
-"""Maximum number of events to read per batch."""
 
-TRACECAT__CASE_TRIGGERS_CLAIM_IDLE_MS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_CLAIM_IDLE_MS") or 300000
-)
-"""Idle time before claiming pending messages (milliseconds)."""
+def _parse_managed_sns_allowed_regions() -> tuple[str, ...]:
+    raw_value = os.environ.get("TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", "")
+    if not raw_value.strip():
+        return ()
+    regions: list[str] = []
+    for value in raw_value.split(","):
+        region = value.strip().lower()
+        if not region:
+            continue
+        if not _AWS_REGION_RE.fullmatch(region):
+            raise ValueError(
+                "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS contains an invalid AWS "
+                f"region: {value.strip()!r}"
+            )
+        if region not in regions:
+            regions.append(region)
+    return tuple(regions)
 
-TRACECAT__CASE_TRIGGERS_MAXLEN = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_MAXLEN") or 30000
-)
-"""Approximate max length for the case events stream."""
 
-TRACECAT__CASE_TRIGGERS_DEDUP_TTL_SECONDS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_DEDUP_TTL_SECONDS") or 21600
-)
-"""TTL for case trigger dedup keys in seconds."""
+def _parse_managed_sns_topic_prefix() -> str:
+    raw_value = os.environ.get("TRACECAT__MANAGED_SNS_TOPIC_PREFIX")
+    if raw_value is None or not raw_value.strip():
+        return "tracecat-ingest-"
+    prefix = raw_value.strip()
+    if not _MANAGED_SNS_TOPIC_PREFIX_RE.fullmatch(prefix):
+        raise ValueError(
+            "TRACECAT__MANAGED_SNS_TOPIC_PREFIX must be 6 to 64 ASCII letters, "
+            "digits, hyphens, or underscores starting with a letter or digit "
+            f"(got {prefix!r})"
+        )
+    return prefix
 
-TRACECAT__CASE_TRIGGERS_LOCK_TTL_SECONDS = int(
-    os.environ.get("TRACECAT__CASE_TRIGGERS_LOCK_TTL_SECONDS") or 300
+
+TRACECAT__MANAGED_SNS_ENABLED = env_bool("TRACECAT__MANAGED_SNS_ENABLED", default=False)
+"""Enable platform-owned SNS topics for managed object storage event sources.
+
+Defaults to false. Deployment wiring only until runtime provisioning lands.
+"""
+
+TRACECAT__MANAGED_SNS_ALLOWED_REGIONS: tuple[str, ...] = (
+    _parse_managed_sns_allowed_regions()
 )
-"""TTL for case trigger lock keys in seconds."""
+"""Comma-separated AWS regions where Tracecat may provision managed SNS topics.
+
+Empty (the default) allows no regions. Bring-your-own SNS topics (`aws_sns`) are
+unaffected.
+"""
+
+TRACECAT__MANAGED_SNS_TOPIC_PREFIX: str = _parse_managed_sns_topic_prefix()
+"""Name prefix for platform-owned SNS topics. Defaults to ``tracecat-ingest-``.
+
+Must match the topic ARN prefix granted to the API and background worker IAM role.
+"""
+
+TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE: int = int(
+    (os.environ.get("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE") or "").strip()
+    or 25
+)
+"""Maximum managed SNS event sources one workspace may hold at once. Defaults to 25."""
+if TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE < 1:
+    raise ValueError(
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE must be at least 1"
+    )
 
 TRACECAT__CASE_DURATION_SYNC_STREAM_KEY = os.environ.get(
     "TRACECAT__CASE_DURATION_SYNC_STREAM_KEY", "case-duration-sync"
@@ -1796,6 +1899,9 @@ TRACECAT__ALLOWED_ATTACHMENT_MIME_TYPES = {
 """The allowed MIME types for case attachment files."""
 
 # === Build metadata === #
+TRACECAT__BUILD_VERSION = os.environ.get("TRACECAT__BUILD_VERSION") or None
+"""Tracecat release tag or build version stamped at image build time."""
+
 TRACECAT__BUILD_COMMIT = os.environ.get("TRACECAT__BUILD_COMMIT") or None
 """Tracecat source commit the image was built from, set as an image build arg."""
 
@@ -1913,16 +2019,6 @@ TRACECAT__UNIFIED_AGENT_STREAMING_ENABLED = env_bool(
 
 TRACECAT__AGENT_MAX_TOOLS = int(os.environ.get("TRACECAT__AGENT_MAX_TOOLS") or 128)
 """The maximum number of tools that can be used in an agent."""
-
-TRACECAT__AGENT_MAX_TOOL_CALLS = int(
-    os.environ.get("TRACECAT__AGENT_MAX_TOOL_CALLS") or 40
-)
-"""The maximum number of tool calls that can be made per agent run."""
-
-TRACECAT__AGENT_MAX_REQUESTS = int(
-    os.environ.get("TRACECAT__AGENT_MAX_REQUESTS") or 120
-)
-"""The maximum number of requests that can be made per agent run."""
 
 TRACECAT__AGENT_MAX_RETRIES = int(os.environ.get("TRACECAT__AGENT_MAX_RETRIES") or 20)
 """The maximum number of retries that can be made per agent run."""

@@ -28,9 +28,13 @@ from tracecat.agent.channel_bots.schemas import (
     AgentChannelBotUpdate,
     AgentChannelRouteRead,
     AgentChannelRouteSet,
+    AgentChannelWorkspaceRouteRead,
+    AgentChannelWorkspaceRoutesPage,
+    ChannelBotAppManifest,
     ChannelBotAppOwner,
     ChannelBotChannel,
     ChannelBotInstallResult,
+    ChannelBotListingFailure,
     ChannelBotOAuthCallback,
     ChannelBotOAuthResult,
     ChannelBotPlatformApp,
@@ -43,6 +47,7 @@ from tracecat.agent.channel_bots.schemas import (
     SlackBotInstall,
     oauth_callback_path,
 )
+from tracecat.agent.channel_users.enums import ChannelAccessPolicy
 from tracecat.api import extensions
 from tracecat.api.app import (
     app,
@@ -210,6 +215,7 @@ def bot_read() -> AgentChannelBotRead:
         provider_tenant_id="T1",
         provider_app_id="A1",
         endpoint_url="https://api.example.com/agent/channels/slack/x",
+        channel_access_policy=ChannelAccessPolicy.LINKED_APPROVALS,
         created_at=now,
         updated_at=now,
         details=SlackBotDetails(
@@ -296,6 +302,14 @@ WORKSPACE_ROUTES = [
         "agent:update",
         id="install_platform",
     ),
+    pytest.param(
+        "GET",
+        f"/{uuid.uuid4()}/app-manifest?app_name=Triage",
+        None,
+        "agent:read",
+        id="app_manifest",
+    ),
+    pytest.param("GET", "/routes", None, "agent:read", id="workspace_routes"),
     pytest.param("GET", f"/{uuid.uuid4()}/routes", None, "agent:read", id="routes"),
     pytest.param("GET", f"/{uuid.uuid4()}/channels", None, "agent:read", id="channels"),
     pytest.param(
@@ -328,6 +342,8 @@ ADMIN_METHODS = (
     "install",
     "list_platform_apps",
     "install_platform",
+    "app_manifest",
+    "list_workspace_routes",
     "list_routes",
     "add_route",
     "list_channels",
@@ -416,7 +432,8 @@ def test_routes_hand_the_request_to_the_installed_admin(
     admin.update_bot.return_value = expected
 
     response = client.patch(
-        f"/agent/channel-bots/{expected.id}", json={"status": "paused"}
+        f"/agent/channel-bots/{expected.id}",
+        json={"status": "paused", "channel_access_policy": "linked_only"},
     )
 
     assert response.status_code == 200
@@ -425,7 +442,10 @@ def test_routes_hand_the_request_to_the_installed_admin(
         SESSION,
         ROLE,
         expected.id,
-        AgentChannelBotUpdate(status=ChannelBotRunState.PAUSED),
+        AgentChannelBotUpdate(
+            status=ChannelBotRunState.PAUSED,
+            channel_access_policy=ChannelAccessPolicy.LINKED_ONLY,
+        ),
     )
 
 
@@ -591,6 +611,58 @@ def test_platform_routes_hand_the_request_to_the_admin(
     admin.delete_route.assert_awaited_once_with(SESSION, ROLE, bot_id, "C1")
 
 
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        ChannelBotAppManifest(
+            filename="slack-app-manifest.json",
+            media_type="application/json",
+            encoding="text",
+            content='{"display_information": {"name": "SOC bot"}}',
+            create_url="https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D",
+        ),
+        # A provider with no create page ships a binary package instead.
+        ChannelBotAppManifest(
+            filename="app-package.zip",
+            media_type="application/zip",
+            encoding="base64",
+            content="UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==",
+            create_url=None,
+        ),
+    ],
+    ids=["text", "binary"],
+)
+def test_a_bots_app_manifest_comes_from_the_admin_as_is(
+    client: TestClient, admin: AsyncMock, manifest: ChannelBotAppManifest
+) -> None:
+    bot_id = uuid.uuid4()
+    admin.app_manifest.return_value = manifest
+
+    response = client.get(
+        f"/agent/channel-bots/{bot_id}/app-manifest", params={"app_name": "SOC bot"}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == manifest.model_dump(mode="json")
+    admin.app_manifest.assert_awaited_once_with(
+        SESSION, ROLE, bot_id, app_name="SOC bot"
+    )
+
+
+@pytest.mark.parametrize(
+    "params", [{}, {"app_name": ""}, {"app_name": "   "}, {"app_name": "x" * 256}]
+)
+def test_an_app_manifest_needs_a_name(
+    client: TestClient, admin: AsyncMock, params: dict[str, str]
+) -> None:
+    response = client.get(
+        f"/agent/channel-bots/{uuid.uuid4()}/app-manifest", params=params
+    )
+
+    assert response.status_code == 422
+    admin.app_manifest.assert_not_awaited()
+
+
 def test_a_platform_reconnect_can_replace_the_default_agent(
     client: TestClient, admin: AsyncMock
 ) -> None:
@@ -719,6 +791,50 @@ def test_routes_list_hands_the_page_to_the_admin(
         agent_preset_id=preset_id,
         page=PageParams(limit=2, cursor="c"),
     )
+
+
+def test_workspace_routes_hand_the_search_and_page_to_the_admin(
+    client: TestClient, admin: AsyncMock
+) -> None:
+    row = AgentChannelWorkspaceRouteRead(
+        bot_id=uuid.uuid4(),
+        provider=ChannelBotProvider.SLACK,
+        app_owner=ChannelBotAppOwner.PLATFORM,
+        provider_channel_id="C1",
+        routed=True,
+        agent_preset_id=uuid.uuid4(),
+        agent_name="Triage",
+        channel_name=None,
+        is_private=None,
+        is_member=None,
+        name_unavailable=True,
+    )
+    failure = ChannelBotListingFailure(bot_id=uuid.uuid4(), needs_reinstall=True)
+    admin.list_workspace_routes.return_value = AgentChannelWorkspaceRoutesPage(
+        items=[row], next_cursor="next", has_more=True, listing_failures=[failure]
+    )
+
+    response = client.get(
+        "/agent/channel-bots/routes",
+        params={"q": "#alerts", "limit": 2, "cursor": "c"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"] == [row.model_dump(mode="json")]
+    assert response.json()["next_cursor"] == "next"
+    assert response.json()["listing_failures"] == [failure.model_dump(mode="json")]
+    admin.list_workspace_routes.assert_awaited_once_with(
+        SESSION, ROLE, q="#alerts", page=PageParams(limit=2, cursor="c")
+    )
+
+
+def test_workspace_routes_refuse_an_overlong_search(
+    client: TestClient, admin: AsyncMock
+) -> None:
+    response = client.get("/agent/channel-bots/routes", params={"q": "x" * 256})
+
+    assert response.status_code == 422
+    assert admin.mock_calls == []
 
 
 @pytest.mark.parametrize("limit", [0, 201])

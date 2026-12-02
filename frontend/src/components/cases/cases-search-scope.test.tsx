@@ -15,6 +15,7 @@ import {
 } from "@/client"
 import { CancelablePromise } from "@/client/core/CancelablePromise"
 import { CasesLayout } from "@/components/cases/cases-layout"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { useCases } from "@/hooks/use-cases"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 import { DefaultQueryClientProvider } from "@/providers/query"
@@ -156,6 +157,7 @@ function Harness({
       onDropdownModeChange={search.setDropdownMode}
       onDropdownSortDirectionChange={search.setDropdownSortDirection}
       totalFilteredCaseEstimate={search.totalFilteredCaseEstimate}
+      isCountCapped={search.isCountCapped}
       stageCounts={search.stageCounts}
       isCountsLoading={search.isCountsLoading}
       isCountsFetching={search.isCountsFetching}
@@ -174,10 +176,12 @@ function setup({ lexicalControls = false, hierarchyEnabled = true } = {}) {
   return render(
     <QueryClientProvider client={queryClient}>
       <WorkspaceIdProvider workspaceId={WORKSPACE_ID}>
-        <Harness
-          lexicalControls={lexicalControls}
-          hierarchyEnabled={hierarchyEnabled}
-        />
+        <TooltipProvider>
+          <Harness
+            lexicalControls={lexicalControls}
+            hierarchyEnabled={hierarchyEnabled}
+          />
+        </TooltipProvider>
       </WorkspaceIdProvider>
     </QueryClientProvider>
   )
@@ -369,7 +373,7 @@ describe("exact-first case search UI", () => {
         })
       )
     )
-    await user.click(screen.getByRole("button", { name: "Clear" }))
+    await user.click(screen.getByRole("button", { name: "Clear filters" }))
     expect(sortControl).toHaveTextContent("Updated")
     await waitFor(() =>
       expect(casesQueryCases).toHaveBeenLastCalledWith(
@@ -437,7 +441,9 @@ describe("exact-first case search UI", () => {
     render(
       <DefaultQueryClientProvider>
         <WorkspaceIdProvider workspaceId={WORKSPACE_ID}>
-          <Harness lexicalControls />
+          <TooltipProvider>
+            <Harness lexicalControls />
+          </TooltipProvider>
         </WorkspaceIdProvider>
       </DefaultQueryClientProvider>
     )
@@ -472,7 +478,7 @@ describe("exact-first case search UI", () => {
         })
       )
     )
-    await user.click(screen.getByRole("button", { name: "Clear" }))
+    await user.click(screen.getByRole("button", { name: "Clear filters" }))
     expect(searchInput).toHaveValue("")
     fireEvent.change(searchInput, { target: { value: "next words" } })
     await waitFor(() =>
@@ -557,6 +563,26 @@ describe("exact-first case search UI", () => {
       )
     )
     expect(screen.getByText("2 cases")).toBeInTheDocument()
+  })
+
+  it("shows a capped count as a lower bound without per-status counts", async () => {
+    mockCasesResponse({
+      items: [{ ...CASE, is_exact_match: true }],
+      has_more: false,
+    })
+    jest
+      .mocked(casesQueryCaseAggregates)
+      .mockImplementation(
+        () =>
+          new CancelablePromise((resolve) =>
+            resolve({ total: 10000, status_groups: null, capped: true })
+          )
+      )
+    setup()
+    expect(await screen.findByText("10,000+ cases")).toBeInTheDocument()
+    expect(screen.getByTestId("ordinary-results")).not.toHaveAttribute(
+      "data-closed-count"
+    )
   })
 
   it("clears the promoted result without changing the saved date constraint", async () => {

@@ -35,6 +35,16 @@ SeverityType = Literal[
     "other",
 ]
 
+VerdictType = Literal[
+    "unknown",
+    "false_positive",
+    "true_positive",
+    "disregard",
+    "suspicious",
+    "benign",
+    "test",
+]
+
 StatusType = Literal[
     "unknown",
     "new",
@@ -74,8 +84,8 @@ async def aggregate_cases(
             "\n"
             "Fields you can group by:\n"
             "\n"
-            "- Built-in fields: `status`, `priority`, `severity`, and `assignee_id` (a "
-            "user UUID).\n"
+            "- Built-in fields: `status`, `priority`, `severity`, `verdict`, and "
+            "`assignee_id` (a user UUID).\n"
             "- Custom fields: `fields.region`, replacing `region` with a defined field name. URL "
             "fields use the URL, not the display label. LONG_TEXT fields work as text. "
             "Other JSONB fields and MULTI_SELECT fields are unsupported.\n"
@@ -139,6 +149,9 @@ async def aggregate_cases(
             "- Priority, from lowest to highest: `low`, `medium`, `high`, `critical`.\n"
             "- Severity, from lowest to highest: `informational`, `low`, `medium`, "
             "`high`, `critical`, `fatal`.\n"
+            "- Verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, "
+            "`suspicious`, `benign`, `test`. Verdict does not support range "
+            "comparisons; use `is_null` for cases without a verdict.\n"
             "- Priority and severity also accept `unknown` and `other` for equality or "
             "list matching. These values never match a range and cannot be range "
             "boundaries.\n"
@@ -267,6 +280,10 @@ async def create_case(
         StatusType,
         Doc("The status of the case."),
     ] = "unknown",
+    verdict: Annotated[
+        VerdictType | None,
+        Doc("The verdict of the case. Leave unset for no verdict."),
+    ] = None,
     fields: Annotated[
         dict[str, Any] | None,
         Doc("Custom fields for the case."),
@@ -294,7 +311,7 @@ async def create_case(
         str | None,
         Doc(
             "The ID or short ID (e.g. CASE-0042) of a top-level case to create "
-            "this case under as a sub-case. Requires the case add-ons entitlement."
+            "this case under as a sub-case."
         ),
     ] = None,
 ) -> types.Case:
@@ -309,6 +326,8 @@ async def create_case(
         params["severity"] = severity
     if status is not None:
         params["status"] = status
+    if verdict is not None:
+        params["verdict"] = verdict
     if fields is not None:
         params["fields"] = fields
     if payload is not None:
@@ -355,6 +374,10 @@ async def update_case(
         StatusType | None,
         Doc("The updated status of the case."),
     ] = None,
+    verdict: Annotated[
+        VerdictType | Literal["none"] | None,
+        Doc('The updated verdict of the case. Use "none" to clear the verdict.'),
+    ] = None,
     fields: Annotated[
         dict[str, Any] | None,
         Doc("Updated custom fields for the case."),
@@ -398,6 +421,8 @@ async def update_case(
         client_params["severity"] = severity
     if status is not None:
         client_params["status"] = status
+    if verdict is not None:
+        client_params["verdict"] = None if verdict == "none" else verdict
     if fields is not None:
         # Empty dict or None means fields are not updated
         # You must explicitly set fields to None to remove their values
@@ -561,7 +586,6 @@ async def get_linked_case_rows(
     display_group="Cases",
     description="List the cases that link a table row.",
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def list_cases_by_row(
     table_id: Annotated[
@@ -593,6 +617,7 @@ async def list_cases_by_row(
             "updated_at",
             "priority",
             "severity",
+            "verdict",
             "status",
             "tasks",
             "assignee",
@@ -657,6 +682,7 @@ async def list_cases(
             "updated_at",
             "priority",
             "severity",
+            "verdict",
             "status",
             "tasks",
             "assignee",
@@ -843,6 +869,7 @@ async def search_cases(
             "updated_at",
             "priority",
             "severity",
+            "verdict",
             "status",
             "tasks",
             "assignee",
@@ -880,7 +907,10 @@ async def search_cases(
         list[str] | None, Doc("Include requested custom field values.")
     ] = None,
     include_durations: Annotated[bool, Doc("Include duration values.")] = False,
-    include_count: Annotated[bool, Doc("Include exact total_estimate.")] = True,
+    include_count: Annotated[
+        bool,
+        Doc("Include exact total_estimate. Only returned when paginate is true."),
+    ] = True,
     paginate: Annotated[
         bool,
         Doc("If true, return cursor pagination metadata along with items."),
@@ -963,7 +993,9 @@ async def search_cases(
         params["include_durations"] = True
     if include_payload:
         params["include_payload"] = True
-    if not include_count:
+    # Without paginate only the items are returned, so an exact count would be
+    # computed over every match and discarded.
+    if not include_count or not paginate:
         params["include_count"] = False
     for name, value in (
         ("search_mode", search_mode),
@@ -1029,7 +1061,6 @@ async def list_case_views(
         "duplicates under one primary case. Returns a result for each case."
     ),
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def add_sub_cases(
     parent_case_id: Annotated[
@@ -1065,7 +1096,6 @@ async def add_sub_cases(
         "Returns a result for each case."
     ),
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def remove_sub_cases(
     case_ids: Annotated[

@@ -13,10 +13,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from temporalio.service import RPCError, RPCStatusCode
 
+from tracecat.agent.approvals.policy import (
+    UNLINKED_APPROVER_MESSAGE,
+    ApproverNotAllowedError,
+)
 from tracecat.api import app as api_app
 from tracecat.api import common as api_common
 from tracecat.api.app import (
     _install_scim_exception_handlers,
+    approver_not_allowed_exception_handler,
     authorization_exception_handler,
     scope_denied_exception_handler,
 )
@@ -262,6 +267,25 @@ def test_temporal_rpc_errors_log_the_route_template(
     assert "live-webhook-secret" not in repr(logged.warning.call_args)
 
 
+def test_refused_approver_gets_the_reason_in_a_403() -> None:
+    app = create_api_app()
+    assert (
+        app.exception_handlers[ApproverNotAllowedError]
+        is approver_not_allowed_exception_handler
+    )
+    request = Mock()
+    request.url.path = "/approvals/decision"
+    response = approver_not_allowed_exception_handler(
+        request, ApproverNotAllowedError(UNLINKED_APPROVER_MESSAGE)
+    )
+
+    assert response.status_code == 403
+    assert orjson.loads(bytes(response.body)) == {
+        "detail": UNLINKED_APPROVER_MESSAGE,
+        "error": {"code": "approver_not_allowed", "message": UNLINKED_APPROVER_MESSAGE},
+    }
+
+
 def test_temporal_rpc_handler_is_registered_in_both_api_apps() -> None:
     for app in (create_api_app(), create_action_gateway_app()):
         assert app.exception_handlers[RPCError] is temporal_rpc_exception_handler
@@ -430,8 +454,11 @@ def test_validation_errors_leave_the_rejected_input_out_of_logs(
     [error] = response.json()["detail"]
     assert error["msg"] == "Value error, Image content is not a valid png file"
     assert error["loc"][-1] == "image"
-    logged.error.assert_called_once()
-    assert "A" * 100 not in str(logged.error.call_args)
+    # A client's bad request is a WARNING on the API. A gateway 422 is from
+    # the executor, so it is our own bug and stays an ERROR.
+    log_call = logged.error if gateway else logged.warning
+    log_call.assert_called_once()
+    assert "A" * 100 not in str(log_call.call_args)
     # The executor keeps a gateway error with the run, so it is left out there too.
     assert ("input" in error) is not gateway
 

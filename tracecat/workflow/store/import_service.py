@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from tracecat.db.models import Webhook, Workflow, WorkflowTag, WorkflowTagLink
+from tracecat.db.models import Workflow, WorkflowTag, WorkflowTagLink
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.enums import PlatformAction
 from tracecat.exceptions import (
@@ -25,7 +25,15 @@ from tracecat.logger import logger
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.service import BaseWorkspaceService
 from tracecat.sync import PullDiagnostic, PullResult
+from tracecat.triggers.enums import TriggerStatus
+from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.validation.schemas import ValidationDetailListTA
+from tracecat.webhooks.service import (
+    add_webhook_trigger,
+    authorize_webhook_reach,
+    default_trigger_name,
+    lock_webhook,
+)
 from tracecat.workflow.actions.schemas import validate_control_flows
 from tracecat.workflow.case_triggers.schemas import (
     CaseTriggerConfig,
@@ -192,6 +200,13 @@ class WorkflowImportService(BaseWorkspaceService):
         sync_schedules: bool,
     ) -> None:
         """Import workflows without committing the active transaction."""
+        if sync_schedules:
+            # Before any workflow row lock. Replacing schedules locks their
+            # trigger rows across several workflows in file order; binding
+            # writes take this lock first too, so the two serialize instead of
+            # locking a schedule's trigger and a bound workflow in opposite
+            # orders.
+            await lock_trigger_config(self.session, self.workspace_id)
         await self._release_changing_workflow_aliases(remote_workflows)
         for remote_workflow in remote_workflows:
             try:
@@ -566,7 +581,7 @@ class WorkflowImportService(BaseWorkspaceService):
         # 6. Update related entities
         if sync_schedules:
             await self._update_schedules(existing_workflow, remote_workflow.schedules)
-        await self._update_webhook(existing_workflow.webhook, remote_workflow.webhook)
+        await self._update_webhook(existing_workflow, remote_workflow.webhook)
         await self._update_case_trigger(existing_workflow, remote_workflow.case_trigger)
         await self._update_form(existing_workflow, remote_workflow.form)
         await self._update_tags(existing_workflow, remote_workflow.tags)
@@ -610,7 +625,7 @@ class WorkflowImportService(BaseWorkspaceService):
         # Handle additional remote-specific entities
         if sync_schedules:
             await self._create_schedules(workflow, remote_defn.schedules)
-        await self._update_webhook(workflow.webhook, remote_defn.webhook)
+        await self._update_webhook(workflow, remote_defn.webhook)
         await self._update_case_trigger(workflow, remote_defn.case_trigger)
         await self._update_form(workflow, remote_defn.form)
         await self._create_tags(workflow, remote_defn.tags)
@@ -623,16 +638,27 @@ class WorkflowImportService(BaseWorkspaceService):
             session=self.session, role=self.role
         )
 
-        # Delete existing schedules (both DB and Temporal)
+        # Delete existing schedules (both DB and Temporal), except a schedule
+        # with other targets whose settings the file leaves unchanged.
         wf_id = WorkflowUUID.new(workflow.id)
         existing_schedules = await schedule_service.list_schedules(wf_id)
+        stale, new = await schedule_service.unkept_schedules(
+            existing_schedules,
+            [
+                _schedule_create(workflow, schedule_data)
+                for schedule_data in remote_schedules or []
+            ],
+            # The file carries no inputs; a kept schedule keeps its own.
+            compare_inputs=False,
+        )
 
-        for schedule in existing_schedules:
+        for schedule in stale:
             await schedule_service.delete_schedule(schedule.id, commit=False)
         await self.session.flush()
 
         # Create new schedules
-        await self._create_schedules(workflow, remote_schedules)
+        for schedule_create in new:
+            await schedule_service.create_schedule(schedule_create, commit=False)
         await self.session.flush()
 
     async def _create_schedules(
@@ -649,33 +675,48 @@ class WorkflowImportService(BaseWorkspaceService):
         )
 
         for schedule_data in remote_schedules:
-            schedule_create = ScheduleCreate(
-                workflow_id=WorkflowUUID.new(workflow.id),
-                cron=schedule_data.cron,
-                every=schedule_data.every,
-                offset=schedule_data.offset,
-                start_at=schedule_data.start_at,
-                end_at=schedule_data.end_at,
-                timeout=schedule_data.timeout or 0,
-                status=schedule_data.status,
-            )
-
             # Create schedule using service (handles both DB and Temporal)
-            await schedule_service.create_schedule(schedule_create, commit=False)
+            await schedule_service.create_schedule(
+                _schedule_create(workflow, schedule_data), commit=False
+            )
         await self.session.flush()
 
     async def _update_webhook(
-        self, webhook: Webhook, remote_webhook: RemoteWebhook | None
+        self, workflow: Workflow, remote_webhook: RemoteWebhook | None
     ) -> None:
-        """Update webhook entity from remote webhook data."""
+        """Update webhook entity from remote webhook data.
+
+        A webhook the file turns on gets its trigger row if it has none, as
+        when it is turned on in the app.
+        """
         if not remote_webhook:
             return
+        webhook = workflow.webhook
         self.logger.info(f"Updating webhook {webhook.id} from remote {remote_webhook}")
+        if remote_webhook.status == TriggerStatus.ONLINE:
+            # Lock the webhook, as the webhook service does, so a concurrent
+            # turn-on cannot add a second trigger row.
+            # Done before the writes below: the webhook is read fresh.
+            await lock_webhook(self.session, webhook.workspace_id, workflow.id)
+            # A sync that turns the webhook on or changes its request rules
+            # lets requests reach its other targets, as on the workflow page.
+            goes_online = webhook.status != TriggerStatus.ONLINE
+            changes_rules = sorted(webhook.methods or []) != sorted(
+                remote_webhook.methods
+            ) or bool(webhook.include_headers) != bool(remote_webhook.include_headers)
+            if goes_online or changes_rules:
+                await authorize_webhook_reach(
+                    self.session, self.role, webhook, lock=False
+                )
 
         # The webhook ID doesn't matter
         webhook.methods = remote_webhook.methods
         webhook.status = remote_webhook.status
         webhook.include_headers = remote_webhook.include_headers
+        if webhook.status == TriggerStatus.ONLINE and webhook.trigger_id is None:
+            await add_webhook_trigger(
+                self.session, webhook, name=default_trigger_name(workflow.title)
+            )
 
     async def _update_case_trigger(
         self, workflow: Workflow, remote_case_trigger: RemoteCaseTrigger | None
@@ -862,3 +903,19 @@ def _unique_temporary_workflow_alias(
         candidate = f"{base}-{suffix}"
     reserved_aliases.add(candidate)
     return candidate
+
+
+def _schedule_create(
+    workflow: Workflow, schedule_data: RemoteWorkflowSchedule
+) -> ScheduleCreate:
+    """The schedule a synced workflow file asks for."""
+    return ScheduleCreate(
+        workflow_id=WorkflowUUID.new(workflow.id),
+        cron=schedule_data.cron,
+        every=schedule_data.every,
+        offset=schedule_data.offset,
+        start_at=schedule_data.start_at,
+        end_at=schedule_data.end_at,
+        timeout=schedule_data.timeout or 0,
+        status=schedule_data.status,
+    )

@@ -10,7 +10,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from time import perf_counter
@@ -25,6 +25,15 @@ from tracecat_ee.workspace_chat.policy import (
 )
 
 from tracecat import config as app_config
+from tracecat.admission import gate
+from tracecat.admission.gate import (
+    Lease,
+    NotAdmittedError,
+    activity_lease_deadline,
+    activity_lease_id,
+)
+from tracecat.admission.live import holding
+from tracecat.admission.types import ConcurrencyResource, NotAdmitted
 from tracecat.agent.artifacts.working_set import ArtifactWorkingSetInput
 from tracecat.agent.backends.access import can_use_backend
 from tracecat.agent.backends.base import AgentBackend
@@ -65,6 +74,10 @@ from tracecat.agent.executor.loopback import (
     LoopbackResult,
 )
 from tracecat.agent.filesystem import hydrate_agent_work_dir, persist_agent_work_dir
+from tracecat.agent.mcp.internal_tools import (
+    INTERNAL_TOOL_HANDLERS,
+    INTERNAL_TOOL_PREFIX,
+)
 from tracecat.agent.mcp.stdio_probe_types import (
     StdioMCPProbeInput,
     StdioMCPProbeResult,
@@ -105,6 +118,7 @@ from tracecat.agent.sandbox.otel_relay import (
     OtelSocketReceiver,
     PlatformTraceParent,
 )
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.skill.builtin import (
@@ -226,6 +240,10 @@ class AgentExecutorInput(BaseModel):
     # history rows, letting mid-turn loads hide the active run's partial rows.
     curr_run_id: uuid.UUID | None = None
     user_prompt: str
+    # Where the prompt entered the session, recorded on its history row.
+    origin: UserMessageOrigin | None = None
+    # The prompt's author when it is not the role's user: a linked channel sender.
+    author_id: uuid.UUID | None = None
     config: AgentConfig
     # Role for context
     role: Role
@@ -315,6 +333,16 @@ def _record_failure(
     result.error = message
     result.classification = classification
     result.diagnostic = diagnostic
+
+
+def prompt_author_id(input: AgentExecutorInput) -> uuid.UUID | None:
+    """The prompt's author: a linked channel sender, else the role's user.
+
+    A channel message never falls back to the role: its sender may be unlinked.
+    """
+    if input.author_id is not None or input.origin == UserMessageOrigin.CHANNEL:
+        return input.author_id
+    return input.role.user_id if input.role.type == "user" else None
 
 
 def _agent_correlation_attributes(input: AgentExecutorInput) -> dict[str, str]:
@@ -638,6 +666,13 @@ class SandboxedAgentExecutor:
             llm_gateway_auth_token=self.input.llm_gateway_auth_token,
             allowed_actions=self.input.allowed_actions,
             subagents=self.input.subagents,
+            # Plugin tools are root-only; named without loading plugins so a broken one fails closed.
+            root_only_actions=sorted(
+                name
+                for name in self.input.allowed_actions or {}
+                if name.startswith(INTERNAL_TOOL_PREFIX)
+                and name not in INTERNAL_TOOL_HANDLERS
+            ),
             sdk_session_id=self.input.sdk_session_id,
             sdk_session_data=self.input.sdk_session_data,
             is_approval_continuation=self.input.is_approval_continuation,
@@ -712,6 +747,8 @@ class SandboxedAgentExecutor:
                 workspace_id=self.input.workspace_id,
                 active_stream_id=self.input.active_stream_id,
                 curr_run_id=self.input.curr_run_id,
+                author_id=prompt_author_id(self.input),
+                origin=self.input.origin,
             )
             handler = LoopbackHandler(input=loopback_input)
 
@@ -1542,13 +1579,18 @@ async def probe_stdio_mcp_connection_activity(
 
 
 @activity.defn
-async def run_agent_activity(input: AgentExecutorInput) -> AgentExecutorResult:
+async def run_agent_activity(
+    input: AgentExecutorInput,
+) -> AgentExecutorResult | NotAdmitted:
     """Temporal activity that runs one brokered agent turn.
 
     This activity:
-    1. Creates a SandboxedAgentExecutor
-    2. Dispatches the turn through the worker-global runtime broker
-    3. Returns runtime status, approval state, usage, and terminal output
+    1. Takes a lease on the organization's concurrent agent turn limit
+       (returns ``NotAdmitted``, having done nothing, when it is full or
+       admission is deferred: executor overloaded or limit unavailable)
+    2. Creates a SandboxedAgentExecutor
+    3. Dispatches the turn through the worker-global runtime broker
+    4. Returns runtime status, approval state, usage, and terminal output
 
     The broker-owned transport decides whether the runtime shim runs with nsjail
     or as a direct subprocess based on TRACECAT__EXECUTOR_BACKEND.
@@ -1561,7 +1603,9 @@ async def run_agent_activity(input: AgentExecutorInput) -> AgentExecutorResult:
         input: Agent executor configuration and tokens.
 
     Returns:
-        AgentExecutorResult with execution status and terminal output.
+        AgentExecutorResult with execution status and terminal output, or
+        ``NotAdmitted`` when the organization is at its turn limit or admission
+        was deferred (``reason`` says which).
     """
     activity_info = activity.info()
     set_current_span_attributes(
@@ -1572,6 +1616,37 @@ async def run_agent_activity(input: AgentExecutorInput) -> AgentExecutorResult:
         }
     )
 
+    # Take the lease before any effect; it ends with this activity, so a turn
+    # paused for approval holds nothing.
+    lease: Lease | None = None
+    if (org_id := input.role.organization_id) is not None:
+        try:
+            lease = await gate.acquire(
+                org_id=org_id,
+                resource=ConcurrencyResource.AGENT_TURNS,
+                lease_id=activity_lease_id(activity_info),
+                units=1,
+                deadline=activity_lease_deadline(
+                    activity_info,
+                    fallback=timedelta(
+                        seconds=clamp_agent_timeout_seconds(input.timeout_seconds)
+                    ),
+                ),
+            )
+        except NotAdmittedError as e:
+            return NotAdmitted(
+                resource=e.resource,
+                in_use=e.in_use,
+                limit=e.limit,
+                attempt=activity_info.attempt,
+                reason=e.reason,
+            )
+    async with holding(lease):
+        return await _run_agent_turn(input)
+
+
+async def _run_agent_turn(input: AgentExecutorInput) -> AgentExecutorResult:
+    """Run one admitted agent turn."""
     activity.heartbeat(
         f"Starting agent execution ({TRACECAT__EXECUTOR_BACKEND.value} mode): "
         f"{input.session_id}"

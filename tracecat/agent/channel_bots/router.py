@@ -19,6 +19,7 @@ from tracecat.agent.channel_bots.provider import (
     ChannelListingNeedsReinstall,
     ChannelListingNotSupported,
     get_channel_bot_admin,
+    require_channel_bot_admin,
 )
 from tracecat.agent.channel_bots.schemas import (
     CHANNEL_BOTS_PREFIX,
@@ -28,6 +29,8 @@ from tracecat.agent.channel_bots.schemas import (
     AgentChannelBotUpdate,
     AgentChannelRouteRead,
     AgentChannelRouteSet,
+    AgentChannelWorkspaceRoutesPage,
+    ChannelBotAppManifest,
     ChannelBotAppOwner,
     ChannelBotChannel,
     ChannelBotInstall,
@@ -42,7 +45,6 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import (
-    EntitlementRequired,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -53,15 +55,6 @@ from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
 
 
-def _require_admin() -> ChannelBotAdmin:
-    if (admin := get_channel_bot_admin()) is None:
-        raise EntitlementRequired(
-            Entitlement.AGENT_CHANNELS.value,
-            message="Channel bots require Tracecat Enterprise",
-        )
-    return admin
-
-
 async def _require_agent_channels_preview(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
@@ -70,7 +63,7 @@ async def _require_agent_channels_preview(
     await check_entitlement(session, role, Entitlement.AGENT_CHANNELS_PREVIEW)
 
 
-Admin = Annotated[ChannelBotAdmin, Depends(_require_admin)]
+Admin = Annotated[ChannelBotAdmin, Depends(require_channel_bot_admin)]
 PageQuery = Annotated[PageParams, Depends()]
 
 _CHANNEL_LISTING_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -219,6 +212,34 @@ async def install_platform_bot(
     admin: Admin,
 ) -> ChannelBotInstallResult:
     return await _call(admin.install_platform(session, role, params))
+
+
+@router.get("/{bot_id}/app-manifest", response_model=ChannelBotAppManifest)
+@require_scope("agent:read")
+async def get_bot_app_manifest(
+    *,
+    bot_id: uuid.UUID,
+    app_name: Annotated[str, Query(min_length=1, max_length=255, pattern=r"\S")],
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    admin: Admin,
+) -> ChannelBotAppManifest:
+    """What an admin takes to the provider to create the bot's own app."""
+    return await _call(admin.app_manifest(session, role, bot_id, app_name=app_name))
+
+
+@router.get("/routes", response_model=AgentChannelWorkspaceRoutesPage)
+@require_scope("agent:read")
+async def list_workspace_routes(
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    admin: Admin,
+    q: Annotated[str | None, Query(max_length=255)] = None,
+    page: PageQuery,
+) -> AgentChannelWorkspaceRoutesPage:
+    """Every channel the workspace's bots answer in, across bots, with its agent."""
+    return await _call(admin.list_workspace_routes(session, role, q=q, page=page))
 
 
 @router.get(

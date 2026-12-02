@@ -26,6 +26,7 @@ from tracecat.organization.management import (
 )
 from tracecat.service import BasePlatformService
 from tracecat_ee.cases.views.ownership import delete_personal_case_views
+from tracecat_ee.views.service import delete_personal_views
 
 from .schemas import AdminUserCreate, AdminUserRead
 
@@ -199,6 +200,7 @@ class AdminUserService(BasePlatformService):
             .values(approved_by=None)
         )
         await delete_personal_case_views(self.session, user_id)
+        await delete_personal_views(self.session, user_id)
 
         await self.session.delete(user)
         try:

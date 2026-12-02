@@ -123,10 +123,17 @@ async def require_session_backend_entitlement(
     if missing := await missing_backend_entitlement(
         session, organization_id, backend_id, entity_type=entity_type
     ):
-        raise EntitlementRequired(
-            missing.value,
-            # A workflow action cannot start a new chat; it starts a new session.
-            message=WORKFLOW_SESSION_BACKEND_NOT_ENTITLED_MESSAGE
-            if entity_type == AgentSessionEntity.WORKFLOW
-            else SESSION_BACKEND_NOT_ENTITLED_MESSAGE,
-        )
+        raise session_backend_not_entitled(missing, entity_type=entity_type)
+
+
+def session_backend_not_entitled(
+    missing: Entitlement, *, entity_type: AgentSessionEntity | None
+) -> EntitlementRequired:
+    """The refusal for a session whose backend needs ``missing``."""
+    return EntitlementRequired(
+        missing.value,
+        # A workflow action cannot start a new chat; it starts a new session.
+        message=WORKFLOW_SESSION_BACKEND_NOT_ENTITLED_MESSAGE
+        if entity_type == AgentSessionEntity.WORKFLOW
+        else SESSION_BACKEND_NOT_ENTITLED_MESSAGE,
+    )

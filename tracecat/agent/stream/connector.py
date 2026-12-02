@@ -54,6 +54,7 @@ class AgentStream:
     COMPLETED_STREAM_TTL_SECONDS = 5 * 60
     CONTINUATION_START_KIND = "approval-continuation-start"
     SESSION_EVENT_KIND = "session-event"
+    CACHE_USAGE_KIND = "pi-cache-usage"
 
     def __init__(
         self,
@@ -284,6 +285,11 @@ class AgentStream:
                         # the root transcript.
                         if session_event := _parse_session_event(msg_id, data):
                             yield session_event
+                    case {"kind": AgentStream.CACHE_USAGE_KIND}:
+                        # Metadata-only per-call cache telemetry emitted by the
+                        # agent runtime for direct Redis inspection; not
+                        # surfaced to chat consumers.
+                        continue
                     case {"type": _}:
                         unified_event = UnifiedStreamEventTA.validate_python(data)
                         yield StreamDelta(id=msg_id, event=unified_event)

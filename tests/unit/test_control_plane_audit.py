@@ -318,7 +318,9 @@ async def _workflow_graph(mp: pytest.MonkeyPatch, role: Role):
 async def _workflow_publish(mp: pytest.MonkeyPatch, role: Role):
     workflow_id = WorkflowUUID.new_uuid4()
     service = WorkflowsManagementService(cast(Any, _session()), role=role)
-    mp.setattr(service, "get_workflow", AsyncMock(return_value=SimpleNamespace()))
+    mp.setattr(
+        service, "get_workflow", AsyncMock(return_value=SimpleNamespace(version=1))
+    )
     mp.setattr(
         service,
         "build_dsl_from_workflow",
@@ -455,6 +457,7 @@ async def _schedule(mp: pytest.MonkeyPatch, role: Role, action: str):
             "_get_schedule_with_workflow_lock",
             AsyncMock(return_value=SimpleNamespace(id=schedule_id)),
         )
+        mp.setattr(service, "_update_schedule_impl", AsyncMock())
         await service.update_schedule(schedule_id, ScheduleUpdate(status="offline"))
         return _pair(
             "schedule", action, schedule_id, schedule_id, {"changed_fields": ["status"]}
@@ -522,6 +525,8 @@ def _webhook_session() -> SimpleNamespace:
 
 async def _webhook_create(mp: pytest.MonkeyPatch, role: Role):
     session = _webhook_session()
+    # The locked workflow's title, which names the new webhook's trigger.
+    session.scalar = AsyncMock(return_value="Report")
     mp.setattr(webhook_service, "get_webhook", AsyncMock(return_value=None))
     webhook = await webhook_service.create_webhook(
         role=role,
@@ -535,10 +540,15 @@ async def _webhook_create(mp: pytest.MonkeyPatch, role: Role):
 async def _webhook_update(mp: pytest.MonkeyPatch, role: Role):
     webhook_id = uuid.uuid4()
     session = _session()
+    webhook = SimpleNamespace(
+        id=webhook_id, status="offline", trigger_id=None, awaitable=True
+    )
+    mp.setattr(webhook_service, "get_webhook", AsyncMock(return_value=webhook))
+    # Already a trigger, so the update writes its trigger row in place.
+    webhook.trigger_id = uuid.uuid4()
+    webhook.workspace_id = role.workspace_id
     mp.setattr(
-        webhook_service,
-        "get_webhook",
-        AsyncMock(return_value=SimpleNamespace(id=webhook_id, status="offline")),
+        webhook_service, "lock_webhook", AsyncMock(return_value=("Report", webhook))
     )
     await webhook_service.update_webhook(
         role=role,
@@ -597,7 +607,15 @@ async def _key(mp: pytest.MonkeyPatch, role: Role, action: str):
     mp.setattr(
         webhook_service,
         "get_webhook",
-        AsyncMock(return_value=SimpleNamespace(id=webhook_id, api_key=existing)),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                id=webhook_id,
+                api_key=existing,
+                status="online",
+                awaitable=True,
+                trigger_id=None,
+            )
+        ),
     )
     data = {"webhook_id": str(webhook_id)}
     if action in {"create", "rotate"}:
@@ -902,13 +920,22 @@ async def test_failed_webhook_update_audit_preserves_resource_id(
     role, calls = _role(), []
     _capture_events(monkeypatch, calls)
     webhook_id = uuid.uuid4()
-    webhook = SimpleNamespace(id=webhook_id, status="offline")
+    webhook = SimpleNamespace(
+        id=webhook_id,
+        status="offline",
+        trigger_id=uuid.uuid4(),
+        workspace_id=role.workspace_id,
+        awaitable=True,
+    )
     session = _session()
     session.commit.side_effect = RuntimeError("synthetic commit failure")
     monkeypatch.setattr(
         webhook_service,
         "get_webhook",
         AsyncMock(return_value=webhook),
+    )
+    monkeypatch.setattr(
+        webhook_service, "lock_webhook", AsyncMock(return_value=("Report", webhook))
     )
 
     with pytest.raises(RuntimeError, match="synthetic commit failure"):

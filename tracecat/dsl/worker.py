@@ -27,9 +27,10 @@ with workflow.unsafe.imports_passed_through():
         case_agent_session_backfill_activity,
     )
     from tracecat.db.engine import verify_rls_enforceable_login
-    from tracecat.dsl.action import DSLActivities
+    from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
     from tracecat.dsl.client import get_temporal_client
     from tracecat.dsl.init_activities import (
+        resolve_run_limits_activity,
         resolve_time_anchor_activity,
         resolve_workflow_concurrency_limits_enabled_activity,
     )
@@ -109,6 +110,7 @@ def get_activities() -> list[Callable]:
         *WorkflowSchedulesService.get_activities(),
         resolve_time_anchor_activity,
         resolve_workflow_concurrency_limits_enabled_activity,
+        resolve_run_limits_activity,
         *WorkflowsManagementService.get_activities(),
         *TierActivities.get_activities(),
     ]
@@ -152,7 +154,13 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
     )
     if max_concurrent_activities < _MIN_CONCURRENT_ACTIVITIES:
         raise ValueError("TEMPORAL__MAX_CONCURRENT_ACTIVITIES must be at least 1.")
-    if max_concurrent_workflow_tasks < _MIN_CONCURRENT_WORKFLOW_TASKS:
+    max_cached_workflows = config.TEMPORAL__MAX_CACHED_WORKFLOWS
+    if max_cached_workflows < 0:
+        raise ValueError("TEMPORAL__MAX_CACHED_WORKFLOWS must be at least 0.")
+    if (
+        max_cached_workflows > 0
+        and max_concurrent_workflow_tasks < _MIN_CONCURRENT_WORKFLOW_TASKS
+    ):
         raise ValueError(
             "TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS must be at least 2 when workflow caching is enabled."
         )
@@ -175,6 +183,7 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                 activity_executor=executor,
                 max_concurrent_activities=max_concurrent_activities,
                 max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
+                max_cached_workflows=max_cached_workflows,
                 graceful_shutdown_timeout=timedelta(seconds=30),
             ):
                 logger.info(
@@ -183,13 +192,17 @@ async def main(shutdown_event: asyncio.Event | None = None) -> None:
                     threadpool_max_workers=threadpool_max_workers,
                     max_concurrent_activities=max_concurrent_activities,
                     max_concurrent_workflow_tasks=max_concurrent_workflow_tasks,
+                    max_cached_workflows=max_cached_workflows,
                 )
                 await shutdown_event.wait()
                 logger.info("Worker shutdown requested")
             logger.info("Temporal Worker context exited")
     finally:
-        await close_storage_client_cache()
-        shutdown_platform_tracing()
+        try:
+            await asyncio.to_thread(shutdown_run_sync_loop)
+        finally:
+            await close_storage_client_cache()
+            shutdown_platform_tracing()
 
 
 if __name__ == "__main__":

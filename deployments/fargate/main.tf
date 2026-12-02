@@ -79,6 +79,7 @@ module "ecs" {
   temporal_log_level                            = var.temporal_log_level
   feature_flags                                 = var.feature_flags
   ee_multi_tenant                               = var.ee_multi_tenant
+  extra_environment                             = var.extra_environment
   slack_ingress_mode                            = var.slack_ingress_mode
   context_compression_enabled                   = var.context_compression_enabled
   context_compression_threshold_kb              = var.context_compression_threshold_kb
@@ -235,6 +236,11 @@ module "ecs" {
   mcp_max_input_size_bytes        = var.mcp_max_input_size_bytes
   mcp_startup_max_attempts        = var.mcp_startup_max_attempts
   mcp_startup_retry_delay_seconds = var.mcp_startup_retry_delay_seconds
+
+  # Managed SNS event sources
+  managed_sns_enabled         = var.managed_sns_enabled
+  managed_sns_allowed_regions = var.managed_sns_allowed_regions
+  managed_sns_topic_prefix    = var.managed_sns_topic_prefix
 
   # Sentry configuration
   sentry_dsn = var.sentry_dsn

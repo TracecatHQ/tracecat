@@ -21,7 +21,7 @@ from tracecat.storage.object import (
 )
 from tracecat.storage.utils import (
     cached_blob_download,
-    compute_sha256,
+    compute_sha256_async,
     deserialize_object,
     serialize_object,
 )
@@ -69,7 +69,7 @@ class S3ObjectStorage(ObjectStorage):
             return InlineObject(data=data)
 
         # Externalize to S3
-        sha256 = compute_sha256(serialized)
+        sha256 = await compute_sha256_async(serialized)
         key = content_addressed_key(key, sha256)
 
         await blob.ensure_bucket_exists_once(self.bucket)
@@ -119,7 +119,7 @@ class S3ObjectStorage(ObjectStorage):
                 )
 
                 # Verify integrity (still needed - cache may return stale data on hash collision)
-                actual_sha256 = compute_sha256(content)
+                actual_sha256 = await compute_sha256_async(content)
                 if actual_sha256 != ref.sha256:
                     raise ValueError(
                         f"Integrity check failed for {ref.key}: "

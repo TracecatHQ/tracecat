@@ -28,7 +28,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { ToastAction } from "@/components/ui/toast"
 import { toast } from "@/components/ui/use-toast"
 import {
   useWorkspaceSyncBranchTarget,
@@ -59,7 +58,6 @@ import {
   useWorkspacePackage,
   WORKSPACE_SYNC_PACKAGE_QUERY_KEY,
 } from "@/components/workspace-sync/use-workspace-package"
-import { WorkspacePushExplanation } from "@/components/workspace-sync/workspace-push-explanation"
 import { SyncOperationWaitCancelled } from "@/hooks/use-sync-operation"
 import {
   useWorkspaceSyncExport,
@@ -244,18 +242,19 @@ export function GitSyncPushTab({
         description: sourcePackage
           ? "No customer workspace changed. Merge it, then cut a release and deploy it from Admin, Managed Workspaces."
           : (result.commit.message ?? result.commit.sha ?? undefined),
-        action: prUrl ? (
-          <ToastAction
-            asChild
-            altText={`Open ${reviewRequest}`}
-            className="gap-1.5"
-          >
-            <a href={prUrl} target="_blank" rel="noopener noreferrer">
-              View {reviewRequestShort}
-              <ExternalLinkIcon className="size-3.5" />
-            </a>
-          </ToastAction>
-        ) : undefined,
+        action: prUrl
+          ? {
+              "aria-label": `Open ${reviewRequest}`,
+              className: "gap-1.5",
+              children: (
+                <>
+                  View {reviewRequestShort}
+                  <ExternalLinkIcon className="size-3.5" />
+                </>
+              ),
+              href: prUrl,
+            }
+          : undefined,
       })
     } catch (error) {
       if (error instanceof SyncOperationWaitCancelled) return
@@ -272,8 +271,8 @@ export function GitSyncPushTab({
   return (
     <>
       <div className="flex flex-1 flex-col">
-        <div className="px-4 py-3">
-          {sourcePackage ? (
+        {sourcePackage && (
+          <div className="px-4 py-3">
             <PackageSummary
               workspacePackage={sourcePackage}
               selected={packageSelection}
@@ -281,10 +280,8 @@ export function GitSyncPushTab({
               disabled={exportWorkspaceIsPending}
               onApply={setPackageSelection}
             />
-          ) : (
-            <WorkspacePushExplanation />
-          )}
-        </div>
+          </div>
+        )}
         {workspacePackageError && (
           <GitSyncNotice tone="error">
             Could not read the managed resources package:{" "}

@@ -52,10 +52,12 @@
                   "automations/triggers/schedules",
                   "automations/triggers/workflows-as-apis",
                   "automations/triggers/error-workflows",
-                  "automations/triggers/case-triggers",
                   "automations/triggers/task-triggers",
+                  "automations/triggers/case-triggers",
                   "automations/triggers/comment-triggers",
-                  "automations/triggers/forms"
+                  "automations/triggers/forms",
+                  "automations/triggers/object-storage",
+                  "automations/triggers/table-triggers"
                 ]
               },
               {
@@ -63,8 +65,7 @@
                 "pages": [
                   "automations/integrations/prebuilt-credentials",
                   "automations/integrations/oauth-integrations",
-                  "automations/integrations/mcp-integrations",
-                  "automations/integrations/chatops"
+                  "automations/integrations/mcp-integrations"
                 ]
               }
             ]
@@ -82,9 +83,7 @@
               "agents/skills",
               "agents/secrets-variables",
               "agents/human-in-the-loop",
-              "agents/timeouts",
-              "agents/ai-slackbot",
-              "agents/channels"
+              "agents/timeouts"
             ]
           }
         ]
@@ -116,8 +115,9 @@
               "automations/cases/linked-rows",
               "automations/cases/sub-cases",
               "automations/cases/tasks",
-              "automations/cases/agent-mentions",
+              "automations/cases/response-actions",
               "automations/cases/correlations",
+              "automations/cases/agent-mentions",
               "automations/cases/workflow-triggers",
               "automations/cases/views"
             ]
@@ -226,6 +226,7 @@
               "tools/cisa_kev",
               "tools/cloudflare_sdk",
               "tools/confluence",
+              "tools/cribl",
               "tools/crowdsec",
               "tools/crowdstrike",
               "tools/databricks",
@@ -247,6 +248,8 @@
               "tools/gmail",
               "tools/google_alert_center",
               "tools/google_api",
+              "tools/google_chrome_management",
+              "tools/google_chrome_policy",
               "tools/google_chronicle",
               "tools/google_cloud_logging",
               "tools/google_directory",
@@ -275,6 +278,7 @@
               "tools/kubernetes_sdk",
               "tools/ldap",
               "tools/leakcheck",
+              "tools/malwarebazaar",
               "tools/microsoft_defender_endpoint",
               "tools/microsoft_entra",
               "tools/microsoft_graph_sdk",
@@ -328,6 +332,7 @@
               "tools/vercel_security",
               "tools/virustotal",
               "tools/wazuh",
+              "tools/workday",
               "tools/x",
               "tools/zendesk"
             ]
@@ -371,6 +376,17 @@
               "cheatsheets/aggregate-and-search",
               "cheatsheets/workflow-metadata"
             ]
+          },
+          {
+            "group": "Connection Guides",
+            "icon": "plug",
+            "pages": [
+              "cheatsheets/connection-guides/connect-to-aws",
+              "cheatsheets/connection-guides/connect-to-google-workspace",
+              "cheatsheets/connection-guides/connect-to-slack",
+              "cheatsheets/connection-guides/connect-to-teams",
+              "cheatsheets/connection-guides/connect-to-slack-channels"
+            ]
           }
         ]
       },
@@ -388,10 +404,16 @@
               "self-hosting/air-gapped",
               "self-hosting/temporal-retention",
               "self-hosting/architecture",
-              "self-hosting/pgvector",
-              "self-hosting/database-roles",
               "self-hosting/tls",
-              "self-hosting/database-iam",
+              {
+                "group": "Database",
+                "pages": [
+                  "self-hosting/pgvector",
+                  "self-hosting/database-roles",
+                  "self-hosting/database-iam",
+                  "self-hosting/database-roles-external"
+                ]
+              },
               "self-hosting/environment-variables",
               "self-hosting/security",
               "self-hosting/support"
@@ -406,8 +428,7 @@
               "manage-platform/ip-allowlist",
               "manage-platform/custom-roles",
               "manage-platform/service-accounts",
-              "manage-platform/tunnels",
-              "manage-platform/slack-app"
+              "manage-platform/tunnels"
             ]
           },
           {
@@ -445,13 +466,32 @@
           },
           {
             "group": "Endpoints",
-            "openapi": "https://platform.tracecat.com/api/openapi.json"
+            "openapi": {
+              "source": "https://platform.tracecat.com/api/openapi.json",
+              "overlays": ["api-reference/agent-endpoints.overlay.yaml"]
+            }
           }
         ]
       }
     ]
   },
   "redirects": [
+    {
+      "source": "/automations/integrations/chatops",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack"
+    },
+    {
+      "source": "/manage-platform/slack-app",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack-channels"
+    },
+    {
+      "source": "/agents/ai-slackbot",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack-channels#add-tracecat-to-slack"
+    },
+    {
+      "source": "/agents/channels",
+      "destination": "/cheatsheets/connection-guides/connect-to-slack-channels"
+    },
     {
       "source": "/tools/google_secops_detection",
       "destination": "/tools/google_chronicle"

@@ -1,0 +1,794 @@
+"use client"
+
+import {
+  ArrowDownIcon,
+  ArrowUpDownIcon,
+  ArrowUpIcon,
+  CircleDotIcon,
+  ClipboardListIcon,
+  MousePointerClickIcon,
+  WorkflowIcon,
+  ZapIcon,
+} from "lucide-react"
+import Link from "next/link"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { useEffect, useMemo, useState } from "react"
+import type {
+  FormReadMinimal,
+  LockedTriggerCount,
+  TriggerBindingRead,
+  TriggerKindCount,
+  TriggerRead,
+  TriggerStatus,
+} from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
+import {
+  FilterMultiSelect,
+  type FilterOption,
+} from "@/components/filters/filter-multi-select"
+import { ListHeaderSearch } from "@/components/list-header-search"
+import { CenteredSpinner } from "@/components/loading/spinner"
+import {
+  FormsLockedNote,
+  FormTriggerRows,
+  useFormTriggers,
+} from "@/components/triggers/form-trigger-rows"
+import { describeTriggerError } from "@/components/triggers/trigger-errors"
+import type { ShownTriggerKind } from "@/components/triggers/trigger-kind-types"
+import {
+  getTriggerKind,
+  isShownTriggerKind,
+  TRIGGER_KINDS,
+} from "@/components/triggers/trigger-kinds"
+import { TriggerStatusLabel } from "@/components/triggers/trigger-status"
+import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useAgentPresets } from "@/hooks/use-agent-presets"
+import { useDebounce } from "@/hooks/use-debounce"
+import {
+  type TriggerListFilters,
+  type TriggerOrderBy,
+  type TriggerSortDirection,
+  useTriggers,
+} from "@/hooks/use-triggers"
+import { useWorkflowManager } from "@/lib/hooks"
+import { cn } from "@/lib/utils"
+import { workflowUuidToShortId } from "@/lib/workflow-ids"
+import { useWorkspaceId } from "@/providers/workspace-id"
+
+const MAX_TARGETS_SHOWN = 3
+const SEARCH_DEBOUNCE_MS = 300
+/** `GET /triggers` refuses a longer `search`. */
+const TRIGGER_SEARCH_MAX_LENGTH = 255
+
+/** A kind tab: a trigger kind, or forms, which come from the Forms list. */
+type KindTab = ShownTriggerKind | "form"
+type ListTab = KindTab | "all"
+
+/** Tabs in display order; a kind shows only when the workspace has one. */
+const KIND_TABS: readonly KindTab[] = [
+  "schedule",
+  "webhook",
+  "case_trigger",
+  "object_storage",
+  "table",
+  "form",
+]
+
+const STATUS_OPTIONS: FilterOption<TriggerStatus>[] = [
+  {
+    value: "online",
+    label: "Online",
+    icon: CircleDotIcon,
+    iconClassName: "text-emerald-500",
+  },
+  {
+    value: "offline",
+    label: "Offline",
+    icon: CircleDotIcon,
+    iconClassName: "text-muted-foreground",
+  },
+]
+
+/** The list's sort: a column and direction, or null for newest first. */
+interface ListSort {
+  orderBy: TriggerOrderBy
+  sort: TriggerSortDirection
+}
+
+const SORTABLE: readonly TriggerOrderBy[] = ["name", "kind", "status"]
+
+/** `?order_by=&sort=`; anything else is newest first. */
+function parseSort(params: URLSearchParams | null): ListSort | null {
+  const orderBy = params?.get("order_by") ?? null
+  if (!(SORTABLE as readonly (string | null)[]).includes(orderBy)) {
+    return null
+  }
+  return {
+    orderBy: orderBy as TriggerOrderBy,
+    sort: params?.get("sort") === "desc" ? "desc" : "asc",
+  }
+}
+
+/** A header click: ascending, then descending, then back to newest first. */
+function nextSort(current: ListSort | null, column: TriggerOrderBy) {
+  if (current?.orderBy !== column) {
+    return { orderBy: column, sort: "asc" } as const
+  }
+  return current.sort === "asc"
+    ? ({ orderBy: column, sort: "desc" } as const)
+    : null
+}
+
+/**
+ * Forms under the list's sort. They come from their own request and follow
+ * the trigger rows, sorted among themselves by the same field: title
+ * ignoring case (compared here, so punctuation may order differently from
+ * the database's collation), status by value, ties in their own order. They
+ * are all one kind, so a Kind sort leaves them as they are.
+ */
+function sortForms(
+  forms: FormReadMinimal[],
+  listSort: ListSort | null
+): FormReadMinimal[] {
+  if (listSort === null || listSort.orderBy === "kind") {
+    return forms
+  }
+  const key = (form: FormReadMinimal) =>
+    listSort.orderBy === "name" ? form.title.toLowerCase() : form.status
+  const sign = listSort.sort === "asc" ? 1 : -1
+  return [...forms].sort((a, b) => {
+    const [x, y] = [key(a), key(b)]
+    if (x === y) {
+      return 0
+    }
+    return x < y ? -sign : sign
+  })
+}
+
+/** A Target filter value: `workflow:<short ID>` or `agent:<preset ID>`. */
+type TargetValue = `workflow:${string}` | `agent:${string}`
+
+function isKindTab(value: string | null): value is KindTab {
+  return value !== null && (KIND_TABS as readonly string[]).includes(value)
+}
+
+function kindTabLabel(tab: KindTab): string {
+  return tab === "form" ? "Form" : TRIGGER_KINDS[tab].label
+}
+
+function KindTabIcon({ tab, className }: { tab: KindTab; className: string }) {
+  const Icon = tab === "form" ? ClipboardListIcon : TRIGGER_KINDS[tab].icon
+  return <Icon className={className} />
+}
+
+/**
+ * The tab row's entries: each kind the workspace has. `formCount` is null
+ * when the forms couldn't be read: then the Form tab stays only if it is the
+ * one asked for, so it can show the error, and has no count.
+ */
+function visibleKindTabs(
+  counts: TriggerKindCount[],
+  formCount: number | null,
+  requested: KindTab | null
+): { tab: KindTab; count?: number }[] {
+  const byKind = new Map(counts.map(({ kind, count }) => [kind, count]))
+  return KIND_TABS.flatMap((tab): { tab: KindTab; count?: number }[] => {
+    if (tab === "form" && formCount === null) {
+      return requested === "form" ? [{ tab }] : []
+    }
+    const count = tab === "form" ? (formCount ?? 0) : (byKind.get(tab) ?? 0)
+    return count > 0 ? [{ tab, count }] : []
+  })
+}
+
+/** The forms a filter row keeps; forms are filtered here, not by the API. */
+function filterForms(
+  forms: FormReadMinimal[],
+  {
+    search,
+    status,
+    target,
+  }: { search: string; status?: TriggerStatus; target?: TargetValue }
+): FormReadMinimal[] {
+  const needle = search.toLowerCase()
+  return forms.filter((form) => {
+    if (needle && !form.title.toLowerCase().includes(needle)) {
+      return false
+    }
+    if (status && form.status !== status) {
+      return false
+    }
+    if (target === undefined) {
+      return true
+    }
+    // A form starts one workflow, never an agent.
+    return (
+      target.startsWith("workflow:") &&
+      form.workflow_id != null &&
+      `workflow:${workflowUuidToShortId(form.workflow_id)}` === target
+    )
+  })
+}
+
+function targetFilters(
+  target: TargetValue | undefined
+): Pick<TriggerListFilters, "workflowId" | "agentPresetId"> {
+  if (target?.startsWith("workflow:")) {
+    return { workflowId: target.slice("workflow:".length) }
+  }
+  if (target?.startsWith("agent:")) {
+    return { agentPresetId: target.slice("agent:".length) }
+  }
+  return {}
+}
+
+/**
+ * Every trigger in the workspace, with its kind, source, targets and status.
+ * A tab per kind the workspace has (`?kind=`), and Search, Status and Target
+ * filters that apply inside whichever tab is open.
+ */
+export function WorkspaceTriggers() {
+  const workspaceId = useWorkspaceId()
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const canCreate = useScopeCheck("trigger:create")
+  const kindParam = searchParams?.get("kind") ?? null
+  const requested = isKindTab(kindParam) ? kindParam : null
+  const listSort = parseSort(searchParams)
+
+  const [searchInput, setSearchInput] = useState("")
+  const [search] = useDebounce(searchInput.trim(), SEARCH_DEBOUNCE_MS)
+  const [statuses, setStatuses] = useState<TriggerStatus[]>([])
+  const [targets, setTargets] = useState<TargetValue[]>([])
+  // Both statuses selected is the same as none.
+  const status = statuses.length === 1 ? statuses[0] : undefined
+  const target = targets.at(0)
+  const filtered = Boolean(search || status || target)
+
+  const forms = useFormTriggers(workspaceId)
+  // The Form tab lists forms only; it reads the list as All does, for counts.
+  const queryKind =
+    requested !== null && requested !== "form" ? requested : undefined
+  const {
+    triggers,
+    locked,
+    counts,
+    isLoading,
+    isPlaceholderData,
+    error,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useTriggers(workspaceId, {
+    filters: {
+      kind: queryKind,
+      status,
+      search,
+      ...targetFilters(target),
+      orderBy: listSort?.orderBy,
+      sort: listSort?.sort,
+    },
+  })
+  const targetOptions = useTargetOptions(workspaceId)
+
+  // Counts ignore the filters, so tabs never come and go while filtering.
+  const kindTabs = visibleKindTabs(
+    counts ?? [],
+    forms.error ? null : forms.forms.length,
+    requested
+  )
+  const showTabs = kindTabs.length >= 2
+  const countsKnown = counts !== undefined && !forms.isLoading
+  const requestedShown =
+    requested !== null && showTabs && kindTabs.some((t) => t.tab === requested)
+  // An unknown, empty or hidden kind opens All.
+  const redirecting = requested !== null && countsKnown && !requestedShown
+  const tab: ListTab = requestedShown && requested !== null ? requested : "all"
+
+  useEffect(() => {
+    if (redirecting) {
+      // Only the kind goes; the sort stays.
+      const params = new URLSearchParams(searchParams?.toString())
+      params.delete("kind")
+      const query = params.toString()
+      router.replace(query ? `${pathname}?${query}` : (pathname ?? ""))
+    }
+  }, [redirecting, router, pathname, searchParams])
+
+  // Tabs and sort share the URL; each change keeps the other's params.
+  function replaceParams(update: (params: URLSearchParams) => void) {
+    const params = new URLSearchParams(searchParams?.toString())
+    update(params)
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : (pathname ?? ""), {
+      scroll: false,
+    })
+  }
+
+  function selectTab(next: string) {
+    replaceParams((params) => {
+      if (next === "all") {
+        params.delete("kind")
+      } else {
+        params.set("kind", next)
+      }
+    })
+  }
+
+  function sortBy(column: TriggerOrderBy) {
+    const next = nextSort(listSort, column)
+    replaceParams((params) => {
+      if (next === null) {
+        params.delete("order_by")
+        params.delete("sort")
+      } else {
+        params.set("order_by", next.orderBy)
+        params.set("sort", next.sort)
+      }
+    })
+  }
+
+  function clearFilters() {
+    setSearchInput("")
+    setStatuses([])
+    setTargets([])
+  }
+
+  const shownForms =
+    tab === "all" || tab === "form"
+      ? sortForms(
+          filterForms(forms.forms, { search, status, target }),
+          listSort
+        )
+      : []
+  const shownTriggers = tab === "form" ? [] : triggers
+  // A tab opened from another kind's tab keeps only the counts while its
+  // own rows load (see `useTriggers`): show the spinner, not an empty list.
+  // Within a tab, a filter change keeps its rows.
+  const kindTabLoading =
+    tab !== "form" && isPlaceholderData && triggers.length === 0
+  const showFormsError = (tab === "all" || tab === "form") && forms.error
+  const noRows = shownTriggers.length === 0 && shownForms.length === 0
+  // Nothing listed with no filter on: the workspace has no triggers yet.
+  const workspaceEmpty =
+    tab === "all" &&
+    !filtered &&
+    triggers.length === 0 &&
+    !hasNextPage &&
+    forms.forms.length === 0 &&
+    !forms.isLoading
+
+  let body: React.ReactNode
+  if (
+    redirecting ||
+    isLoading ||
+    kindTabLoading ||
+    (shownTriggers.length === 0 && forms.isLoading)
+  ) {
+    body = <CenteredSpinner />
+  } else if (error && noRows && tab !== "form") {
+    body = (
+      <p className="p-6 text-xs text-destructive">
+        Couldn't load triggers. {describeTriggerError(error)}
+        {forms.error ? " Couldn't load forms." : ""}
+      </p>
+    )
+  } else if (workspaceEmpty && !filtered && !forms.error) {
+    body = (
+      <div className="flex h-full p-6">
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ZapIcon className="size-5 text-muted-foreground/60" />
+            </EmptyMedia>
+            <EmptyTitle>No triggers yet</EmptyTitle>
+            <EmptyDescription>
+              A trigger starts workflows and agents: on a schedule, on a request
+              to a webhook, on a case event, or when an outside event arrives,
+              such as a new file in object storage.
+              {canCreate === true ? " Create one with Create trigger." : ""}
+            </EmptyDescription>
+          </EmptyHeader>
+          <LockedTriggersNote locked={locked} />
+          <FormsLockedNote locked={forms.locked} />
+        </Empty>
+      </div>
+    )
+  } else {
+    const kindColumn = tab === "all"
+    const sourceColumn = kindColumn ? "Source" : sourceColumnOf(tab)
+    body = (
+      <div className="divide-y">
+        {tab === "all" && (locked.length > 0 || forms.locked) ? (
+          <div className="px-4 py-2">
+            <LockedTriggersNote locked={locked} />
+            <FormsLockedNote locked={forms.locked} />
+          </div>
+        ) : null}
+        <div className="flex items-center gap-2 px-4 py-2 text-xs text-muted-foreground">
+          <span className="w-4 shrink-0" />
+          <SortableHead
+            label="Name"
+            column="name"
+            listSort={listSort}
+            onSort={sortBy}
+            className="w-[220px]"
+          />
+          {kindColumn ? (
+            <SortableHead
+              label="Kind"
+              column="kind"
+              listSort={listSort}
+              onSort={sortBy}
+              className="w-[120px]"
+            />
+          ) : null}
+          {/* Source and Targets are read per page, so the API can't sort them. */}
+          <span
+            className={cn("shrink-0", kindColumn ? "w-[220px]" : "w-[300px]")}
+          >
+            {sourceColumn}
+          </span>
+          <span className="min-w-0 flex-1">Targets</span>
+          <SortableHead
+            label="Status"
+            column="status"
+            listSort={listSort}
+            onSort={sortBy}
+            className="w-16"
+          />
+        </div>
+        {shownTriggers.map((trigger) => (
+          <TriggerRow
+            key={trigger.id}
+            workspaceId={workspaceId}
+            trigger={trigger}
+            kindColumn={kindColumn}
+          />
+        ))}
+        {error && tab !== "form" ? (
+          <p className="px-4 py-2 text-xs text-destructive">
+            Couldn't load all triggers. {describeTriggerError(error)}
+          </p>
+        ) : null}
+        {hasNextPage && tab !== "form" ? (
+          <div className="px-4 py-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs"
+              disabled={isFetchingNextPage}
+              onClick={() => fetchNextPage()}
+            >
+              {isFetchingNextPage ? "Loading…" : "Load more"}
+            </Button>
+          </div>
+        ) : null}
+        <FormTriggerRows
+          workspaceId={workspaceId}
+          forms={shownForms}
+          error={showFormsError ? forms.error : null}
+          kindColumn={kindColumn}
+        />
+        {noRows &&
+        !(tab !== "form" && (hasNextPage || error)) &&
+        !showFormsError ? (
+          <div className="px-4 py-9 text-center text-xs text-muted-foreground">
+            {filtered ? (
+              <>
+                No triggers match these filters.
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="ml-2 h-7"
+                  onClick={clearFilters}
+                >
+                  Clear filters
+                </Button>
+              </>
+            ) : (
+              "No triggers here."
+            )}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  const allCount =
+    (counts ?? []).reduce((sum, { count }) => sum + count, 0) +
+    forms.forms.length
+
+  return (
+    <div className="flex size-full flex-col overflow-hidden">
+      {showTabs ? (
+        <Tabs value={tab} onValueChange={selectTab}>
+          <TabsList
+            aria-label="Trigger kinds"
+            className="flex h-10 w-full shrink-0 items-stretch justify-start gap-0.5 overflow-x-auto overflow-y-hidden rounded-none border-b bg-transparent p-0 px-2"
+          >
+            <KindTab value="all" label="All" count={allCount} />
+            {kindTabs.map(({ tab: kindTab, count }) => (
+              <KindTab
+                key={kindTab}
+                value={kindTab}
+                label={kindTabLabel(kindTab)}
+                count={count}
+                icon={
+                  <KindTabIcon
+                    tab={kindTab}
+                    className="size-3.5 text-muted-foreground"
+                  />
+                }
+              />
+            ))}
+          </TabsList>
+        </Tabs>
+      ) : null}
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b pl-2.5 pr-4">
+        <ListHeaderSearch
+          placeholder="Search triggers..."
+          // The API's limit; a longer search would only be refused.
+          maxLength={TRIGGER_SEARCH_MAX_LENGTH}
+          aria-label="Search triggers"
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
+        />
+        <FilterMultiSelect
+          placeholder="Status"
+          icon={CircleDotIcon}
+          value={statuses}
+          options={STATUS_OPTIONS}
+          onChange={setStatuses}
+          mode="include"
+          onModeChange={() => {}}
+          allowExclude={false}
+        />
+        <FilterMultiSelect
+          placeholder="Target"
+          icon={WorkflowIcon}
+          value={targets}
+          options={targetOptions}
+          // One target at a time: the last pick replaces the first.
+          onChange={(values) => {
+            const last = values.at(-1)
+            setTargets(last ? [last] : [])
+          }}
+          mode="include"
+          onModeChange={() => {}}
+          allowExclude={false}
+          emptyMessage="No workflows or agents."
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+    </div>
+  )
+}
+
+function sourceColumnOf(tab: KindTab): string {
+  return tab === "form" ? "Source" : TRIGGER_KINDS[tab].sourceColumn
+}
+
+/** The workspace's workflows and agents, for the Target filter. */
+function useTargetOptions(workspaceId: string): FilterOption<TargetValue>[] {
+  const canReadWorkflows = useScopeCheck("workflow:read") === true
+  const canReadAgents = useScopeCheck("agent:read") === true
+  const { workflows } = useWorkflowManager(undefined, {
+    listEnabled: canReadWorkflows,
+  })
+  const { presets } = useAgentPresets(workspaceId, { enabled: canReadAgents })
+  return useMemo(
+    () => [
+      ...(canReadWorkflows ? (workflows ?? []) : []).map(
+        (workflow): FilterOption<TargetValue> => ({
+          value: `workflow:${workflowUuidToShortId(workflow.id)}`,
+          label: workflow.title,
+          icon: WorkflowIcon,
+          iconClassName: "text-muted-foreground",
+        })
+      ),
+      ...(canReadAgents ? (presets ?? []) : []).map(
+        (preset): FilterOption<TargetValue> => ({
+          value: `agent:${preset.id}`,
+          label: preset.name,
+          icon: MousePointerClickIcon,
+          iconClassName: "text-muted-foreground",
+        })
+      ),
+    ],
+    [canReadWorkflows, canReadAgents, workflows, presets]
+  )
+}
+
+/**
+ * A column heading that sorts the list by it, on the server, so every page
+ * follows the order. As in the sessions table.
+ */
+function SortableHead({
+  label,
+  column,
+  listSort,
+  onSort,
+  className,
+}: {
+  label: string
+  column: TriggerOrderBy
+  listSort: ListSort | null
+  onSort: (column: TriggerOrderBy) => void
+  className?: string
+}) {
+  const direction = listSort?.orderBy === column ? listSort.sort : null
+  let SortIcon = ArrowUpDownIcon
+  let description = `Sort by ${label}`
+  if (direction === "asc") {
+    SortIcon = ArrowUpIcon
+    description = `${label}, sorted ascending. Activate to sort descending.`
+  } else if (direction === "desc") {
+    SortIcon = ArrowDownIcon
+    description = `${label}, sorted descending. Activate to remove sorting.`
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(column)}
+      aria-pressed={direction !== null}
+      aria-label={description}
+      className={cn(
+        "flex shrink-0 items-center gap-1 text-left transition-colors hover:text-foreground",
+        direction ? "text-foreground" : "text-muted-foreground",
+        className
+      )}
+    >
+      {label}
+      <SortIcon
+        className={cn("size-3", direction ? "" : "opacity-50")}
+        aria-hidden="true"
+      />
+    </button>
+  )
+}
+
+function KindTab({
+  value,
+  label,
+  count,
+  icon,
+}: {
+  value: ListTab
+  label: string
+  /** Left out when unknown. */
+  count?: number
+  icon?: React.ReactNode
+}) {
+  return (
+    <TabsTrigger
+      value={value}
+      disableUnderline
+      className="h-full shrink-0 gap-1.5 rounded-none border-b-2 border-transparent px-2.5 text-xs text-muted-foreground hover:text-foreground data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:text-foreground"
+    >
+      {icon}
+      {label}
+      {count !== undefined ? (
+        <span className="text-[10px] font-normal text-muted-foreground">
+          {count}
+        </span>
+      ) : null}
+    </TabsTrigger>
+  )
+}
+
+/**
+ * "2 object storage triggers are hidden because your plan doesn't include
+ * that kind."
+ * The plan keeps such triggers; they come back when it includes the kind.
+ */
+function LockedTriggersNote({ locked }: { locked: LockedTriggerCount[] }) {
+  if (locked.length === 0) {
+    return null
+  }
+  const parts = locked.map(({ kind, count }) => {
+    const label = isShownTriggerKind(kind)
+      ? TRIGGER_KINDS[kind].label.toLowerCase()
+      : kind
+    return `${count} ${label} ${count === 1 ? "trigger" : "triggers"}`
+  })
+  const total = locked.reduce((sum, { count }) => sum + count, 0)
+  return (
+    <p className="text-xs text-muted-foreground">
+      {parts.join(" and ")} {total === 1 ? "is" : "are"} hidden because your
+      plan doesn&apos;t include{" "}
+      {locked.length === 1 ? "that kind" : "those kinds"}. Nothing was deleted.
+    </p>
+  )
+}
+
+function TriggerRow({
+  workspaceId,
+  trigger,
+  kindColumn,
+}: {
+  workspaceId: string
+  trigger: TriggerRead
+  /** Off inside a kind's tab, where the source column takes its width. */
+  kindColumn: boolean
+}) {
+  const definition = getTriggerKind(trigger)
+  const Icon = definition?.icon ?? ZapIcon
+  const source = definition?.describeSource(trigger) ?? ""
+  return (
+    <Link
+      href={`/workspaces/${workspaceId}/triggers/${trigger.id}`}
+      className="flex items-center gap-2 px-4 py-2 text-xs transition-colors hover:bg-muted/50"
+    >
+      <Icon className="size-4 shrink-0 text-muted-foreground" />
+      <span className="w-[220px] shrink-0 truncate">{trigger.name}</span>
+      {kindColumn ? (
+        <span className="w-[120px] shrink-0 truncate text-muted-foreground">
+          {definition?.label ?? trigger.kind}
+        </span>
+      ) : null}
+      <span
+        className={cn(
+          "shrink-0 truncate font-mono text-muted-foreground",
+          kindColumn ? "w-[220px]" : "w-[300px]"
+        )}
+        title={source}
+      >
+        {source}
+      </span>
+      <TargetSummary bindings={trigger.bindings} />
+      <span className="w-16 shrink-0">
+        <TriggerStatusLabel status={trigger.status} />
+      </span>
+    </Link>
+  )
+}
+
+function TargetSummary({ bindings }: { bindings: TriggerBindingRead[] }) {
+  if (bindings.length === 0) {
+    return (
+      <span className="min-w-0 flex-1 text-muted-foreground">No targets</span>
+    )
+  }
+  const shown = bindings.slice(0, MAX_TARGETS_SHOWN)
+  const hidden = bindings.length - shown.length
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+      {shown.map((binding) => (
+        <TargetChip key={binding.id} binding={binding} />
+      ))}
+      {hidden > 0 ? (
+        <span className="shrink-0 text-muted-foreground">+{hidden}</span>
+      ) : null}
+    </span>
+  )
+}
+
+/** A workflow or agent target: its icon and name, dimmed while offline. */
+export function TargetChip({ binding }: { binding: TriggerBindingRead }) {
+  const Icon =
+    binding.target_type === "agent" ? MousePointerClickIcon : WorkflowIcon
+  const offline = binding.status !== "online"
+  return (
+    <span
+      className={
+        offline
+          ? "inline-flex min-w-0 items-center gap-1 rounded border px-1.5 py-0.5 text-muted-foreground"
+          : "inline-flex min-w-0 items-center gap-1 rounded border px-1.5 py-0.5"
+      }
+      title={offline ? `${binding.target_name} (offline)` : binding.target_name}
+    >
+      <Icon className="size-3 shrink-0" />
+      <span className="truncate">{binding.target_name}</span>
+    </span>
+  )
+}

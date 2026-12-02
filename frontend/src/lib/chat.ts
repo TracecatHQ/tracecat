@@ -5,10 +5,13 @@ import type {
   AgentSessionReadVercel,
   ApprovalRead,
   ApprovalStatus,
+  ChannelMessage,
   ChatReadMinimal,
   ChatReadVercel,
+  MessageAuthor,
   UIMessage,
 } from "@/client"
+import { getDisplayName } from "@/lib/auth"
 import { invalidateCaseCommentQueries } from "@/lib/cases/comment-queries"
 import { invalidateCaseActivityQueries } from "@/lib/cases/invalidation"
 import type { QueryClient } from "@/lib/query"
@@ -574,6 +577,8 @@ export type UserMessageData = {
   /** The ID the client sent the message under, if it had one. */
   id: string | null
   text: string
+  /** The forwards and earlier thread a channel message carried. */
+  channelMessage: ChannelMessageData | null
 }
 
 /** A `data-user-message` payload, or null if malformed. */
@@ -582,7 +587,65 @@ export function getUserMessageData(data: unknown): UserMessageData | null {
   const text = "text" in data ? data.text : undefined
   const id = "id" in data ? data.id : undefined
   if (typeof text !== "string") return null
-  return { id: typeof id === "string" ? id : null, text }
+  return {
+    id: typeof id === "string" ? id : null,
+    text,
+    channelMessage:
+      "channel_message" in data
+        ? getChannelMessageData(data.channel_message)
+        : null,
+  }
+}
+
+/** UI data part identifier for a user message that is a channel message. */
+export const CHANNEL_MESSAGE_DATA_PART_TYPE = "data-channel-message"
+
+/** Payload of a {@link CHANNEL_MESSAGE_DATA_PART_TYPE} part. */
+export type ChannelMessageData = ChannelMessage
+
+/** A channel message payload, or null if malformed. */
+export function getChannelMessageData(
+  data: unknown
+): ChannelMessageData | null {
+  if (!data || typeof data !== "object") return null
+  if (!("text" in data) || typeof data.text !== "string") return null
+  if (!("quoted" in data) || !Array.isArray(data.quoted)) return null
+  if (!("sender" in data) || !data.sender || typeof data.sender !== "object") {
+    return null
+  }
+  return data as ChannelMessageData
+}
+
+/** The id of a recorded message author, or null if none was recorded. */
+export function getAuthorId(author: unknown): string | null {
+  if (!author || typeof author !== "object") return null
+  return "id" in author && typeof author.id === "string" ? author.id : null
+}
+
+/** Who sent a user message, as the chat labels them. */
+export type MessageActor = {
+  name: string
+  /** Sent from Slack rather than typed in Tracecat. */
+  fromSlack: boolean
+  /** The name is a Tracecat member's: a web author or a linked Slack sender. */
+  linked: boolean
+}
+
+/** The Tracecat user ID of a user message's author, or null if none was recorded. */
+export function getMessageAuthorId(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== "object") return null
+  const author = "author" in metadata ? metadata.author : undefined
+  if (!author || typeof author !== "object") return null
+  return "id" in author && typeof author.id === "string" ? author.id : null
+}
+
+/** The display name of a user message's author, or null if none was recorded. */
+export function getMessageAuthorName(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== "object") return null
+  const author = "author" in metadata ? metadata.author : undefined
+  if (!author || typeof author !== "object") return null
+  if (!("email" in author) || typeof author.email !== "string") return null
+  return getDisplayName(author as MessageAuthor)
 }
 
 /**
@@ -851,7 +914,10 @@ export function isUserPrompt(
 ): boolean {
   return (
     message.role === "user" &&
-    message.parts.some((part) => part.type === "text")
+    message.parts.some(
+      (part) =>
+        part.type === "text" || part.type === CHANNEL_MESSAGE_DATA_PART_TYPE
+    )
   )
 }
 

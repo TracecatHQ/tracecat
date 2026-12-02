@@ -18,15 +18,18 @@ from tracecat.agent.backends.registry import DEFAULT_AGENT_BACKEND
 from tracecat.agent.channel_notifier import (
     TURN_STARTED_PUSH_BUDGET,
     RunUpdate,
-    TurnStarted,
     is_channel_linked,
     push_updates,
+    turn_started_updates,
 )
 from tracecat.agent.common.stream_types import HarnessType, UnifiedStreamEvent
 from tracecat.agent.error_policy import invalid_agent_configuration
 from tracecat.agent.executor.schemas import ToolExecutionResult
 from tracecat.agent.session.schemas import AgentSessionCreate
-from tracecat.agent.session.service import AgentSessionService
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    refuse_channel_envelope,
+)
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.stream.artifacts import artifact_stream_event
 from tracecat.agent.stream.connector import AgentStream
@@ -37,9 +40,11 @@ from tracecat.artifacts.resolution import resolve_artifact_side_effects
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.contexts import ctx_role
+from tracecat.exceptions import TracecatValidationError
 from tracecat.logger import logger
 from tracecat.storage.object import StoredObject, retrieve_stored_object
 from tracecat.temporal.errors import raise_application_error_from_classification
+from tracecat.triggers.chain import TriggerChain
 
 
 class CreateSessionInput(BaseModel):
@@ -66,6 +71,12 @@ class CreateSessionInput(BaseModel):
     curr_run_id: uuid.UUID | None = None
     # First user prompt for best-effort auto-title
     initial_user_prompt: str | None = None
+    # The run that first sent a retried prompt; its channel mirror keeps that id.
+    prompt_run_id: uuid.UUID | None = None
+    # The calling workflow run's trigger chain, for a session this creates.
+    trigger_chain: TriggerChain = Field(default_factory=list)
+    # The calling workflow run, recorded on the session.
+    source_wf_exec_id: str | None = None
 
 
 class CreateSessionResult(BaseModel):
@@ -162,6 +173,13 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     raise_application_error_from_classification(
                         invalid_agent_configuration()
                     )
+                # A workflow continuing a session must not write a channel card into it.
+                try:
+                    refuse_channel_envelope(input.initial_user_prompt or "")
+                except TracecatValidationError as e:
+                    raise_application_error_from_classification(
+                        invalid_agent_configuration(e)
+                    )
                 created = False
             else:
                 agent_session, created = await service.get_or_create_session(
@@ -181,6 +199,8 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
                     ),
                     agents_binding=input.agents_binding,
                     persist_agents_binding=input.enforce_session_agents_binding,
+                    trigger_chain=input.trigger_chain,
+                    source_wf_exec_id=input.source_wf_exec_id,
                 )
 
             # This activity belongs to the built-in durable workflow. Never let
@@ -245,6 +265,11 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
             if input.curr_run_id is not None:
                 agent_session.curr_run_id = input.curr_run_id
                 agent_session.last_error = None
+                # A continued session takes the run's chain in the same commit
+                # as the turn claim, after every check above passed.
+                if not created:
+                    service.stage_trigger_chain(agent_session, input.trigger_chain)
+                    service.stage_source_run(agent_session, input.source_wf_exec_id)
                 service.session.add(agent_session)
                 await service.session.commit()
                 started = (agent_session.workspace_id, agent_session.active_stream_id)
@@ -298,9 +323,17 @@ async def create_session_activity(input: CreateSessionInput) -> CreateSessionRes
 
         linked = await is_channel_linked(input.role, input.session_id)
         if linked and input.curr_run_id is not None:
+            # A workflow continuing an existing session relays no prompt; a new message does.
+            prompt = None if input.require_existing else input.initial_user_prompt
             await push_updates(
                 input.role,
-                [TurnStarted(session_id=input.session_id, run_id=input.curr_run_id)],
+                turn_started_updates(
+                    input.role,
+                    input.session_id,
+                    input.curr_run_id,
+                    prompt,
+                    prompt_run_id=input.prompt_run_id,
+                ),
                 budget=TURN_STARTED_PUSH_BUDGET,
             )
         return CreateSessionResult(

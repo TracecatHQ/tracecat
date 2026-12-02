@@ -11,13 +11,18 @@ from tracecat.agent.provider.schemas import (
     AgentCustomProviderUpdate,
 )
 from tracecat.agent.provider.service import AgentCustomProviderService
+from tracecat.api.common import route_name_unique_id
 from tracecat.auth.dependencies import OrgUserRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.pagination import CursorPaginationParams
 
-router = APIRouter(prefix="/organization/agent-custom-providers")
+router = APIRouter(
+    prefix="/organization/agent-custom-providers",
+    tags=["agent-custom-providers"],
+    generate_unique_id_function=route_name_unique_id,
+)
 
 
 @router.post(

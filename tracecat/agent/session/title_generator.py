@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.llm import complete as llm_complete
@@ -9,17 +11,48 @@ from tracecat.auth.types import Role
 
 TITLE_MAX_WORDS = 8
 TITLE_MAX_CHARS = 60
+BROKEN_TITLE_MIN_CHARS = 5
+BROKEN_TITLE_MIN_WORDS = 2
 TITLE_GEN_TIMEOUT_SECONDS = 15.0
 TITLE_PROMPT_MAX_CHARS = 2000
+# Reasoning models share max_tokens/max_completion_tokens across internal
+# reasoning and visible output; a small cap like 30 is exhausted by reasoning
+# before any title text is emitted. Non-reasoning models still stop naturally
+# after a few tokens.
+TITLE_GEN_MAX_TOKENS = 1024
+
+_DEFAULT_TITLE_PATTERN = re.compile(
+    r"^(?:chat(?:\s+\d+)?|new\s+chat(?:\s*[-–—:].*)?|slack\s+thread)$",
+    re.IGNORECASE,
+)
 
 _SYSTEM_PROMPT = (
     "Generate a concise chat title from the user's first message.\n"
     "Rules:\n"
     "- Return plain text only.\n"
     "- No quotes, markdown, or trailing punctuation.\n"
-    "- Maximum 8 words and 60 characters.\n"
+    "- Use 2 to 8 words and at most 60 characters.\n"
     "- Capture the user's intent clearly."
 )
+
+
+def is_broken_session_title(title: str | None) -> bool:
+    """Return True when a session title is a placeholder or too short to be meaningful.
+
+    Matches empty titles, default placeholders (``Chat``, ``Chat {N}``,
+    ``New Chat``, ``New Chat - ...``, ``Slack thread``), titles shorter than
+    ``BROKEN_TITLE_MIN_CHARS`` characters, and single-word titles (e.g. ``As``).
+    """
+    if title is None:
+        return True
+    normalized = " ".join(title.split())
+    if not normalized:
+        return True
+    if _DEFAULT_TITLE_PATTERN.match(normalized):
+        return True
+    if len(normalized) < BROKEN_TITLE_MIN_CHARS:
+        return True
+    return len(normalized.split()) < BROKEN_TITLE_MIN_WORDS
 
 
 def sanitize_session_title(raw_title: str) -> str | None:
@@ -49,6 +82,16 @@ def sanitize_session_title(raw_title: str) -> str | None:
     return normalized or None
 
 
+def fallback_session_title(user_prompt: str) -> str | None:
+    """Build a plain truncated title from the first usable line of ``user_prompt``."""
+    for line in user_prompt.splitlines():
+        if (candidate := sanitize_session_title(line)) and not is_broken_session_title(
+            candidate
+        ):
+            return candidate
+    return None
+
+
 async def generate_session_title(
     *,
     user_prompt: str,
@@ -64,7 +107,7 @@ async def generate_session_title(
         system_prompt=_SYSTEM_PROMPT,
         session=session,
         role=role,
-        max_tokens=30,
+        max_tokens=TITLE_GEN_MAX_TOKENS,
         timeout_seconds=timeout_seconds,
     )
     return sanitize_session_title(raw) if raw else None

@@ -12,6 +12,7 @@ from pydantic import UUID4, BaseModel, ConfigDict, Discriminator, Field, Validat
 from tracecat.agent.adapter import vercel
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.channel_bots.messages import ChannelMessage
 from tracecat.agent.common.stream_types import HarnessType
 from tracecat.agent.mcp.metadata import sanitize_message_tool_inputs
 from tracecat.agent.session.types import AgentSessionEntity
@@ -234,6 +235,17 @@ class ApprovalRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class MessageAuthor(BaseModel):
+    """The Tracecat user who sent a message."""
+
+    id: uuid.UUID
+    email: str
+    first_name: str | None = None
+    last_name: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
 class ChatMessage(BaseModel):
     """Model for a chat message with typed message payload.
 
@@ -268,6 +280,14 @@ class ChatMessage(BaseModel):
     created_at: datetime | None = Field(
         default=None,
         description="When the agent runtime recorded the message",
+    )
+    channel_message: ChannelMessage | None = Field(
+        default=None,
+        description="The channel message a user message's text renders, decoded",
+    )
+    author: MessageAuthor | None = Field(
+        default=None,
+        description="The Tracecat user who sent a user message, when recorded",
     )
 
     @classmethod

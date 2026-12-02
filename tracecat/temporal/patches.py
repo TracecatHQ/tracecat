@@ -21,6 +21,9 @@ class WorkflowPatch(StrEnum):
     PRESERVE_TEMPORAL_CANCELLATION = "dsl-preserve-temporal-cancellation-v1"
     RUNTIME_ERROR_ATTRIBUTION_INTERCEPTOR = "runtime-error-attribution-interceptor-v1"
     AGENT_ACTIONS_ON_SESSION_BACKEND = "dsl-agent-actions-on-session-backend-v1"
+    ADMISSION_RUN_LIMITS = "dsl-admission-run-limits-v1"
+    ADMISSION_WAKE_ON_RELEASE = "dsl-admission-wake-on-release-v1"
+    PRESET_AGENT_CHANNEL_REPLY = "dsl-preset-agent-channel-reply-v1"
 
 
 @unique
@@ -58,3 +61,4 @@ class DurableAgentWorkflowPatch(StrEnum):
     REMINT_SCOPE_TOKENS = "durable-agent-remint-scope-tokens-v1"
     APPROVAL_STREAM_V2 = "durable-agent-approval-stream-v2"
     RESOLVE_AGENT_CONFIG = "durable-agent-resolve-agent-config-v1"
+    APPROVED_INTERNAL_TOOLS_VIA_MCP = "durable-agent-approved-internal-tools-via-mcp-v1"

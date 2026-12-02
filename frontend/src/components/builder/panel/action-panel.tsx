@@ -1723,7 +1723,7 @@ function SaveStateIcon({ saveState }: { saveState: SaveState }) {
       )}
       {saveState === SaveState.SAVED && (
         <>
-          <CircleCheckIcon className="size-4 fill-emerald-500 stroke-white" />
+          <CircleCheckIcon className="size-4 text-green-600" />
           <span className="text-xs text-emerald-600">Saved</span>
         </>
       )}

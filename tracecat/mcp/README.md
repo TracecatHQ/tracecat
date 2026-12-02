@@ -100,6 +100,23 @@ Each list replaces the workspace allowlist for case attachments, and an empty
 list restores the system defaults. Call it with no lists to read the current
 and effective values. Writes need the `workspace:update` scope.
 
+## Platform tools
+
+- `get_platform_version(workspace_id)`
+
+Read-only. Returns the running Tracecat deployment's `version`, `commit`, and
+`built_at` (the same payload as `GET /version`). Needs access to the given
+workspace, checked the same way as the other workspace tools, and no extra
+scope.
+
+## Organization limit tools
+
+- `get_concurrency_limits(org_id=None)`
+
+Read-only. Returns each per-organization concurrency limit (`limit` null means
+unlimited) with its observed usage (`in_use` null means unknown, not zero).
+Needs the `org:read` scope. There is no write tool: the platform sets limits.
+
 ## Action discovery and authoring context
 
 - `list_actions(workspace_id, query=None, namespace=None, limit=50, cursor=None)`
@@ -118,6 +135,13 @@ truncation metadata under `truncation.collections`.
 - `get_case_trigger(workspace_id, workflow_id)`
 - `update_case_trigger(workspace_id, workflow_id, status=None, event_types=None, tag_filters=None)`
 
+`get_case_trigger` needs `workflow:read` and `update_case_trigger` needs
+`workflow:update`, the scopes of the `/workflows/{id}/case-trigger` routes.
+Unlike the route, `update_case_trigger` creates tag refs that don't exist yet.
+`edit_workflow` needs `workflow:update`, as `PUT /workflows/{id}/draft` does.
+`update_case_trigger` changes only the arguments passed: a status-only call keeps
+the event types and tag filters, and an empty list clears that setting.
+
 ## Form tools
 
 These need the `forms` entitlement, plus scopes:
@@ -133,6 +157,160 @@ when it creates the form.
 `update_form` creates the form if the workflow has none. `config` replaces the
 stored config whole. Submissions are not exposed over MCP.
 
+## Trigger tools
+
+The event source tools need the `object_triggers` entitlement. The trigger
+tools are open to every plan; reading, creating or changing a trigger needs its
+kind's entitlement (`object_triggers` for `object_storage`, `case_addons` for
+`case_trigger`, `table_triggers` for `table`, none for `schedule` and `webhook`), and `list_triggers` leaves out the kinds the plan
+lacks and counts them in `locked` (kind, entitlement, count). A `schedule` trigger also needs `schedule:read` to be read or listed,
+a `webhook` trigger needs `workflow:read` (its `url` holds the webhook secret, as
+in `get_webhook`), and a `case_trigger` trigger needs `workflow:read` too (as in
+`get_case_trigger`). A `table` trigger needs `table:read`; it fires once per
+inserted or updated row of its table that matches its `filter` (the table
+query filter language over column names), delivering `{"operation": "insert" | "update", "row": {...}, "previous": {...} | null}`
+to each target. `previous` is the pre-write row on updates, and `null` on
+inserts and on an upsert that updates a row another write inserted at the same
+moment. Its table is fixed after create, and
+`filter_error` is set when a column the filter uses was deleted or no longer
+fits, in which case it matches no rows. Forms are not triggers and `list_triggers` does not list
+them; `list_forms` does. `list_triggers` also filters by `status` and by
+`search` (part of the name, any case), sorts by `order_by` (`created_at`,
+the default, newest first; `name`, any case; `kind`; `status`) in direction
+`sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
+ties stay newest first, and a cursor only continues its
+own sort), and returns `counts`: the workspace's listable triggers per kind,
+ignoring every filter.
+Scopes: list and get tools need `trigger:read`; `create_event_source` and
+`create_trigger` need `trigger:create`; the update tools and
+`create_trigger_binding` need `trigger:update`. Anything that can make a target run also needs
+`workflow:execute` or `agent:execute` for that target (and `table:read` for a
+`table` trigger's binding, since each row reaches the target): creating a binding,
+turning a binding, trigger or source online, changing an agent binding's
+instruction, or changing what an online trigger or source matches. Switching
+things off and renaming need only `trigger:update`, except for kinds written
+through their own resource (`schedule`, `webhook`, `case_trigger`), which also
+need that resource's update scope, and `table` triggers, which need
+`table:read` for any change. `endpoint_url` is null
+for callers without `trigger:update`.
+An `aws_sns` source config may carry `bucket` (a bucket name or ARN, stored as
+the name): the source then refuses events for any other bucket. Leave it out of
+an update's config to clear it; changing it does not reset the subscription.
+The pin checks only the bucket name written in each message; it is not an
+ownership check. The topic policy's `aws:SourceArn` and `aws:SourceAccount`
+conditions remain the ownership controls.
+
+- `list_event_sources(workspace_id, limit=..., cursor=None)`
+- `get_event_source(workspace_id, source_id)`
+- `create_event_source(workspace_id, name, config, status="offline")`
+- `update_event_source(workspace_id, source_id, name=None, config=None, status=None)`
+- `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, order_by="created_at", sort=None, limit=..., cursor=None)`
+- `get_trigger(workspace_id, trigger_id)`
+- `create_trigger(workspace_id, name, config, status=None)`
+- `update_trigger(workspace_id, trigger_id, name=None, config=None, status=None)`
+- `create_trigger_binding(workspace_id, trigger_id, target, status="online")`
+- `update_trigger_binding(workspace_id, trigger_id, binding_id, status=None, instruction=None)`
+- `list_trigger_runs(workspace_id, trigger_id, status=None, workflow_id=None, target_type=None, limit=..., cursor=None)`
+- `list_trigger_stopped_events(workspace_id, trigger_id, limit=..., cursor=None)`
+- `get_trigger_run_origin(workspace_id, wf_exec_id=None, session_id=None)`
+
+A run a trigger starts carries the trigger's ID in the `TracecatTriggerId`
+search attribute: object storage triggers' workflow and agent runs, and
+webhooks and case triggers that have a trigger row. A schedule's own runs need
+no link: Temporal stamps every run a schedule's action starts with its built-in
+`TemporalScheduledById`, so a schedule trigger lists all its runs, older ones
+included (workflow runs only, `workflow:read`, unless it has an agent target).
+A schedule with other targets starts every target, its own workflow included,
+through a starter workflow, and those runs carry `TracecatTriggerId` instead;
+the list reads both. `list_trigger_runs` reads those runs (root runs only); workflow runs also
+need `workflow:read` and agent runs `agent:read`. Its filters only narrow
+that: `status` (a list of run states), `workflow_id` (that workflow's runs, so
+no agent runs) and `target_type` (`workflow` or `agent`). A run doesn't record
+which agent target started it, so agent runs filter as one group. `list_trigger_stopped_events`
+lists an `object_storage` trigger's events (or a `webhook` trigger's requests,
+with wait mode off) that hit the attempt cap, with the
+redacted error and never the event; it also needs `workflow:read` and `agent:read`. `get_trigger_run_origin` goes the other
+way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
+trigger.
+
+An event source is an inbound feed (kind `aws_sns`: a customer SNS topic). A
+trigger is a rule over a source's events (kind `object_storage`), a workflow
+schedule (kind `schedule`), a workflow's webhook (kind `webhook`) or a
+workflow's case trigger (kind `case_trigger`). A binding starts a workflow or an agent preset for
+each matching event. Each `config` is discriminated by `kind`. There are no
+delete tools: take a source, trigger or binding offline instead. The API
+deletes event sources, triggers and bindings.
+
+A `schedule` trigger is the same schedule a workflow's `schedules` holds, so a
+schedule made either way shows in both. Creating one needs `schedule:create`,
+`schedule:read` and `workflow:execute` and binds it to its workflow. Renaming
+it or updating its config or status needs `schedule:update` (which grants
+`schedule:read`) on top of `trigger:update`, and a config replaces every
+schedule setting.
+It always starts its own workflow, and that binding cannot change. With the
+`trigger_targets` plan feature, `create_trigger_binding` adds other workflows
+and agents; each online target starts once per fire, an agent with the scheduled
+time and the schedule's inputs as data. A workflow edit or Git sync that leaves
+such a schedule's settings unchanged keeps it, with its ID and targets. Without
+the feature its other targets stop (its own workflow keeps running) and start
+again when it is back; `create_trigger_binding` and `update_trigger_binding`
+refuse every change except taking another target offline.
+
+A `webhook` trigger is the webhook `get_webhook` and `update_webhook` show and
+change, so a change made either way shows in both. Every workflow has one
+webhook; it is listed as a trigger once it has been turned on (or made a
+trigger with `create_trigger`), and stays listed when it goes offline.
+Creating one makes the workflow's existing webhook a trigger with the
+methods, allowlist and header setting given (settings left out keep their
+saved values, and the webhook keeps its on/off status unless `status` is
+passed); its URL does not change. That needs `workflow:update` and
+`workflow:execute`. Renaming it or updating its config or status needs
+`workflow:update` on top of `trigger:update`, and a config sets only the
+settings it names. The API key stays
+on the workflow's webhook.
+
+Its config's `awaitable` is wait mode, on by default and on for every
+existing webhook: the webhook starts its own workflow only, and its `/wait`
+and `/draft` URLs work. Other targets are refused until it is off. Turning it
+off needs the `trigger_targets` plan feature (and is refused for a managed
+workflow's webhook, which keeps it on); then each request starts every
+online binding, workflows and agents alike, `/wait` and `/draft` answer 409,
+and the response lists each target's run (`started`, `queued` for a start
+the dispatcher retries, or `dropped`). A workflow gets the same input as a
+webhook run today; an agent gets the request body only, as data. Turning wait
+mode back on needs the own workflow to be the only binding. Turning a webhook
+on or changing an online webhook's config also needs `workflow:execute` or
+`agent:execute` for its other online targets, as for any trigger. The own
+workflow's binding cannot be changed or removed. Wait mode is set only here,
+not through `update_webhook`, and `get_webhook` shows it.
+
+A `case_trigger` trigger is the case trigger `get_case_trigger` and
+`update_case_trigger` show and change, the same way as a webhook: every
+workflow has one, it is listed once it has been turned on (or made a trigger
+with `create_trigger`), and it stays listed when it goes offline. A config sets
+only the `event_types` and `tag_filters` it names, and the case trigger keeps
+its on/off status unless `status` is passed. Online needs at least one event
+type and a published workflow. Creating it, and renaming it or updating its
+config or status, need `workflow:update` on top of `trigger:create` or
+`trigger:update` (creating also `workflow:execute`), and the `case_addons`
+feature; they refuse a managed workflow, as `update_case_trigger` does. Its
+own workflow's binding cannot be changed or removed. With the
+`trigger_targets` plan feature, `create_trigger_binding` adds other workflows
+and agents (also needing `case:read`, since each case event reaches the
+target), and each matching case event starts every online binding once
+(an agent gets the event as data in its first message). Without it, only the
+own workflow starts.
+
+`create_trigger` with a `case_trigger` config that leaves out `workflow_id`
+makes a case trigger with no workflow of its own: it starts only the
+bindings added to it, and its events and tag allowlist are set with
+`create_trigger` and `update_trigger`. It needs `workflow:read`,
+`case_addons` and `trigger_targets`, not `workflow:update`. It goes online
+with at least one event type and `trigger_targets`; there is no workflow to
+publish.
+Changes made by a workflow run or agent that a case trigger started through
+its bindings do not fire case triggers.
+
 ## Workflow tag tools
 
 - `list_workflow_tags(workspace_id, limit=20, cursor=None)`
@@ -143,6 +321,15 @@ stored config whole. Submissions are not exposed over MCP.
 - `add_workflow_tag(workspace_id, workflow_id, tag_id)`
 - `remove_workflow_tag(workspace_id, workflow_id, tag_id)`
 
+## Case search
+
+- `search_cases(..., search_mode="full_text", cap_broad_matches=True, include_count=False)` ranks only the 10,000 newest matches when a keyword matches more cases than that, in relevance order. Broad keywords then return in milliseconds instead of seconds at large case counts, but older matches are left out. Pass `order_by` (for example `created_at`) to page through every match, and pass the flag again with each cursor. `include_count`'s `total_estimate` stays exact, so it still reads every match.
+
+## Case verdict
+
+- `create_case(..., verdict=None)` and `update_case(..., verdict=None)` take an OCSF Incident Finding verdict: `unknown`, `false_positive`, `true_positive`, `disregard`, `suspicious`, `benign`, or `test`. Cases have no verdict until one is set; pass `verdict="none"` to `update_case` to clear it.
+- `search_cases(filters=...)` and `order_by="verdict"` filter and sort by verdict. Use `{"field": "verdict", "op": "is_null"}` for cases without a verdict.
+
 ## Sub-case tools
 
 - `search_cases(..., parent_id=None, hierarchy="all")` lists a parent's sub-cases with `parent_id`, or only top-level cases with `hierarchy="top_level"`
@@ -152,9 +339,8 @@ stored config whole. Submissions are not exposed over MCP.
 
 Notes:
 
-- Sub-case tools and the `parent_id` arguments require the case add-ons entitlement.
 - `get_case`, `list_cases`, and `search_cases` return `parent` and `num_sub_cases` on every case.
-- Sub-cases are one level deep. Closing a parent case does not change its sub-cases.
+- Sub-cases are one level deep. Closing or resolving a parent case also closes or resolves its open sub-cases unless the workspace's `close_sub_cases_with_parent` setting is off.
 
 ## Case view tools
 
@@ -162,15 +348,41 @@ Case views are an enterprise feature: these tools, and `search_cases(view_id=...
 
 - `list_case_views(workspace_id, limit=..., cursor=None, pinned=False, include_builtins=True)` lists the built-in views separately from a page of saved views
 - `search_cases(workspace_id, view_id=...)` runs a saved or built-in view. The view supplies the matching criteria: a `filters` tree narrows it further, and any other matching argument (such as `status` or `tags`) is rejected. Paging and result options still apply, and `order_by`/`sort` override the view's saved order
-- `create_case_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a case search as a view
+- `create_case_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None, layout=None)` saves a case search as a view; `layout` is `"minimal"` (grouped by status) or `"columns"` (a flat table with column headers)
 - `update_case_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a view you can edit
 - `pin_case_view(workspace_id, view_id, position=None)` and `unpin_case_view(workspace_id, view_id)` change your own sidebar. Saved and built-in views can both be pinned, and share one pin order
+
+### Agent sessions and saved views
+
+- `search_agent_sessions(workspace_id, limit=..., cursor=None, search=None, status=None, entity_type=None, created_by=None, agent_preset_id=None, created_after=None, created_before=None, updated_after=None, updated_before=None, case_id=None, order_by=None, sort=None)` searches the sessions shown on the Sessions page. `status` takes `approval_required`, `running`, `error`, and `completed`; `case_id` needs the case add-ons entitlement. For trigger-started `agent_preset` sessions when the caller has `trigger:read`, each item includes `trigger` (`id`, `name`, and `kind` are populated only when the caller can read the trigger in this workspace, and are null otherwise)
+
+Saved session and run views are an enterprise feature and need the custom views entitlement. The built-in `approval_required` session view needs no entitlement.
+
+- `list_agent_session_views(workspace_id, limit=..., cursor=None, pinned=False)` lists the built-in session views separately from a page of saved views; `saved` is empty without the entitlement
+- `create_agent_session_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a filtered Sessions list as a view
+- `update_agent_session_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a session view you can edit
+- `list_workflow_run_views(workspace_id, limit=..., cursor=None, pinned=False)` lists saved views of the Runs page
+- `create_workflow_run_view(workspace_id, name, query=None, visibility="personal", order_by=None, sort=None, columns=None)` saves a filtered Runs list as a view
+- `update_workflow_run_view(workspace_id, view_id, changes)` renames, re-queries, shares, or unshares a run view you can edit
+
+There are no tools that delete session or run views.
 
 Notes:
 
 - Personal views are visible only to their owner. Sharing a view with the workspace requires `case:update`.
 - Built-in views, such as `assigned_to_me`, cannot be changed or deleted. They appear in the sidebar only once pinned.
 - A view's `query` takes the same matching fields as `search_cases`, including relative windows (`created_within`) and `"me"`.
+
+## Response action tools
+
+Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
+
+- `list_response_actions(workspace_id, search=None, kind=None, sort_by="name", descending=False, limit=20, cursor=None)`
+- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon
+- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None)` updates the title, description, an action's default arguments or a workflow's custom icon; omitted fields keep their value; pass an empty string (or `{}` for `args`) to clear one
+- `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
+
+There is no tool to remove a response action; use the Response actions page.
 
 ## Case tag tools
 
@@ -283,6 +495,10 @@ Notes:
 - `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
+- `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`
+- `list_agent_preset_approvers(workspace_id, preset_slug, limit=20, cursor=None)`
+- `add_agent_preset_approvers(workspace_id, preset_slug, approvers)`
+- `remove_agent_preset_approvers(workspace_id, preset_slug, approvers)`
 - `list_agent_tree(workspace_id, path="/", depth=1, include_presets=True, limit=20, cursor=None)`
 - `create_agent_folder(workspace_id, path, parents=False)`
 - `rename_agent_folder(workspace_id, path, new_name)`
@@ -293,3 +509,10 @@ Notes:
 
 `list_integrations` and `get_agent_preset_authoring_context` keep object
 responses but cap embedded collections and expose `truncation.collections`.
+
+`get_agent_preset` also returns `channel_tools`: tools the agent's channel
+connections grant (for example Slack), grouped by provider. They are not
+selected in `actions`; set their approvals per tool name through
+`update_agent_preset`'s `tool_approvals`. While connected, registry actions
+under a group's `supersedes` namespaces are left out at run time.
+`channel_tools_failed_plugins` names plugins whose groups could not be read.

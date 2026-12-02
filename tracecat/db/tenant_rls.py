@@ -110,10 +110,21 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "case_trigger_outbox",
     "case_view",
     "case_view_pin",
+    "agent_session_view",
+    "agent_session_view_pin",
+    "workflow_run_view",
+    "workflow_run_view_pin",
+    "agent_preset_approver",
+    "event_source",
+    "trigger",
+    "object_storage_trigger",
+    "trigger_binding",
+    "event_outbox",
+    "table_trigger",
+    "response_action",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
-    "watchtower_agent",
     "mcp_refresh_token",
     "agent_custom_provider",
     "organization_secret_store",
@@ -123,14 +134,14 @@ POST_RLS_ORG_SCOPED_TABLES = (
     "external_group_member",
     "scim_connection",
     "invitation_group",
+    "agent_channel_user",
 )
 
 POST_RLS_ORG_OPTIONAL_WORKSPACE_SCOPED_TABLES = (
     "invitation_grant",
-    "watchtower_agent_session",
-    "watchtower_agent_tool_call",
     "service_account",
     "mcp_personal_access_token",
+    "mcp_client_connection",
     "agent_model_access",
     "workspace_secret_store_authorization",
 )

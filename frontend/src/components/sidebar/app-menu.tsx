@@ -1,13 +1,7 @@
 "use client"
 
 import Cookies from "js-cookie"
-import {
-  BuildingIcon,
-  ChevronsUpDown,
-  CircleCheck,
-  Plus,
-  RadarIcon,
-} from "lucide-react"
+import { BuildingIcon, ChevronsUpDown, CircleCheck, Plus } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
@@ -38,6 +32,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
+import { useAppVersion } from "@/hooks/use-branding"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import {
   useOrganization,
@@ -60,6 +55,8 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
     hasEntitlementData,
     isLoading: entitlementsLoading,
   } = useEntitlements()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { version: appVersion } = useAppVersion({ enabled: menuOpen })
   const [dialogOpen, setDialogOpen] = useState(false)
   const [workspaceName, setWorkspaceName] = useState("")
   const [isCreating, setIsCreating] = useState(false)
@@ -126,7 +123,7 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <DropdownMenu>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="default"
@@ -273,18 +270,10 @@ export function AppMenu({ workspaceId }: { workspaceId: string }) {
                 </Link>
               </DropdownMenuItem>
             )}
-            {canAdministerOrg && (
-              <DropdownMenuItem asChild>
-                <Link
-                  href="/watchtower"
-                  className="flex items-center gap-2 py-1 px-2 cursor-default"
-                >
-                  <div className="flex size-6 items-center justify-center">
-                    <RadarIcon className="size-4" />
-                  </div>
-                  <span>Watchtower</span>
-                </Link>
-              </DropdownMenuItem>
+            {appVersion && (
+              <div className="px-2 pb-1 pt-0.5 text-[11px] text-muted-foreground">
+                Tracecat v{appVersion}
+              </div>
             )}
           </DropdownMenuContent>
         </DropdownMenu>

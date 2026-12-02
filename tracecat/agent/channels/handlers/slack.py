@@ -11,9 +11,13 @@ from typing import Any
 
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat.agent.approvals.policy import (
+    ApproverNotAllowedError,
+    ensure_decider_allowed,
+)
 from tracecat.agent.backends.access import SESSION_BACKEND_NOT_ENTITLED_MESSAGE
 from tracecat.agent.channels.handlers.slack_helpers import (
     SlackAlreadyAcknowledgedError,
@@ -33,10 +37,9 @@ from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ApprovalDecision, BasicChatRequest, ContinueRunRequest
-from tracecat.db.models import AgentSession
+from tracecat.db.models import AgentSession, AgentSessionThread, Approval
 from tracecat.exceptions import (
     EntitlementRequired,
-    TracecatNotFoundError,
     TracecatValidationError,
 )
 from tracecat.logger import logger
@@ -46,6 +49,9 @@ SLACK_EVENT_DEDUP_TTL_SECONDS = 600
 SLACK_APPROVAL_REDIS_PREFIX = "slack-approval"
 SLACK_APPROVAL_TTL_SECONDS = 24 * 60 * 60
 SLACK_MENTION_PATTERN = re.compile(r"<@[^>]+>")
+BOT_LINKED_THREAD_MESSAGE = (
+    "This thread is handled by the channel bot now. Mention it instead."
+)
 
 
 @dataclass(frozen=True)
@@ -249,6 +255,12 @@ class SlackChannelHandler:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def _is_bot_linked(self, session_id: uuid.UUID) -> bool:
+        result = await self.session.execute(
+            select(exists().where(AgentSessionThread.session_id == session_id))
+        )
+        return bool(result.scalar())
+
     async def _persist_session_channel_context(
         self,
         *,
@@ -280,7 +292,8 @@ class SlackChannelHandler:
         token: ValidatedChannelToken,
         context: SlackAppMentionContext,
         slack_client: AsyncWebClient,
-    ) -> uuid.UUID:
+    ) -> uuid.UUID | None:
+        """The thread's session, or None when a channel bot took the thread over."""
         session_service = AgentSessionService(self.session, role=self.role)
 
         session_id = await self._resolve_session_id_from_thread_metadata(
@@ -288,6 +301,8 @@ class SlackChannelHandler:
             channel_id=context.channel_id,
             thread_ts=context.thread_ts,
         )
+        if session_id is not None and await self._is_bot_linked(session_id):
+            return None
         if session_id is not None and await self._persist_session_channel_context(
             token=token,
             context=context,
@@ -299,6 +314,8 @@ class SlackChannelHandler:
             token=token,
             context=context,
         )
+        if session_id is not None and await self._is_bot_linked(session_id):
+            return None
         if session_id is not None and await self._persist_session_channel_context(
             token=token,
             context=context,
@@ -778,15 +795,40 @@ class SlackChannelHandler:
             return
 
         session_service = AgentSessionService(self.session, role=self.role)
-        try:
-            if await session_service.get_session(session_id) is None:
-                raise TracecatNotFoundError(f"Session with ID {session_id} not found")
-        except TracecatNotFoundError:
+        agent_session = await session_service.get_session(session_id)
+        if agent_session is None:
             await self._post_ephemeral_notice(
                 slack_client,
                 channel_id=context.channel_id,
                 user_id=context.user_id,
                 text="This approval request is no longer active.",
+                thread_ts=context.thread_ts,
+            )
+            return
+
+        # Clicks here carry no Tracecat user; refuse before the card shows a decision.
+        approval = await self.session.scalar(
+            select(Approval).where(
+                Approval.workspace_id == session_service.workspace_id,
+                Approval.session_id == session_id,
+                Approval.tool_call_id == context.tool_call_id,
+            )
+        )
+        try:
+            await ensure_decider_allowed(
+                self.session,
+                organization_id=session_service.organization_id,
+                workspace_id=session_service.workspace_id,
+                agent_session=agent_session,
+                approvals=[approval],
+                approved_by=None,
+            )
+        except ApproverNotAllowedError as exc:
+            await self._post_ephemeral_notice(
+                slack_client,
+                channel_id=context.channel_id,
+                user_id=context.user_id,
+                text=str(exc),
                 thread_ts=context.thread_ts,
             )
             return
@@ -831,7 +873,7 @@ class SlackChannelHandler:
                 context=context,
                 batch_context=batch_context,
             )
-        except ValueError as exc:
+        except (ValueError, ApproverNotAllowedError) as exc:
             await self._post_ephemeral_notice(
                 slack_client,
                 channel_id=context.channel_id,
@@ -910,6 +952,22 @@ class SlackChannelHandler:
                 context=context,
                 slack_client=slack_client,
             )
+            if session_id is None:
+                # Old-app mentions must not bypass the bot's thread access rules.
+                logger.info(
+                    "Slack thread is handled by a channel bot; ignoring legacy app mention",
+                    workspace_id=str(token.workspace_id),
+                    channel_id=context.channel_id,
+                    thread_ts=context.thread_ts,
+                )
+                await self._post_ephemeral_notice(
+                    slack_client,
+                    channel_id=context.channel_id,
+                    user_id=context.user_id,
+                    text=BOT_LINKED_THREAD_MESSAGE,
+                    thread_ts=context.thread_ts,
+                )
+                return
             session_service = AgentSessionService(self.session, role=self.role)
             if await session_service.has_pending_approvals(session_id):
                 await slack_client.api_call(

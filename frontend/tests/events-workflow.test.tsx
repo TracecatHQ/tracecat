@@ -113,7 +113,7 @@ describe("events-workflow", () => {
 
       expect(circleXIcon).toBeTruthy()
       expect(circleXIcon?.getAttribute("class")).toContain(
-        "fill-rose-500 stroke-white custom-class"
+        "text-red-600 custom-class"
       )
     })
 
@@ -162,7 +162,7 @@ describe("events-workflow", () => {
 
       expect(circleMinusIcon).toBeTruthy()
       expect(circleMinusIcon?.getAttribute("class")).toContain(
-        "fill-orange-500 stroke-white custom-class"
+        "text-orange-500 custom-class"
       )
     })
 
@@ -179,7 +179,7 @@ describe("events-workflow", () => {
 
       expect(circleMinusIcon).toBeTruthy()
       expect(circleMinusIcon?.getAttribute("class")).toContain(
-        "fill-rose-500 stroke-white custom-class"
+        "text-red-600 custom-class"
       )
     })
 
@@ -196,7 +196,7 @@ describe("events-workflow", () => {
 
       expect(alarmIcon).toBeTruthy()
       expect(alarmIcon?.getAttribute("class")).toContain(
-        "!size-3 stroke-rose-500 custom-class"
+        "!size-3 stroke-red-600 custom-class"
       )
       expect(alarmIcon?.getAttribute("data-stroke-width")).toBe("2.5")
     })
@@ -214,7 +214,7 @@ describe("events-workflow", () => {
 
       expect(gitForkIcon).toBeTruthy()
       expect(gitForkIcon?.getAttribute("class")).toContain(
-        "!size-3 stroke-emerald-500 custom-class"
+        "!size-3 stroke-green-600 custom-class"
       )
       expect(gitForkIcon?.getAttribute("data-stroke-width")).toBe("2.5")
     })
@@ -232,7 +232,7 @@ describe("events-workflow", () => {
 
       expect(circleXIcon).toBeTruthy()
       expect(circleXIcon?.getAttribute("class")).toContain(
-        "fill-rose-500 stroke-white custom-class"
+        "text-red-600 custom-class"
       )
     })
 

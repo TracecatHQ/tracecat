@@ -80,6 +80,8 @@ class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
             session_id=context.session_id,
             active_stream_id=context.stream_id,
             curr_run_id=context.run_id,
+            origin=context.origin,
+            author_id=context.author_id,
             config=context.config,
             # Chat turns always get the agent default, never the ceiling.
             timeout_seconds=clamp_agent_timeout_seconds(None),
@@ -94,4 +96,5 @@ class DefaultBackend(AgentBackend[AgentWorkflowArgs, AgentOutput]):
             tools=list(context.tools) if context.tools is not None else None,
             agent_preset_id=context.agent_preset_id,
             agent_preset_version_id=context.agent_preset_version_id,
+            prompt_run_id=context.prompt_run_id,
         )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NamedTuple, cast
@@ -84,6 +85,7 @@ from tracecat.validation.schemas import (
     ValidationResultType,
 )
 from tracecat.validation.service import validate_dsl
+from tracecat.webhooks import service as webhook_service
 from tracecat.workflow.actions.schemas import (
     ActionControlFlow,
     ActionEdge,
@@ -1020,6 +1022,20 @@ class WorkflowsManagementService(BaseWorkspaceService):
         workflow = await self.get_workflow(workflow_id)
         if workflow is None:
             raise TracecatNotFoundError(f"Workflow {workflow_id} not found")
+        if not workflow.version:
+            # A webhook answers 404 until its own workflow is first published,
+            # so the first publish lets requests reach the webhook's other
+            # targets. No webhook row lock: a publish writes no webhook row,
+            # and taking it after the workflow could deadlock with a delete,
+            # which removes the webhook first. A concurrent change to the
+            # webhook runs this check itself.
+            webhook = await webhook_service.get_webhook(
+                self.session, self.workspace_id, WorkflowUUID.new(workflow.id)
+            )
+            if webhook is not None:
+                await webhook_service.authorize_webhook_reach(
+                    self.session, self.role, webhook, lock=False, only_if_online=True
+                )
 
         # Tier 1: build DSL from the current draft (structural validation).
         try:
@@ -1166,6 +1182,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         inputs: Any | None = None,
         use_draft: bool = True,
         version: int | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
         """Run a workflow from its draft state or a published definition.
 
@@ -1182,6 +1199,8 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 ``use_draft`` is ``False``; ``None`` runs the current published
                 version. Ignored when ``use_draft`` is ``True`` (a draft has no
                 version number).
+            trigger_chain: The caller's trigger chain (``tracecat.triggers.chain``),
+                continued by the run; empty for a person's run.
 
         Returns:
             WorkflowExecutionCreateResponse with the workflow and execution IDs.
@@ -1203,7 +1222,10 @@ class WorkflowsManagementService(BaseWorkspaceService):
         # the management import chain.
         from tracecat.workflow.executions.service import WorkflowExecutionsService
 
-        exec_service = await WorkflowExecutionsService.connect(role=self.role)
+        # Reuse this session so a run holds one connection from load to start.
+        exec_service = await WorkflowExecutionsService.connect(
+            role=self.role, session=self.session
+        )
         if use_draft:
             return await exec_service.create_draft_workflow_execution_wait_for_start(
                 dsl=dsl,
@@ -1211,6 +1233,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
                 payload=inputs,
                 trigger_type=TriggerType.MANUAL,
                 fixed_action_results=await self.locked_action_results(wf_id, dsl),
+                trigger_chain=trigger_chain,
             )
         return await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl,
@@ -1218,6 +1241,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
             payload=inputs,
             trigger_type=TriggerType.MANUAL,
             registry_lock=registry_lock,
+            trigger_chain=trigger_chain,
         )
 
     async def _load_run_target(

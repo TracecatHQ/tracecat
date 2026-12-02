@@ -53,7 +53,6 @@ from tracecat.cases.schemas import (
     CaseCommentUpdate,
     CaseCreate,
     CaseFieldCreate,
-    CaseFieldRead,
     CaseFieldReadMinimal,
     CaseFieldUpdate,
     CaseHierarchyFilter,
@@ -79,6 +78,7 @@ from tracecat.cases.service import (
     CaseTasksService,
 )
 from tracecat.cases.tags.schemas import CaseTagRead
+from tracecat.db.cancellation import cancel_statement_on_cancellation
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.errors import is_data_error
 from tracecat.db.models import Case
@@ -134,18 +134,7 @@ async def _build_case_read(
     include_rows: bool,
 ) -> CaseRead:
     """Assemble the full case representation returned by read and write routes."""
-    fields = await service.fields.get_fields(case) or {}
-    field_definitions = await service.fields.list_fields()
-    field_schema = await service.fields.get_field_schema()
-    final_fields: list[CaseFieldRead] = []
-    for defn in field_definitions:
-        f = CaseFieldReadMinimal.from_sa(defn, field_schema=field_schema)
-        final_fields.append(
-            CaseFieldRead(
-                **f.model_dump(),
-                value=fields.get(f.id),
-            )
-        )
+    final_fields = await service.fields.read_fields(case)
 
     # Tags are already loaded via selectinload
     tag_reads = [
@@ -176,6 +165,7 @@ async def _build_case_read(
         status=case.status,
         priority=case.priority,
         severity=case.severity,
+        verdict=case.verdict,
         description=case.description,
         assignee=UserRead.model_validate(case.assignee, from_attributes=True)
         if case.assignee
@@ -194,10 +184,11 @@ async def _read_case_field(
     service: CaseFieldsService, field_id: str
 ) -> CaseFieldReadMinimal:
     """Load a single case field definition by its column name."""
+    columns = await service.list_fields()
     field_schema = await service.get_field_schema()
-    for column in await service.list_fields():
+    for column in columns:
         if column["name"] == field_id:
-            return CaseFieldReadMinimal.from_sa(column, field_schema=field_schema)
+            return CaseFieldReadMinimal.from_column(column, field_schema=field_schema)
     raise HTTPException(
         status_code=HTTP_404_NOT_FOUND,
         detail=f"Case field with ID {field_id} not found",
@@ -350,28 +341,44 @@ async def list_case_filter_fields(
     return await CasesService(session, role).list_filter_fields()
 
 
-@cases_router.post("/search", responses=CASE_SEARCH_ERROR_RESPONSES)
+# Search and status counts the UI aborts when a newer search supersedes them.
+# The API cancels these POST requests when their client disconnects.
+_SEARCH_PATH = "/search"
+_SEARCH_AGGREGATE_PATH = "/search/aggregate"
+CASE_SEARCH_PATH_SUFFIXES = (
+    cases_router.prefix + _SEARCH_PATH,
+    cases_router.prefix + _SEARCH_AGGREGATE_PATH,
+)
+
+
+@cases_router.post(_SEARCH_PATH, responses=CASE_SEARCH_ERROR_RESPONSES)
 @require_scope("case:read")
 async def query_cases(
     *, role: WorkspaceActorRouteRole, session: AsyncDBSession, params: CaseSearchRequest
 ) -> CursorPaginatedResponse[CaseReadMinimal]:
     """Search with typed AND/OR/NOT filters and independent result details."""
     try:
-        return await CasesService(session, role).query_cases(params)
+        # A superseded search is cancelled when its client disconnects
+        # (CancelOnDisconnectMiddleware); stop its statement too.
+        return await cancel_statement_on_cancellation(
+            session, lambda: CasesService(session, role).query_cases(params)
+        )
     except LexicalSearchError as exc:
         raise HTTPException(status_code=503, detail=exc.detail) from exc
     except CASE_REQUEST_ERRORS as exc:
         raise case_http_error(exc) from exc
 
 
-@cases_router.post("/search/aggregate", responses=CASE_SEARCH_ERROR_RESPONSES)
+@cases_router.post(_SEARCH_AGGREGATE_PATH, responses=CASE_SEARCH_ERROR_RESPONSES)
 @require_scope("case:read")
 async def query_case_aggregates(
     *, role: WorkspaceActorRouteRole, session: AsyncDBSession, params: CaseQuery
 ) -> CaseSearchAggregateRead:
     """Count the same typed matching conditions as search."""
     try:
-        return await CasesService(session, role).query_case_aggregates(params)
+        return await cancel_statement_on_cancellation(
+            session, lambda: CasesService(session, role).query_case_aggregates(params)
+        )
     except LexicalSearchError as exc:
         raise HTTPException(status_code=503, detail=exc.detail) from exc
     except CASE_REQUEST_ERRORS as exc:
@@ -1001,7 +1008,7 @@ async def list_fields(
     columns = await service.list_fields()
     field_schema = await service.get_field_schema()
     return [
-        CaseFieldReadMinimal.from_sa(column, field_schema=field_schema)
+        CaseFieldReadMinimal.from_column(column, field_schema=field_schema)
         for column in columns
     ]
 
@@ -1186,6 +1193,10 @@ async def list_tasks(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
         for task in tasks
     ]
@@ -1223,12 +1234,18 @@ async def create_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Case not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception("Failed to create task")
         raise HTTPException(
@@ -1273,12 +1290,18 @@ async def update_task(
             if task.workflow_id
             else None,
             default_trigger_values=task.default_trigger_values,
+            response_action_id=task.response_action_id,
+            action_name=task.response_action.action_name
+            if task.response_action
+            else None,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
             status_code=HTTP_404_NOT_FOUND,
             detail="Task not found",
         ) from e
+    except TracecatValidationError as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
     except Exception as e:
         logger.exception(f"Failed to update task: {e}")
         raise HTTPException(

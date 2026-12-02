@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: List OAuth clients
+  description: "Return OAuth client details for clients in the tenant."
+  display_group: Workday
+  doc_url: https://developer.workday.com/rest-api-explorer/docs/oAuthClient/v1#get-/clientDetails
+  namespace: tools.workday
+  name: list_oauth_clients
+  secrets:
+  - type: oauth
+    provider_id: workday
+    grant_type: authorization_code
+  expects:
+    client_name:
+      type: str | None
+      description: "Client Name"
+      default: null
+    base_url:
+      type: str | None
+      description: Workday services host, e.g. https://wd2-impl-services1.workday.com. Defaults to the `workday.base_url` workspace variable.
+      default: null
+    tenant:
+      type: str | None
+      description: Workday tenant name. Defaults to the `workday.tenant` workspace variable.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/api/oAuthClient/v1/${{ inputs.tenant || VARS.workday.tenant }}/clientDetails
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.workday_oauth.WORKDAY_USER_TOKEN }}
+        Accept: application/json
+      params:
+        client_name: ${{ inputs.client_name }}
+  returns: ${{ steps.request.result }}

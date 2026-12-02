@@ -1,0 +1,665 @@
+"""Start the Workflow and Agent runs that queued trigger events are waiting for.
+
+One batch is four short steps, and no connection or transaction is held while
+Temporal is called:
+
+1. Pick up to 100 ready rows, taking each workspace's oldest rows in turn.
+2. Claim them: move ``next_attempt_at`` a lease ahead and count the attempt,
+   only for rows still ready. Commit.
+3. Look up, once per batch, the online bindings each row matches (an
+   ``object_storage`` row by its source and key, a ``table`` row by the
+   trigger it was written for), each workspace's entitlement for the row's
+   kind, the published workflow definitions and the
+   agent presets. Then start every target in parallel, each with a fixed run
+   ID derived from the occurrence key and the binding, so a repeated start
+   (after a crash, a retry or a redelivered event) is rejected by Temporal and
+   counts as done.
+4. Delete each row whose starts were all accepted. Save the error on the
+   others and set their next attempt with exponential backoff; after the
+   attempt cap, stop the row (``next_attempt_at = NULL``) and keep it.
+
+A dispatcher that dies after claiming leaves the rows to become ready again
+when the lease runs out.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import timedelta
+
+from opentelemetry import metrics
+from sqlalchemy import and_, delete, func, select, text, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.agent.session.service import (
+    AgentSessionService,
+    refuse_channel_envelope,
+)
+from tracecat.auth.types import Role
+from tracecat.db.engine import get_async_session_bypass_rls_context_manager
+from tracecat.db.models import EventOutbox, Workspace
+from tracecat.logger import logger
+from tracecat.sanitization import redact_sensitive_text
+from tracecat.tiers.access import is_org_entitled
+from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.chain import extend_trigger_chain
+from tracecat.triggers.dispatch_types import (
+    AgentTarget,
+    Backlog,
+    BatchResult,
+    ClaimedRow,
+    PublishedWorkflow,
+    RowOutcome,
+    StartOutcome,
+    Target,
+    WorkflowTarget,
+)
+from tracecat.triggers.enums import TriggerKind, TriggerTargetType
+from tracecat.triggers.handlers import TRIGGER_HANDLERS, get_handler
+from tracecat.triggers.start import (
+    PERMANENT_START_ERRORS,
+    RETRYABLE_START_ERRORS,
+    build_agent_message,
+    live_presets,
+    published_workflows,
+    start_agent_target,
+    start_workflow_target,
+    trigger_exec_id,
+    trigger_service_role,
+)
+from tracecat.workflow.executions.service import WorkflowExecutionsService
+
+BATCH_SIZE = 100
+LEASE = timedelta(seconds=60)
+"""How long a claimed row stays out of other batches. Outlasts a batch's starts."""
+RETRY_BASE_DELAY = timedelta(seconds=60)
+RETRY_MAX_DELAY = timedelta(hours=1)
+MAX_ATTEMPTS = 8
+"""Attempts before a row stops retrying; about two hours of backoff in all."""
+MAX_CONCURRENT_STARTS = 16
+"""Starts in flight per batch. Each agent start holds a connection while it runs."""
+START_TIMEOUT_SECONDS = 30.0
+"""A start still unanswered after this fails the row; the retry is safe."""
+BATCH_START_DEADLINE_SECONDS = 300.0
+"""No new start begins after this; well inside the batch activity's timeout.
+
+A row whose targets never began is released without spending an attempt, so
+slow failing targets ahead of it cannot use up its attempts.
+"""
+LAST_ERROR_MAX_LENGTH = 2_000
+LEASE_EXPIRED_ERROR = "The last attempt's lease ran out before it finished"
+
+_METER = metrics.get_meter("tracecat.triggers")
+_ROWS = _METER.create_counter(
+    "triggers.dispatch.rows",
+    description=(
+        "Outbox rows finished by the trigger dispatcher, by outcome: delivered "
+        "(row deleted), retrying (left for another attempt) or stopped (attempt "
+        "cap reached)."
+    ),
+)
+_STARTS = _METER.create_counter(
+    "triggers.dispatch.starts",
+    description=(
+        "Target starts by target type and outcome: started, already_started, "
+        "failed or dropped (cannot start; not retried)."
+    ),
+)
+_OLDEST_READY_AGE = _METER.create_gauge(
+    "triggers.outbox.oldest_ready_age",
+    unit="s",
+    description="How long the oldest ready outbox row has waited; 0 when none.",
+)
+_STOPPED_ROWS = _METER.create_gauge(
+    "triggers.outbox.stopped_rows",
+    description="Outbox rows that hit the attempt cap and no longer retry.",
+)
+
+
+class StartDeferred(Exception):
+    """The batch's start deadline passed before this start began."""
+
+
+# Every workspace that has outbox rows, by a skip scan of the dispatch index:
+# two index probes per workspace, however many rows each holds.
+_WORKSPACES_WITH_ROWS = """
+    WITH RECURSIVE ws AS (
+        (SELECT workspace_id FROM event_outbox ORDER BY workspace_id LIMIT 1)
+        UNION ALL
+        SELECT (
+            SELECT o.workspace_id FROM event_outbox o
+            WHERE o.workspace_id > ws.workspace_id
+            ORDER BY o.workspace_id LIMIT 1
+        )
+        FROM ws WHERE ws.workspace_id IS NOT NULL
+    )
+"""
+
+# Each workspace's ready rows, oldest first, one workspace after another, so a
+# burst in one workspace cannot fill a batch ahead of the others. The walk
+# visits each workspace that has rows (two index probes each), and each
+# workspace reads at most one batch through ``ix_event_outbox_dispatch``.
+# Cost follows the number of workspaces with rows, not the number of rows.
+_PICK_READY_ROWS = text(
+    _WORKSPACES_WITH_ROWS
+    + """
+    SELECT t.id
+    FROM ws
+    CROSS JOIN LATERAL (
+        SELECT o.id, o.next_attempt_at,
+               row_number() OVER (ORDER BY o.next_attempt_at, o.id) AS turn
+        FROM event_outbox o
+        WHERE o.workspace_id = ws.workspace_id
+          AND o.next_attempt_at <= now()
+        ORDER BY o.next_attempt_at, o.id
+        LIMIT :limit
+    ) t
+    WHERE ws.workspace_id IS NOT NULL
+    ORDER BY t.turn, t.next_attempt_at, t.id
+    LIMIT :limit
+    """
+)
+
+# The same workspace walk, for the alert inputs. The oldest ready row is one
+# index probe per workspace, cheap enough for every poll. Counting stopped rows
+# reads each one (they are kept until a purge exists), so it runs less often.
+_READ_READY = text(
+    _WORKSPACES_WITH_ROWS
+    + """
+    SELECT
+        min(ready.next_attempt_at) IS NOT NULL AS has_ready,
+        coalesce(extract(epoch FROM now() - min(ready.next_attempt_at)), 0)
+            AS oldest_ready_age
+    FROM ws
+    LEFT JOIN LATERAL (
+        SELECT o.next_attempt_at FROM event_outbox o
+        WHERE o.workspace_id = ws.workspace_id AND o.next_attempt_at <= now()
+        ORDER BY o.next_attempt_at LIMIT 1
+    ) ready ON true
+    WHERE ws.workspace_id IS NOT NULL
+    """
+)
+_COUNT_STOPPED = text(
+    _WORKSPACES_WITH_ROWS
+    + """
+    SELECT coalesce(sum(stopped.n), 0)
+    FROM ws
+    CROSS JOIN LATERAL (
+        SELECT count(*) AS n FROM event_outbox o
+        WHERE o.workspace_id = ws.workspace_id AND o.next_attempt_at IS NULL
+    ) stopped
+    WHERE ws.workspace_id IS NOT NULL
+    """
+)
+
+
+@dataclass(slots=True)
+class BatchContext:
+    """Everything a batch looked up once, read by every start."""
+
+    targets: dict[int, list[Target]] = field(default_factory=dict)
+    entitled: set[tuple[uuid.UUID, str]] = field(default_factory=set)
+    """(workspace, event kind) pairs whose organization has the kind's feature."""
+    roles: dict[uuid.UUID, Role] = field(default_factory=dict)
+    workflows: dict[uuid.UUID, PublishedWorkflow] = field(default_factory=dict)
+    executions: dict[uuid.UUID, WorkflowExecutionsService] = field(default_factory=dict)
+    live_presets: set[uuid.UUID] = field(default_factory=set)
+
+
+def retry_delay(attempts: int) -> timedelta:
+    """Backoff after a failed attempt: 60 s, doubling, at most an hour."""
+    return min(RETRY_BASE_DELAY * 2 ** max(attempts - 1, 0), RETRY_MAX_DELAY)
+
+
+def _error_text(error: BaseException) -> str:
+    """An error for logs and ``last_error``, with credentials redacted.
+
+    Provider and HTTP errors can echo part of an API key or a signed URL.
+    """
+    return redact_sensitive_text(f"{type(error).__name__}: {error}")
+
+
+async def pick_ready_rows(session: AsyncSession, limit: int = BATCH_SIZE) -> list[int]:
+    """The IDs of the next rows to dispatch, fair across workspaces."""
+    result = await session.scalars(_PICK_READY_ROWS, {"limit": limit})
+    return list(result.all())
+
+
+async def claim_rows(session: AsyncSession, row_ids: Sequence[int]) -> list[ClaimedRow]:
+    """Take the lease on the rows that are still ready, and commit.
+
+    Another dispatcher that picked the same rows claims only those this one
+    did not: a claimed row is no longer ready. A row that comes back ready
+    with its attempts used up lost its final attempt's lease (a crash), so it
+    is stopped here instead of claimed again.
+    """
+    if not row_ids:
+        return []
+    ids = list(row_ids)
+    still_ready = and_(
+        EventOutbox.id.in_(ids), EventOutbox.next_attempt_at <= func.now()
+    )
+    await session.execute(
+        update(EventOutbox)
+        .where(still_ready, EventOutbox.attempts >= MAX_ATTEMPTS)
+        .values(
+            next_attempt_at=None,
+            last_error=func.coalesce(EventOutbox.last_error, LEASE_EXPIRED_ERROR),
+        )
+    )
+    result = await session.execute(
+        update(EventOutbox)
+        .where(still_ready, EventOutbox.attempts < MAX_ATTEMPTS)
+        .values(
+            # clock_timestamp, not now(): each claim's lease is a distinct
+            # value, so it can fence that claim's finish.
+            next_attempt_at=func.clock_timestamp() + LEASE,
+            attempts=EventOutbox.attempts + 1,
+        )
+        .returning(
+            EventOutbox.id,
+            EventOutbox.workspace_id,
+            EventOutbox.kind,
+            EventOutbox.source_id,
+            EventOutbox.occurrence_key,
+            EventOutbox.payload,
+            EventOutbox.attempts,
+            EventOutbox.next_attempt_at,
+            EventOutbox.chain,
+        )
+    )
+    claimed = {
+        row.id: ClaimedRow(
+            id=row.id,
+            workspace_id=row.workspace_id,
+            kind=row.kind,
+            source_id=row.source_id,
+            occurrence_key=row.occurrence_key,
+            payload=row.payload,
+            attempts=row.attempts,
+            lease_until=row.next_attempt_at,
+            chain=tuple(row.chain),
+        )
+        for row in result
+    }
+    await session.commit()
+    # Keep the pick's order, so starts queue in workspace turns.
+    return [claimed[row_id] for row_id in ids if row_id in claimed]
+
+
+async def read_backlog(session: AsyncSession, *, count_stopped: bool) -> Backlog:
+    """The alert inputs, also used to tell whether any row is ready."""
+    ready = (await session.execute(_READ_READY)).one()
+    stopped = await session.scalar(_COUNT_STOPPED) if count_stopped else None
+    return Backlog(
+        has_ready_rows=bool(ready.has_ready),
+        oldest_ready_age_seconds=float(ready.oldest_ready_age),
+        stopped_rows=None if stopped is None else int(stopped),
+    )
+
+
+def record_backlog(backlog: Backlog) -> None:
+    _OLDEST_READY_AGE.set(backlog.oldest_ready_age_seconds)
+    if backlog.stopped_rows is not None:
+        _STOPPED_ROWS.set(backlog.stopped_rows)
+
+
+async def _matching_targets(
+    session: AsyncSession,
+    row_ids: Sequence[int],
+    *,
+    rows: Sequence[ClaimedRow] | None = None,
+) -> dict[int, list[Target]]:
+    """Each row's online bindings whose trigger matches it, one query per kind.
+
+    Delegates per-kind SQL matching to each registered trigger handler's
+    ``match_outbox_rows``. When ``rows`` is given, only handlers for kinds
+    present in the batch are queried; unknown kinds are skipped.
+    """
+    targets: dict[int, list[Target]] = {}
+    if rows is not None:
+        ids_by_kind: dict[TriggerKind, list[int]] = {}
+        for row in rows:
+            try:
+                kind = TriggerKind(row.kind)
+            except ValueError:
+                continue
+            ids_by_kind.setdefault(kind, []).append(row.id)
+        for kind, kind_row_ids in ids_by_kind.items():
+            matched = await get_handler(kind).match_outbox_rows(session, kind_row_ids)
+            for row_id, row_targets in matched.items():
+                targets.setdefault(row_id, []).extend(row_targets)
+        return targets
+    for handler in TRIGGER_HANDLERS.values():
+        matched = await handler.match_outbox_rows(session, row_ids)
+        for row_id, row_targets in matched.items():
+            targets.setdefault(row_id, []).extend(row_targets)
+    return targets
+
+
+class TriggerOutboxDispatcher:
+    """Dispatch batches of trigger outbox rows. One instance per batch run."""
+
+    def __init__(self, heartbeat: Callable[[], None] | None = None) -> None:
+        self._heartbeat = heartbeat or (lambda: None)
+        self._org_entitled: dict[tuple[uuid.UUID, Entitlement], bool] = {}
+        self._start_deadline = 0.0
+
+    async def dispatch_batch(self, limit: int = BATCH_SIZE) -> BatchResult:
+        """Pick, claim, start and finish one batch."""
+        async with get_async_session_bypass_rls_context_manager() as session:
+            row_ids = await pick_ready_rows(session, limit)
+            rows = await claim_rows(session, row_ids)
+            context = await self._load_context(session, rows) if rows else None
+        if not rows or context is None:
+            return BatchResult(len(row_ids), 0, 0, 0, 0)
+
+        self._start_deadline = time.monotonic() + BATCH_START_DEADLINE_SECONDS
+        slots = asyncio.Semaphore(MAX_CONCURRENT_STARTS)
+        async with asyncio.TaskGroup() as tasks:
+            tasks_by_row = [
+                tasks.create_task(self._dispatch_row(row, context, slots))
+                for row in rows
+            ]
+        outcomes = {
+            row.id: task.result() for row, task in zip(rows, tasks_by_row, strict=True)
+        }
+
+        async with get_async_session_bypass_rls_context_manager() as session:
+            stopped = await self._finish(session, rows, outcomes)
+        failed = sum(o.error is not None for o in outcomes.values())
+        deferred = sum(o.deferred for o in outcomes.values())
+        delivered = len(rows) - failed - deferred
+        _ROWS.add(delivered, {"outcome": "delivered"})
+        _ROWS.add(failed - stopped, {"outcome": "retrying"})
+        _ROWS.add(stopped, {"outcome": "stopped"})
+        _ROWS.add(deferred, {"outcome": "deferred"})
+        return BatchResult(
+            picked=len(row_ids),
+            claimed=len(rows),
+            delivered=delivered,
+            retrying=failed - stopped,
+            stopped=stopped,
+            deferred=deferred,
+        )
+
+    async def _load_context(
+        self, session: AsyncSession, rows: Sequence[ClaimedRow]
+    ) -> BatchContext:
+        """Read everything the batch's starts need, once, then let go of the DB."""
+        context = BatchContext(
+            targets=await _matching_targets(
+                session, [row.id for row in rows], rows=rows
+            )
+        )
+        kinds_by_workspace: dict[uuid.UUID, set[str]] = {}
+        for row in rows:
+            if row.id in context.targets:
+                kinds_by_workspace.setdefault(row.workspace_id, set()).add(row.kind)
+        if not kinds_by_workspace:
+            return context
+        organizations = dict(
+            (
+                await session.execute(
+                    select(Workspace.id, Workspace.organization_id).where(
+                        Workspace.id.in_(kinds_by_workspace)
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        for workspace_id, organization_id in organizations.items():
+            entitled_kinds = [
+                kind
+                for kind in sorted(kinds_by_workspace[workspace_id])
+                if await self._is_entitled(session, organization_id, kind)
+            ]
+            if not entitled_kinds:
+                continue
+            role = trigger_service_role(workspace_id, organization_id)
+            context.entitled.update((workspace_id, kind) for kind in entitled_kinds)
+            context.roles[workspace_id] = role
+            # Reads the workspace's run settings now, on this session, so the
+            # starts later never open a connection for them.
+            context.executions[workspace_id] = await WorkflowExecutionsService.connect(
+                role=role, session=session
+            )
+        live_targets = [
+            target
+            for row in rows
+            if (row.workspace_id, row.kind) in context.entitled
+            for target in context.targets.get(row.id, [])
+        ]
+        context.workflows = await published_workflows(
+            session,
+            {t.workflow_id for t in live_targets if isinstance(t, WorkflowTarget)},
+        )
+        context.live_presets = await live_presets(
+            session,
+            {t.agent_preset_id for t in live_targets if isinstance(t, AgentTarget)},
+        )
+        return context
+
+    async def _is_entitled(
+        self, session: AsyncSession, organization_id: uuid.UUID, kind: str
+    ) -> bool:
+        """Whether the organization has the plan feature of the row's kind."""
+        if (entitlement := get_handler(TriggerKind(kind)).entitlement) is None:
+            return True
+        key = (organization_id, entitlement)
+        if (entitled := self._org_entitled.get(key)) is None:
+            entitled = await is_org_entitled(session, organization_id, entitlement)
+            self._org_entitled[key] = entitled
+        return entitled
+
+    async def _dispatch_row(
+        self, row: ClaimedRow, context: BatchContext, slots: asyncio.Semaphore
+    ) -> RowOutcome:
+        """Start every target of one row and say how it went."""
+        targets = context.targets.get(row.id, [])
+        if not targets:
+            return RowOutcome()
+        if (row.workspace_id, row.kind) not in context.entitled:
+            logger.info(
+                "Dropping trigger event; the organization lacks the entitlement",
+                outbox_id=row.id,
+                workspace_id=str(row.workspace_id),
+                kind=row.kind,
+            )
+            return RowOutcome()
+        results = await asyncio.gather(
+            *(self._start(row, target, context, slots) for target in targets),
+            return_exceptions=True,
+        )
+        errors: list[str] = []
+        deferred = False
+        for target, result in zip(targets, results, strict=True):
+            target_type = (
+                TriggerTargetType.WORKFLOW
+                if isinstance(target, WorkflowTarget)
+                else TriggerTargetType.AGENT
+            )
+            if isinstance(result, StartDeferred):
+                deferred = True
+                _STARTS.add(1, {"target_type": target_type, "outcome": "deferred"})
+            elif isinstance(result, BaseException):
+                if not isinstance(result, Exception):
+                    raise result
+                _STARTS.add(1, {"target_type": target_type, "outcome": "failed"})
+                logger.warning(
+                    "Trigger target failed to start; the row will retry",
+                    outbox_id=row.id,
+                    binding_id=str(target.binding_id),
+                    attempt=row.attempts,
+                    error=_error_text(result),
+                )
+                errors.append(f"binding {target.binding_id}: {_error_text(result)}")
+            else:
+                _STARTS.add(1, {"target_type": target_type, "outcome": result})
+        if errors:
+            return RowOutcome(error="; ".join(errors)[:LAST_ERROR_MAX_LENGTH])
+        return RowOutcome(deferred=deferred)
+
+    async def _start(
+        self,
+        row: ClaimedRow,
+        target: Target,
+        context: BatchContext,
+        slots: asyncio.Semaphore,
+    ) -> StartOutcome:
+        async with slots:
+            if time.monotonic() >= self._start_deadline:
+                raise StartDeferred
+            self._heartbeat()
+            role = context.roles[row.workspace_id]
+            log = logger.bind(
+                outbox_id=row.id,
+                binding_id=str(target.binding_id),
+                workspace_id=str(row.workspace_id),
+            )
+            try:
+                async with asyncio.timeout(START_TIMEOUT_SECONDS):
+                    if isinstance(target, WorkflowTarget):
+                        return await self._start_workflow(row, target, context)
+                    return await self._start_agent(row, target, role, context)
+            except RETRYABLE_START_ERRORS:
+                raise
+            except PERMANENT_START_ERRORS as e:
+                log.error(
+                    "Dropping trigger target that cannot start",
+                    error=_error_text(e),
+                )
+                return "dropped"
+
+    async def _start_workflow(
+        self, row: ClaimedRow, target: WorkflowTarget, context: BatchContext
+    ) -> StartOutcome:
+        published = context.workflows.get(target.workflow_id)
+        if published is None:
+            logger.warning(
+                "Dropping trigger run; the workflow has no valid published definition",
+                outbox_id=row.id,
+                binding_id=str(target.binding_id),
+                workflow_id=str(target.workflow_id),
+            )
+            return "dropped"
+        handler = get_handler(TriggerKind(row.kind))
+        return await start_workflow_target(
+            context.executions[row.workspace_id],
+            target=target,
+            published=published,
+            wf_exec_id=trigger_exec_id(
+                target.binding_id, row.occurrence_key, target.workflow_id
+            ),
+            payload=handler.workflow_payload(row.payload, published),
+            trigger_type=handler.trigger_type,
+            trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
+        )
+
+    async def _start_agent(
+        self,
+        row: ClaimedRow,
+        target: AgentTarget,
+        role: Role,
+        context: BatchContext,
+    ) -> StartOutcome:
+        if target.agent_preset_id not in context.live_presets:
+            logger.warning(
+                "Dropping trigger run; the agent preset was deleted",
+                outbox_id=row.id,
+                binding_id=str(target.binding_id),
+                agent_preset_id=str(target.agent_preset_id),
+            )
+            return "dropped"
+        handler = get_handler(TriggerKind(row.kind))
+        if handler.agent_event_notice is None:
+            raise ValueError(f"Trigger kind {row.kind} has no agent event notice")
+        message = build_agent_message(
+            target.instruction,
+            handler.agent_event(row.payload),
+            handler.agent_event_notice,
+        )
+        # The instruction is the workspace's own text; it still must not pass
+        # for a channel message's envelope.
+        refuse_channel_envelope(message)
+        async with AgentSessionService.with_session(role=role) as service:
+            return await start_agent_target(
+                service,
+                target=target,
+                occurrence_key=row.occurrence_key,
+                message=message,
+                trigger_chain=extend_trigger_chain(row.chain, target.trigger_id),
+            )
+
+    async def _finish(
+        self,
+        session: AsyncSession,
+        rows: Sequence[ClaimedRow],
+        outcomes: dict[int, RowOutcome],
+    ) -> int:
+        """Delete delivered rows, release deferred ones, schedule or stop the rest.
+
+        A row is deleted or updated only while it still carries this batch's
+        lease, so a slow batch whose lease ran out never overrides a newer
+        attempt, which may have matched a binding added since. The newer
+        attempt finds this batch's runs already started and finishes the row.
+        Returns how many rows were stopped.
+        """
+        delivered = [
+            (row.id, row.lease_until)
+            for row in rows
+            if outcomes[row.id].error is None and not outcomes[row.id].deferred
+        ]
+        if delivered:
+            await session.execute(
+                delete(EventOutbox)
+                .where(
+                    tuple_(EventOutbox.id, EventOutbox.next_attempt_at).in_(delivered)
+                )
+                # The batch holds no ORM objects to keep in sync.
+                .execution_options(synchronize_session=False)
+            )
+        stopped = 0
+        for row in rows:
+            this_attempt = and_(
+                EventOutbox.id == row.id, EventOutbox.next_attempt_at == row.lease_until
+            )
+            outcome = outcomes[row.id]
+            if outcome.deferred and outcome.error is None:
+                # None of its targets began; give the attempt back.
+                await session.execute(
+                    update(EventOutbox)
+                    .where(this_attempt)
+                    .values(
+                        attempts=EventOutbox.attempts - 1, next_attempt_at=func.now()
+                    )
+                )
+                continue
+            if (error := outcome.error) is None:
+                continue
+            stop = row.attempts >= MAX_ATTEMPTS
+            stopped += stop
+            await session.execute(
+                update(EventOutbox)
+                .where(this_attempt)
+                .values(
+                    last_error=error,
+                    next_attempt_at=None
+                    if stop
+                    else func.now() + retry_delay(row.attempts),
+                )
+            )
+            if stop:
+                logger.error(
+                    "Trigger event stopped retrying after the attempt cap",
+                    outbox_id=row.id,
+                    workspace_id=str(row.workspace_id),
+                    attempts=row.attempts,
+                )
+        await session.commit()
+        return stopped

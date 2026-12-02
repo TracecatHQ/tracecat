@@ -31,6 +31,7 @@ __all__ = [
     "ctx_session",
     "ctx_request_audit",
     "ctx_agent_session_id",
+    "ctx_trigger_chain",
     "ctx_logical_time",
     "get_env",
     "RequestAuditContext",
@@ -64,6 +65,13 @@ ctx_agent_session_id: ContextVar[uuid.UUID | None] = ContextVar(
     "agent-session-id", default=None
 )
 """Verified agent session associated with the current request, if any."""
+
+ctx_trigger_chain: ContextVar[tuple[uuid.UUID, ...]] = ContextVar(
+    "trigger-chain", default=()
+)
+"""Trigger chain from the current request's verified executor token, if any.
+
+Read it through ``tracecat.triggers.chain_context.current_trigger_chain``."""
 
 ctx_logical_time: ContextVar[datetime | None] = ContextVar("logical-time", default=None)
 """Current logical time = time_anchor + elapsed workflow time. Used by FN.now()."""

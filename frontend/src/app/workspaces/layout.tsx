@@ -11,7 +11,9 @@ import { useEffect, useMemo, useState } from "react"
 import { ApiError } from "@/client"
 import { NoOrganizationAccess } from "@/components/auth/no-organization-access"
 import { useScopeCheck } from "@/components/auth/scope-guard"
+import { OrganizationBrandingStyle } from "@/components/branding/branding-style"
 import { CaseSelectionProvider } from "@/components/cases/case-selection-context"
+import { CaseViewHeaderSlotProvider } from "@/components/cases/case-view-header-slot"
 import { CommandPalette } from "@/components/command-palette/command-palette"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { ControlsHeader } from "@/components/nav/controls-header"
@@ -241,6 +243,14 @@ function LastWorkspaceWriter({
 }
 
 function WorkspaceChildren({ children }: { children: React.ReactNode }) {
+  return (
+    <CaseViewHeaderSlotProvider>
+      <WorkspaceChildrenContent>{children}</WorkspaceChildrenContent>
+    </CaseViewHeaderSlotProvider>
+  )
+}
+
+function WorkspaceChildrenContent({ children }: { children: React.ReactNode }) {
   const params = useParams<{ workflowId?: string }>()
   const router = useRouter()
   const canReadWorkspace = useScopeCheck("workspace:read")
@@ -268,7 +278,7 @@ function WorkspaceChildren({ children }: { children: React.ReactNode }) {
 
   const isWorkflowBuilder = !!params?.workflowId
   const isCasesPage = Boolean(pathname?.match(/\/cases(\/|$)/))
-  const isInboxPage = pathname?.includes("/inbox")
+  const isSessionsPage = pathname?.includes("/sessions")
   const isTablesPage = Boolean(pathname?.match(/\/tables(\/|$)/))
   const isSettingsPage = pathname?.includes("/settings")
   const isOrganizationPage = pathname?.includes("/organization")
@@ -301,17 +311,18 @@ function WorkspaceChildren({ children }: { children: React.ReactNode }) {
     return <>{children}</>
   }
 
-  // Cases, Inbox, Tables and Forms layouts render their own inset and side
+  // Cases, Sessions, Tables and Forms layouts render their own inset and side
   // panels. The app sidebar stays here, outside the route loading boundary,
   // so it is not unmounted while those segments load.
   const routeOwnsInset =
     isCasesPage ||
-    isInboxPage ||
+    isSessionsPage ||
     isTablesPage ||
     Boolean(pathname?.match(/\/forms(\/|$)/))
 
   return (
     <SidebarProvider>
+      <OrganizationBrandingStyle />
       <AppSidebar />
       {routeOwnsInset ? (
         children

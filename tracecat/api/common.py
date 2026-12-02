@@ -33,6 +33,7 @@ from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import TracecatException
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
+from tracecat.logger.redaction import redact_query_string, redact_url_secrets
 from tracecat.observability.sentry import (
     capture_api_exception,
     capture_auth_pool_exhaustion,
@@ -50,6 +51,9 @@ _SEARCH_ATTRIBUTE_TYPES: dict[str, IndexedValueType.ValueType] = {
     attr.value: IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD
     for attr in TemporalSearchAttr
 }
+
+TEMPORAL_UNAVAILABLE_RETRY_AFTER_SECONDS = 5
+"""`Retry-After` seconds sent with a 503 when Temporal can't take a call."""
 
 _TRANSIENT_TEMPORAL_RPC_STATUSES = frozenset(
     {
@@ -106,7 +110,7 @@ async def database_exception_handler(request: Request, exc: Exception) -> Respon
     logger.warning(
         "Database rejected request data",
         error_type=type(exc).__name__,
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
     )
     return ORJSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -119,8 +123,8 @@ async def generic_exception_handler(request: Request, exc: Exception) -> Respons
         "Unexpected error",
         exc=exc,
         role=ctx_role.get(),
-        params=request.query_params,
-        path=request.url.path,
+        params=redact_query_string(str(request.query_params)),
+        path=redact_url_secrets(request.url.path),
     )
     return ORJSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -139,7 +143,7 @@ async def http_exception_handler(request: Request, exc: Exception) -> Response:
         "HTTP error",
         status_code=http_exc.status_code,
         detail=http_exc.detail,
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
         method=request.method,
         role=role,
     )
@@ -161,7 +165,7 @@ def auth_pool_exhausted_exception_handler(
     logger.error(
         "Authentication database pool exhausted",
         exc=auth_exc,
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
         method=request.method,
         role=ctx_role.get(),
     )
@@ -213,6 +217,7 @@ async def temporal_rpc_exception_handler(request: Request, exc: Exception) -> Re
                 ),
             }
         },
+        headers={"Retry-After": str(TEMPORAL_UNAVAILABLE_RETRY_AFTER_SECONDS)},
     )
 
 
@@ -277,8 +282,8 @@ def tracecat_exception_handler(request: Request, exc: Exception) -> Response:
         "{}",
         msg,
         role=ctx_role.get(),
-        params=request.query_params,
-        path=request.url.path,
+        params=redact_query_string(str(request.query_params)),
+        path=redact_url_secrets(request.url.path),
         detail=tracecat_exc.detail,
     )
     return ORJSONResponse(
@@ -315,7 +320,7 @@ def _query_exception_response(
         "Query execution rejected",
         status_code=status_code,
         exception_type=type(exc).__name__,
-        path=request.url.path,
+        path=redact_url_secrets(request.url.path),
         role=ctx_role.get(),
         detail=exc.detail,
     )
@@ -361,6 +366,29 @@ def custom_generate_unique_id(route: APIRoute):
     if route.tags:
         return f"{route.tags[0]}-{route.name}"
     return route.name
+
+
+def route_name_unique_id(route: APIRoute) -> str:
+    """Use the route name as the operation ID, ignoring the route's tags."""
+    return route.name
+
+
+def sort_openapi_paths_by_tag(paths: dict[str, Any]) -> dict[str, Any]:
+    """Order OpenAPI paths by their first tag, keeping route order within a tag.
+
+    Mintlify creates API reference sidebar groups in the order tags first
+    appear in `paths`, so this sorts the groups alphabetically.
+    """
+
+    def first_tag(path_item: tuple[str, Any]) -> str:
+        tags = [
+            operation["tags"][0]
+            for operation in path_item[1].values()
+            if isinstance(operation, dict) and operation.get("tags")
+        ]
+        return min(tags, default="")
+
+    return dict(sorted(paths.items(), key=first_tag))
 
 
 @retry(

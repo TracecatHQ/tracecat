@@ -55,10 +55,12 @@ from tracecat.agent.control.schemas import (
 )
 from tracecat.agent.mcp.stdio_probe_types import StdioMCPProbeResult
 from tracecat.agent.mcp.stdio_runner import StdioMCPServer
+from tracecat.agent.references.prompts import ARTIFACT_MENTION_PROMPT
 from tracecat.agent.session.activities import (
     CreateSessionInput,
     create_session_activity,
 )
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.schemas import AgentSessionCreate, AgentSessionUpdate
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity, TurnLifecycle
@@ -522,6 +524,8 @@ async def test_builtin_dispatch_preserves_workflow_contract(feed_events: FeedEve
     assert args.agent_args.active_stream_id == ctx.stream_id
     assert request.workflow_id == f"agent/{ctx.run_id}"
     assert request.workflow_type.name == "DurableAgentWorkflow"
+    assert request.priority.priority_key == DefaultBackend.priority.priority_key
+    assert request.priority.fairness_key == str(ctx.role.organization_id)
     assert rpc.await_args.kwargs["retry"] is False
     # Recovery waits out this deadline before tombstoning a missing turn.
     assert rpc.await_args.kwargs["timeout"] == timedelta(seconds=30)
@@ -848,7 +852,8 @@ async def test_service_dispatches_resolved_config_and_propagates_uncertainty():
     submitted = provider.start_turn.await_args.args[0]
     assert submitted.prompt == "Hello"
     assert submitted.stream_id == ctx.stream_id
-    assert submitted.config is ctx.config
+    # A copilot session's replies render case mentions, so it learns the format.
+    assert submitted.config == replace(ctx.config, instructions=ARTIFACT_MENTION_PROMPT)
     assert submitted.role.workspace_id == ctx.role.workspace_id
     # Reservation belongs to dispatch; the service must not clear an uncertain turn.
     ctx.db.commit.assert_not_awaited()
@@ -949,7 +954,14 @@ async def test_steer_control_delegates_to_the_backend(accepted: bool):
     ctx = context()
     assert isinstance(ctx.db, AsyncMock)
     ctx.session.curr_run_id = ctx.run_id
-    service = AgentSessionService(ctx.db, ctx.role)
+    user = Role(
+        type="user",
+        user_id=uuid4(),
+        service_id="tracecat-api",
+        organization_id=ctx.role.organization_id,
+        workspace_id=ctx.role.workspace_id,
+    )
+    service = AgentSessionService(ctx.db, user)
     provider = _control_provider()
     provider.steer = AsyncMock(return_value=accepted)
     request = AgentSteerControl(
@@ -965,7 +977,14 @@ async def test_steer_control_delegates_to_the_backend(accepted: bool):
     # A workspace chat steers only with the Workspace Chat entitlement.
     require_entitlement.assert_awaited_once_with(Entitlement.WORKSPACE_CHAT)
     # Session-scoped idempotency belongs to the backend; no steer-to-run binding.
-    provider.steer.assert_awaited_once_with(ctx.run_id, request.id, request.text)
+    # The steer carries its own sender and origin, not the turn's.
+    provider.steer.assert_awaited_once_with(
+        ctx.run_id,
+        request.id,
+        request.text,
+        author_id=user.user_id,
+        origin=UserMessageOrigin.TRACECAT,
+    )
     assert receipt == AgentControlReceipt(
         id=request.id,
         type="steer",
@@ -1140,7 +1159,9 @@ async def test_backends_do_not_steer_or_withdraw_by_default():
     assert DefaultBackend.steering is False
     assert DefaultBackend.withdrawing is False
     with pytest.raises(AgentControlRejected):
-        await DefaultBackend().steer(uuid4(), uuid4(), "Stop")
+        await DefaultBackend().steer(
+            uuid4(), uuid4(), "Stop", author_id=None, origin=UserMessageOrigin.TRACECAT
+        )
     with pytest.raises(AgentControlRejected):
         await DefaultBackend().withdraw(uuid4(), uuid4(), None)
 
@@ -1866,6 +1887,7 @@ async def test_backend_missing_execution_keeps_reconnect_terminal():
         RPCStatusCode.UNAVAILABLE,
         RPCStatusCode.DEADLINE_EXCEEDED,
         RPCStatusCode.RESOURCE_EXHAUSTED,
+        RPCStatusCode.CANCELLED,
     ],
 )
 async def test_control_lookup_outage_is_uncertain_not_finished(code):

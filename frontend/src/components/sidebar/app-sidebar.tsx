@@ -23,6 +23,7 @@ import {
   UsersIcon,
   VariableIcon,
   WorkflowIcon,
+  ZapIcon,
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
@@ -62,6 +63,7 @@ import { useCaseViews } from "@/hooks/use-case-views"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { usePendingApprovalsCount } from "@/hooks/use-pending-approvals-count"
+import { SAVED_VIEW_PARAM, useSavedViews } from "@/hooks/use-saved-views"
 import { formatPendingApprovalCount } from "@/lib/approvals"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -217,7 +219,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const canViewSecrets = useScopeCheck("secret:read")
   const canViewIntegrations = useScopeCheck("integration:read")
   const canViewActions = useScopeCheck("org:registry:read")
-  const canViewInbox = useScopeCheck("inbox:read")
+  const canViewSessions = useScopeCheck("agent:read")
   const canViewMembers = useScopeCheck("workspace:member:read")
   const canViewServiceAccounts = useScopeCheck("workspace:service_account:read")
   const canViewMcpAccess = useScopeCheck("workspace:read")
@@ -234,6 +236,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const formsAccess = useFormsAccess()
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
+  const canViewTriggers = useScopeCheck("trigger:read")
   // Sync users push/pull; workspace admins manage the repository connection.
   const canOpenGitSync = useScopeCheck(undefined, [
     "workspace_sync:push",
@@ -246,7 +249,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     canViewAgents === true ||
     canExecuteAgents === true ||
     canViewServiceAccounts === true ||
-    canViewInbox === true ||
+    canViewSessions === true ||
     canOpenGitSync === true ||
     canViewCases === true
   const {
@@ -260,6 +263,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const workspaceChatEnabled = hasEntitlement("workspace_chat")
   const serviceAccountsEnabled = hasEntitlement("service_accounts")
   const gitSyncEnabled = hasEntitlement("git_sync")
+  // Open to every plan; the tab checks each trigger kind's entitlement itself.
+  const triggersVisible = canViewTriggers === true
   // Case views are an enterprise feature (case add-ons).
   const caseViews = useCaseViews(
     workspaceId,
@@ -278,10 +283,42 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       })),
     [caseViews.pinned, basePath, activeCaseViewId]
   )
+  // Pinned session and run views. The built-in session view needs no
+  // entitlement; saved views load only with custom views.
+  const sessionViews = useSavedViews(
+    "sessions",
+    workspaceId,
+    canViewSessions === true
+  )
+  const runViews = useSavedViews("runs", workspaceId, canViewWorkflows === true)
+  const activeSessionViewId = pathname?.startsWith(`${basePath}/sessions`)
+    ? (searchParams?.get(SAVED_VIEW_PARAM) ?? null)
+    : null
+  const activeRunViewId = pathname?.startsWith(`${basePath}/runs`)
+    ? (searchParams?.get(SAVED_VIEW_PARAM) ?? null)
+    : null
+  const sessionViewItems = useMemo(
+    () =>
+      sessionViews.pinned.map((view) => ({
+        title: view.name,
+        url: `${basePath}/sessions?${new URLSearchParams({ [SAVED_VIEW_PARAM]: view.id })}`,
+        isActive: activeSessionViewId === view.id,
+      })),
+    [sessionViews.pinned, basePath, activeSessionViewId]
+  )
+  const runViewItems = useMemo(
+    () =>
+      runViews.pinned.map((view) => ({
+        title: view.name,
+        url: `${basePath}/runs?${new URLSearchParams({ [SAVED_VIEW_PARAM]: view.id })}`,
+        isActive: activeRunViewId === view.id,
+      })),
+    [runViews.pinned, basePath, activeRunViewId]
+  )
   const { data: pendingApprovalsCount = 0 } = usePendingApprovalsCount(
     workspaceId,
     {
-      enabled: canViewInbox === true,
+      enabled: canViewSessions === true,
     }
   )
 
@@ -341,6 +378,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         visible:
           formsVisible && canReadForms === true && canBuildForms === true,
       },
+      {
+        title: "Triggers",
+        url: `${basePath}/triggers`,
+        icon: ZapIcon,
+        isActive: pathname?.startsWith(`${basePath}/triggers`),
+        visible: triggersVisible,
+      },
     ],
     [
       basePath,
@@ -349,6 +393,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       formsVisible,
       canReadForms,
       canBuildForms,
+      triggersVisible,
       canViewCases,
       caseViewItems,
       activeCaseViewId,
@@ -403,6 +448,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         isActive: pathname?.startsWith(`${basePath}/actions`),
         visible: canViewActions === true,
       },
+      {
+        title: "Response",
+        url: `${basePath}/response-actions`,
+        icon: ListChecksIcon,
+        isActive: pathname?.startsWith(`${basePath}/response-actions`),
+        visible: canViewCases === true,
+      },
     ],
     [
       basePath,
@@ -412,6 +464,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       canViewSecrets,
       canViewIntegrations,
       canViewActions,
+      canViewCases,
     ]
   )
 
@@ -420,15 +473,21 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       title: "Runs",
       url: `${basePath}/runs`,
       icon: ListVideoIcon,
-      isActive: pathname?.startsWith(`${basePath}/runs`),
+      isActive:
+        pathname?.startsWith(`${basePath}/runs`) &&
+        !runViewItems.some((item) => item.isActive),
       visible: canViewWorkflows === true,
+      items: runViewItems.length > 0 ? runViewItems : undefined,
     },
     {
-      title: "Inbox",
-      url: `${basePath}/inbox`,
+      title: "Sessions",
+      url: `${basePath}/sessions`,
       icon: ListChecksIcon,
-      isActive: pathname?.startsWith(`${basePath}/inbox`),
-      visible: canViewInbox === true,
+      isActive:
+        pathname?.startsWith(`${basePath}/sessions`) &&
+        !sessionViewItems.some((item) => item.isActive),
+      visible: canViewSessions === true,
+      items: sessionViewItems.length > 0 ? sessionViewItems : undefined,
       badgeCount: pendingApprovalsCount,
       badgeLabel: `${pendingApprovalsCount} pending approval${pendingApprovalsCount === 1 ? "" : "s"}`,
     },
@@ -479,6 +538,22 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                             >
                               {formatPendingApprovalCount(item.badgeCount)}
                             </SidebarMenuBadge>
+                          ) : null}
+                          {item.items ? (
+                            <SidebarMenuSub>
+                              {item.items.map((subItem) => (
+                                <SidebarMenuSubItem key={subItem.url}>
+                                  <SidebarMenuSubButton
+                                    asChild
+                                    isActive={subItem.isActive}
+                                  >
+                                    <Link href={subItem.url}>
+                                      <span>{subItem.title}</span>
+                                    </Link>
+                                  </SidebarMenuSubButton>
+                                </SidebarMenuSubItem>
+                              ))}
+                            </SidebarMenuSub>
                           ) : null}
                         </SidebarMenuItem>
                       ))}

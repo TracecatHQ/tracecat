@@ -11,6 +11,7 @@ from tracecat.agent.schemas import RunAgentArgs
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.agent.types import DeferredToolApprovalResult
 from tracecat.auth.types import Role
+from tracecat.triggers.chain import TriggerChain
 
 
 class AgentWorkflowArgs(BaseModel):
@@ -49,6 +50,24 @@ class AgentWorkflowArgs(BaseModel):
     continue_existing_session: bool = Field(
         default=False,
         description=("If true, session_id is caller-supplied and must already exist."),
+    )
+    prompt_run_id: uuid.UUID | None = Field(
+        default=None,
+        description="The run that first sent a retried prompt; None for a new message.",
+    )
+    trigger_chain: TriggerChain = Field(
+        default_factory=list,
+        description=(
+            "The calling workflow run's trigger chain, set on a session the "
+            "turn creates. Empty for chat turns."
+        ),
+    )
+    source_wf_exec_id: str | None = Field(
+        default=None,
+        description=(
+            "Execution ID of the calling workflow run, recorded on the session. "
+            "None for chat turns."
+        ),
     )
 
 

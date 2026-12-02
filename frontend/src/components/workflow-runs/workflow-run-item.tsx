@@ -7,6 +7,7 @@ import {
   CircleCheck,
   CircleDot,
   CircleHelpIcon,
+  Clock3,
   FlagTriangleRight,
 } from "lucide-react"
 import Link from "next/link"
@@ -45,6 +46,47 @@ import { parseExecutionId } from "@/lib/event-history"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
+/** Optional columns of a run row, in display order. */
+export const RUN_COLUMN_IDS = [
+  "alias",
+  "trigger",
+  "start_time",
+  "close_time",
+  "duration",
+] as const
+export type RunColumnId = (typeof RUN_COLUMN_IDS)[number]
+
+/** Keep only known run columns, in display order. */
+export function normalizeRunColumns(
+  columns: readonly string[] | null | undefined
+): RunColumnId[] {
+  if (!columns) return [...RUN_COLUMN_IDS]
+  return RUN_COLUMN_IDS.filter((column) => columns.includes(column))
+}
+
+const TRIGGER_LABELS: Record<string, string> = {
+  manual: "Manual",
+  scheduled: "Schedule",
+  webhook: "Webhook",
+  case: "Case",
+}
+
+function getDurationLabel(run: WorkflowRunReadMinimal): string | null {
+  if (!run.close_time) return null
+  const seconds = Math.max(
+    0,
+    Math.round(
+      (new Date(run.close_time).getTime() -
+        new Date(run.start_time).getTime()) /
+        1000
+    )
+  )
+  if (Number.isNaN(seconds)) return null
+  if (seconds < 60) return `${seconds}s`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
+}
+
 interface WorkflowRunItemProps {
   run: WorkflowRunReadMinimal
   checked: boolean
@@ -52,6 +94,8 @@ interface WorkflowRunItemProps {
   onCancel: (executionId: string) => void
   onTerminate: (executionId: string) => void
   onReset: (executionId: string) => void
+  /** Optional columns to show. Defaults to all. */
+  columns?: readonly RunColumnId[]
 }
 
 const SUPPORTED_STATUS_ICONS = new Set<WorkflowExecutionReadMinimal["status"]>([
@@ -79,7 +123,9 @@ export function WorkflowRunItem({
   onCancel,
   onTerminate,
   onReset,
+  columns = RUN_COLUMN_IDS,
 }: WorkflowRunItemProps) {
+  const durationLabel = getDurationLabel(run)
   const router = useRouter()
   const workspaceId = useWorkspaceId()
   const [terminateConfirmOpen, setTerminateConfirmOpen] = useState(false)
@@ -110,7 +156,7 @@ export function WorkflowRunItem({
   return (
     <div
       className={cn(
-        "group/item -ml-[18px] flex w-[calc(100%+18px)] items-center gap-2 py-2 pl-3 pr-3 text-left transition-colors",
+        "group/item flex w-full items-center gap-2 border-b border-border/50 py-2 pl-3 pr-3 text-left transition-colors",
         "hover:bg-muted/50",
         checked && "bg-muted/30",
         detailPath && "cursor-pointer"
@@ -155,7 +201,7 @@ export function WorkflowRunItem({
                   <span className="truncate text-xs font-medium">
                     {run.workflow_title ?? "Unknown workflow"}
                   </span>
-                  {run.workflow_alias ? (
+                  {run.workflow_alias && columns.includes("alias") ? (
                     <span className="truncate text-[10px] text-muted-foreground">
                       @{run.workflow_alias}
                     </span>
@@ -171,7 +217,7 @@ export function WorkflowRunItem({
               <span className="truncate text-xs font-medium">
                 {run.workflow_title ?? "Unknown workflow"}
               </span>
-              {run.workflow_alias ? (
+              {run.workflow_alias && columns.includes("alias") ? (
                 <span className="truncate text-[10px] text-muted-foreground">
                   @{run.workflow_alias}
                 </span>
@@ -181,21 +227,40 @@ export function WorkflowRunItem({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Badge
-                variant="secondary"
-                className="h-5 cursor-default px-2 text-[10px] font-normal"
-              >
-                <FlagTriangleRight className="mr-1 size-3" />
-                {getRelativeDateLabel(run.start_time)}
-              </Badge>
-            </TooltipTrigger>
-            <TooltipContent>
-              Started {format(new Date(run.start_time), "PPpp")}
-            </TooltipContent>
-          </Tooltip>
-          {run.close_time ? (
+          {columns.includes("trigger") && (
+            <Badge
+              variant="secondary"
+              className="h-5 px-2 text-[10px] font-normal"
+            >
+              {TRIGGER_LABELS[run.trigger_type] ?? run.trigger_type}
+            </Badge>
+          )}
+          {columns.includes("duration") && durationLabel && (
+            <Badge
+              variant="secondary"
+              className="h-5 px-2 text-[10px] font-normal"
+            >
+              <Clock3 className="mr-1 size-3" />
+              {durationLabel}
+            </Badge>
+          )}
+          {columns.includes("start_time") && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Badge
+                  variant="secondary"
+                  className="h-5 cursor-default px-2 text-[10px] font-normal"
+                >
+                  <FlagTriangleRight className="mr-1 size-3" />
+                  {getRelativeDateLabel(run.start_time)}
+                </Badge>
+              </TooltipTrigger>
+              <TooltipContent>
+                Started {format(new Date(run.start_time), "PPpp")}
+              </TooltipContent>
+            </Tooltip>
+          )}
+          {!columns.includes("close_time") ? null : run.close_time ? (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Badge

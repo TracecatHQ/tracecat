@@ -75,6 +75,7 @@ from tracecat.logger import logger
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.storage.object import CollectionObject, InlineObject, StoredObject
 from tracecat.temporal.codec import decode_payloads
+from tracecat.triggers.chain import TriggerChain
 from tracecat.workflow.actions.schemas import ActionControlFlow
 from tracecat.workflow.executions.enums import (
     ExecutionType,
@@ -967,6 +968,13 @@ class DSLRunArgs(BaseModel):
             "Matching root-scope actions use these instead of executing."
         ),
     )
+    trigger_chain: TriggerChain = Field(
+        default_factory=list,
+        description=(
+            "The triggers that led to this run, oldest first. Read only for a "
+            "run without a parent; a child run takes its parent's chain."
+        ),
+    )
 
     @field_validator("wf_id", mode="before")
     @classmethod
@@ -1499,6 +1507,13 @@ RETRY_POLICIES = {
     "activity:fail_fast": RetryPolicy(
         # XXX: Do not set max attempts to 0, it will default to unlimited
         maximum_attempts=1,
+        non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
+    ),
+    "activity:retry_idempotent": RetryPolicy(
+        # Retry transient failures (worker OOMKill/timeout, storage transport
+        # errors) for pure/idempotent DSL activities while failing fast on
+        # user/expression/validation errors.
+        maximum_attempts=3,
         non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
     ),
     "activity:fail_slow": RetryPolicy(maximum_attempts=6),

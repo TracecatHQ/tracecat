@@ -14,6 +14,7 @@ from typing import Any, cast
 import orjson
 import temporalio.api.enums.v1
 from pydantic import BaseModel, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.api.common.v1 import message_pb2
 from temporalio.api.enums.v1 import EventType, PendingActivityState, ResetReapplyType
 from temporalio.api.history.v1 import HistoryEvent
@@ -31,6 +32,12 @@ from temporalio.exceptions import TerminatedError, WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat import config
+from tracecat.admission.pacing import UNPACED, StartPacer, StartSlot
+from tracecat.admission.types import (
+    NotAdmitted,
+    NotAdmittedReason,
+    parse_not_admitted,
+)
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.types import Role
 from tracecat.contexts import ctx_role
@@ -46,7 +53,7 @@ from tracecat.dsl.schemas import (
 )
 from tracecat.dsl.types import Task
 from tracecat.dsl.workflow import DSLWorkflow
-from tracecat.identifiers import UserID, WorkspaceID
+from tracecat.identifiers import ScheduleUUID, UserID, WorkspaceID
 from tracecat.identifiers.workflow import (
     WorkflowExecutionID,
     WorkflowID,
@@ -68,10 +75,13 @@ from tracecat.storage.object import (
     get_object_storage,
     retrieve_stored_object,
 )
+from tracecat.temporal.fairness import org_priority
+from tracecat.triggers.chain import TRIGGER_CHAIN_MAX_LENGTH, TriggerChainTooLongError
 from tracecat.workflow.executions.common import (
     HISTORY_TO_WF_EVENT_TYPE,
     build_query,
     extract_first,
+    get_not_admitted,
     get_result,
     get_source_event_id,
     get_stored_result,
@@ -80,6 +90,7 @@ from tracecat.workflow.executions.common import (
     is_scheduled_event,
     is_start_event,
     is_unreadable_temporal_payload,
+    schedules_executor_action,
     unwrap_action_result,
 )
 from tracecat.workflow.executions.constants import (
@@ -113,6 +124,7 @@ from tracecat.workflow.executions.schemas import (
     WorkflowExecutionStatusFilterMode,
     WorkflowExecutionStatusLiteral,
 )
+from tracecat.workflow.executions.trigger_link import trigger_id_pairs
 from tracecat.workflow.executions.types import StartOutcome
 from tracecat.workspaces.schemas import WorkspaceSettings
 from tracecat.workspaces.service import WorkspaceService
@@ -136,6 +148,10 @@ class WorkflowExecutionResultMaskedError(PermissionError):
 
 class WorkflowExecutionNotFoundError(ValueError):
     """Raised when a workflow execution is not visible in the current workspace."""
+
+
+class WorkflowStartTimeoutError(TimeoutError):
+    """Temporal didn't answer a workflow start in time; the run may exist."""
 
 
 @dataclass(frozen=True)
@@ -254,12 +270,45 @@ async def _task_result_from_completed_event(event: HistoryEvent) -> TaskResult:
             return TaskResult.from_result(await get_result(event))
 
 
+def _not_admitted_failure(not_admitted: NotAdmitted) -> EventFailure:
+    """Describe an activity whose earlier attempts failed and last was not admitted."""
+    match not_admitted.reason:
+        case NotAdmittedReason.AT_LIMIT:
+            why = (
+                "the organization was at its action limit "
+                f"({not_admitted.in_use}/{not_admitted.limit} in use)"
+            )
+        case NotAdmittedReason.LIMIT_UNAVAILABLE:
+            why = "the organization's action limit couldn't be read"
+        case _:
+            why = "the executor deferred it while busy"
+    return EventFailure(
+        message=(
+            f"Attempt {not_admitted.attempt} was not admitted: {why}. "
+            "Earlier attempts failed."
+        )
+    )
+
+
 class WorkflowExecutionsService:
     """Workflow executions service."""
 
-    def __init__(self, client: Client, role: Role | None = None):
+    def __init__(
+        self,
+        client: Client,
+        role: Role | None = None,
+        *,
+        session: AsyncSession | None = None,
+    ):
         self.role = role or ctx_role.get()
         self._client = client
+        self.session = session
+        """The caller's session, reused for the workspace-settings read and by
+        ``@audit_log`` for attempt and success events.
+
+        The caller keeps it open across every awaited call on this service.
+        ``None`` opens a short session per read, as before.
+        """
         self.logger = logger.bind(service="workflow_executions")
         # Loaded on first dispatch; batched dispatches (NDJSON webhooks) reuse it.
         self._workspace_settings: WorkspaceSettings | None = None
@@ -288,10 +337,23 @@ class WorkflowExecutionsService:
         return str(cause) or current.__class__.__name__
 
     @staticmethod
-    async def connect(role: Role | None = None) -> WorkflowExecutionsService:
-        """Initialize and connect to the service."""
+    async def connect(
+        role: Role | None = None, *, session: AsyncSession | None = None
+    ) -> WorkflowExecutionsService:
+        """Initialize and connect to the service.
+
+        Args:
+            role: The role to act as. Falls back to ``ctx_role``.
+            session: An open session to reuse instead of opening new ones, so a
+                request that already holds a connection holds only that one.
+                The workspace settings are read on it here, so starts that run
+                after the caller returns (``*_nowait``) never touch it.
+        """
         client = await get_temporal_client()
-        return WorkflowExecutionsService(client=client, role=role)
+        service = WorkflowExecutionsService(client=client, role=role, session=session)
+        if session is not None:
+            await service._get_workspace_settings()
+        return service
 
     def _handle_background_task_exception(self, task: asyncio.Task[Any]) -> None:
         """Handle exceptions from background workflow execution tasks."""
@@ -314,7 +376,9 @@ class WorkflowExecutionsService:
         if self._workspace_settings_loaded:
             return self._workspace_settings
         if self.role is not None and (ws_id := self.role.workspace_id) is not None:
-            async with WorkspaceService.with_session(role=self.role) as ws_svc:
+            async with WorkspaceService.with_session(
+                role=self.role, session=self.session
+            ) as ws_svc:
                 workspace = await ws_svc.get_workspace(ws_id)
                 if workspace and isinstance(workspace.settings, dict):
                     self._workspace_settings = workspace.settings
@@ -501,9 +565,15 @@ class WorkflowExecutionsService:
         duration_lte_seconds: int | None = None,
         relation: WorkflowExecutionRelationFilter = WorkflowExecutionRelationFilter.ALL,
         correlation_id: str | None = None,
+        trigger_id: uuid.UUID | None = None,
+        scheduled_by: ScheduleUUID | None = None,
+        workflow_types: set[str] | None = None,
     ) -> WorkflowExecutionsPage:
         query = build_query(
             correlation_id=correlation_id,
+            trigger_id=trigger_id,
+            scheduled_by=scheduled_by,
+            workflow_types=workflow_types,
             workflow_id=workflow_id,
             trigger_types=trigger_types,
             triggered_by_user_id=triggered_by_user_id,
@@ -686,6 +756,8 @@ class WorkflowExecutionsService:
         id2event: OrderedDict[int, WorkflowExecutionEventCompact] = OrderedDict()
         # Map of activity ID to compact event
         activity2eventid: dict[str, int] = {}
+        # Scheduled event IDs of execute_action_activity, the only source of not-admitted answers.
+        executor_sources: set[int] = set()
         fixed_results: dict[str, FixedActionResult] = {}
         fixed_action_names: dict[str, str] = {}
 
@@ -712,6 +784,8 @@ class WorkflowExecutionsService:
                         event.activity_task_scheduled_event_attributes.activity_id
                     )
                     activity2eventid[activity_id] = event.event_id
+                    if schedules_executor_action(event):
+                        executor_sources.add(event.event_id)
             elif event.event_type is EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
                 attrs = event.workflow_execution_started_event_attributes
                 run_args_data = await extract_first(attrs.input)
@@ -804,8 +878,24 @@ class WorkflowExecutionsService:
                 if is_start_event(event):
                     source.start_time = event.event_time.ToDatetime(datetime.UTC)
                 if is_close_event(event):
+                    if source_id in executor_sources:
+                        raw_result = await get_result(event, detect_not_admitted=True)
+                    else:
+                        raw_result = await get_result(event)
+                    if isinstance(raw_result, NotAdmitted):
+                        if raw_result.attempt == 1:
+                            # The executor was at the org's limit and this
+                            # activity ran nothing; the workflow dispatches again.
+                            del id2event[source_id]
+                            continue
+                        # Earlier attempts of this activity ran and failed; the
+                        # last one was not admitted. Show it as failed, never as
+                        # an older success.
+                        source.status = WorkflowExecutionEventStatus.FAILED
+                        source.close_time = event.event_time.ToDatetime(datetime.UTC)
+                        source.action_error = _not_admitted_failure(raw_result)
+                        continue
                     source.close_time = event.event_time.ToDatetime(datetime.UTC)
-                    raw_result = await get_result(event)
                     source.action_result = _sanitize_action_result(
                         source.should_mask_output, raw_result
                     )
@@ -958,6 +1048,9 @@ class WorkflowExecutionsService:
         wf_id, _ = exec_id_to_parts(wf_exec_id)
         handle = self.handle(wf_exec_id)
         scheduled: dict[int, WorkflowExecutionEventCompact] = {}
+        executor_scheduled: set[int] = set()
+        # What each executor attempt replaced in ``latest``, to undo a not-admitted bounce.
+        superseded: dict[int, tuple[int, RerunSourceAction] | None] = {}
         latest: dict[str, tuple[int, RerunSourceAction]] = {}
         action_names: dict[str, str] = {}
         inherited: dict[str, FixedActionResult] = {}
@@ -994,11 +1087,15 @@ class WorkflowExecutionsService:
                     continue
                 ref = source.action_ref
                 scheduled[event.event_id] = source
+                if schedules_executor_action(event):
+                    executor_scheduled.add(event.event_id)
                 reason = (
                     "Detached child workflows always run."
                     if source.status == WorkflowExecutionEventStatus.DETACHED
                     else "Did not succeed in the source run."
                 )
+                if event.event_id in executor_scheduled:
+                    superseded[event.event_id] = latest.get(ref)
                 latest[ref] = (
                     event.event_id,
                     RerunSourceAction(
@@ -1015,6 +1112,19 @@ class WorkflowExecutionsService:
                     continue
                 entry = latest.get(source.action_ref)
                 if entry is None or entry[0] != source_id:
+                    continue
+                if source_id in executor_scheduled and (
+                    not_admitted := await get_not_admitted(event)
+                ):
+                    # The executor was at the org's limit. If this was the
+                    # activity's first attempt it ran nothing, so the execution
+                    # before it still decides the outcome. A later attempt
+                    # means earlier attempts of this activity ran and failed:
+                    # keep it as the latest, with nothing to reuse.
+                    if not_admitted.attempt == 1 and (
+                        previous := superseded.get(source_id)
+                    ):
+                        latest[source.action_ref] = previous
                     continue
                 entry[1].fixed = FixedActionResult(
                     result=await _task_result_from_completed_event(event),
@@ -1249,6 +1359,10 @@ class WorkflowExecutionsService:
         )
         event_group_names: dict[int, EventGroup | None] = {}
         events: list[WorkflowExecutionEvent] = []
+        # Scheduled/started event IDs of attempts the executor did not admit.
+        not_admitted_event_ids: set[int] = set()
+        # Scheduled event IDs of execute_action_activity, the only source of not-admitted answers.
+        executor_scheduled: set[int] = set()
         for event in history.events:
             match event.event_type:
                 # === Child Workflow Execution Events ===
@@ -1402,6 +1516,8 @@ class WorkflowExecutionsService:
                     if not (group := await EventGroup.from_scheduled_activity(event)):
                         continue
                     event_group_names[event.event_id] = group
+                    if schedules_executor_action(event):
+                        executor_scheduled.add(event.event_id)
                     events.append(
                         WorkflowExecutionEvent(
                             event_id=event.event_id,
@@ -1438,6 +1554,18 @@ class WorkflowExecutionsService:
                     raw_result = await extract_first(
                         event.activity_task_completed_event_attributes.result
                     )
+                    if (
+                        gparent_event_id in executor_scheduled
+                        and (not_admitted := parse_not_admitted(raw_result))
+                        and not_admitted.attempt == 1
+                    ):
+                        # The executor ran nothing in this activity; hide it.
+                        # Later attempts keep their events: earlier ones ran.
+                        not_admitted_event_ids.add(gparent_event_id)
+                        not_admitted_event_ids.add(
+                            event.activity_task_completed_event_attributes.started_event_id
+                        )
+                        continue
                     result = _sanitize_action_result(
                         group.should_mask_output,
                         raw_result,
@@ -1485,7 +1613,12 @@ class WorkflowExecutionsService:
                 # === Workflow Execution Signal Events ===
                 case EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED:
                     attrs = event.workflow_execution_signaled_event_attributes
-                    result = await extract_first(attrs.input)
+                    # Some signals carry no payload (the admission wake).
+                    result = (
+                        await extract_first(attrs.input)
+                        if attrs.input.payloads
+                        else None
+                    )
                     events.append(
                         WorkflowExecutionEvent(
                             event_id=event.event_id,
@@ -1497,6 +1630,8 @@ class WorkflowExecutionsService:
                     )
                 case _:
                     logger.trace("Unhandled event type", event_type=event.event_type)
+        if not_admitted_event_ids:
+            events = [e for e in events if e.event_id not in not_admitted_event_ids]
         return events
 
     async def iter_list_workflow_execution_event_history(
@@ -1525,6 +1660,8 @@ class WorkflowExecutionsService:
         registry_lock: RegistryLock | None = None,
         memo: dict[str, Any] | None = None,
         correlation_id: str | None = None,
+        trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
         """Create a new workflow execution.
 
@@ -1534,6 +1671,10 @@ class WorkflowExecutionsService:
             memo: Optional memo dict to store with the workflow execution.
                   Useful for correlation (e.g., parent_wf_exec_id).
             correlation_id: Optional `TracecatCorrelationId` search attribute value.
+            trigger_id: The trigger row that started the run, set as
+                  ``TracecatTriggerId`` once the namespace has it.
+            trigger_chain: The run's trigger chain (``tracecat.triggers.chain``);
+                  empty when no trigger led to the run.
         """
         wf_exec_id = generate_exec_id(wf_id)
         coro = self._start_workflow(
@@ -1547,6 +1688,8 @@ class WorkflowExecutionsService:
             trigger_inputs=payload,
             execution_type=ExecutionType.PUBLISHED,
             correlation_id=correlation_id,
+            trigger_id=trigger_id,
+            trigger_chain=trigger_chain,
         )
         task = asyncio.ensure_future(coro)
         task.add_done_callback(self._handle_background_task_exception)
@@ -1570,8 +1713,18 @@ class WorkflowExecutionsService:
         memo: dict[str, Any] | None = None,
         fixed_action_results: dict[str, FixedActionResult] | None = None,
         correlation_id: str | None = None,
+        trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
+        execution_timeout: datetime.timedelta | None = None,
     ) -> WorkflowExecutionCreateResponse:
-        """Create a workflow execution and wait until Temporal acknowledges start."""
+        """Create a workflow execution and wait until Temporal acknowledges start.
+
+        ``trigger_id`` is the trigger row that started the run, set as
+        ``TracecatTriggerId`` once the namespace has it. ``trigger_chain`` is
+        the run's trigger chain (``tracecat.triggers.chain``), the firing
+        trigger last; empty when no trigger led to the run.
+        ``execution_timeout`` overrides the workflow's own timeout setting.
+        """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
 
@@ -1587,6 +1740,9 @@ class WorkflowExecutionsService:
             memo=memo,
             fixed_action_results=fixed_action_results,
             correlation_id=correlation_id,
+            trigger_id=trigger_id,
+            trigger_chain=trigger_chain,
+            execution_timeout=execution_timeout,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -1704,8 +1860,12 @@ class WorkflowExecutionsService:
         time_anchor: datetime.datetime | None = None,
         registry_lock: RegistryLock | None = None,
         fixed_action_results: dict[str, FixedActionResult] | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
     ) -> WorkflowExecutionCreateResponse:
-        """Create a draft workflow execution and wait until Temporal acknowledges start."""
+        """Create a draft workflow execution and wait until Temporal acknowledges start.
+
+        ``trigger_chain`` is the run's trigger chain (``tracecat.triggers.chain``).
+        """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
 
@@ -1719,6 +1879,7 @@ class WorkflowExecutionsService:
             time_anchor=time_anchor,
             registry_lock=registry_lock,
             fixed_action_results=fixed_action_results,
+            trigger_chain=trigger_chain,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -1769,6 +1930,7 @@ class WorkflowExecutionsService:
         time_anchor: datetime.datetime | None = None,
         registry_lock: RegistryLock | None = None,
         memo: dict[str, Any] | None = None,
+        trigger_id: uuid.UUID | None = None,
     ) -> WorkflowDispatchResponse:
         """Create a new workflow execution.
 
@@ -1777,6 +1939,8 @@ class WorkflowExecutionsService:
         Args:
             memo: Optional memo dict to store with the workflow execution.
                   Useful for correlation (e.g., parent_wf_exec_id).
+            trigger_id: The trigger row that started the run, set as
+                  ``TracecatTriggerId`` once the namespace has it.
         """
         if wf_exec_id is None:
             wf_exec_id = generate_exec_id(wf_id)
@@ -1790,6 +1954,7 @@ class WorkflowExecutionsService:
             time_anchor=time_anchor,
             registry_lock=registry_lock,
             memo=memo,
+            trigger_id=trigger_id,
         )
 
     async def _dispatch_workflow(
@@ -1802,6 +1967,7 @@ class WorkflowExecutionsService:
         execution_type: ExecutionType = ExecutionType.PUBLISHED,
         time_anchor: datetime.datetime | None = None,
         registry_lock: RegistryLock | None = None,
+        trigger_id: uuid.UUID | None = None,
         **kwargs: Any,
     ) -> WorkflowDispatchResponse:
         if self.role is None:
@@ -1817,6 +1983,7 @@ class WorkflowExecutionsService:
             seconds=dsl.config.timeout
         ):
             kwargs["execution_timeout"] = execution_timeout
+        start_slot = await self._reserve_start()
 
         # Mint time_anchor for webhook/manual/case/form triggers if not explicitly provided.
         # This ensures the time_anchor is baked into workflow input and survives resets.
@@ -1830,12 +1997,9 @@ class WorkflowExecutionsService:
             time_anchor = datetime.datetime.now(datetime.UTC)
 
         # Storing the trigger inputs as a StoredObject
-        trigger_inputs_ref: StoredObject | None = None
-        if trigger_inputs is not None:
-            storage = get_object_storage()
-            trigger_inputs_ref = await storage.store(
-                f"{wf_exec_id}/trigger.json", trigger_inputs
-            )
+        trigger_inputs_ref = await self._store_trigger_inputs(
+            wf_exec_id, trigger_inputs, start_slot
+        )
 
         logger.info(
             "Executing DSL workflow",
@@ -1871,7 +2035,10 @@ class WorkflowExecutionsService:
                 )
         # Add execution type search attribute
         pairs.append(execution_type.to_temporal_search_attr_pair())
+        pairs.extend(await trigger_id_pairs(self._client, trigger_id))
         search_attrs = TypedSearchAttributes(search_attributes=pairs)
+        # Apply the delay last: Temporal counts it from submission.
+        self._apply_start_delay(kwargs, start_slot.remaining_delay())
         try:
             result = await self._client.execute_workflow(
                 DSLWorkflow.run,
@@ -1888,8 +2055,13 @@ class WorkflowExecutionsService:
                 task_queue=config.TEMPORAL__CLUSTER_QUEUE,
                 retry_policy=RETRY_POLICIES["workflow:fail_fast"],
                 search_attributes=search_attrs,
+                priority=org_priority(self.role.organization_id),
                 **kwargs,
             )
+        except WorkflowAlreadyStartedError:
+            # The execution ID is taken, so this call made no run.
+            await self._refund_start(start_slot)
+            raise
         except WorkflowFailureError as e:
             if isinstance(e.cause, TerminatedError):
                 self.logger.info(
@@ -1938,6 +2110,51 @@ class WorkflowExecutionsService:
         self.logger.debug("Workflow result", result=result)
         return WorkflowDispatchResponse(wf_id=wf_id, result=result)
 
+    async def _reserve_start(self) -> StartSlot:
+        """Reserve one paced start for the role's org."""
+        if self.role is None or self.role.organization_id is None:
+            return UNPACED
+        return await StartPacer().reserve(self.role.organization_id)
+
+    async def _refund_start(self, start_slot: StartSlot) -> None:
+        """Give back the role's org a start slot that made no run."""
+        if self.role is None or self.role.organization_id is None:
+            return
+        await StartPacer().refund(self.role.organization_id, start_slot)
+
+    async def _store_trigger_inputs(
+        self,
+        wf_exec_id: WorkflowExecutionID,
+        trigger_inputs: TriggerInputs | None,
+        start_slot: StartSlot,
+    ) -> StoredObject | None:
+        """Store a start's trigger inputs; a failure gives back its start slot."""
+        if trigger_inputs is None:
+            return None
+        try:
+            return await get_object_storage().store(
+                f"{wf_exec_id}/trigger.json", trigger_inputs
+            )
+        except Exception:
+            # Nothing reached Temporal, so the start made no run.
+            await self._refund_start(start_slot)
+            raise
+
+    @staticmethod
+    def _apply_start_delay(
+        kwargs: dict[str, Any], start_delay: datetime.timedelta
+    ) -> None:
+        """Delay the run in Temporal without shortening its execution timeout.
+
+        Temporal counts the start delay against the execution timeout, so the
+        timeout grows by the delay and still measures time from the real start.
+        """
+        if not start_delay:
+            return
+        kwargs["start_delay"] = start_delay
+        if (execution_timeout := kwargs.get("execution_timeout")) is not None:
+            kwargs["execution_timeout"] = execution_timeout + start_delay
+
     async def _start_workflow(
         self,
         dsl: DSLInput,
@@ -1951,20 +2168,39 @@ class WorkflowExecutionsService:
         registry_lock: RegistryLock | None = None,
         fixed_action_results: dict[str, FixedActionResult] | None = None,
         correlation_id: str | None = None,
+        trigger_id: uuid.UUID | None = None,
+        trigger_chain: Sequence[uuid.UUID] = (),
+        execution_timeout: datetime.timedelta | None = None,
         **kwargs: Any,
     ) -> None:
+        """Start a DSL workflow run, paced by the org's start rate.
+
+        ``execution_timeout``, when given, replaces the timeout the workspace
+        settings and the workflow's own setting resolve to; a zero timedelta
+        means no execution timeout, as a schedule's zero timeout does.
+        """
         if self.role is None:
             raise ValueError("Role is required to dispatch a workflow")
+        # Refuse before reserving a start slot or storing the inputs.
+        if len(trigger_chain) > TRIGGER_CHAIN_MAX_LENGTH:
+            raise TriggerChainTooLongError(
+                f"A trigger chain holds at most {TRIGGER_CHAIN_MAX_LENGTH} triggers"
+            )
         if rpc_timeout := config.TEMPORAL__CLIENT_RPC_TIMEOUT:
             kwargs["rpc_timeout"] = datetime.timedelta(seconds=float(rpc_timeout))
         if task_timeout := config.TEMPORAL__TASK_TIMEOUT:
             kwargs.setdefault(
                 "task_timeout", datetime.timedelta(seconds=float(task_timeout))
             )
-        if execution_timeout := await self._resolve_execution_timeout(
-            seconds=dsl.config.timeout
-        ):
+        if execution_timeout is not None and execution_timeout < datetime.timedelta(0):
+            raise ValueError("An execution timeout can't be negative")
+        if execution_timeout is None:
+            execution_timeout = await self._resolve_execution_timeout(
+                seconds=dsl.config.timeout
+            )
+        if execution_timeout:
             kwargs["execution_timeout"] = execution_timeout
+        start_slot = await self._reserve_start()
 
         if time_anchor is None and trigger_type in (
             TriggerType.WEBHOOK,
@@ -1974,12 +2210,9 @@ class WorkflowExecutionsService:
         ):
             time_anchor = datetime.datetime.now(datetime.UTC)
 
-        trigger_inputs_ref: StoredObject | None = None
-        if trigger_inputs is not None:
-            storage = get_object_storage()
-            trigger_inputs_ref = await storage.store(
-                f"{wf_exec_id}/trigger.json", trigger_inputs
-            )
+        trigger_inputs_ref = await self._store_trigger_inputs(
+            wf_exec_id, trigger_inputs, start_slot
+        )
 
         try:
             dispatch_timeout_seconds = float(config.TEMPORAL__CLIENT_RPC_TIMEOUT)
@@ -2032,7 +2265,10 @@ class WorkflowExecutionsService:
         pairs.append(execution_type.to_temporal_search_attr_pair())
         if correlation_id is not None:
             pairs.append(TemporalSearchAttr.CORRELATION_ID.create_pair(correlation_id))
+        pairs.extend(await trigger_id_pairs(self._client, trigger_id))
         search_attrs = TypedSearchAttributes(search_attributes=pairs)
+        # Apply the delay last: Temporal counts it from submission.
+        self._apply_start_delay(kwargs, start_slot.remaining_delay())
 
         try:
             await asyncio.wait_for(
@@ -2047,6 +2283,7 @@ class WorkflowExecutionsService:
                         time_anchor=time_anchor,
                         registry_lock=registry_lock,
                         fixed_action_results=fixed_action_results or {},
+                        trigger_chain=list(trigger_chain),
                     ),
                     id=wf_exec_id,
                     task_queue=config.TEMPORAL__CLUSTER_QUEUE,
@@ -2055,10 +2292,17 @@ class WorkflowExecutionsService:
                     id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
                     retry_policy=RETRY_POLICIES["workflow:fail_fast"],
                     search_attributes=search_attrs,
+                    priority=org_priority(self.role.organization_id),
                     **kwargs,
                 ),
                 timeout=start_timeout,
             )
+        except WorkflowAlreadyStartedError:
+            # A retried start with a fixed execution ID made no new run, so
+            # it gives its pacing slot back. Otherwise retries of runs that
+            # already started would use up the org's rate.
+            await self._refund_start(start_slot)
+            raise
         except TimeoutError as e:
             self.logger.error(
                 "Timed out while dispatching workflow start",
@@ -2067,7 +2311,7 @@ class WorkflowExecutionsService:
                 timeout_seconds=start_timeout,
                 error=str(e),
             )
-            raise TimeoutError(
+            raise WorkflowStartTimeoutError(
                 "Timed out while dispatching workflow to Temporal. "
                 "Verify Temporal reachability, namespace, and worker availability."
             ) from e

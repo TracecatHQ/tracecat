@@ -56,6 +56,7 @@ from tracecat.db.models import (
     CaseTag,
     CaseTrigger,
     CaseTriggerOutbox,
+    Trigger,
     Workflow,
     Workspace,
 )
@@ -285,6 +286,7 @@ async def _add_picked_comment(
     picked = await _add_trigger(
         session, role, event_types=["comment_created"], status="offline"
     )
+    assert picked.workflow_id is not None
     exec_id = generate_exec_id(WorkflowUUID.new(picked.workflow_id))
     comment = CaseComment(
         workspace_id=case.workspace_id,
@@ -447,7 +449,19 @@ class TestOutboxDispatch:
         same run and Temporal's REJECT_DUPLICATE stops a second run.
         """
         trigger = await _add_trigger(session, svc_role, event_types=["case_updated"])
+        # The Triggers tab's row for this case trigger; its runs carry its ID.
+        trigger_row = Trigger(
+            workspace_id=trigger.workspace_id,
+            kind="case_trigger",
+            name="Case updates",
+            status="online",
+        )
+        session.add(trigger_row)
+        await session.flush()
+        trigger.trigger_id = trigger_row.id
+        await session.commit()
         event = await _add_update_event(session, svc_role, test_case)
+        assert trigger.workflow_id is not None
         expected_exec_id = case_trigger_exec_id(event.id, trigger.workflow_id)
 
         start = AsyncMock()
@@ -457,6 +471,8 @@ class TestOutboxDispatch:
         assert start.await_count == 1
         assert start.await_args is not None
         assert start.await_args.kwargs["wf_exec_id"] == expected_exec_id
+        # Links the run to the case trigger's trigger row (TracecatTriggerId).
+        assert start.await_args.kwargs["trigger_id"] == trigger_row.id
         assert await _outbox_rows(session, test_case) == []
 
         # A crash before the delete repeats the row; the duplicate start is
@@ -726,6 +742,7 @@ class TestCommentWorkflowDispatch:
         """
         sibling = await _add_trigger(session, svc_role, event_types=["comment_created"])
         sibling_id = sibling.workflow_id
+        assert sibling_id is not None
         picked = await _add_picked_comment(session, svc_role, test_case)
 
         # The picked workflow starts; the sibling fails and keeps the row.

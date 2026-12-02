@@ -103,3 +103,23 @@ def test_parse_retired_models_keeps_valid_entries_only() -> None:
     assert list(retired) == [ModelKey("openai", "gpt-5.1-codex-max")]
     assert retired[ModelKey("openai", "gpt-5.1-codex-max")].replacement == "gpt-5.6-sol"
     assert bundled.parse_retired_models({"retired": {"bad": "shape"}}) == {}
+
+
+def test_platform_catalog_includes_gpt_6_2_astra_and_sol() -> None:
+    entries = {
+        entry.model_name: entry
+        for entry in loader.get_platform_catalog_models()
+        if entry.model_provider == "openai"
+    }
+
+    assert {"gpt-6.2-astra", "gpt-6.2-sol"}.issubset(entries)
+    astra = entries["gpt-6.2-astra"].metadata
+    sol = entries["gpt-6.2-sol"].metadata
+    assert astra["input_cost_per_token"] == 8e-06
+    assert astra["output_cost_per_token"] == 4e-05
+    assert astra["cache_read_input_token_cost"] == 4e-07
+    assert sol["input_cost_per_token"] == 2e-06
+    assert sol["output_cost_per_token"] == 1e-05
+    assert sol["cache_read_input_token_cost"] == 1e-07
+    assert sol["max_input_tokens"] == 922000
+    assert sol["max_output_tokens"] == 128000

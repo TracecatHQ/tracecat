@@ -30,7 +30,11 @@ from tracecat.dsl.enums import PlatformAction
 from tracecat.dsl.schemas import ActionStatement
 from tracecat.forms.service import is_configured, stored_form_config
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.sync import PullDiagnostic, serializable_validation_errors
+from tracecat.sync import (
+    PullDiagnostic,
+    serializable_validation_errors,
+    validation_summary,
+)
 from tracecat.workflow.case_triggers.schemas import is_case_trigger_configured
 from tracecat.workflow.store.schemas import (
     RemoteCaseTrigger,
@@ -487,7 +491,7 @@ def parse_workflow_spec(
             workflow_path=path,
             workflow_title=workflow_title,
             error_type="validation",
-            message=f"Validation error: {str(e)}",
+            message=validation_summary(e),
             details={
                 "validation_errors": serializable_validation_errors(
                     [

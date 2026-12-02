@@ -799,3 +799,112 @@ def test_background_worker_shared_settings_match_other_services(
         assert value is not None, service
         values.append(value[1])
     assert len(set(values)) == 1, values
+
+
+def test_managed_sns_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = (
+        "TRACECAT__MANAGED_SNS_ENABLED",
+        "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+        "TRACECAT__MANAGED_SNS_TOPIC_PREFIX",
+        "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE",
+    )
+    try:
+        with monkeypatch.context() as env:
+            for name in names:
+                env.delenv(name, raising=False)
+            reloaded = importlib.reload(tracecat_config)
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is False
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == ()
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "tracecat-ingest-"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 25
+
+        with monkeypatch.context() as env:
+            for name in names:
+                env.setenv(name, "   ")
+            reloaded = importlib.reload(tracecat_config)
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is False
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == ()
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "tracecat-ingest-"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 25
+    finally:
+        importlib.reload(tracecat_config)
+
+
+def test_managed_sns_config_parses_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_ENABLED", "true")
+            env.setenv(
+                "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS",
+                " US-EAST-1 , eu-west-1, us-east-1, ",
+            )
+            env.setenv("TRACECAT__MANAGED_SNS_TOPIC_PREFIX", " custom_ingest-1 ")
+            env.setenv("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", " 50 ")
+
+            reloaded = importlib.reload(tracecat_config)
+
+            assert reloaded.TRACECAT__MANAGED_SNS_ENABLED is True
+            assert reloaded.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS == (
+                "us-east-1",
+                "eu-west-1",
+            )
+            assert reloaded.TRACECAT__MANAGED_SNS_TOPIC_PREFIX == "custom_ingest-1"
+            assert reloaded.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE == 50
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize(
+    "raw_regions",
+    ["*", "us-east", "us_east_1", "us-east-1,invalid", "us-east-1:*"],
+)
+def test_managed_sns_allowed_regions_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_regions: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", raw_regions)
+            with pytest.raises(
+                ValueError, match="TRACECAT__MANAGED_SNS_ALLOWED_REGIONS"
+            ):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize(
+    "raw_prefix",
+    [
+        "a",
+        "short",
+        "*",
+        "tracecat-*",
+        "tracecat:ingest",
+        "-leading",
+        "prefix.fifo",
+        "a" * 65,
+    ],
+)
+def test_managed_sns_topic_prefix_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_prefix: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_TOPIC_PREFIX", raw_prefix)
+            with pytest.raises(ValueError, match="TRACECAT__MANAGED_SNS_TOPIC_PREFIX"):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)
+
+
+@pytest.mark.parametrize("raw_cap", ["0", "-1", "not-an-int", "1.5"])
+def test_managed_sns_max_sources_rejects_invalid_values(
+    monkeypatch: pytest.MonkeyPatch, raw_cap: str
+) -> None:
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", raw_cap)
+            with pytest.raises(ValueError):
+                importlib.reload(tracecat_config)
+    finally:
+        importlib.reload(tracecat_config)

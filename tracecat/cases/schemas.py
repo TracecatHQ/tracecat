@@ -4,9 +4,8 @@ import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-import sqlalchemy as sa
 from pydantic import (
     AfterValidator,
     Field,
@@ -31,6 +30,7 @@ from tracecat.cases.enums import (
     CaseSeverity,
     CaseStatus,
     CaseTaskStatus,
+    CaseVerdict,
     MentionTargetType,
 )
 from tracecat.cases.rows.schemas import CaseTableRowRead
@@ -40,6 +40,7 @@ from tracecat.custom_fields.schemas import (
     CustomFieldCreate,
     CustomFieldUpdate,
 )
+from tracecat.custom_fields.types import CustomFieldColumn
 from tracecat.identifiers.workflow import (
     AnyWorkflowID,
     WorkflowIDShort,
@@ -153,6 +154,7 @@ class CaseReadMinimal(Schema):
     status: CaseStatus
     priority: CasePriority
     severity: CaseSeverity
+    verdict: CaseVerdict | None = None
     assignee: UserRead | None = None
     tags: list[CaseTagRead] = Field(default_factory=list)
     dropdown_values: list[CaseDropdownValueRead]
@@ -177,8 +179,29 @@ class CaseStatusGroupCounts(Schema):
 
 
 class CaseSearchAggregateRead(Schema):
-    total: int
-    status_groups: CaseStatusGroupCounts
+    total: int = Field(
+        description=(
+            "Number of matching cases. When capped is true, more cases match "
+            "and this is the cap."
+        )
+    )
+    status_groups: CaseStatusGroupCounts | None = Field(
+        description="Matching cases per status. Null when capped is true."
+    )
+    capped: bool = Field(
+        default=False,
+        description=(
+            "True when a keyword search matched more cases than the count cap "
+            "(10,000), so counting stopped there."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def per_status_counts_unless_capped(self) -> Self:
+        """A capped count has no per-status counts; an exact one has them."""
+        if self.capped != (self.status_groups is None):
+            raise ValueError("status_groups must be null exactly when capped")
+        return self
 
 
 class CaseRead(Schema):
@@ -190,6 +213,7 @@ class CaseRead(Schema):
     status: CaseStatus
     priority: CasePriority
     severity: CaseSeverity
+    verdict: CaseVerdict | None = None
     description: str
     fields: list[CaseFieldRead]
     assignee: UserRead | None = None
@@ -207,6 +231,7 @@ class CaseCreate(Schema):
     status: CaseStatus
     priority: CasePriority
     severity: CaseSeverity
+    verdict: CaseVerdict | None = None
     fields: dict[str, Any] | None = None
     # Write payload field for persisted per-case dropdown selections.
     # Search filters use the `dropdown` query parameter in routes.
@@ -225,6 +250,9 @@ class CaseUpdate(Schema):
     status: CaseStatus | None = None
     priority: CasePriority | None = None
     severity: CaseSeverity | None = None
+    verdict: CaseVerdict | None = Field(
+        default=None, description="Set to null to clear the verdict."
+    )
     fields: dict[str, Any] | None = None
     # Same persisted write payload shape as create; values here set/clear
     # dropdown selections for this case.
@@ -326,16 +354,16 @@ class CaseFieldReadMinimal(Schema):
     required_on_closure: bool = Field(default=False)
 
     @classmethod
-    def from_sa(
+    def from_column(
         cls,
-        column: sa.engine.interfaces.ReflectedColumn,
+        column: CustomFieldColumn,
         *,
         field_schema: dict[str, Any] | None = None,
     ) -> CaseFieldReadMinimal:
-        """Create a CaseFieldReadMinimal from a SQLAlchemy reflected column.
+        """Create a CaseFieldReadMinimal from a custom fields table column.
 
         Args:
-            column: The reflected column metadata from SQLAlchemy.
+            column: The column metadata read from the catalog.
             field_schema: Optional schema metadata for the field.
 
         Returns:
@@ -425,6 +453,13 @@ class CaseCommentWorkflowRead(Schema):
     workflow_id: uuid.UUID | None = None
     title: str
     alias: str | None = None
+    action_name: str | None = Field(
+        default=None,
+        description=(
+            "Registry action the comment ran instead of a workflow. Its run "
+            "has no workflow to open."
+        ),
+    )
     wf_exec_id: str | None = None
     status: CaseCommentWorkflowStatus
 
@@ -486,7 +521,14 @@ CASE_COMMENT_MAX_LENGTH = 25_000
 class CaseCommentCreate(Schema):
     content: str = Field(default=..., max_length=CASE_COMMENT_MAX_LENGTH)
     parent_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to run. It must be a response action.",
+    )
+    response_action_id: uuid.UUID | None = Field(
+        default=None,
+        description="Response action to run. Takes precedence over workflow_id.",
+    )
 
     @field_validator("content")
     @classmethod
@@ -495,8 +537,12 @@ class CaseCommentCreate(Schema):
 
     @model_validator(mode="after")
     def validate_content(self) -> CaseCommentCreate:
-        """Allow an empty body only when the comment runs a workflow."""
-        if not self.content and self.workflow_id is None:
+        """Allow an empty body only when the comment runs a response action."""
+        if (
+            not self.content
+            and self.workflow_id is None
+            and self.response_action_id is None
+        ):
             raise ValueError("Comment content cannot be blank")
         return self
 
@@ -533,6 +579,11 @@ class CaseTaskRead(Schema):
     status: CaseTaskStatus
     assignee: UserRead | None = None
     workflow_id: WorkflowIDShort | None
+    response_action_id: uuid.UUID | None = None
+    action_name: str | None = Field(
+        default=None,
+        description="Registry action the task runs, when its response action is an action.",
+    )
     default_trigger_values: dict[str, Any] | None = None
 
     @field_validator("workflow_id", mode="before")
@@ -550,7 +601,14 @@ class CaseTaskCreate(Schema):
     priority: CasePriority = Field(default=CasePriority.UNKNOWN)
     status: CaseTaskStatus = Field(default=CaseTaskStatus.TODO)
     assignee_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to attach. It must be a response action.",
+    )
+    response_action_id: uuid.UUID | None = Field(
+        default=None,
+        description="Response action to attach. Takes precedence over workflow_id.",
+    )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
 
@@ -560,7 +618,14 @@ class CaseTaskUpdate(Schema):
     priority: CasePriority | None = Field(default=None)
     status: CaseTaskStatus | None = Field(default=None)
     assignee_id: uuid.UUID | None = Field(default=None)
-    workflow_id: AnyWorkflowID | None = Field(default=None)
+    workflow_id: AnyWorkflowID | None = Field(
+        default=None,
+        description="Workflow to attach. It must be a response action.",
+    )
+    response_action_id: uuid.UUID | None = Field(
+        default=None,
+        description="Response action to attach. Takes precedence over workflow_id.",
+    )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
 
@@ -586,6 +651,7 @@ class InternalCaseData(Schema):
     priority: CasePriority
     severity: CaseSeverity
     status: CaseStatus
+    verdict: CaseVerdict | None = None
     payload: dict[str, Any] | None
     assignee_id: uuid.UUID | None
     workspace_id: uuid.UUID

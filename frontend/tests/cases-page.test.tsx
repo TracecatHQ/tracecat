@@ -56,6 +56,9 @@ jest.mock("@/hooks/use-workspace", () => ({
   useWorkspaceMembers: () => ({
     members: [],
   }),
+  useWorkspaceDetails: () => ({
+    workspace: undefined,
+  }),
 }))
 
 jest.mock("@/hooks/use-case-column-visibility", () => ({
@@ -110,6 +113,18 @@ jest.mock("@/hooks/use-case-view-state", () => ({
     visibleColumnIds: personalColumns,
     toggleColumn: togglePersonalColumn,
     resetColumns: jest.fn(),
+  }),
+  useViewLayout: ({
+    personalLayout,
+    setPersonalLayout,
+  }: {
+    personalLayout: string
+    setPersonalLayout: (layout: string) => void
+  }) => ({
+    layout: null,
+    effectiveLayout: personalLayout,
+    setLayout: setPersonalLayout,
+    resetLayout: jest.fn(),
   }),
   useCaseViewControls: () => ({
     isModified: false,

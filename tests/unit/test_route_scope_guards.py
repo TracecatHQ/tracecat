@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from tracecat.agent.catalog import router as agent_catalog_router
 from tracecat.agent.folders import router as agent_folder_router
 from tracecat.agent.preset import router as agent_preset_router
+from tracecat.agent.session import router as agent_session_router
 from tracecat.agent.skill import router as skill_router
 from tracecat.agent.skill.folders import router as skill_folder_router
 from tracecat.agent.skill.tags import definitions_router as skill_tag_definitions_router
@@ -27,7 +28,6 @@ from tracecat.contexts import ctx_role
 from tracecat.exceptions import ScopeDeniedError
 from tracecat.forms import internal_router as internal_forms_router
 from tracecat.forms import router as forms_router
-from tracecat.inbox import router as inbox_router
 from tracecat.integrations import router as integrations_router
 from tracecat.invitations import router as invitations_router
 from tracecat.organization import router as organization_router
@@ -35,6 +35,7 @@ from tracecat.registry.actions import router as registry_actions_router
 from tracecat.registry.repositories import router as registry_repos_router
 from tracecat.tables import router as tables_router
 from tracecat.tables.folders import router as table_folder_router
+from tracecat.triggers import router as triggers_router
 from tracecat.vcs import router as vcs_router
 from tracecat.workflow.executions import router as workflow_executions_router
 from tracecat.workflow.store import router as workflow_store_router
@@ -557,11 +558,13 @@ async def test_case_tag_assignment_scope_guards(
 @pytest.mark.parametrize(
     ("endpoint", "required_scope"),
     [
-        (inbox_router.get_pending_count, "inbox:read"),
-        (inbox_router.list_items, "inbox:read"),
+        (agent_session_router.get_pending_session_count, "agent:read"),
+        (agent_session_router.search_sessions, "agent:read"),
     ],
 )
-async def test_inbox_scope_guards(endpoint: AsyncEndpoint, required_scope: str) -> None:
+async def test_agent_session_search_scope_guards(
+    endpoint: AsyncEndpoint, required_scope: str
+) -> None:
     await _assert_endpoint_requires_scope(endpoint, required_scope)
 
 
@@ -570,6 +573,7 @@ async def test_inbox_scope_guards(endpoint: AsyncEndpoint, required_scope: str) 
     ("endpoint", "required_scope"),
     [
         (organization_router.get_organization_entitlements, "org:read"),
+        (organization_router.get_organization_limits, "org:read"),
     ],
 )
 async def test_organization_scope_guards(
@@ -776,6 +780,30 @@ async def test_mcp_create_scope_guards(endpoint: AsyncEndpoint) -> None:
         endpoint,
         ("integration:create", "integration:read"),
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("endpoint", "required_scopes"),
+    [
+        (triggers_router.list_event_sources, ("trigger:read",)),
+        (triggers_router.create_event_source, ("trigger:create",)),
+        (triggers_router.get_event_source, ("trigger:read",)),
+        (triggers_router.update_event_source, ("trigger:update",)),
+        (triggers_router.list_triggers, ("trigger:read",)),
+        (triggers_router.create_trigger, ("trigger:create",)),
+        (triggers_router.get_trigger, ("trigger:read",)),
+        (triggers_router.update_trigger, ("trigger:update",)),
+        (triggers_router.delete_trigger, ("trigger:delete",)),
+        (triggers_router.create_trigger_binding, ("trigger:update",)),
+        (triggers_router.update_trigger_binding, ("trigger:update",)),
+        (triggers_router.delete_trigger_binding, ("trigger:delete",)),
+    ],
+)
+async def test_trigger_scope_guards(
+    endpoint: AsyncEndpoint, required_scopes: tuple[str, ...]
+) -> None:
+    await _assert_endpoint_requires_all_scopes(endpoint, required_scopes)
 
 
 @pytest.mark.anyio

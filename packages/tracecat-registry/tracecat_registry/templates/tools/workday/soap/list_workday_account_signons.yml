@@ -1,0 +1,106 @@
+type: action
+definition:
+  title: List Workday account sign-ons
+  description: "Get sign-ons and sign-on attempts for valid Workday accounts, including sign-on time, IP address, authentication type, MFA, device, and failure details. The time range must be less than 24 hours."
+  display_group: Workday
+  doc_url: https://community.workday.com/sites/default/files/file-hosting/productionapi/Identity_Management/v47.1/Get_Workday_Account_Signons.html
+  namespace: tools.workday
+  name: list_workday_account_signons
+  secrets:
+  - type: oauth
+    provider_id: workday
+    grant_type: authorization_code
+  expects:
+    From_DateTime:
+      type: str
+      description: "Request Signon information from this time. The time range between the From_DateTime and To_DateTime must be less than 24 hours."
+    To_DateTime:
+      type: str
+      description: "Request Signon information to this time. The time range between the From_DateTime and To_DateTime must be less than 24 hours."
+    User_Name:
+      type: str | None
+      description: "An optional User Name regular expression used to match Workday Accounts."
+      default: null
+    As_Of_Entry_DateTime:
+      type: str | None
+      description: "The date and time the data was entered into the system (entry moment), e.g. 2026-01-01T00:00:00Z."
+      default: null
+    Page:
+      type: int | None
+      description: "Page number of results to return. If you set Page, also set As_Of_Entry_DateTime so the result set stays the same between requests."
+      default: null
+    Count:
+      type: int | None
+      description: "Number of results to return per page. Workday returns 100 results per page by default."
+      default: null
+    base_url:
+      type: str | None
+      description: Workday services host, e.g. https://wd2-impl-services1.workday.com. Defaults to the `workday.base_url` workspace variable.
+      default: null
+    tenant:
+      type: str | None
+      description: Workday tenant name. Defaults to the `workday.tenant` workspace variable.
+      default: null
+  steps:
+  - ref: build_envelope
+    action: core.script.run_python
+    args:
+      inputs:
+        From_DateTime: ${{ inputs.From_DateTime }}
+        To_DateTime: ${{ inputs.To_DateTime }}
+        User_Name: ${{ inputs.User_Name }}
+        As_Of_Entry_DateTime: ${{ inputs.As_Of_Entry_DateTime }}
+        Page: ${{ inputs.Page }}
+        Count: ${{ inputs.Count }}
+      # SOAP requires an XML envelope; values are XML-escaped here.
+      script: |
+        from xml.sax.saxutils import escape, quoteattr
+
+        NS = "urn:com.workday/bsvc"
+        VERSION = "v47.1"
+        SECTIONS = {'Request_Criteria': [('From_DateTime', 'From_DateTime'), ('To_DateTime', 'To_DateTime'), ('User_Name', 'User_Name')], 'Response_Filter': [('As_Of_Entry_DateTime', 'As_Of_Entry_DateTime'), ('Page', 'Page'), ('Count', 'Count')]}
+
+
+        def value(v):
+            if isinstance(v, bool):
+                return "true" if v else "false"
+            return escape(str(v))
+
+
+        def main(From_DateTime, To_DateTime, User_Name, As_Of_Entry_DateTime, Page, Count):
+            values = {"From_DateTime": From_DateTime, "To_DateTime": To_DateTime, "User_Name": User_Name, "As_Of_Entry_DateTime": As_Of_Entry_DateTime, "Page": Page, "Count": Count}
+            parts = []
+            for section, fields in SECTIONS.items():
+                inner = []
+                for name, wire in fields:
+                    v = values[name]
+                    if v is None or wire.startswith("@"):
+                        continue
+                    attrs = "".join(
+                        f" bsvc:{w[1:]}={quoteattr(str(values[n]))}"
+                        for n, w in fields
+                        if w.startswith("@") and values[n] is not None
+                    )
+                    if section == "Request_References":
+                        inner.append(f"<bsvc:Workday_Account_Reference><bsvc:{wire}{attrs}>{value(v)}</bsvc:{wire}></bsvc:Workday_Account_Reference>")
+                    else:
+                        inner.append(f"<bsvc:{wire}>{value(v)}</bsvc:{wire}>")
+                if inner:
+                    parts.append(f"<bsvc:{section}>{''.join(inner)}</bsvc:{section}>")
+            return (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" '
+                f'xmlns:bsvc="{NS}"><soapenv:Header/><soapenv:Body>'
+                f'<bsvc:Get_Workday_Account_Signons_Request bsvc:version="{VERSION}">{"".join(parts)}</bsvc:Get_Workday_Account_Signons_Request>'
+                "</soapenv:Body></soapenv:Envelope>"
+            )
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.workday.base_url }}/ccx/service/${{ inputs.tenant || VARS.workday.tenant }}/Identity_Management/v47.1
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.workday_oauth.WORKDAY_USER_TOKEN }}
+        Content-Type: text/xml; charset=utf-8
+      content: ${{ steps.build_envelope.result }}
+  returns: ${{ steps.request.result }}

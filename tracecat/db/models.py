@@ -65,7 +65,9 @@ from sqlalchemy.orm import (
 from tracecat import config
 from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.approvals.types import PersistedApprovalDecision
+from tracecat.agent.channel_users.enums import ChannelAccessPolicy
 from tracecat.agent.control.enums import CommandState, CommandType
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.secrets import get_signing_secret
 from tracecat.authz.enums import ScimConnectionStatus, ScopeSource
@@ -79,6 +81,7 @@ from tracecat.cases.enums import (
     CaseSeverity,
     CaseStatus,
     CaseTaskStatus,
+    CaseVerdict,
     CaseVersionField,
     CaseViewVisibility,
 )
@@ -100,6 +103,11 @@ from tracecat.managed_resources.enums import (
 )
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.tiers.types import EntitlementsDict
+from tracecat.triggers.enums import (
+    ProvisioningStatus,
+    SubscriptionStatus,
+    TriggerStatus,
+)
 from tracecat.workspaces.schemas import WorkspaceSettings
 
 _UNSET = object()
@@ -107,6 +115,7 @@ _UNSET = object()
 CASE_PRIORITY_ENUM = Enum(CasePriority, name="casepriority")
 CASE_SEVERITY_ENUM = Enum(CaseSeverity, name="caseseverity")
 CASE_STATUS_ENUM = Enum(CaseStatus, name="casestatus")
+CASE_VERDICT_ENUM = Enum(CaseVerdict, name="caseverdict")
 CASE_TASK_STATUS_ENUM = Enum(CaseTaskStatus, name="casetaskstatus")
 CASE_VERSION_FIELD_ENUM = Enum(CaseVersionField, name="caseversionfield")
 
@@ -1138,7 +1147,12 @@ class Secret(WorkspaceModel, BaseSecret):
 
 
 class OrganizationSecretStore(OrganizationModel):
-    """Organization-owned external secret store (AWS Secrets Manager)."""
+    """Organization-owned external secret store.
+
+    ``encrypted_access_token`` holds the store's access token, for providers
+    that need one (Bitwarden Secrets Manager, Azure Key Vault's client
+    secret). It is write-only: the API only reports whether it is set.
+    """
 
     __tablename__ = "organization_secret_store"
     __table_args__ = (
@@ -1168,6 +1182,9 @@ class OrganizationSecretStore(OrganizationModel):
     )
     all_workspaces: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    encrypted_access_token: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True
     )
 
     secrets: Mapped[list[Secret]] = relationship(
@@ -1427,6 +1444,8 @@ class Workflow(WorkspaceModel):
         UniqueConstraint(
             "alias", "workspace_id", name="uq_workflow_alias_workspace_id"
         ),
+        # Target of the trigger bindings' same-workspace foreign key.
+        UniqueConstraint("id", "workspace_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -1773,6 +1792,91 @@ class MCPPersonalAccessToken(RecordModel):
     )
 
 
+class MCPClientConnection(RecordModel):
+    """Latest MCP connection per user, credential, MCP client and IP address.
+
+    Rows are upserted on MCP ``initialize``; individual sessions and tool calls
+    are not stored.
+    """
+
+    __tablename__ = "mcp_client_connection"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "user_id",
+            "credential_type",
+            "credential_id",
+            "client_name",
+            "ip_address",
+            name="uq_mcp_client_connection_identity",
+        ),
+        Index(
+            "ix_mcp_client_connection_organization_id_user_id",
+            "organization_id",
+            "user_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("user.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID,
+        ForeignKey("organization.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    workspace_id: Mapped[WorkspaceID | None] = mapped_column(
+        UUID,
+        ForeignKey("workspace.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+        doc="Workspace of the MCP token. NULL for organization-wide OAuth connections.",
+    )
+    credential_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        doc="'mcp_token' or 'oauth_client'",
+    )
+    credential_id: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        doc="MCP token key_id or OAuth client_id",
+    )
+    credential_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Registered OAuth client name. NULL for MCP tokens.",
+    )
+    client_name: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        doc="MCP client name from the initialize request. Empty when not reported.",
+    )
+    client_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    ip_address: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        doc="Client IP address. Empty when it could not be resolved.",
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=False
+    )
+
+
 class ScimConnection(RecordModel):
     """Bearer credential the identity provider uses to reach the SCIM endpoints.
 
@@ -1823,7 +1927,26 @@ class ScimConnection(RecordModel):
 
 
 class Webhook(WorkspaceModel):
+    """A workflow's webhook, and the settings of its ``webhook`` trigger.
+
+    The webhook router reads this row. ``trigger_id`` links the ``trigger``
+    row that shows it in the Triggers tab; a webhook gets one when it is first
+    turned on, and keeps it when it goes offline. Never-used webhooks have
+    none, so the column stays nullable. Deleting the trigger leaves the
+    webhook (the key nulls only ``trigger_id``). A database trigger deletes
+    the ``trigger`` row when the webhook goes, including by cascade from its
+    workflow, and copies status changes to it.
+    """
+
     __tablename__ = "webhook"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="SET NULL (trigger_id)",
+        ),
+        Index("uq_webhook_trigger_id", "trigger_id", unique=True),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -1858,6 +1981,15 @@ class Webhook(WorkspaceModel):
         nullable=False,
         server_default=text("false"),
     )
+    awaitable: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+        server_default=text("true"),
+        doc="Wait mode. On: the webhook starts its own workflow only, and"
+        " /wait and /draft work. Off: it may start any number of targets.",
+    )
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
 
     workflow: Mapped[Workflow] = relationship(back_populates="webhook")
     api_key: Mapped[WebhookApiKey | None] = relationship(
@@ -1905,7 +2037,19 @@ class Webhook(WorkspaceModel):
 
 
 class CaseTrigger(WorkspaceModel):
-    """Configuration for case event triggers per workflow."""
+    """A workflow's case trigger, and the settings of its ``case_trigger``
+    trigger. A case trigger made in the Triggers tab with no workflow of its
+    own has no ``workflow_id``; its trigger row is made with it.
+
+    The case trigger outbox and dispatcher read this row. ``trigger_id``
+    links the ``trigger`` row that shows it in the Triggers tab; a case
+    trigger gets one when it is first turned on, and keeps it when it goes
+    offline. Never-used case triggers have none, so the column stays
+    nullable. Deleting the trigger leaves the case trigger (the key nulls only
+    ``trigger_id``). A database trigger deletes the ``trigger`` row when the
+    case trigger goes, including by cascade from its workflow, and copies
+    status changes to it.
+    """
 
     __tablename__ = "case_trigger"
     __table_args__ = (
@@ -1916,6 +2060,12 @@ class CaseTrigger(WorkspaceModel):
             "workspace_id",
             postgresql_where=text("status = 'online'"),
         ),
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="SET NULL (trigger_id)",
+        ),
+        Index("uq_case_trigger_trigger_id", "trigger_id", unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -1938,12 +2088,15 @@ class CaseTrigger(WorkspaceModel):
         nullable=False,
         server_default=text("'[]'::jsonb"),
     )
-    workflow_id: Mapped[uuid.UUID] = mapped_column(
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="CASCADE"),
-        nullable=False,
+        # NULL for a case trigger made in the Triggers tab with no workflow of
+        # its own; Postgres lets the unique key hold many.
+        nullable=True,
         unique=True,
     )
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
 
     workflow: Mapped[Workflow] = relationship(back_populates="case_trigger")
 
@@ -2112,8 +2265,363 @@ class FormFile(WorkspaceModel):
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class EventSource(SoftDeleteMixin, WorkspaceModel):
+    """A configured inbound feed of events, such as a customer's SNS topic.
+
+    ``kind`` says how events arrive and are verified; ``config`` holds that
+    kind's settings, validated per kind in the service. For ``aws_sns`` it is
+    ``{"topic_arn": ...}``, the only topic the source accepts. Several triggers
+    can read one source, so a feed needs one subscription however many
+    triggers use it.
+
+    ``provisioning_status`` and ``provisioning_error`` track the lifecycle of
+    platform-managed external resources (such as managed SNS topics), while
+    ``deleted_at`` (via ``SoftDeleteMixin``) enables asynchronous teardown for
+    managed kinds. Bring-your-own ``aws_sns`` sources always stay ``ready`` and
+    are hard-deleted immediately.
+    """
+
+    __tablename__ = "event_source"
+    __table_args__ = (
+        # Target of the composite keys that keep children in this workspace.
+        UniqueConstraint("id", "workspace_id"),
+        # One source per SNS topic per workspace.
+        Index(
+            "uq_event_source_aws_sns_topic",
+            "workspace_id",
+            text("(config ->> 'topic_arn')"),
+            unique=True,
+            postgresql_where=text("kind = 'aws_sns'"),
+        ),
+        # Reconciler work queue: only sources needing provisioning or teardown.
+        Index(
+            "ix_event_source_provisioning_work",
+            "provisioning_status",
+            "updated_at",
+            postgresql_where=text("provisioning_status IN ('pending', 'deleting')"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        nullable=False,
+        doc="The kind's settings, e.g. the pinned topic of an SNS source",
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), default=TriggerStatus.OFFLINE.value, nullable=False
+    )
+    provisioning_status: Mapped[str] = mapped_column(
+        String(16),
+        default=ProvisioningStatus.READY.value,
+        server_default=ProvisioningStatus.READY.value,
+        nullable=False,
+        doc=(
+            "Lifecycle state of any platform-managed external resource "
+            "(pending, ready, failed, deleting). Bring-your-own sources stay ready."
+        ),
+    )
+    provisioning_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        default=None,
+        doc="Last error from provisioning or tearing down an external resource.",
+    )
+    subscription_status: Mapped[str] = mapped_column(
+        String(16), default=SubscriptionStatus.PENDING.value, nullable=False
+    )
+    subscription_ref: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+        doc="The provider's subscription ID, e.g. the SNS subscription ARN",
+    )
+    endpoint_token: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        unique=True,
+        doc=(
+            "Random token in the endpoint URL handed to the customer. "
+            "Set once at creation; the URL must not change after that."
+        ),
+    )
+
+
+class Trigger(WorkspaceModel):
+    """A rule over events. v1 fires once per matching event.
+
+    The generic header. ``kind`` says what the trigger matches and never
+    changes after create. A kind with settings keeps them in its own detail
+    table, one row per trigger (``object_storage_trigger`` for
+    ``object_storage``); the service writes header and detail together.
+    """
+
+    __tablename__ = "trigger"
+    __table_args__ = (
+        # Target of the composite keys that keep detail rows and bindings in
+        # this workspace.
+        UniqueConstraint("id", "workspace_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), default=TriggerStatus.OFFLINE.value, nullable=False
+    )
+
+
+class ObjectStorageTrigger(Base):
+    """Settings of an ``object_storage`` trigger: which source, which keys.
+
+    One row per trigger of that kind, deleted with it. The dispatcher finds a
+    source's triggers here and joins ``trigger`` for the online ones.
+    """
+
+    __tablename__ = "object_storage_trigger"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        # A trigger never reads another workspace's source. No cascade: a
+        # source with triggers is not deleted out from under them. NO ACTION
+        # (not RESTRICT) so a workspace delete, which cascades to both rows in
+        # one statement, still passes.
+        ForeignKeyConstraint(
+            ["source_id", "workspace_id"],
+            ["event_source.id", "event_source.workspace_id"],
+        ),
+        Index("ix_object_storage_trigger_source_id", "source_id"),
+    )
+
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    source_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    key_prefix: Mapped[str] = mapped_column(
+        String(1024),
+        default="",
+        server_default="",
+        nullable=False,
+        doc="Only object keys starting with this match. Empty matches every key.",
+    )
+
+
+class TableTrigger(Base):
+    """Settings of a ``table`` trigger: which table, which changes, which rows.
+
+    One row per trigger of that kind, deleted with it. Deleting the table
+    deletes this row, and a database trigger then deletes the ``trigger``
+    row, so no trigger is left without settings. ``filter`` names user
+    columns by their ID, not their name: a renamed column stays matched, and
+    a dropped one never matches a column created later under its name.
+    """
+
+    __tablename__ = "table_trigger"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        # A table trigger never names another workspace's table.
+        ForeignKeyConstraint(
+            ["table_id", "workspace_id"],
+            ["tables.id", "tables.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("cardinality(operations) > 0", name="operations"),
+        Index("ix_table_trigger_table_id", "table_id"),
+    )
+
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    table_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    operations: Mapped[list[str]] = mapped_column(
+        ARRAY(String(16)),
+        nullable=False,
+        doc="The row changes it fires on: insert, update or both",
+    )
+    filter: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="A filter tree over the row (tracecat.query.filters), with user"
+        " columns named by ID. Null matches every row.",
+    )
+
+
+class TriggerBinding(WorkspaceModel):
+    """Links a trigger to one target: a workflow or an agent preset.
+
+    The target's version is read when a run starts: the workflow's published
+    definition, or the preset's current version. An agent binding carries the
+    instruction its runs start with; agents take no input schema.
+    """
+
+    __tablename__ = "trigger_binding"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        # A binding never targets another workspace's workflow or preset.
+        ForeignKeyConstraint(
+            ["workflow_id", "workspace_id"],
+            ["workflow.id", "workflow.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["agent_preset_id", "workspace_id"],
+            ["agent_preset.id", "agent_preset.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "(target_type = 'workflow' AND workflow_id IS NOT NULL"
+            " AND agent_preset_id IS NULL AND instruction IS NULL)"
+            " OR (target_type = 'agent' AND agent_preset_id IS NOT NULL"
+            " AND workflow_id IS NULL AND instruction IS NOT NULL)",
+            name="target",
+        ),
+        # A second binding to the same target would start it twice per event.
+        UniqueConstraint("trigger_id", "workflow_id"),
+        UniqueConstraint("trigger_id", "agent_preset_id"),
+        Index("ix_trigger_binding_workflow_id", "workflow_id"),
+        Index("ix_trigger_binding_agent_preset_id", "agent_preset_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    trigger_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    instruction: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16), default=TriggerStatus.ONLINE.value, nullable=False
+    )
+
+
+class EventOutbox(Base):
+    """One received event (one object) that still has to start its targets.
+
+    Ingest writes the row and answers the sender only after the commit. The
+    dispatcher claims a row by moving ``next_attempt_at`` ahead (a lease),
+    starts its targets with fixed run IDs, and deletes the row once every
+    start is accepted.
+
+    ``next_attempt_at`` is when the row is next ready. New rows default to
+    now. NULL means the row stopped retrying: it hit the attempt cap and stays
+    with its ``attempts`` and ``last_error`` for inspection. The readiness
+    filter ``next_attempt_at <= now()`` skips such rows by itself.
+
+    An event arrives either through a source (``source_id``; object storage)
+    or for one trigger (``trigger_id``; webhooks and table triggers, which
+    have no source). A check requires exactly one of the two. A table row
+    change that matches several triggers is one row per matched trigger.
+    Duplicates from a source are caught per source by
+    ``(source_id, occurrence_key)``. ``kind`` is the trigger kind the event
+    is for.
+    """
+
+    __tablename__ = "event_outbox"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["source_id", "workspace_id"],
+            ["event_source.id", "event_source.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "num_nonnulls(source_id, trigger_id) = 1",
+            name="source_or_trigger",
+        ),
+        # A redelivered message hits this and is not queued twice. Per source,
+        # because two sources (in one workspace or two) may see the same object.
+        UniqueConstraint("source_id", "occurrence_key"),
+        # Each workspace's ready rows, oldest first.
+        Index("ix_event_outbox_dispatch", "workspace_id", "next_attempt_at", "id"),
+        # Deleting a trigger finds its rows.
+        Index(
+            "ix_event_outbox_trigger_id",
+            "trigger_id",
+            postgresql_where=text("trigger_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    workspace_id: Mapped[WorkspaceID] = mapped_column(
+        UUID, ForeignKey("workspace.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
+    occurrence_key: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        doc="sha256 hex of the event's identity (bucket, key, version, sequencer)",
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=True
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    chain: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc=(
+            "IDs of the triggers whose runs led to this event, oldest first "
+            "(tracecat.triggers.chain). Empty for an event from outside Tracecat."
+        ),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class Schedule(WorkspaceModel):
+    """A workflow schedule, and the settings of its ``schedule`` trigger.
+
+    The Temporal schedule reads this row. ``trigger_id`` links the
+    ``trigger`` row that shows it in the Triggers tab; the schedule service
+    writes both together, and deleting the trigger deletes the schedule. A
+    database trigger deletes the ``trigger`` row when the schedule goes,
+    including by cascade from its workflow. Null only for rows the previous
+    release wrote during a rollout; a later release backfills those and makes
+    the column NOT NULL.
+    """
+
     __tablename__ = "schedule"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["trigger_id", "workspace_id"],
+            ["trigger.id", "trigger.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        Index("uq_schedule_trigger_id", "trigger_id", unique=True),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -2154,6 +2662,7 @@ class Schedule(WorkspaceModel):
         nullable=True,
         index=True,
     )
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(UUID, nullable=True)
 
     workflow: Mapped[Workflow] = relationship(back_populates="schedules")
 
@@ -2641,6 +3150,9 @@ class Table(WorkspaceModel):
     __tablename__ = "tables"
     __table_args__ = (
         UniqueConstraint("workspace_id", "name"),
+        # Target of the composite key that keeps table triggers in the
+        # table's workspace.
+        UniqueConstraint("id", "workspace_id"),
         Index("ix_tables_workspace_folder", "workspace_id", "folder_id"),
     )
 
@@ -2833,6 +3345,11 @@ class CaseView(WorkspaceModel):
     order_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     sort: Mapped[str | None] = mapped_column(String(4), nullable=True)
     columns: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    layout: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        doc="A ``CaseListLayout`` value, or null to use the viewer's own layout.",
+    )
 
 
 class CaseViewPin(WorkspaceModel):
@@ -2866,6 +3383,166 @@ class CaseViewPin(WorkspaceModel):
     )
     view_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID, ForeignKey("case_view.id", ondelete="CASCADE"), nullable=True
+    )
+    builtin_view_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class AgentSessionView(WorkspaceModel):
+    """A saved, named search of agent sessions with its sort order and visible columns.
+
+    ``query`` holds the validated view query. It may use values the server or
+    UI resolves on every run, such as relative date windows and ``"me"``.
+    """
+
+    __tablename__ = "agent_session_view"
+    __table_args__ = (
+        Index(
+            "ix_agent_session_view_workspace_visibility", "workspace_id", "visibility"
+        ),
+        Index("ix_agent_session_view_workspace_owner", "workspace_id", "owner_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("user.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="The user who created the view. Deleting the user deletes their "
+        "personal views and sets this to null on their shared ones.",
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    visibility: Mapped[str] = mapped_column(
+        String(32), nullable=False, doc="A ``ViewVisibility`` value."
+    )
+    query: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    query_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+        doc="Shape version of ``query``, for migrating stored queries on read.",
+    )
+    order_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sort: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    columns: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+
+
+class AgentSessionViewPin(WorkspaceModel):
+    """One user's choice to show a view of agent sessions in their sidebar.
+
+    A pin names either a saved view (``view_id``) or a built-in view
+    (``builtin_view_id``), never both.
+    """
+
+    __tablename__ = "agent_session_view_pin"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "view_id", name="uq_agent_session_view_pin_user_view"
+        ),
+        # Built-in IDs repeat across workspaces, so the workspace is part of
+        # the key.
+        UniqueConstraint(
+            "workspace_id",
+            "user_id",
+            "builtin_view_id",
+            name="uq_agent_session_view_pin_user_builtin",
+        ),
+        CheckConstraint(
+            "(view_id IS NULL) <> (builtin_view_id IS NULL)", name="one_target"
+        ),
+        Index("ix_agent_session_view_pin_workspace_user", "workspace_id", "user_id"),
+        # Deleting a view cascades to its pins; this keeps that lookup indexed.
+        Index("ix_agent_session_view_pin_view_id", "view_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    view_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("agent_session_view.id", ondelete="CASCADE"), nullable=True
+    )
+    builtin_view_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class WorkflowRunView(WorkspaceModel):
+    """A saved, named search of workflow runs with its sort order and visible columns.
+
+    ``query`` holds the validated view query. It may use values the server or
+    UI resolves on every run, such as relative date windows and ``"me"``.
+    """
+
+    __tablename__ = "workflow_run_view"
+    __table_args__ = (
+        Index(
+            "ix_workflow_run_view_workspace_visibility", "workspace_id", "visibility"
+        ),
+        Index("ix_workflow_run_view_workspace_owner", "workspace_id", "owner_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("user.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="The user who created the view. Deleting the user deletes their "
+        "personal views and sets this to null on their shared ones.",
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    visibility: Mapped[str] = mapped_column(
+        String(32), nullable=False, doc="A ``ViewVisibility`` value."
+    )
+    query: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    query_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default=text("1"),
+        doc="Shape version of ``query``, for migrating stored queries on read.",
+    )
+    order_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sort: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    columns: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+
+
+class WorkflowRunViewPin(WorkspaceModel):
+    """One user's choice to show a view of workflow runs in their sidebar.
+
+    A pin names either a saved view (``view_id``) or a built-in view
+    (``builtin_view_id``), never both.
+    """
+
+    __tablename__ = "workflow_run_view_pin"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "view_id", name="uq_workflow_run_view_pin_user_view"
+        ),
+        # Built-in IDs repeat across workspaces, so the workspace is part of
+        # the key.
+        UniqueConstraint(
+            "workspace_id",
+            "user_id",
+            "builtin_view_id",
+            name="uq_workflow_run_view_pin_user_builtin",
+        ),
+        CheckConstraint(
+            "(view_id IS NULL) <> (builtin_view_id IS NULL)", name="one_target"
+        ),
+        Index("ix_workflow_run_view_pin_workspace_user", "workspace_id", "user_id"),
+        # Deleting a view cascades to its pins; this keeps that lookup indexed.
+        Index("ix_workflow_run_view_pin_view_id", "view_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
+    )
+    view_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("workflow_run_view.id", ondelete="CASCADE"), nullable=True
     )
     builtin_view_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -3192,6 +3869,8 @@ class Case(WorkspaceModel):
             "description_tsv",
             "summary_words",
             "description_words",
+            "summary_lexemes",
+            "description_lexemes",
         ]
     }
     __table_args__ = (
@@ -3243,6 +3922,10 @@ class Case(WorkspaceModel):
     # trg_case_search_words trigger.
     summary_words = Column(ARRAY(Text), nullable=True)
     description_words = Column(ARRAY(Text), nullable=True)
+    # Position-free words of a field over the search byte budget, maintained by
+    # the trg_case_search_words_oversized trigger (revision 67d28dfaff15).
+    summary_lexemes = Column(TSVECTOR, nullable=True)
+    description_lexemes = Column(TSVECTOR, nullable=True)
     priority: Mapped[CasePriority] = mapped_column(
         CASE_PRIORITY_ENUM,
         nullable=False,
@@ -3255,6 +3938,11 @@ class Case(WorkspaceModel):
         CASE_STATUS_ENUM,
         default=CaseStatus.NEW,
         nullable=False,
+    )
+    verdict: Mapped[CaseVerdict | None] = mapped_column(
+        CASE_VERDICT_ENUM,
+        nullable=True,
+        doc="OCSF incident verdict; null until a verdict is set.",
     )
     payload: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
@@ -3455,6 +4143,11 @@ class CaseComment(WorkspaceModel):
         String(255),
         nullable=True,
         doc="Workflow alias snapshot captured when the comment was created.",
+    )
+    workflow_action_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Registry action the comment ran instead of a workflow, if any.",
     )
     workflow_wf_exec_id: Mapped[str | None] = mapped_column(
         String(255),
@@ -3690,6 +4383,58 @@ class CaseTriggerOutbox(WorkspaceModel):
     )
 
 
+class ResponseAction(WorkspaceModel):
+    """A workflow or registry action that case tasks and comment commands may run."""
+
+    __tablename__ = "response_action"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "workflow_id"),
+        UniqueConstraint("workspace_id", "action_name"),
+        CheckConstraint(
+            "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
+            " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
+            name="kind_target",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    action_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Display title. Defaults to the action's registry title when added.",
+    )
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        doc="Custom icon of a workflow: `lucide:<name>` or `logo:<icon key>`.",
+    )
+    icon_color: Mapped[str | None] = mapped_column(
+        String(7), nullable=True, doc="Hex color of a lucide custom icon."
+    )
+    args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Default arguments for an action; may hold TRIGGER expressions.",
+    )
+
+    workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+
+
 class CaseTask(WorkspaceModel):
     __tablename__ = "case_task"
 
@@ -3729,6 +4474,12 @@ class CaseTask(WorkspaceModel):
         ForeignKey("workflow.id", ondelete="SET NULL"),
         nullable=True,
     )
+    response_action_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("response_action.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     default_trigger_values: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,
@@ -3738,6 +4489,9 @@ class CaseTask(WorkspaceModel):
     case: Mapped[Case] = relationship("Case", back_populates="tasks")
     assignee: Mapped[User | None] = relationship("User", lazy="selectin")
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+    response_action: Mapped[ResponseAction | None] = relationship(
+        "ResponseAction", lazy="selectin"
+    )
 
 
 class Interaction(WorkspaceModel):
@@ -3799,6 +4553,18 @@ class Approval(WorkspaceModel):
             "tool_call_id",
             name="uq_approval_workspace_session_tool",
         ),
+        Index(
+            "ix_approval_agent_preset_id",
+            "agent_preset_id",
+            postgresql_where=text("agent_preset_id IS NOT NULL"),
+        ),
+        # Same-workspace preset only; deleting it nulls the preset, not the workspace.
+        ForeignKeyConstraint(
+            ["agent_preset_id", "workspace_id"],
+            ["agent_preset.id", "agent_preset.workspace_id"],
+            name="fk_approval_agent_preset_id_agent_preset",
+            ondelete="SET NULL (agent_preset_id)",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -3858,6 +4624,11 @@ class Approval(WorkspaceModel):
     )
     approved_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
+    )
+    agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Preset the paused run was configured from; its approvers decide",
     )
 
 
@@ -4155,6 +4926,25 @@ class AgentSession(WorkspaceModel):
         server_default=text("'[]'::jsonb"),
         doc="Durable artifact panel projection for artifact-capable sessions",
     )
+    trigger_chain: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID),
+        nullable=False,
+        default=list,
+        server_default="{}",
+        doc=(
+            "IDs of the triggers that led to this session, oldest first "
+            "(tracecat.triggers.chain). Set at creation and replaced when a "
+            "triggered run's turn is admitted; empty when none did."
+        ),
+    )
+    source_wf_exec_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        doc=(
+            "Execution ID of the workflow run whose agent action last started "
+            "a turn on this session; null when no workflow run did."
+        ),
+    )
     # Legacy fork source. Dual-written until the compatibility window closes.
     parent_session_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
@@ -4262,6 +5052,14 @@ class AgentSessionHistory(WorkspaceModel):
     """
 
     __tablename__ = "agent_session_history"
+    __table_args__ = (
+        # Serves the ON DELETE SET NULL lookup when a user is deleted.
+        Index(
+            "ix_agent_session_history_author_id",
+            "author_id",
+            postgresql_where=text("author_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -4298,6 +5096,17 @@ class AgentSessionHistory(WorkspaceModel):
         nullable=True,
         index=True,
         doc="Workflow run that produced this row; used to hide active-turn rows mid-stream",
+    )
+    author_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        ForeignKey("user.id", ondelete="SET NULL"),
+        nullable=True,
+        doc="Tracecat user who sent this user prompt; null for every other row",
+    )
+    origin: Mapped[UserMessageOrigin | None] = mapped_column(
+        String(32),
+        nullable=True,
+        doc="UserMessageOrigin of this user prompt; null for every other row",
     )
 
     session: Mapped[AgentSession] = relationship(
@@ -4374,366 +5183,6 @@ class AgentSessionCommand(TimestampMixin, Base):
     receipt: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, doc="Backend-defined outcome of the command"
     )
-
-
-class WatchtowerAgent(OrganizationModel):
-    """Organization-scoped local agent identity for Watchtower monitoring."""
-
-    __tablename__ = "watchtower_agent"
-    __table_args__ = (
-        UniqueConstraint(
-            "organization_id",
-            "fingerprint_hash",
-            name="uq_watchtower_agent_organization_id_fingerprint_hash",
-        ),
-        Index(
-            "ix_wt_agent_org_seen",
-            "organization_id",
-            "last_seen_at",
-        ),
-        Index(
-            "ix_wt_agent_org_blocked",
-            "organization_id",
-            "blocked_at",
-        ),
-        Index(
-            "ix_wt_agent_org_type",
-            "organization_id",
-            "agent_type",
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        default=uuid.uuid4,
-        nullable=False,
-        unique=True,
-        index=True,
-        doc="Watchtower agent identifier",
-    )
-    fingerprint_hash: Mapped[str] = mapped_column(
-        String(64),
-        nullable=False,
-        doc="Stable hash for the observed local agent identity",
-    )
-    agent_type: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-        default="unknown",
-        doc="Normalized local agent type (claude_code, codex, opencode, etc.)",
-    )
-    agent_source: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-        default="unknown",
-        doc="Source used to classify agent type (client_info, user_agent, mixed, unknown)",
-    )
-    agent_icon_key: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-        doc="Frontend icon key for agent rendering",
-    )
-    raw_user_agent: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        doc="Raw user-agent value from the local agent transport",
-    )
-    raw_client_info: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
-        nullable=True,
-        doc="Raw MCP initialize clientInfo payload",
-    )
-    auth_client_id: Mapped[str | None] = mapped_column(
-        String(255),
-        nullable=True,
-        doc="OAuth client identifier used by the local agent",
-    )
-    last_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("user.id", ondelete="SET NULL"),
-        nullable=True,
-        doc="Most recently observed user ID for this agent",
-    )
-    last_user_email: Mapped[str | None] = mapped_column(
-        String(320),
-        nullable=True,
-        doc="Most recently observed user email for this agent",
-    )
-    last_user_name: Mapped[str | None] = mapped_column(
-        String(255),
-        nullable=True,
-        doc="Most recently observed user display name for this agent",
-    )
-    first_seen_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        doc="When this agent was first seen",
-    )
-    last_seen_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        doc="Most recent activity timestamp for this agent",
-    )
-    blocked_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=True,
-        doc="When this agent was disabled in Watchtower",
-    )
-    blocked_reason: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        doc="Optional reason for disabling this agent",
-    )
-    blocked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("user.id", ondelete="SET NULL"),
-        nullable=True,
-        doc="User who disabled this agent",
-    )
-
-    last_user: Mapped[User | None] = relationship(
-        "User",
-        foreign_keys=[last_user_id],
-    )
-    blocked_by: Mapped[User | None] = relationship(
-        "User",
-        foreign_keys=[blocked_by_user_id],
-    )
-
-
-class WatchtowerAgentSession(OrganizationModel):
-    """Organization-scoped local agent session lifecycle for Watchtower."""
-
-    __tablename__ = "watchtower_agent_session"
-    __table_args__ = (
-        Index(
-            "ix_wt_agent_sess_org_session_id_uq",
-            "organization_id",
-            "agent_session_id",
-            unique=True,
-            postgresql_where=text("agent_session_id IS NOT NULL"),
-        ),
-        Index(
-            "ix_wt_agent_sess_org_state_seen",
-            "organization_id",
-            "session_state",
-            "last_seen_at",
-        ),
-        Index(
-            "ix_wt_agent_sess_org_auth_cb_seen",
-            "organization_id",
-            "auth_client_id",
-            "oauth_callback_seen_at",
-        ),
-        Index(
-            "ix_wt_agent_sess_org_user_seen",
-            "organization_id",
-            "user_id",
-            "last_seen_at",
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        default=uuid.uuid4,
-        nullable=False,
-        unique=True,
-        index=True,
-        doc="Watchtower agent session identifier",
-    )
-    agent_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("watchtower_agent.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-        doc="Associated Watchtower agent record",
-    )
-    session_state: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-        default="awaiting_initialize",
-        doc="Session lifecycle state (awaiting_initialize, connected, revoked)",
-    )
-    auth_transaction_id: Mapped[str | None] = mapped_column(
-        String(128),
-        nullable=True,
-        doc="OAuth transaction ID when captured during callback flow",
-    )
-    auth_client_id: Mapped[str | None] = mapped_column(
-        String(255),
-        nullable=True,
-        doc="OAuth client identifier observed for this session",
-    )
-    oauth_callback_seen_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=True,
-        doc="Timestamp observed at OAuth callback stage",
-    )
-    agent_session_id: Mapped[str | None] = mapped_column(
-        String(255),
-        nullable=True,
-        doc="Session ID from the local MCP transport",
-    )
-    initialize_seen_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=True,
-        doc="Timestamp observed at MCP initialize stage",
-    )
-    user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("user.id", ondelete="SET NULL"),
-        nullable=True,
-        doc="User associated with this local agent session",
-    )
-    user_email: Mapped[str | None] = mapped_column(
-        String(320),
-        nullable=True,
-        doc="Snapshot of associated user email",
-    )
-    user_name: Mapped[str | None] = mapped_column(
-        String(255),
-        nullable=True,
-        doc="Snapshot of associated user display name",
-    )
-    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("workspace.id", ondelete="SET NULL"),
-        nullable=True,
-        doc="Most recent workspace observed for this session",
-    )
-    first_seen_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        doc="When this session was first seen",
-    )
-    last_seen_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        doc="Most recent activity timestamp for this session",
-    )
-    revoked_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=True,
-        doc="When this session was revoked",
-    )
-    revoked_reason: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        doc="Optional reason for session revocation",
-    )
-    revoked_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("user.id", ondelete="SET NULL"),
-        nullable=True,
-        doc="User who revoked this session",
-    )
-
-    agent: Mapped[WatchtowerAgent | None] = relationship("WatchtowerAgent")
-    user: Mapped[User | None] = relationship("User", foreign_keys=[user_id])
-    revoked_by: Mapped[User | None] = relationship(
-        "User",
-        foreign_keys=[revoked_by_user_id],
-    )
-
-
-class WatchtowerAgentToolCall(OrganizationModel):
-    """Tool-call telemetry for Watchtower local agent sessions."""
-
-    __tablename__ = "watchtower_agent_tool_call"
-    __table_args__ = (
-        Index(
-            "ix_wt_call_org_called",
-            "organization_id",
-            "called_at",
-        ),
-        Index(
-            "ix_wt_call_org_session_called",
-            "organization_id",
-            "agent_session_id",
-            "called_at",
-        ),
-        Index(
-            "ix_wt_call_org_agent_called",
-            "organization_id",
-            "agent_id",
-            "called_at",
-        ),
-        Index(
-            "ix_wt_call_org_ws_called",
-            "organization_id",
-            "workspace_id",
-            "called_at",
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        default=uuid.uuid4,
-        nullable=False,
-        unique=True,
-        index=True,
-        doc="Watchtower tool-call identifier",
-    )
-    agent_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("watchtower_agent.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-        doc="Associated Watchtower agent",
-    )
-    agent_session_id: Mapped[uuid.UUID] = mapped_column(
-        UUID,
-        ForeignKey("watchtower_agent_session.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-        doc="Associated Watchtower agent session row ID",
-    )
-    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        ForeignKey("workspace.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-        doc="Workspace observed for this tool call",
-    )
-    tool_name: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False,
-        doc="Name of the invoked tool",
-    )
-    call_status: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-        doc="Call result status (success, error, timeout, rejected, blocked)",
-    )
-    latency_ms: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-        doc="Tool execution latency in milliseconds",
-    )
-    args_redacted: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
-        nullable=False,
-        default=dict,
-        doc="Redacted structural summary of tool-call arguments",
-    )
-    error_redacted: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        doc="Redacted summary for tool-call errors",
-    )
-    called_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        doc="When the tool call was observed",
-    )
-
-    agent: Mapped[WatchtowerAgent] = relationship("WatchtowerAgent")
-    session: Mapped[WatchtowerAgentSession] = relationship("WatchtowerAgentSession")
 
 
 class AgentChannelToken(WorkspaceModel):
@@ -4813,6 +5262,10 @@ class AgentChannelBot(TimestampMixin, Base):
         ),
         CheckConstraint("transport IN ('http', 'socket')", name="transport"),
         CheckConstraint("app_owner IN ('workspace', 'platform')", name="app_owner"),
+        CheckConstraint(
+            "channel_access_policy IN ('linked_only', 'linked_approvals', 'open')",
+            name="channel_access_policy",
+        ),
         Index(
             "ix_agent_channel_bot_token_refresh_due_at",
             "token_refresh_due_at",
@@ -4874,6 +5327,13 @@ class AgentChannelBot(TimestampMixin, Base):
         nullable=True,
         doc="Earliest due refresh of a rotating token; null when none rotates",
     )
+    channel_access_policy: Mapped[ChannelAccessPolicy] = mapped_column(
+        String(32),
+        default=ChannelAccessPolicy.LINKED_APPROVALS,
+        server_default=ChannelAccessPolicy.LINKED_APPROVALS.value,
+        nullable=False,
+        doc="Who may act through this bot's channels, for every agent it serves",
+    )
 
 
 class AgentChannelRoute(TimestampMixin, Base):
@@ -4905,6 +5365,34 @@ class AgentChannelRoute(TimestampMixin, Base):
         index=True,
     )
     agent_preset_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False, index=True)
+
+
+class AgentChannelUser(TimestampMixin, Base):
+    """A provider user linked to a Tracecat user: identity evidence, never authority."""
+
+    __tablename__ = "agent_channel_user"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "provider",
+            "provider_tenant_id",
+            "provider_user_id",
+            name="uq_agent_channel_user_org_provider_identity",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[OrganizationID] = mapped_column(
+        UUID, ForeignKey("organization.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Display only; authority never reads it.
+    provider_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
 
 
 class AgentSessionThread(TimestampMixin, Base):
@@ -4941,6 +5429,11 @@ class AgentSessionThread(TimestampMixin, Base):
     )
     sync_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="true"
+    )
+    last_seen_ts: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        doc="The provider ts of the thread's last message delivered to the session",
     )
 
 
@@ -5193,7 +5686,6 @@ class AgentPreset(SoftDeleteMixin, WorkspaceModel):
         ForeignKey("agent_folder.id", ondelete="SET NULL"),
         nullable=True,
     )
-
     workspace: Mapped[Workspace] = relationship(
         back_populates="agent_presets", foreign_keys="AgentPreset.workspace_id"
     )
@@ -5907,6 +6399,50 @@ class AgentPresetSkill(WorkspaceModel):
     skill_version: Mapped[SkillVersion] = relationship(
         back_populates="preset_bindings",
         foreign_keys=[skill_version_id],
+    )
+
+
+class AgentPresetApprover(WorkspaceModel):
+    """A user, group, or role allowed to decide a preset's tool approvals.
+
+    Live workspace policy: never snapshotted into versions or workspace sync.
+    """
+
+    __tablename__ = "agent_preset_approver"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(user_id, group_id, role_id) = 1", name="one_principal"
+        ),
+        # The unset principal columns are NULL; NULLS NOT DISTINCT keeps rows unique.
+        Index(
+            "uq_agent_preset_approver_preset_principal",
+            "preset_id",
+            "user_id",
+            "group_id",
+            "role_id",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        # An approver never targets another workspace's preset.
+        ForeignKeyConstraint(
+            ["preset_id", "workspace_id"],
+            ["agent_preset.id", "agent_preset.workspace_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    preset_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("user.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("group.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    role_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID, ForeignKey("role.id", ondelete="CASCADE"), nullable=True, index=True
     )
 
 
@@ -6894,6 +7430,8 @@ class Tier(Base, TimestampMixin):
     max_concurrent_workflows: Mapped[int | None] = mapped_column(Integer)
     max_action_executions_per_workflow: Mapped[int | None] = mapped_column(Integer)
     max_concurrent_actions: Mapped[int | None] = mapped_column(Integer)
+    max_concurrent_tool_calls: Mapped[int | None] = mapped_column(Integer)
+    max_concurrent_agent_turns: Mapped[int | None] = mapped_column(Integer)
     api_rate_limit: Mapped[int | None] = mapped_column(Integer)
     api_burst_capacity: Mapped[int | None] = mapped_column(Integer)
 
@@ -6928,6 +7466,8 @@ class OrganizationTier(Base, TimestampMixin):
     max_concurrent_workflows: Mapped[int | None] = mapped_column(Integer)
     max_action_executions_per_workflow: Mapped[int | None] = mapped_column(Integer)
     max_concurrent_actions: Mapped[int | None] = mapped_column(Integer)
+    max_concurrent_tool_calls: Mapped[int | None] = mapped_column(Integer)
+    max_concurrent_agent_turns: Mapped[int | None] = mapped_column(Integer)
     api_rate_limit: Mapped[int | None] = mapped_column(Integer)
     api_burst_capacity: Mapped[int | None] = mapped_column(Integer)
 

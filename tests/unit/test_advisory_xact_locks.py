@@ -19,6 +19,7 @@ from sqlalchemy.util import await_only
 from tracecat_ee.tunnels import gateways
 
 from tracecat.auth.types import Role
+from tracecat.cases.schemas import CaseFieldCreate, CaseFieldUpdate
 from tracecat.cases.service import CaseFieldsService
 from tracecat.db.engine import (
     get_async_engine,
@@ -27,10 +28,11 @@ from tracecat.db.engine import (
 )
 from tracecat.db.exceptions import AdvisoryLockLostError
 from tracecat.db.locks import (
-    derive_lock_key_from_parts,
     hold_pg_advisory_xact_lock,
     require_lock_holder_on_commit,
 )
+from tracecat.db.models import Case
+from tracecat.tables.enums import SqlType
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -47,6 +49,21 @@ async def _lock_is_free(key: int) -> bool:
         get_async_engine(), key, wait=False
     ) as holder:
         return holder is not None
+
+
+async def _wait_until_lock_is_free(key: int, timeout: float = 5.0) -> bool:
+    """Poll until the lock is free; False if it is still held at the deadline.
+
+    ``pg_terminate_backend`` only signals the backend. Its locks are released
+    when the backend exits, which can lag behind under load.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not await _lock_is_free(key):
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(0.05)
+    return True
 
 
 async def _terminate_lock_holder(key: int) -> None:
@@ -78,12 +95,22 @@ async def _advisory_waiters(key: int) -> int:
         return result.scalar_one()
 
 
-def _schema_init_lock_key() -> int:
-    return derive_lock_key_from_parts(
-        "tracecat.custom_fields.initialize_workspace_schema",
-        CaseFieldsService.service_name,
-        CaseFieldsService._table,
-    )
+async def _wait_for_relation_lock_waiter(table_name: str) -> None:
+    """Return once a session is queued for a lock on the table."""
+    async with get_async_engine().connect() as connection:
+        for _ in range(100):
+            result = await connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_locks"
+                    " WHERE locktype = 'relation' AND NOT granted"
+                    " AND relation = to_regclass(:table_name)"
+                ),
+                {"table_name": table_name},
+            )
+            if result.scalar_one():
+                return
+            await asyncio.sleep(0.05)
+    raise AssertionError(f"Nothing waited for a lock on {table_name}")
 
 
 async def test_held_lock_blocks_waiters_and_fails_tries() -> None:
@@ -180,7 +207,7 @@ async def test_serialized_session_cannot_commit_after_losing_the_lock() -> None:
         async with get_serialized_session(key) as session:
             await session.execute(text(f"INSERT INTO {table} VALUES (1)"))
             await _terminate_lock_holder(key)
-            assert await _lock_is_free(key)
+            assert await _wait_until_lock_is_free(key)
             with pytest.raises(AdvisoryLockLostError):
                 await session.commit()
         async with get_async_engine().connect() as connection:
@@ -256,7 +283,7 @@ async def test_custom_field_schema_init_waits_for_the_first_commit(
             await asyncio.sleep(CONTENTION_WINDOW)
             assert not second.done()
             # Waiting on the advisory lock, not on the first one's DDL.
-            assert await _advisory_waiters(_schema_init_lock_key()) >= 1
+            assert await _advisory_waiters(service._schema_lock_key()) >= 1
             await session.commit()
             # The second initializer sees the committed schema instead of
             # racing the first transaction's uncommitted DDL.
@@ -264,6 +291,140 @@ async def test_custom_field_schema_init_waits_for_the_first_commit(
         finally:
             await session.rollback()
             await service.drop_workspace_schema()
+            await session.commit()
+
+
+@pytest.mark.parametrize("schema_exists", [False, True])
+async def test_custom_field_reads_never_take_the_schema_lock(
+    svc_role: Role, schema_exists: bool
+) -> None:
+    """Concurrent reads take no advisory lock and never create the schema."""
+    if schema_exists:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await CaseFieldsService(session, svc_role).initialize_workspace_schema()
+            await session.commit()
+
+    async def read_fields() -> tuple[int, bool]:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            service = CaseFieldsService(session, svc_role)
+            case = Case(id=uuid.uuid4(), workspace_id=svc_role.workspace_id)
+            await service.get_fields(case)
+            await service.batch_get_fields([case.id], ["severity_score"])
+            # Transaction-scoped locks stay listed until this transaction ends.
+            held = await session.scalar(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+                    " AND pid = pg_backend_pid()"
+                )
+            )
+            table = await session.scalar(
+                text("SELECT to_regclass(:name) IS NOT NULL"),
+                {"name": service._full_table_name()},
+            )
+            await session.rollback()
+            return held, table
+
+    try:
+        results = await asyncio.wait_for(
+            asyncio.gather(*(read_fields() for _ in range(8))), timeout=30
+        )
+        assert results == [(0, schema_exists)] * 8
+    finally:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await CaseFieldsService(session, svc_role).drop_workspace_schema()
+            await session.commit()
+
+
+async def test_case_field_columns_stay_valid_until_the_read_ends(
+    svc_role: Role,
+) -> None:
+    """Field DDL waits for a read that took columns, so the names stay valid.
+
+    Without this, a rename committed between the column read and the row query
+    fails the query, and a cache filled during the rename stores wrong columns.
+    """
+    async with get_async_session_bypass_rls_context_manager() as session:
+        await CaseFieldsService(session, svc_role).create_field(
+            CaseFieldCreate(name="first", type=SqlType.TEXT)
+        )
+
+    async def rename() -> None:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await CaseFieldsService(session, svc_role).update_field(
+                "first", CaseFieldUpdate(name="second")
+            )
+
+    async def names() -> set[str]:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            columns = await CaseFieldsService(session, svc_role).list_fields()
+            return {column["name"] for column in columns}
+
+    try:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            service = CaseFieldsService(session, svc_role)
+            assert "first" in {c["name"] for c in await service.list_fields()}
+            renaming = asyncio.create_task(rename())
+            await _wait_for_relation_lock_waiter(service._full_table_name())
+            assert not renaming.done()
+            # The select list still names "first".
+            case = Case(id=uuid.uuid4(), workspace_id=svc_role.workspace_id)
+            assert await service.get_fields(case) is None
+            await session.commit()
+        await asyncio.wait_for(renaming, timeout=10)
+        assert {"second"} <= await names()
+        assert "first" not in await names()
+    finally:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await CaseFieldsService(session, svc_role).drop_workspace_schema()
+            await session.commit()
+
+
+@pytest.mark.parametrize("warm", [False, True], ids=["cold", "warm"])
+async def test_case_field_column_read_waits_for_open_field_ddl(
+    svc_role: Role, warm: bool
+) -> None:
+    """The column read waits for open field DDL, then sees its result.
+
+    The read locks the table in the same statement that reads the catalog. A
+    read that looked at the catalog before taking the lock would return the
+    columns from before the DDL. The warm case reuses a prepared statement on
+    the same connection, which must also lock before it reads.
+    """
+    async with get_async_session_bypass_rls_context_manager() as session:
+        await CaseFieldsService(session, svc_role).create_field(
+            CaseFieldCreate(name="first", type=SqlType.TEXT)
+        )
+
+    async def names(reader: AsyncSession) -> set[str]:
+        columns = await CaseFieldsService(reader, svc_role).list_fields()
+        return {column["name"] for column in columns}
+
+    try:
+        async with get_async_engine().connect() as connection:
+            reader = AsyncSession(bind=connection)
+            if warm:
+                assert await names(reader) == {
+                    "id",
+                    "case_id",
+                    "created_at",
+                    "updated_at",
+                    "first",
+                }
+                await reader.commit()
+            async with get_async_session_bypass_rls_context_manager() as session:
+                writer = CaseFieldsService(session, svc_role)
+                await writer.editor.create_column(
+                    CaseFieldCreate(name="second", type=SqlType.TEXT)
+                )
+                read = asyncio.create_task(names(reader))
+                await _wait_for_relation_lock_waiter(writer._full_table_name())
+                assert not read.done()
+                await session.commit()
+            assert "second" in await asyncio.wait_for(read, timeout=10)
+            await reader.close()
+    finally:
+        async with get_async_session_bypass_rls_context_manager() as session:
+            await CaseFieldsService(session, svc_role).drop_workspace_schema()
             await session.commit()
 
 

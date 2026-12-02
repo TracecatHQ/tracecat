@@ -15,6 +15,7 @@
  */
 import type { LucideIcon } from "lucide-react"
 import {
+  Biohazard,
   Blend,
   BlocksIcon,
   Boxes,
@@ -563,6 +564,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       iconClassName: "h-full w-auto",
     }),
     "tools.servicenow": createIconRenderer(ServiceNowIcon),
+    "tools.workday": createIconRenderer(WorkdayIcon),
     "tools.slack": createIconRenderer(SlackIcon),
     "tools.slack_blocks": createIconRenderer(SlackIcon),
     "tools.jira": createIconRenderer(JiraIcon),
@@ -592,6 +594,8 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.google_directory": createIconRenderer(GoogleIcon),
     "tools.google_reports": createIconRenderer(GoogleIcon),
     "tools.google_alert_center": createIconRenderer(GoogleIcon),
+    "tools.google_chrome_management": createIconRenderer(GoogleIcon),
+    "tools.google_chrome_policy": createIconRenderer(GoogleIcon),
     // Existing vendor marks reused across additional namespaces
     "tools.alertmedia": createIconRenderer(AlertMediaIcon),
     "tools.amazon_s3": createIconRenderer(AwsIcon),
@@ -626,6 +630,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     }),
     // New brand marks
     "tools.confluence": createIconRenderer(ConfluenceIcon),
+    "tools.cribl": createIconRenderer(CriblIcon),
     "tools.databricks": createIconRenderer(DatabricksIcon),
     "tools.databricks_sdk": createIconRenderer(DatabricksIcon),
     "tools.google_maps": createIconRenderer(GoogleMapsIcon),
@@ -732,6 +737,10 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       KeyRound,
       "bg-amber-500/10 text-amber-600 dark:text-amber-400"
     ),
+    "tools.malwarebazaar": createColoredLucideRenderer(
+      Biohazard,
+      "bg-red-500/10 text-red-600 dark:text-red-400"
+    ),
     "tools.openphish": createColoredLucideRenderer(
       FishSymbol,
       "bg-rose-500/10 text-rose-600 dark:text-rose-400"
@@ -796,6 +805,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       "bg-primary/10 text-primary"
     ),
     "ai.slackbot": createIconRenderer(SlackIcon),
+    "internal.slack": createIconRenderer(SlackIcon),
   }
 
 /**
@@ -985,6 +995,11 @@ export const providerIcons: Record<
       <ServiceNowIcon {...rest} />
     </div>
   ),
+  workday: ({ className, ...rest }) => (
+    <div className={className}>
+      <WorkdayIcon {...rest} />
+    </div>
+  ),
   databricks: ({ className, ...rest }) => (
     <div className={className}>
       <DatabricksIcon {...rest} />
@@ -1006,6 +1021,11 @@ export const providerIcons: Record<
   pan_strata: ({ className, ...rest }) => (
     <div className={className}>
       <PaloAltoIcon {...rest} />
+    </div>
+  ),
+  cribl: ({ className, ...rest }) => (
+    <div className={className}>
+      <CriblIcon {...rest} />
     </div>
   ),
   proofpoint_threat_protection: ({ className, ...rest }) => (
@@ -1146,6 +1166,11 @@ export const secretIcons: Record<
   servicenow: ({ className, ...rest }) => (
     <div className={className}>
       <ServiceNowIcon {...rest} />
+    </div>
+  ),
+  workday: ({ className, ...rest }) => (
+    <div className={className}>
+      <WorkdayIcon {...rest} />
     </div>
   ),
   github: ({ className, ...rest }) => (
@@ -1387,6 +1412,25 @@ export function MistralIcon({ className, ...rest }: IconProps) {
       <path
         fill="#FA520F"
         d="M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z"
+      />
+    </svg>
+  )
+}
+
+/** Generic shield mark for Bitwarden Secrets Manager (not the vendor logo). */
+export function BitwardenIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 40 40"
+      role="img"
+      className={className}
+      xmlns="http://www.w3.org/2000/svg"
+      {...rest}
+    >
+      <path fill="#175DDC" d="M0 0h40v40H0z" />
+      <path
+        fill="#FFF"
+        d="M12 9h16a1 1 0 0 1 1 1v10.5c0 5.4-4.4 9.4-9 11-4.6-1.6-9-5.6-9-11V10a1 1 0 0 1 1-1Zm8 3v16.8c3.3-1.5 6-4.4 6-8.3V12h-6Z"
       />
     </svg>
   )
@@ -3010,6 +3054,39 @@ export function PaloAltoIcon({ className, ...rest }: IconProps) {
   )
 }
 
+export function CriblIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      role="img"
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      {...rest}
+    >
+      <title>Cribl</title>
+      <path fill="#00CCCC" d=" Product Logos" />
+      <path fill="#00CCCC" d="Vector" />
+      <path
+        fill="#00CCCC"
+        d="M2.99518 5.70585L8.75814 3.55534C8.85773 3.51856 8.86437 3.44498 8.77142 3.39146L2.9819 0.0235717C2.89227 -0.02994 2.81592 0.0135383 2.81592 0.120562V5.5821C2.81592 5.60551 2.81592 5.62892 2.8292 5.65233C2.85907 5.71253 2.93543 5.73929 2.99518 5.70919V5.70585Z"
+      />
+      <path
+        fill="#00CCCC"
+        d="M15.7726 7.46503L10.1458 4.18744C10.0395 4.13392 9.91671 4.12389 9.80052 4.15734L2.99518 6.69914C2.89227 6.74262 2.82256 6.84295 2.81592 6.95667V7.36469C2.81592 7.47172 2.90223 7.55533 3.00514 7.55533H15.7494C15.8556 7.55533 15.8656 7.51185 15.7759 7.45834L15.7726 7.46503Z"
+      />
+      <path
+        fill="#00CCCC"
+        d="M8.60872 12.4449L2.84577 10.291C2.78601 10.2609 2.70966 10.2843 2.67978 10.3479C2.66982 10.368 2.6665 10.3947 2.6665 10.4181V15.8797C2.6665 15.9867 2.73954 16.0268 2.83249 15.9766L8.62532 12.6088C8.71495 12.5552 8.71163 12.4817 8.61204 12.4449H8.60872Z"
+      />
+      <path
+        fill="#00CCCC"
+        d="M2.85573 8.43826C2.7495 8.43826 2.6665 8.52522 2.6665 8.6289V9.03692C2.67314 9.15064 2.74286 9.25097 2.84577 9.29445L9.6511 11.8363C9.76397 11.873 9.8868 11.8597 9.99635 11.8062L15.6265 8.52856C15.7162 8.47505 15.7062 8.43492 15.6 8.43492H2.85573V8.43826Z"
+      />
+    </svg>
+  )
+}
+
 export function ProofpointIcon({ className, ...rest }: IconProps) {
   return (
     <svg
@@ -3295,6 +3372,57 @@ export function DatabricksIcon({ className, ...rest }: IconProps) {
   )
 }
 
+export function WorkdayIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 4230 2000"
+      fill="none"
+      className={className}
+      {...rest}
+    >
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M2964.3 984.7H2882.5C2866 984.7 2857 993.8 2857 1010.5V1295.8C2825.2 1249.4 2774.1 1223.7 2711.4 1223.7C2567 1223.7 2480.9 1327.9 2480.9 1507.9C2480.9 1687.8 2566.5 1791.9 2710.9 1791.9C2774.9 1791.9 2827.2 1764.9 2859.2 1718.7L2868.2 1759.7C2870.9 1775.1 2881 1782.8 2896.4 1782.8H2964.2C2980.7 1782.8 2989.7 1773.9 2989.7 1757.2V1010.5C2989.8 993.7 2981 984.7 2964.3 984.7ZM2737.9 1692.7C2666.5 1692.7 2619.1 1632.4 2619.1 1523.2V1492.4C2619.1 1383.4 2666.2 1322.9 2737.9 1322.9C2818.3 1322.9 2859.3 1380.7 2859.3 1508C2859.3 1635.3 2818.4 1692.7 2737.9 1692.7Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M3127.7 1377.9C3148.2 1282.9 3235 1223.8 3348.8 1223.8C3494.5 1223.8 3567.3 1299.7 3567.4 1431.9V1757.1C3567.4 1773.6 3558.6 1782.7 3541.9 1782.7H3474.1C3458.7 1782.7 3448.4 1775 3445.9 1759.6L3438.2 1718.6C3406.4 1764.8 3353.9 1791.8 3288.8 1791.8C3180.2 1791.8 3108.8 1727.3 3108.8 1627.1C3108.8 1510.2 3190.6 1449.9 3363.2 1449.9H3434.6V1429.3C3434.6 1358.6 3405.1 1322.6 3349 1322.6C3304.2 1322.6 3278.7 1341.9 3265.9 1383.1C3260.7 1399.9 3251.7 1406.2 3237.7 1406.2H3150.7C3132.9 1406.2 3123.9 1394.7 3127.7 1377.9ZM3326 1692.8C3391.1 1692.8 3434.6 1653.2 3434.6 1558V1540H3368.1C3287.5 1540 3246.8 1567 3246.7 1622.2C3246.8 1665.9 3278.7 1692.8 3326 1692.8Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M164.7 1782.9C149.4 1782.9 140.4 1776.5 135.4 1761.1C75.1999 1594.1 34.3999 1428.2 -7.31945e-05 1261.2C-3.90007 1244.5 3.79993 1232.9 21.5999 1232.9H104.7C120.1 1232.9 130.2 1240.6 132.9 1254.7C154.5 1373 180.2 1495 214.7 1614.6L314.3 1254.7C318.1 1240.6 328.3 1232.9 343.6 1232.9H456.1C471.4 1232.9 481.6 1240.6 485.4 1254.7L585 1614.6C619.5 1495.1 645.2 1373 666.8 1254.7C669.3 1240.6 679.7 1232.9 695 1232.9H778.1C795.9 1232.9 803.5 1244.4 799.7 1261.2C765.3 1428.2 724.5 1594.1 664.3 1761.1C659.1 1776.5 650.3 1782.9 635 1782.9H541.4C527.4 1782.9 515.9 1776.5 512.1 1761.1L399.7 1365.2L287.3 1761.1C283.5 1776.5 272 1782.9 258 1782.9H164.7Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M1131.8 1224C975.9 1224 867.3 1337.1 867.3 1508C867.3 1678.9 975.9 1792 1131.8 1792C1287.7 1792 1396.3 1677.6 1396.3 1508C1396.3 1338.4 1287.7 1224 1131.8 1224ZM1258.2 1523.3C1258.2 1636.4 1208.4 1700.7 1131.8 1700.7C1055.2 1700.7 1005.4 1636.4 1005.4 1523.3V1492.5C1005.4 1379.4 1055.2 1315.1 1131.8 1315.1C1208.4 1315.1 1258.2 1379.4 1258.2 1492.5V1523.3Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M3854.1 1771.1C3772.3 1631.1 3701.6 1451.3 3657 1261.2C3653.2 1243.1 3662.2 1232.9 3680.1 1233H3763.2C3778.5 1233 3788.8 1240.7 3791.3 1256.1C3818.1 1389.8 3860.3 1519.6 3913.9 1627.5C3961.2 1509.2 4004.7 1385.9 4027.7 1256.1C4030.3 1240.7 4040.5 1233 4055.8 1233H4141.4C4159.2 1233 4168.2 1244.6 4163 1262.5C4104.2 1497.7 4019.9 1701.9 3947.1 1858.7C3899.8 1960.2 3844.8 2000.1 3745.2 2000.1C3726.1 2000.1 3705.8 1996.2 3689.1 1992.4C3673.8 1988.6 3667.5 1978.2 3667.5 1964.1V1902.4C3667.5 1884.4 3677.9 1877.9 3695.7 1883.1C3711 1886.9 3726.3 1889.4 3740.3 1889.4C3799.1 1889.4 3819.6 1850.9 3854.1 1771.1Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M1641.8 1302.3C1669.9 1257.2 1719.7 1226.4 1777.2 1226.4C1798.9 1226.4 1818 1231.6 1833.4 1243.2C1838.6 1247.1 1842.4 1252.3 1842.4 1260V1335.9C1842.4 1353.8 1834.8 1359 1815.6 1351.3C1800 1344.7 1784.7 1342.2 1766.9 1342.2C1689.1 1342.2 1644.3 1397.5 1644.3 1477.3L1644.4 1757.5C1644.4 1774 1635.6 1782.9 1618.9 1782.9H1536.9C1520.4 1782.9 1511.4 1774.1 1511.4 1757.3L1511.3 1258.6C1511.3 1242.1 1520.1 1233 1536.8 1233H1604.6C1621.3 1233 1630.3 1242 1632.8 1256.1L1641.8 1302.3Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M2408.5 1752.2C2352.4 1636.6 2298.7 1556.9 2223.3 1483.6L2399.7 1265.1C2412.5 1247 2406.2 1232.9 2385.7 1232.9H2293.8C2281 1232.9 2269.5 1237.9 2261.8 1247L2082.9 1475.7V1010.6C2082.9 993.8 2073.9 984.8 2057.2 984.8H1975.4C1958.9 984.8 1949.9 993.9 1949.9 1010.6V1757.3C1949.9 1773.9 1958.7 1782.9 1975.4 1782.9H2057.2C2073.7 1782.9 2082.7 1774 2082.7 1757.3L2082.9 1505.5C2162.1 1582.5 2217 1664.7 2262.9 1767.5C2268.1 1776.6 2280.7 1782.9 2293.5 1782.9H2394.4C2414.8 1783 2418.7 1772.8 2408.5 1752.2Z"
+        className="fill-[#0F2E66] dark:fill-white"
+      />
+      <path
+        d="M1172.8 522C1423.4 271 1756.8 132.8 2111.6 132.8C2465.7 132.8 2798.7 270.7 3049.1 521.1C3192.3 664.3 3298.6 834.4 3363.5 1020.1C3366.3 1028.1 3373.7 1033.4 3382.2 1033.4H3480.6C3494 1033.4 3503.7 1020.4 3499.5 1007.6C3429.4 791.1 3308.5 592.8 3143 427.2C2867.6 151.7 2501.3 0 2111.8 0C1721.6 0 1354.6 152 1078.9 428.1C913.7 593.5 793.2 791.5 723.3 1007.5C719.2 1020.3 728.8 1033.3 742.3 1033.3H840.7C849.2 1033.3 856.6 1027.9 859.4 1020C924 834.9 1030 665 1172.8 522Z"
+        fill="#FC5B05"
+      />
+    </svg>
+  )
+}
+
 export function SnowflakeIcon({ className, ...rest }: IconProps) {
   return (
     <svg role="img" viewBox="0 0 54.26 51.02" className={className} {...rest}>
@@ -3311,4 +3439,24 @@ export function SnowflakeIcon({ className, ...rest }: IconProps) {
       />
     </svg>
   )
+}
+
+/**
+ * Icon keys of the integration logos, such as `tools.slack`, sorted by name.
+ * Integrations that share a logo are listed once, under the first key.
+ */
+export function getLogoIconKeys(): string[] {
+  const seen = new Set<unknown>()
+  return Object.keys(UDFIcons)
+    .filter((key) => key.startsWith("tools.") && key.split(".").length === 2)
+    .sort()
+    .filter((key) => {
+      const renderer: IconRenderer = UDFIcons[key]
+      const source = renderer.source ?? renderer
+      if (seen.has(source)) {
+        return false
+      }
+      seen.add(source)
+      return true
+    })
 }

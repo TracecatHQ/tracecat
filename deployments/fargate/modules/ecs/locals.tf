@@ -94,12 +94,25 @@ locals {
     TRACECAT__BLOB_STORAGE_BUCKET_AGENT       = aws_s3_bucket.agent.bucket
   }
 
+  tracecat_managed_sns_env = {
+    TRACECAT__MANAGED_SNS_ENABLED         = var.managed_sns_enabled
+    TRACECAT__MANAGED_SNS_ALLOWED_REGIONS = join(",", distinct([for r in var.managed_sns_allowed_regions : lower(trimspace(r))]))
+    TRACECAT__MANAGED_SNS_TOPIC_PREFIX    = var.managed_sns_topic_prefix
+  }
+
+  managed_sns_effective_public_api_url = replace(
+    lookup(var.extra_environment, "TRACECAT__PUBLIC_API_URL", local.public_api_url),
+    "/\\/+$/",
+    "",
+  )
+
   api_env = [
     for k, v in merge(
       local.tracecat_common_env,
       local.tracecat_litellm_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       local.tracecat_db_configs,
       {
         TRACECAT__ALLOW_ORIGINS                    = local.allow_origins
@@ -127,7 +140,8 @@ locals {
         # Break-glass recovery for a platform admin IP allowlist lockout.
         TRACECAT__PLATFORM_ADMIN_IP_ALLOWLIST_BYPASS = var.platform_admin_ip_allowlist_bypass
         TRACECAT__PLATFORM_ADMIN_MFA_BYPASS          = var.platform_admin_mfa_bypass
-      }
+      },
+      var.extra_environment
     ) :
     { name = k, value = tostring(v) } if v != null
   ]
@@ -151,22 +165,29 @@ locals {
         TEMPORAL__THREADPOOL_MAX_WORKERS        = var.worker_threadpool_max_workers
         TEMPORAL__MAX_CONCURRENT_ACTIVITIES     = var.worker_max_concurrent_activities
         TEMPORAL__MAX_CONCURRENT_WORKFLOW_TASKS = var.worker_max_concurrent_workflow_tasks
-      }
+      },
+      var.extra_environment
     ) :
     { name = k, value = tostring(v) } if v != null
   ]
 
-  background_worker_env = concat(
-    [for item in local.worker_env : item if item.name != "TRACECAT__SERVICE_NAME"],
-    [
-      { name = "TRACECAT__SERVICE_NAME", value = "background-worker" },
-      { name = "TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES", value = tostring(var.background_worker_max_concurrent_activities) }
-    ]
-  )
+  background_worker_env = [
+    for k, v in merge(
+      { for item in local.worker_env : item.name => item.value },
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
+      {
+        TRACECAT__SERVICE_NAME                         = "background-worker"
+        TRACECAT__BACKGROUND_MAX_CONCURRENT_ACTIVITIES = var.background_worker_max_concurrent_activities
+      },
+      var.extra_environment
+    ) :
+    { name = k, value = tostring(v) }
+  ]
 
   agent_worker_env = [
     for k, v in merge(
       local.tracecat_common_env,
+      local.tracecat_litellm_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
       local.tracecat_db_configs,
@@ -183,7 +204,8 @@ locals {
         TRACECAT__EXECUTOR_QUEUE                  = var.executor_queue
         TRACECAT__AGENT_MAX_CONCURRENT_ACTIVITIES = var.agent_worker_max_concurrent_activities
         TEMPORAL__CLUSTER_QUEUE                   = local.temporal_cluster_queue
-      }
+      },
+      var.extra_environment
     ) :
     { name = k, value = tostring(v) } if v != null
   ]
@@ -211,7 +233,8 @@ locals {
         TRACECAT__SANDBOX_NSJAIL_PATH                = "/usr/local/bin/nsjail"
         TRACECAT__SANDBOX_ROOTFS_PATH                = "/var/lib/tracecat/sandbox-rootfs"
         TRACECAT__SANDBOX_CACHE_DIR                  = "/var/lib/tracecat/sandbox-cache"
-      }
+      },
+      var.extra_environment
     ) :
     { name = k, value = tostring(v) } if v != null
   ]
@@ -251,7 +274,8 @@ locals {
         TRACECAT__SANDBOX_NSJAIL_PATH                      = "/usr/local/bin/nsjail"
         TRACECAT__SANDBOX_ROOTFS_PATH                      = "/var/lib/tracecat/sandbox-rootfs"
         TRACECAT__SANDBOX_CACHE_DIR                        = "/var/lib/tracecat/sandbox-cache"
-      }
+      },
+      var.extra_environment
     ) :
     { name = k, value = tostring(v) } if v != null
   ]
@@ -274,7 +298,8 @@ locals {
         TRACECAT__LITELLM_NUM_WORKERS = var.litellm_num_workers
         # Drain budget D: gateway drain logs flag requests still open after it.
         GRACEFUL_SHUTDOWN_TIMEOUT = local.litellm_drain_timeout_seconds
-      }
+      },
+      var.extra_environment
     ) :
     { name = k, value = tostring(v) } if v != null
   ]
@@ -284,6 +309,7 @@ locals {
       local.tracecat_common_env,
       local.tracecat_temporal_payload_encryption_env,
       local.tracecat_blob_storage_env,
+      var.managed_sns_enabled ? local.tracecat_managed_sns_env : {},
       local.tracecat_db_configs,
       {
         TRACECAT__DB_ENDPOINT                     = local.core_db_hostname
@@ -300,7 +326,8 @@ locals {
         TRACECAT_MCP__STARTUP_MAX_ATTEMPTS        = var.mcp_startup_max_attempts
         TRACECAT_MCP__STARTUP_RETRY_DELAY_SECONDS = var.mcp_startup_retry_delay_seconds
         TEMPORAL__CLUSTER_QUEUE                   = local.temporal_cluster_queue
-      }
+      },
+      var.extra_environment
     ) :
     { name = k, value = tostring(v) } if v != null
   ]

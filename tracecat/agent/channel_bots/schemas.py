@@ -9,6 +9,9 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tracecat.agent.channel_users.enums import ChannelAccessPolicy
+from tracecat.pagination import CursorPaginatedResponse
+
 CHANNEL_BOTS_PREFIX = "/agent/channel-bots"
 OAUTH_CALLBACK_ROUTE = f"{CHANNEL_BOTS_PREFIX}/{{provider}}/oauth/callback"
 
@@ -91,6 +94,10 @@ class AgentChannelBotUpdate(BaseModel):
     credentials: ChannelBotCredentialsUpdate | None = Field(
         default=None, description="Must name the bot's provider."
     )
+    channel_access_policy: ChannelAccessPolicy | None = Field(
+        default=None,
+        description="Who may act in the bot's channels, for every agent it serves.",
+    )
 
 
 class SlackBotDetails(BaseModel):
@@ -129,6 +136,9 @@ class AgentChannelBotRead(BaseModel):
     provider_app_id: str | None
     endpoint_url: str | None = Field(
         description="Inbound event URL; None when the bot's events arrive over a socket."
+    )
+    channel_access_policy: ChannelAccessPolicy = Field(
+        description="Who may act in the bot's channels, for every agent it serves."
     )
     created_at: datetime
     updated_at: datetime
@@ -207,6 +217,17 @@ class ChannelBotPlatformApp(BaseModel):
     provider: ChannelBotProvider
 
 
+class ChannelBotAppManifest(BaseModel):
+    """What an admin takes to the provider to create a bot's app."""
+
+    filename: str
+    media_type: str
+    encoding: Literal["text", "base64"]
+    content: str
+    # The provider page that creates the app from it, if the provider has one.
+    create_url: str | None
+
+
 class ChannelBotPlatformAppSetup(BaseModel):
     """What a platform admin pastes into the deployment's own provider app."""
 
@@ -214,6 +235,7 @@ class ChannelBotPlatformAppSetup(BaseModel):
     oauth_redirect_url: str
     # Events and interactions share it; None over Socket Mode.
     request_url: str | None
+    manifest: ChannelBotAppManifest
 
 
 class ChannelBotPlatformInstall(BaseModel):
@@ -265,6 +287,48 @@ class AgentChannelRouteRead(BaseModel):
     updated_at: datetime
 
 
+class AgentChannelWorkspaceRouteRead(BaseModel):
+    """A channel a workspace bot answers in, and the agent that answers there."""
+
+    bot_id: uuid.UUID
+    provider: ChannelBotProvider
+    app_owner: ChannelBotAppOwner
+    provider_channel_id: str
+    routed: bool = Field(
+        description="A platform install's route; False for a channel the bot is in without one, answered by its default agent."
+    )
+    agent_preset_id: uuid.UUID
+    agent_name: str
+    channel_name: str | None = Field(
+        description="The channel's name in the provider now; None when the lookup did not find it."
+    )
+    is_private: bool | None
+    is_member: bool | None = Field(
+        description="Whether the bot is in the channel; None when the lookup could not tell."
+    )
+    name_unavailable: bool = Field(
+        description="The bot's channels were not looked up: it is not running, or the provider call failed."
+    )
+
+
+class ChannelBotListingFailure(BaseModel):
+    """A running bot whose channels the provider would not list, so it has no channel rows."""
+
+    bot_id: uuid.UUID
+    needs_reinstall: bool = Field(
+        description="The bot's app lacks the scopes to list channels until it is reinstalled."
+    )
+
+
+class AgentChannelWorkspaceRoutesPage(
+    CursorPaginatedResponse[AgentChannelWorkspaceRouteRead]
+):
+    listing_failures: list[ChannelBotListingFailure] = Field(
+        default_factory=list,
+        description="Running bots whose channels could not be listed; the same on every page.",
+    )
+
+
 class ChannelBotInstallResult(BaseModel):
     bot: AgentChannelBotRead
     authorization_url: str | None = Field(
@@ -293,9 +357,16 @@ class ChannelBotOAuthResult(BaseModel):
     message: str | None = Field(default=None)
 
 
-class InboxChannelThread(BaseModel):
+class SessionChannelThread(BaseModel):
     """The provider channel a session's linked thread is in."""
 
     bot_id: uuid.UUID = Field(..., description="Channel bot the thread is linked on")
     provider: ChannelBotProvider = Field(..., description="The bot's provider")
     provider_channel_id: str = Field(..., description="The provider's channel ID")
+    provider_bot_user_id: str | None = Field(
+        default=None, description="The bot's own provider user ID, as mentions name it"
+    )
+    thread_url: str | None = Field(
+        default=None,
+        description="Link that opens the thread in the provider, when one can be built",
+    )

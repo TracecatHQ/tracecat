@@ -41,6 +41,7 @@ import {
 import { z } from "zod"
 import type {
   AgentPresetCapability,
+  AgentPresetChannelToolGroup,
   AgentPresetCreate,
   AgentPresetRead,
   AgentPresetReadMinimal,
@@ -59,6 +60,7 @@ import {
   findEnabledModelOption,
 } from "@/components/agents/agent-model-combobox"
 import { AgentPresetDetailActions } from "@/components/agents/agent-preset-detail-actions"
+import { AgentPresetApproversPanel } from "@/components/agents/agent-preset-rail-approvers"
 import {
   LogoTile,
   RAIL_LIST_ROW,
@@ -88,6 +90,7 @@ import { CenteredSpinner } from "@/components/loading/spinner"
 import { ReadOnlyFieldset } from "@/components/managed/read-only-fieldset"
 import { SkillLibraryProviderIcon } from "@/components/skills/skill-library-provider-icon"
 import { SimpleEditor } from "@/components/tiptap-templates/simple/simple-editor"
+import { StartedByTrigger } from "@/components/triggers/trigger-runs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -149,6 +152,7 @@ import {
 } from "@/components/ui/tooltip"
 import {
   useAgentPreset,
+  useAgentPresetChannelTools,
   useAgentPresets,
   useAgentPresetToolPolicyPreview,
   useAgentPresetVersion,
@@ -204,6 +208,9 @@ const RESERVED_SUBAGENT_ALIASES = new Set([
   "task",
 ])
 const AGENT_PRESET_TAB_QUERY_PARAM = "tab"
+const AGENT_PRESET_SESSION_QUERY_PARAM = "session"
+const SESSION_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function AgentPresetLoadError({
   title,
@@ -464,6 +471,8 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
       }
       const nextPath = `/workspaces/${workspaceId}/agents/${normalizedId}`
       const params = new URLSearchParams(searchParams.toString())
+      // A linked session belongs to the preset it was opened from.
+      params.delete(AGENT_PRESET_SESSION_QUERY_PARAM)
       const queryString = params.toString()
       router.replace(queryString ? `${nextPath}?${queryString}` : nextPath)
     },
@@ -690,11 +699,32 @@ function AgentPresetChatPane({
 
   const latestChatId =
     chats?.find((candidate) => !candidate.is_readonly)?.id ?? chats?.[0]?.id
-  const activeChatId = selectedChatId ?? latestChatId
+  // ?session= opens one session, such as a trigger's run (Recent runs links).
+  // Only a UUID: it becomes an API path segment.
+  // Picking a chat or a history scope leaves the linked session behind, in
+  // the URL too, so remounting the pane doesn't bring it back.
+  const router = useRouter()
+  const sessionParam = useSearchParams().get(AGENT_PRESET_SESSION_QUERY_PARAM)
+  const linkedChatId =
+    sessionParam && SESSION_ID_PATTERN.test(sessionParam) ? sessionParam : null
+  const activeChatId = selectedChatId ?? linkedChatId ?? latestChatId
+  const dropLinkedSession = () => {
+    // Reads the live URL, not this render's: a callback that resolves after
+    // the user moved to another preset must not navigate back.
+    const params = new URLSearchParams(window.location.search)
+    if (!params.has(AGENT_PRESET_SESSION_QUERY_PARAM)) {
+      return
+    }
+    params.delete(AGENT_PRESET_SESSION_QUERY_PARAM)
+    const query = params.toString()
+    const path = window.location.pathname
+    router.replace(query ? `${path}?${query}` : path)
+  }
 
   const handleHistoryScopeChange = (nextScope: ChatHistoryScope) => {
     setHistoryScope(nextScope)
     setSelectedChatId(null)
+    dropLinkedSession()
   }
 
   const { createChat, createChatPending } = useCreateChat(workspaceId)
@@ -773,6 +803,7 @@ function AgentPresetChatPane({
         agent_preset_version_id: selectedVersionId,
       })
       setSelectedChatId(newChat.id)
+      dropLinkedSession()
       await refetchChats()
     } catch (error) {
       console.error("Failed to create agent preset chat", error)
@@ -870,20 +901,6 @@ function AgentPresetChatPane({
       )
     }
 
-    if (
-      !activeChatId ||
-      chatLoading ||
-      chatsLoading ||
-      !chat ||
-      (!modelInfo && !chat.is_readonly)
-    ) {
-      return (
-        <div className="flex h-full items-center justify-center">
-          <CenteredSpinner />
-        </div>
-      )
-    }
-
     if (chatError) {
       return (
         <div className="flex h-full items-center justify-center px-4">
@@ -895,6 +912,20 @@ function AgentPresetChatPane({
                 : "We couldn't load the conversation for this agent."}
             </AlertDescription>
           </Alert>
+        </div>
+      )
+    }
+
+    if (
+      !activeChatId ||
+      chatLoading ||
+      chatsLoading ||
+      !chat ||
+      (!modelInfo && !chat.is_readonly)
+    ) {
+      return (
+        <div className="flex h-full items-center justify-center">
+          <CenteredSpinner />
         </div>
       )
     }
@@ -919,6 +950,14 @@ function AgentPresetChatPane({
     <div className="flex h-full flex-col bg-background">
       <div className="@container/agent-preset-bar flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-5 py-1.5">
         {leading}
+        {/* Only a session no person created can be a trigger's. */}
+        {chat && "created_by" in chat && chat.created_by === null ? (
+          <StartedByTrigger
+            workspaceId={workspaceId}
+            target={{ sessionId: chat.id }}
+            className="ml-2"
+          />
+        ) : null}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {preset ? (
             <AgentPresetVersionSelect
@@ -945,7 +984,10 @@ function AgentPresetChatPane({
                 isLoading={chatsLoading}
                 error={chatsError}
                 selectedChatId={activeChatId ?? undefined}
-                onSelectChat={(chatId) => setSelectedChatId(chatId)}
+                onSelectChat={(chatId) => {
+                  setSelectedChatId(chatId)
+                  dropLinkedSession()
+                }}
                 workspaceId={workspaceId}
                 scope={historyScope}
                 onScopeChange={handleHistoryScopeChange}
@@ -2255,6 +2297,7 @@ const RAIL_TABS = [
   { value: "skills", label: "Skills" },
   { value: "subagents", label: "Subagents" },
   { value: "output", label: "Output" },
+  { value: "approvals", label: "Approvals" },
 ] as const
 
 type AgentPresetRailTab = (typeof RAIL_TABS)[number]["value"]
@@ -2327,10 +2370,18 @@ function AgentPresetRail({
   subagentFields: Array<{ id: string }>
   onAddSubagent: (subagent: SubagentFormValue) => void
   onRemoveSubagent: (index: number) => void
-  /** Lock every tab except Skills on a managed preset. */
+  /** Lock every tab except Skills and Approvals on a managed preset. */
   readOnly?: boolean
 }) {
   const subagents = useWatch({ control: form.control, name: "subagents" })
+  const { hasEntitlement } = useEntitlements()
+  // Approver policy is enterprise; tool approvals themselves stay open.
+  const approversEnabled = hasEntitlement("rbac_addons")
+  const railTabs = RAIL_TABS.filter(
+    (option) => approversEnabled || option.value !== "approvals"
+  )
+  const activeTab: AgentPresetRailTab =
+    tab === "approvals" && !approversEnabled ? "tools" : tab
   const { getManaged } = useManagedResources(workspaceId)
   // The package's own skills stay bound to a managed preset; only skills the
   // customer added can be removed.
@@ -2349,14 +2400,16 @@ function AgentPresetRail({
     savedSkillActions: preset?.tool_policy?.skill_actions,
     maxTools: preset?.tool_policy?.max_tools,
   })
+  const { groups: channelTools, failedPlugins: failedChannelPlugins } =
+    useAgentPresetChannelTools(workspaceId, preset?.id)
   const back = () => onDrillChange(null)
   // Drill-ins belong to the tab that opened them.
   const activeDrill =
     drill?.kind === "subagent" &&
-    tab === "subagents" &&
+    activeTab === "subagents" &&
     subagentFields[drill.index] !== undefined
       ? drill
-      : drill?.kind === "tools" && tab === "tools"
+      : drill?.kind === "tools" && activeTab === "tools"
         ? drill
         : null
   let drillTitle = ""
@@ -2367,7 +2420,7 @@ function AgentPresetRail({
       ? getSubagentFormAlias(subagent) || "Subagent"
       : "Subagent"
   }
-  const tabLabel = RAIL_TABS.find((option) => option.value === tab)?.label
+  const tabLabel = RAIL_TABS.find((option) => option.value === activeTab)?.label
 
   return (
     <aside
@@ -2375,7 +2428,7 @@ function AgentPresetRail({
       className={cn("flex h-full min-h-0 flex-col", RAIL_SURFACE)}
     >
       <Tabs
-        value={tab}
+        value={activeTab}
         onValueChange={(value) => {
           if (isAgentPresetRailTab(value)) onTabChange(value)
         }}
@@ -2383,7 +2436,7 @@ function AgentPresetRail({
       >
         <div className="flex h-12 shrink-0 items-stretch border-b border-border/60 px-3">
           <TabsList className="h-full gap-1 rounded-none bg-transparent p-0">
-            {RAIL_TABS.map((option) => (
+            {railTabs.map((option) => (
               <TabsTrigger
                 key={option.value}
                 value={option.value}
@@ -2426,6 +2479,7 @@ function AgentPresetRail({
                       isSaving={isSaving}
                       maxTools={toolPolicy.maxTools}
                       skillActions={toolPolicy.skillActions}
+                      channelTools={channelTools}
                       onEmptied={back}
                     />
                   ) : (
@@ -2472,6 +2526,8 @@ function AgentPresetRail({
                       mcpLoading={mcpLoading}
                       toolsLoadError={toolsLoadError}
                       mcpIntegrations={mcpIntegrations}
+                      channelTools={channelTools}
+                      failedChannelPlugins={failedChannelPlugins}
                       onOpenGroup={(groupKey, title) =>
                         onDrillChange({ kind: "tools", groupKey, title })
                       }
@@ -2513,6 +2569,15 @@ function AgentPresetRail({
                     />
                   </ReadOnlyFieldset>
                 </TabsContent>
+                {/* Workspace policy, not package config: editable on managed presets. */}
+                {approversEnabled ? (
+                  <TabsContent value="approvals" className="mt-0">
+                    <AgentPresetApproversPanel
+                      workspaceId={workspaceId}
+                      presetId={preset?.id ?? null}
+                    />
+                  </TabsContent>
+                ) : null}
               </>
             )}
           </div>
@@ -2925,6 +2990,8 @@ export function AgentPresetConfigurationPanel({
   mcpIntegrations,
   maxTools,
   savedSkillActions,
+  channelTools,
+  failedChannelPlugins,
   onOpenGroup,
 }: {
   workspaceId: string
@@ -2939,6 +3006,8 @@ export function AgentPresetConfigurationPanel({
   mcpIntegrations: MCPIntegrationRead[]
   maxTools?: number | null
   savedSkillActions?: string[] | null
+  channelTools?: AgentPresetChannelToolGroup[]
+  failedChannelPlugins?: string[]
   onOpenGroup: (groupKey: string, title: string) => void
 }) {
   const policy = useLiveToolPolicy({
@@ -2959,6 +3028,8 @@ export function AgentPresetConfigurationPanel({
       isSaving={isSaving}
       maxTools={policy.maxTools}
       skillActions={policy.skillActions}
+      channelTools={channelTools}
+      failedChannelPlugins={failedChannelPlugins}
       onOpenGroup={onOpenGroup}
     />
   )

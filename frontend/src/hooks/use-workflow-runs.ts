@@ -364,7 +364,7 @@ export function useWorkflowRunMutations() {
           return
         }
         toast({
-          variant: "destructive",
+          variant: "warning",
           title: "Bulk cancel completed with errors",
           description: `${result.success} run(s) canceled, ${result.failed} failed.`,
         })
@@ -407,7 +407,7 @@ export function useWorkflowRunMutations() {
           return
         }
         toast({
-          variant: "destructive",
+          variant: "warning",
           title: "Bulk termination completed with errors",
           description: `${result.success} run(s) terminated, ${result.failed} failed.`,
         })
@@ -456,7 +456,7 @@ export function useWorkflowRunMutations() {
           })
         } else {
           toast({
-            variant: "destructive",
+            variant: "warning",
             title: "Bulk reset completed with errors",
             description: `${failures.length} run(s) failed to reset.`,
           })
@@ -478,30 +478,6 @@ export function useWorkflowRunMutations() {
     isResetting,
     isBulkResetting,
   }
-}
-
-export function groupWorkflowRunsByStatus(runs: WorkflowRunReadMinimal[]) {
-  const groups: Record<string, WorkflowRunReadMinimal[]> = {
-    RUNNING: [],
-    FAILED: [],
-    CANCELED: [],
-    TERMINATED: [],
-    TIMED_OUT: [],
-    COMPLETED: [],
-    CONTINUED_AS_NEW: [],
-    UNKNOWN: [],
-  }
-
-  for (const run of runs) {
-    const key = run.status ?? "UNKNOWN"
-    if (key in groups) {
-      groups[key].push(run)
-    } else {
-      groups.UNKNOWN.push(run)
-    }
-  }
-
-  return groups
 }
 
 const CASE_TASK_RUNS_PAGE_SIZE = 20
@@ -527,12 +503,9 @@ export function useCaseTaskWorkflowRuns({
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? (lastPage.next_cursor ?? null) : null,
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) =>
-        page.items.some((run) => run.status === "RUNNING")
-      )
-        ? CASE_TASK_RUNS_POLL_MS
-        : false,
+    // Polls for as long as the list is on screen: a run started from the
+    // task row must appear without reopening the drawer.
+    refetchInterval: CASE_TASK_RUNS_POLL_MS,
   })
   const runs: WorkflowRunReadMinimal[] =
     query.data?.pages.flatMap((page) => page.items) ?? []

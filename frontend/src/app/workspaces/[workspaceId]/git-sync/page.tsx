@@ -10,10 +10,15 @@ import {
   GitSyncHeader,
   GitSyncView,
 } from "@/components/workspace-sync/git-sync-view"
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from "@/hooks/use-document-title"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useWorkspaceDetails } from "@/hooks/use-workspace"
 
 export default function WorkspaceGitSyncPage() {
+  useDocumentTitle(formatDocumentTitle("Workspace", "Git sync"))
   const { workspace, workspaceLoading, workspaceError } = useWorkspaceDetails()
   const {
     hasEntitlement,
@@ -48,7 +53,7 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlementData) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader workspaceName={workspace.name} />
+        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
           <EntitlementRequiredEmptyState
             icon={<AlertTriangleIcon className="size-6" />}
@@ -70,7 +75,7 @@ export default function WorkspaceGitSyncPage() {
   if (!hasEntitlement("git_sync")) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader workspaceName={workspace.name} />
+        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center">
           <EntitlementRequiredEmptyState
             title="Upgrade required"
@@ -98,7 +103,7 @@ export default function WorkspaceGitSyncPage() {
   if (!canPush && !canPull && !canManageConnection) {
     return (
       <div className="flex h-full flex-col">
-        <GitSyncHeader workspaceName={workspace.name} />
+        <GitSyncHeader />
         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
           You don&apos;t have permission to sync this workspace.
         </div>

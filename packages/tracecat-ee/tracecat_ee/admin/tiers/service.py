@@ -28,10 +28,6 @@ from tracecat.tiers.exceptions import (
     TierInUseError,
     TierNotFoundError,
 )
-from tracecat.tiers.limits_cache import (
-    invalidate_effective_limits_cache,
-    invalidate_effective_limits_cache_many,
-)
 from tracecat.tiers.schemas import (
     OrganizationTierRead,
     OrganizationTierUpdate,
@@ -96,6 +92,8 @@ class AdminTierService(BasePlatformService):
             max_concurrent_workflows=params.max_concurrent_workflows,
             max_action_executions_per_workflow=params.max_action_executions_per_workflow,
             max_concurrent_actions=params.max_concurrent_actions,
+            max_concurrent_tool_calls=params.max_concurrent_tool_calls,
+            max_concurrent_agent_turns=params.max_concurrent_agent_turns,
             api_rate_limit=params.api_rate_limit,
             api_burst_capacity=params.api_burst_capacity,
             entitlements=params.entitlements,
@@ -174,25 +172,6 @@ class AdminTierService(BasePlatformService):
         await self.session.commit()
         self.session.expire_all()
         await self.session.refresh(tier)
-        org_ids = list(
-            (
-                await self.session.scalars(
-                    select(OrganizationTier.organization_id).where(
-                        OrganizationTier.tier_id == tier_id
-                    )
-                )
-            ).all()
-        )
-        if org_ids:
-            try:
-                await invalidate_effective_limits_cache_many(org_ids)
-            except Exception as e:
-                logger.warning(
-                    "Failed to invalidate effective limits cache for tier update",
-                    tier_id=tier_id,
-                    org_count=len(org_ids),
-                    error=e,
-                )
         now_entitled_org_ids = await self._case_addons_entitled_org_ids(
             candidate_org_ids
         )
@@ -333,6 +312,8 @@ class AdminTierService(BasePlatformService):
                 max_concurrent_workflows=org_tier.max_concurrent_workflows,
                 max_action_executions_per_workflow=org_tier.max_action_executions_per_workflow,
                 max_concurrent_actions=org_tier.max_concurrent_actions,
+                max_concurrent_tool_calls=org_tier.max_concurrent_tool_calls,
+                max_concurrent_agent_turns=org_tier.max_concurrent_agent_turns,
                 api_rate_limit=org_tier.api_rate_limit,
                 api_burst_capacity=org_tier.api_burst_capacity,
                 entitlement_overrides=org_tier.entitlement_overrides,
@@ -372,6 +353,8 @@ class AdminTierService(BasePlatformService):
             max_concurrent_workflows=org_tier.max_concurrent_workflows,
             max_action_executions_per_workflow=org_tier.max_action_executions_per_workflow,
             max_concurrent_actions=org_tier.max_concurrent_actions,
+            max_concurrent_tool_calls=org_tier.max_concurrent_tool_calls,
+            max_concurrent_agent_turns=org_tier.max_concurrent_agent_turns,
             api_rate_limit=org_tier.api_rate_limit,
             api_burst_capacity=org_tier.api_burst_capacity,
             entitlement_overrides=org_tier.entitlement_overrides,
@@ -420,14 +403,6 @@ class AdminTierService(BasePlatformService):
         await self.session.commit()
         org_tier_id = org_tier.id
         self.session.expire_all()
-        try:
-            await invalidate_effective_limits_cache(org_id)
-        except Exception as e:
-            logger.warning(
-                "Failed to invalidate effective limits cache for organization tier update",
-                org_id=org_id,
-                error=e,
-            )
         now_entitled = await self._is_org_case_addons_entitled(org_id)
         if not was_entitled and now_entitled:
             try:
@@ -456,6 +431,8 @@ class AdminTierService(BasePlatformService):
             max_concurrent_workflows=org_tier.max_concurrent_workflows,
             max_action_executions_per_workflow=org_tier.max_action_executions_per_workflow,
             max_concurrent_actions=org_tier.max_concurrent_actions,
+            max_concurrent_tool_calls=org_tier.max_concurrent_tool_calls,
+            max_concurrent_agent_turns=org_tier.max_concurrent_agent_turns,
             api_rate_limit=org_tier.api_rate_limit,
             api_burst_capacity=org_tier.api_burst_capacity,
             entitlement_overrides=org_tier.entitlement_overrides,

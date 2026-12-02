@@ -21,6 +21,7 @@ from temporalio.client import (
 from temporalio.common import (
     Priority,
     RetryPolicy,
+    SearchAttributePair,
     TypedSearchAttributes,
     WorkflowIDReusePolicy,
 )
@@ -56,6 +57,7 @@ from tracecat.agent.mcp.stdio_runner import (
     StdioMCPServer,
 )
 from tracecat.agent.references.contracts import ReferenceCapabilities
+from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.types import AgentSessionEntity, TurnLifecycle
 from tracecat.agent.stream.feed import SessionFeedEventType, publish_session_event
 from tracecat.concurrency import rejoin_future_on_cancel
@@ -65,12 +67,14 @@ from tracecat.db.models import AgentSession
 from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import TracecatConflictError
 from tracecat.logger import logger
+from tracecat.temporal.fairness import org_priority
 from tracecat.workflow.executions.correlation import build_agent_session_correlation_id
 from tracecat.workflow.executions.enums import (
     ExecutionType,
     TemporalSearchAttr,
     TriggerType,
 )
+from tracecat.workflow.executions.trigger_link import trigger_id_pairs
 
 # A tombstone claims the workflow ID of a turn whose start outcome was lost. No
 # worker registers this type or polls this queue: the execution only has to exist.
@@ -89,6 +93,7 @@ _TRANSIENT_RPC_STATUSES = frozenset(
         RPCStatusCode.UNAVAILABLE,
         RPCStatusCode.DEADLINE_EXCEEDED,
         RPCStatusCode.RESOURCE_EXHAUSTED,
+        RPCStatusCode.CANCELLED,
     }
 )
 
@@ -266,6 +271,9 @@ class AgentBackend[InputT, OutputT](ABC):
     async def start_turn(self, context: SessionTurnContext) -> None:
         """Reserve the session, commit ownership, and start its typed workflow."""
         client = await get_temporal_client()
+        # Before the session lock: the first call in a process may probe Temporal.
+        # Never raises; empty until the namespace has TracecatTriggerId.
+        trigger_link = await trigger_id_pairs(client, context.trigger_id)
         locked_session = (
             select(AgentSession)
             .where(
@@ -306,7 +314,10 @@ class AgentBackend[InputT, OutputT](ABC):
         await rejoin_future_on_cancel(
             asyncio.create_task(
                 self._prepare_and_dispatch_turn(
-                    replace(context, session=session), client, reissue=reissue
+                    replace(context, session=session),
+                    client,
+                    reissue=reissue,
+                    trigger_link=trigger_link,
                 )
             )
         )
@@ -448,7 +459,12 @@ class AgentBackend[InputT, OutputT](ABC):
         return await claim_unstarted_workflow_id(client, self.workflow_id(run_id))
 
     async def _prepare_and_dispatch_turn(
-        self, context: SessionTurnContext, client: Client, *, reissue: bool
+        self,
+        context: SessionTurnContext,
+        client: Client,
+        *,
+        reissue: bool,
+        trigger_link: Sequence[SearchAttributePair[Any]] = (),
     ) -> None:
         """Settle preparation, dispatch, and cleanup while caller cancellation waits."""
         session = context.session
@@ -472,9 +488,12 @@ class AgentBackend[InputT, OutputT](ABC):
                     prompt=context.prompt,
                     run_id=context.run_id,
                     stream_id=context.stream_id,
+                    origin=context.origin,
+                    author_id=context.author_id,
+                    prompt_run_id=context.prompt_run_id,
                 )
             )
-            search_attributes = self._search_attributes(context)
+            search_attributes = self._search_attributes(context, trigger_link)
             session.curr_run_id = context.run_id
             session.active_stream_id = context.stream_id
             session.last_error = None
@@ -500,7 +519,7 @@ class AgentBackend[InputT, OutputT](ABC):
                 # Recovery tombstones a lost start's ID. REJECT_DUPLICATE keeps a
                 # delayed start from running after that tombstone has closed.
                 id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
-                priority=self.priority,
+                priority=org_priority(context.role.organization_id, self.priority),
                 search_attributes=search_attributes,
                 rpc_timeout=_START_RPC_TIMEOUT,
             )
@@ -614,8 +633,14 @@ class AgentBackend[InputT, OutputT](ABC):
             ctx_role.reset(role_token)
 
     @staticmethod
-    def _search_attributes(context: SessionTurnContext) -> TypedSearchAttributes:
-        """Encode metadata for a direct session turn; child callers own theirs."""
+    def _search_attributes(
+        context: SessionTurnContext,
+        trigger_link: Sequence[SearchAttributePair[Any]] = (),
+    ) -> TypedSearchAttributes:
+        """Encode metadata for a direct session turn; child callers own theirs.
+
+        ``trigger_link`` is the turn's ``TracecatTriggerId`` pair, if any.
+        """
         pairs = [
             TriggerType.MANUAL.to_temporal_search_attr_pair(),
             ExecutionType.PUBLISHED.to_temporal_search_attr_pair(),
@@ -635,6 +660,7 @@ class AgentBackend[InputT, OutputT](ABC):
                     str(context.role.workspace_id)
                 )
             )
+        pairs.extend(trigger_link)
         return TypedSearchAttributes(search_attributes=pairs)
 
     async def handle(
@@ -697,8 +723,19 @@ class AgentBackend[InputT, OutputT](ABC):
         )
         return resumed is not False
 
-    async def steer(self, run_id: UUID, message_id: UUID, text: str) -> bool:
+    async def steer(
+        self,
+        run_id: UUID,
+        message_id: UUID,
+        text: str,
+        *,
+        author_id: UUID | None,
+        origin: UserMessageOrigin,
+    ) -> bool:
         """Deliver a message to a running turn; False means the turn refused it.
+
+        ``author_id`` and ``origin`` belong to this message, not the turn: record
+        them on the message's own history row.
 
         Idempotency is session-scoped: a ``message_id`` reaches at most one turn
         of the session. A retry returns the first outcome, even when a later

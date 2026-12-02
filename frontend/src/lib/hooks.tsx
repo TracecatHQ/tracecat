@@ -310,7 +310,7 @@ import {
   type UserRoleAssignmentReadWithDetails,
   type UserRoleAssignmentUpdate,
   type UserScopesRead,
-  type UserUpdate,
+  type UserSelfUpdate,
   usersGetMyScopes,
   usersUsersPatchCurrentUser,
   type VariableCreate,
@@ -375,6 +375,7 @@ import {
   markStdioMcpVerificationStarted,
   useStdioMcpVerificationStatus,
 } from "@/hooks/use-stdio-mcp-verification-status"
+import { triggersQueryKey } from "@/hooks/use-triggers"
 import { type AgentSessionWithStatus, enrichAgentSession } from "@/lib/agents"
 import { client as apiClient, getBaseUrl } from "@/lib/api"
 import {
@@ -668,6 +669,10 @@ export function useUpdateWebhook(workspaceId: string, workflowId: string) {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflow", workflowId] })
+      // A webhook that has been turned on also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
     },
     onError: (error) => {
       console.error("Failed to update webhook:", error)
@@ -715,6 +720,10 @@ export function useUpsertCaseTrigger(workspaceId: string, workflowId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["case-trigger", workspaceId, workflowId],
+      })
+      // A case trigger that has been turned on also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
       })
     },
     onError: (error) => {
@@ -1010,7 +1019,7 @@ export function useWorkflowManager(
             toast({
               title: "Cannot update workflow",
               description: detail ?? "The workflow was modified elsewhere.",
-              variant: "destructive",
+              variant: "warning",
             })
             break
           default:
@@ -1453,6 +1462,10 @@ export function useSchedules(workflowId: string) {
       await schedulesCreateSchedule(values),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [workflowId, "schedules"] })
+      // Each schedule also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "Created schedule",
         description: "Your schedule has been created successfully.",
@@ -1473,6 +1486,10 @@ export function useSchedules(workflowId: string) {
       await schedulesUpdateSchedule(values),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [workflowId, "schedules"] })
+      // Each schedule also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "Updated schedule",
         description: "Your schedule has been updated successfully.",
@@ -1494,6 +1511,10 @@ export function useSchedules(workflowId: string) {
       await schedulesDeleteSchedule(values),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [workflowId, "schedules"] })
+      // Each schedule also shows in the Triggers tab.
+      queryClient.invalidateQueries({
+        queryKey: triggersQueryKey(workspaceId),
+      })
       toast({
         title: "Deleted schedule",
         description: "Your schedule has been deleted successfully.",
@@ -1974,7 +1995,7 @@ export function useUserManager() {
     isPending: updateCurrentUserPending,
     mutateAsync: updateCurrentUser,
   } = useMutation({
-    mutationFn: async (params: UserUpdate) =>
+    mutationFn: async (params: UserSelfUpdate) =>
       await usersUsersPatchCurrentUser({
         requestBody: params,
       }),
@@ -2500,7 +2521,7 @@ export function useWorkflowTags(
         title: "Created tag",
         description: (
           <div className="flex items-center space-x-2">
-            <CircleCheck className="size-4 fill-emerald-500 stroke-white" />
+            <CircleCheck className="size-4 text-green-600" />
             <span>Tag created successfully.</span>
           </div>
         ),
@@ -2643,7 +2664,7 @@ export function useCaseTagCatalog(
         title: "Created case tag",
         description: (
           <div className="flex items-center space-x-2">
-            <CircleCheck className="size-4 fill-emerald-500 stroke-white" />
+            <CircleCheck className="size-4 text-green-600" />
             <span>Case tag created successfully.</span>
           </div>
         ),
@@ -3694,7 +3715,7 @@ export function useInsertRow() {
           title: "Duplicate value error",
           description:
             "Cannot insert duplicate values in a unique column. Please use unique values.",
-          variant: "destructive",
+          variant: "warning",
         })
       } else {
         toast({
@@ -4468,9 +4489,6 @@ export function useCaseTasks({
   } = useQuery<CaseTaskRead[], TracecatApiError>({
     queryKey: ["case-tasks", caseId, workspaceId],
     queryFn: async () => await casesListTasks({ caseId, workspaceId }),
-    // Tasks are gated behind the `case_addons` entitlement; callers outside
-    // the gate (the switcher's progress ring) must pass `enabled` so
-    // non-entitled orgs never fire the request.
     enabled: Boolean(caseId && workspaceId) && enabled,
   })
 
@@ -6481,21 +6499,21 @@ export function useRbacScopes(options?: {
           toast({
             title: "Invalid scope",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create scopes.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Scope already exists",
             description: "A scope with this name already exists.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6528,21 +6546,21 @@ export function useRbacScopes(options?: {
           toast({
             title: "Cannot delete scope",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete scopes.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Scope not found",
             description: "The scope does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6620,21 +6638,21 @@ export function useRbacRoles(options: { enabled?: boolean } = {}) {
           toast({
             title: "Invalid role",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create roles.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Role already exists",
             description: "A role with this name already exists.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6672,21 +6690,21 @@ export function useRbacRoles(options: { enabled?: boolean } = {}) {
           toast({
             title: "Cannot modify role",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to update roles.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Role not found",
             description: "The role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6720,21 +6738,21 @@ export function useRbacRoles(options: { enabled?: boolean } = {}) {
           toast({
             title: "Cannot delete role",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete roles.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Role not found",
             description: "The role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6823,21 +6841,21 @@ export function useRbacGroups() {
           toast({
             title: "Invalid group",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create groups.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Group already exists",
             description: "A group with this name already exists.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6875,14 +6893,14 @@ export function useRbacGroups() {
           toast({
             title: "Permission denied",
             description: "You don't have permission to update groups.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Group not found",
             description: "The group does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6917,14 +6935,14 @@ export function useRbacGroups() {
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete groups.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Group not found",
             description: "The group does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -6981,7 +6999,7 @@ export function useRbacGroups() {
           description: [
             ...new Set(failures.map((failure) => failure.reason)),
           ].join("\n"),
-          variant: "destructive",
+          variant: "warning",
         })
         return
       }
@@ -7016,14 +7034,14 @@ export function useRbacGroups() {
           toast({
             title: "Permission denied",
             description: "You don't have permission to remove group members.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The group or member does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7122,28 +7140,28 @@ export function useRbacAssignments(options?: {
           toast({
             title: "Invalid assignment",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
           toast({
             title: "Permission denied",
             description: "You don't have permission to create assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The group, role, or workspace does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Assignment already exists",
             description: "This group already has an assignment for this scope.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7182,14 +7200,14 @@ export function useRbacAssignments(options?: {
           toast({
             title: "Permission denied",
             description: "You don't have permission to update assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment or role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7225,14 +7243,14 @@ export function useRbacAssignments(options?: {
           toast({
             title: "Permission denied",
             description: "You don't have permission to delete assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7320,7 +7338,7 @@ export function useRbacUserAssignments(options?: {
           toast({
             title: "Invalid assignment",
             description: String(error.body?.detail ?? error.message),
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 403:
@@ -7328,21 +7346,21 @@ export function useRbacUserAssignments(options?: {
             title: "Permission denied",
             description:
               "You don't have permission to create user assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The user, role, or workspace does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 409:
           toast({
             title: "Assignment already exists",
             description: "This user already has an assignment for this scope.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7380,14 +7398,14 @@ export function useRbacUserAssignments(options?: {
             title: "Permission denied",
             description:
               "You don't have permission to update user assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment or role does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:
@@ -7422,14 +7440,14 @@ export function useRbacUserAssignments(options?: {
             title: "Permission denied",
             description:
               "You don't have permission to delete user assignments.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         case 404:
           toast({
             title: "Not found",
             description: "The assignment does not exist.",
-            variant: "destructive",
+            variant: "warning",
           })
           break
         default:

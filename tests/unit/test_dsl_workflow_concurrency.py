@@ -4,20 +4,25 @@ import asyncio
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 import tracecat.dsl.workflow as dsl_workflow_module
 from tracecat import config
+from tracecat.admission.types import ConcurrencyResource, NotAdmitted
+from tracecat.admission.waiting import RunAdmission
 from tracecat.auth.types import Role
+from tracecat.dsl._converter import get_data_converter
 from tracecat.dsl.action import DSLActivities, _evaluate_loop_iterations
 from tracecat.dsl.common import DSLEntrypoint, DSLInput, DSLRunArgs
 from tracecat.dsl.enums import FailStrategy, PlatformAction, WaitStrategy
+from tracecat.dsl.init_activities import RunLimitsSnapshot
 from tracecat.dsl.scheduler import DSLScheduler
 from tracecat.dsl.schemas import (
     ROOT_STREAM,
@@ -25,6 +30,7 @@ from tracecat.dsl.schemas import (
     ActionStatement,
     DSLConfig,
     ExecutionContext,
+    RunActionInput,
     RunContext,
     TaskResult,
 )
@@ -42,25 +48,10 @@ from tracecat.temporal.errors import extract_error_classification
 from tracecat.temporal.exceptions import UserError
 from tracecat.temporal.patches import WorkflowPatch
 from tracecat.tiers.schemas import EffectiveLimits
-from tracecat.tiers.semaphore import AcquireResult
 from tracecat.workflow.executions.enums import ExecutionType, TriggerType
 
 
-def _effective_limits(
-    *,
-    max_action_executions_per_workflow: int | None = None,
-    max_concurrent_actions: int | None = None,
-) -> EffectiveLimits:
-    return EffectiveLimits(
-        api_rate_limit=None,
-        api_burst_capacity=None,
-        max_concurrent_workflows=None,
-        max_action_executions_per_workflow=max_action_executions_per_workflow,
-        max_concurrent_actions=max_concurrent_actions,
-    )
-
-
-def _build_workflow(*, limits: EffectiveLimits | None = None) -> DSLWorkflow:
+def _build_workflow(*, max_actions_per_run: int | None = None) -> DSLWorkflow:
     workflow = object.__new__(DSLWorkflow)
     workflow.role = Role(
         type="service",
@@ -72,10 +63,11 @@ def _build_workflow(*, limits: EffectiveLimits | None = None) -> DSLWorkflow:
     workflow.organization_id = workflow.role.organization_id
     workflow.logger = get_workflow_logger()
     workflow.runtime_config = DSLConfig()
-    workflow._tier_limits = limits
-    workflow._workflow_permit_acquired = False
-    workflow._workflow_permit_heartbeat_task = None
+    workflow._max_actions_per_run = max_actions_per_run
     workflow._action_execution_count = 0
+    workflow._action_admission = RunAdmission(
+        resource=ConcurrencyResource.ACTIONS, logger=workflow.logger
+    )
     workflow.execution_type = ExecutionType.PUBLISHED
     workflow.run_context = RunContext(
         wf_id=WorkflowUUID.new("wf-00000000000000000000000000000001"),
@@ -186,9 +178,7 @@ def _prepared_run_workflow(
 
 @pytest.mark.anyio
 async def test_retry_until_enforces_action_execution_limit() -> None:
-    workflow = _build_workflow(
-        limits=_effective_limits(max_action_executions_per_workflow=2)
-    )
+    workflow = _build_workflow(max_actions_per_run=2)
     task = ActionStatement(
         ref="retry_action",
         action="core.transform.reshape",
@@ -221,89 +211,6 @@ async def test_retry_until_enforces_action_execution_limit() -> None:
     assert classification.kind is RuntimeErrorKind.TENANT_QUOTA_EXHAUSTED
     assert execute_task_mock.await_count == 2
     assert workflow._action_execution_count == 3
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize("permit_scope", ["workflow", "action"])
-async def test_permit_wait_expiry_is_user_attributed_quota_exhaustion(
-    monkeypatch: pytest.MonkeyPatch,
-    permit_scope: str,
-) -> None:
-    workflow = _build_workflow()
-    execute_activity = AsyncMock(
-        return_value=AcquireResult(acquired=False, current_count=1)
-    )
-    monkeypatch.setattr(
-        config,
-        (
-            "TRACECAT__WORKFLOW_PERMIT_MAX_WAIT_SECONDS"
-            if permit_scope == "workflow"
-            else "TRACECAT__ACTION_PERMIT_MAX_WAIT_SECONDS"
-        ),
-        0,
-    )
-
-    with (
-        patch(
-            "tracecat.dsl.workflow.workflow.info",
-            return_value=SimpleNamespace(workflow_id=workflow.wf_exec_id),
-        ),
-        patch("tracecat.dsl.workflow.workflow.now", return_value=datetime.now(UTC)),
-        patch(
-            "tracecat.dsl.workflow.workflow.execute_activity",
-            new=execute_activity,
-        ),
-        pytest.raises(ApplicationError) as exc_info,
-    ):
-        if permit_scope == "workflow":
-            await workflow._acquire_workflow_permit(limit=1)
-        else:
-            await workflow._acquire_action_permit(action_id="wf:root:task", limit=1)
-
-    classification = extract_error_classification(exc_info.value)
-    assert classification is not None
-    assert classification.owner is RuntimeErrorOwner.USER
-    assert classification.kind is RuntimeErrorKind.TENANT_QUOTA_EXHAUSTED
-    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
-    assert exc_info.value.non_retryable is True
-
-
-@pytest.mark.anyio
-async def test_execute_task_handles_timers_before_action_permit_acquisition() -> None:
-    workflow = _build_workflow(limits=_effective_limits(max_concurrent_actions=1))
-    task = ActionStatement(
-        ref="delayed_action",
-        action="core.transform.reshape",
-        start_delay=30,
-    )
-    events: list[str] = []
-    acquire_mock = AsyncMock(side_effect=lambda **_: events.append("acquire"))
-
-    with (
-        patch.object(
-            workflow,
-            "_handle_timers",
-            new=AsyncMock(side_effect=lambda _: events.append("timers")),
-        ),
-        patch.object(workflow, "_action_permit_id", return_value="permit-id"),
-        patch.object(workflow, "_acquire_action_permit", new=acquire_mock),
-        patch.object(
-            workflow, "_action_permit_heartbeat_loop", new=AsyncMock(return_value=None)
-        ),
-        patch.object(
-            workflow,
-            "_run_action",
-            new=AsyncMock(return_value=InlineObject(data={"ok": True})),
-        ),
-        patch.object(
-            workflow, "_release_action_permit", new=AsyncMock(return_value=None)
-        ),
-    ):
-        result = await workflow._execute_task(task)
-
-    assert events[:2] == ["timers", "acquire"]
-    assert acquire_mock.await_count == 1
-    assert result.get_data() == {"ok": True}
 
 
 @pytest.mark.anyio
@@ -445,59 +352,6 @@ async def test_run_workflow_return_error_classification(
         patched.assert_not_called()
     else:
         patched.assert_called_once_with(WorkflowPatch.PRESERVE_RETURN_CANCELLATION)
-
-
-@pytest.mark.anyio
-async def test_execute_task_releases_action_permit_when_cancelled_during_heartbeat_stop() -> (
-    None
-):
-    workflow = _build_workflow(limits=_effective_limits(max_concurrent_actions=1))
-    task = ActionStatement(ref="limited_action", action="core.transform.reshape")
-    gather_started = asyncio.Event()
-    unblock_gather = asyncio.Event()
-    release_mock = AsyncMock(return_value=None)
-    original_gather = asyncio.gather
-
-    async def heartbeat_loop(*, action_id: str) -> None:
-        del action_id
-        await asyncio.sleep(3600)
-
-    async def delayed_gather(*args: Any, **kwargs: Any) -> list[Any]:
-        gather_started.set()
-        await unblock_gather.wait()
-        return cast(list[Any], await original_gather(*args, **kwargs))
-
-    with (
-        patch.object(workflow, "_handle_timers", new=AsyncMock(return_value=None)),
-        patch.object(workflow, "_action_permit_id", return_value="permit-id"),
-        patch.object(
-            workflow, "_acquire_action_permit", new=AsyncMock(return_value=None)
-        ),
-        patch.object(
-            workflow,
-            "_action_permit_heartbeat_loop",
-            new=heartbeat_loop,
-        ),
-        patch.object(
-            workflow,
-            "_run_action",
-            new=AsyncMock(return_value=InlineObject(data={"ok": True})),
-        ),
-        patch.object(workflow, "_release_action_permit", new=release_mock),
-        patch("tracecat.dsl.workflow.asyncio.gather", new=delayed_gather),
-    ):
-
-        async def run_execute_task() -> TaskResult:
-            return await workflow._execute_task(task)
-
-        execute_task = asyncio.create_task(run_execute_task())
-        await gather_started.wait()
-        execute_task.cancel()
-        unblock_gather.set()
-        result = await execute_task
-
-    assert result.get_data() == {"ok": True}
-    release_mock.assert_awaited_once_with(action_id="permit-id")
 
 
 @pytest.mark.anyio
@@ -683,9 +537,7 @@ def test_evaluate_loop_iterations_invalid_for_each_raises_user_error() -> None:
         )
 
 
-@pytest.mark.anyio
-async def test_run_skips_tier_limit_enforcement_when_flag_disabled() -> None:
-    workflow = _build_workflow()
+def _run_boundary_args(workflow: DSLWorkflow) -> DSLRunArgs:
     task = ActionStatement(
         ref="noop",
         action="core.transform.reshape",
@@ -693,12 +545,12 @@ async def test_run_skips_tier_limit_enforcement_when_flag_disabled() -> None:
     )
     dsl = DSLInput(
         title="Run boundary",
-        description="feature flag off boundary test",
+        description="run limits boundary test",
         entrypoint=DSLEntrypoint(ref="noop", expects={}),
         actions=[task],
         triggers=[],
     )
-    run_args = DSLRunArgs(
+    return DSLRunArgs(
         role=workflow.role,
         dsl=dsl,
         wf_id=workflow.run_context.wf_id,
@@ -707,9 +559,17 @@ async def test_run_skips_tier_limit_enforcement_when_flag_disabled() -> None:
             actions={"core.transform.reshape": "tracecat_registry"},
         ),
     )
+
+
+@pytest.mark.anyio
+async def test_run_resolves_limits_in_one_local_activity() -> None:
+    """Patched runs read the budget from one local activity, no regular activity."""
+    workflow = _build_workflow()
     run_result = InlineObject(data={"ok": True})
+    local_activity_mock = AsyncMock(
+        return_value=RunLimitsSnapshot(max_action_executions_per_workflow=7)
+    )
     execute_activity_mock = AsyncMock()
-    acquire_permit_mock = AsyncMock()
 
     with (
         patch.object(workflow, "_initialize_run", return_value=None),
@@ -718,40 +578,262 @@ async def test_run_skips_tier_limit_enforcement_when_flag_disabled() -> None:
             "_resolve_organization_id",
             new=AsyncMock(return_value=workflow.organization_id),
         ),
+        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
         patch(
             "tracecat.dsl.workflow.workflow.execute_local_activity",
-            new=AsyncMock(return_value=False),
+            new=local_activity_mock,
         ),
         patch(
             "tracecat.dsl.workflow.workflow.execute_activity",
             new=execute_activity_mock,
         ),
-        patch.object(workflow, "_acquire_workflow_permit", new=acquire_permit_mock),
         patch.object(workflow, "_run_workflow", new=AsyncMock(return_value=run_result)),
     ):
-        result = await workflow.run(run_args)
+        result = await workflow.run(_run_boundary_args(workflow))
 
-    assert workflow.workflow_concurrency_limits_enabled is False
+    assert local_activity_mock.await_count == 1
+    assert (
+        local_activity_mock.await_args_list[0].args[0]
+        is dsl_workflow_module.resolve_run_limits_activity
+    )
     execute_activity_mock.assert_not_awaited()
-    acquire_permit_mock.assert_not_awaited()
+    assert workflow._max_actions_per_run == 7
     assert isinstance(result, InlineObject)
     assert result.data == {"ok": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("flag_enabled", [False, True])
+async def test_run_pre_patch_history_keeps_flag_snapshot(flag_enabled: bool) -> None:
+    """Pre-patch histories replay the flag snapshot and, when on, the tier lookup."""
+    workflow = _build_workflow()
+    run_result = InlineObject(data={"ok": True})
+    execute_activity_mock = AsyncMock(
+        return_value=EffectiveLimits(
+            api_rate_limit=None,
+            api_burst_capacity=None,
+            max_concurrent_workflows=1,
+            max_action_executions_per_workflow=3,
+            max_concurrent_actions=1,
+        )
+    )
+
+    with (
+        patch.object(workflow, "_initialize_run", return_value=None),
+        patch.object(
+            workflow,
+            "_resolve_organization_id",
+            new=AsyncMock(return_value=workflow.organization_id),
+        ),
+        patch("tracecat.dsl.workflow.workflow.patched", return_value=False),
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_local_activity",
+            new=AsyncMock(return_value=flag_enabled),
+        ),
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_activity",
+            new=execute_activity_mock,
+        ),
+        patch.object(workflow, "_run_workflow", new=AsyncMock(return_value=run_result)),
+    ):
+        await workflow.run(_run_boundary_args(workflow))
+
+    if flag_enabled:
+        execute_activity_mock.assert_awaited_once()
+        assert (
+            execute_activity_mock.await_args_list[0].args[0]
+            is dsl_workflow_module.get_tier_limits_activity
+        )
+        assert workflow._max_actions_per_run == 3
+    else:
+        execute_activity_mock.assert_not_awaited()
+        assert workflow._max_actions_per_run is None
+    # Pre-patch histories never throttle outstanding actions.
+    assert workflow._run_throttle is None
+
+
+async def _resolve_limits_from(
+    workflow: DSLWorkflow, snapshot: RunLimitsSnapshot
+) -> None:
+    with (
+        patch("tracecat.dsl.workflow.workflow.patched", return_value=True),
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_local_activity",
+            new=AsyncMock(return_value=snapshot),
+        ),
+    ):
+        await workflow._resolve_run_limits()
+
+
+@pytest.mark.anyio
+async def test_snapshot_recorded_before_the_field_gives_no_run_throttle() -> None:
+    """A history recorded before the field decodes it as None: no throttle on replay."""
+    converter = get_data_converter(compression_enabled=False)
+    payloads = await converter.encode([{"max_action_executions_per_workflow": 7}])
+    (snapshot,) = await converter.decode(payloads, [RunLimitsSnapshot])
+    assert isinstance(snapshot, RunLimitsSnapshot)
+    assert snapshot.max_concurrent_actions is None
+
+    workflow = _build_workflow()
+    await _resolve_limits_from(workflow, snapshot)
+
+    assert workflow._max_actions_per_run == 7
+    assert workflow._run_throttle is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("limit", [None, 0, -1])
+async def test_missing_or_non_positive_limit_means_no_run_throttle(
+    limit: int | None,
+) -> None:
+    """As in the gate, a limit of 0 or less is no limit."""
+    workflow = _build_workflow()
+    await _resolve_limits_from(
+        workflow, RunLimitsSnapshot(max_concurrent_actions=limit)
+    )
+    assert workflow._run_throttle is None
+
+
+@dataclass
+class _FakeExecutor:
+    """Admits up to ``limit`` attempts at once, like the gate for one run."""
+
+    limit: int
+    in_use: int = 0
+    max_in_use: int = 0
+    attempts: int = 0
+    busy: int = 0
+
+    async def execute_activity(self, *_args: Any, **_kwargs: Any) -> Any:
+        self.attempts += 1
+        if self.in_use >= self.limit:
+            self.busy += 1
+            return NotAdmitted(
+                resource=ConcurrencyResource.ACTIONS,
+                in_use=self.in_use,
+                limit=self.limit,
+                attempt=1,
+            ).model_dump(mode="json")
+        self.in_use += 1
+        self.max_in_use = max(self.max_in_use, self.in_use)
+        try:
+            # Stay running for a few loop turns so dispatches overlap.
+            for _ in range(3):
+                await asyncio.sleep(0)
+            return {"ok": True}
+        finally:
+            # The executor frees the lease before its result reaches the run.
+            self.in_use -= 1
+
+
+@pytest.mark.anyio
+async def test_run_throttle_keeps_a_fan_out_at_the_org_limit_without_bounces() -> None:
+    """200 items at limit 5: at most 5 outstanding, one attempt each, no bounce."""
+    workflow = _build_workflow()
+    await _resolve_limits_from(workflow, RunLimitsSnapshot(max_concurrent_actions=5))
+    executor = _FakeExecutor(limit=5)
+    task = ActionStatement(ref="item", action="core.transform.reshape")
+    arg = cast(RunActionInput, MagicMock())
+
+    with patch(
+        "tracecat.dsl.workflow.workflow.execute_activity",
+        new=executor.execute_activity,
+    ):
+        results = await asyncio.gather(
+            *(workflow._execute_action_activity_once(task, arg) for _ in range(200))
+        )
+
+    assert results == [{"ok": True}] * 200
+    assert executor.busy == 0
+    assert executor.attempts == 200
+    assert executor.max_in_use == 5
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("limit", "wake_recorded", "wake_enabled"),
+    [
+        (5, True, True),
+        (5, False, False),  # recorded before the wake
+        (None, True, False),  # no limit: never refused, so never queued
+        (0, True, False),  # 0 or less is no limit, as in the gate
+        (-1, True, False),
+    ],
+)
+async def test_wake_needs_its_marker_and_a_limit(
+    limit: int | None, wake_recorded: bool, wake_enabled: bool
+) -> None:
+    workflow = _build_workflow()
+    asked: list[str] = []
+
+    def patched(patch_id: str) -> bool:
+        asked.append(patch_id)
+        return patch_id != WorkflowPatch.ADMISSION_WAKE_ON_RELEASE or wake_recorded
+
+    with (
+        patch("tracecat.dsl.workflow.workflow.patched", side_effect=patched),
+        patch(
+            "tracecat.dsl.workflow.workflow.execute_local_activity",
+            new=AsyncMock(return_value=RunLimitsSnapshot(max_concurrent_actions=limit)),
+        ),
+    ):
+        await workflow._resolve_run_limits()
+
+    assert workflow._admission_wake_enabled is wake_enabled
+    assert workflow._action_admission.wake_enabled is wake_enabled
+    # A run that can't be refused records no marker.
+    has_limit = limit is not None and limit > 0
+    assert (WorkflowPatch.ADMISSION_WAKE_ON_RELEASE in asked) is has_limit
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("wake_enabled", [True, False])
+async def test_only_a_waking_run_asks_to_be_queued(wake_enabled: bool) -> None:
+    workflow = _build_workflow()
+    if wake_enabled:
+        await _resolve_limits_from(
+            workflow, RunLimitsSnapshot(max_concurrent_actions=5)
+        )
+    arg = MagicMock()
+    sent = MagicMock()
+    arg.model_copy.return_value = sent
+    execute_activity = AsyncMock(return_value={"ok": True})
+    task = ActionStatement(ref="item", action="core.transform.reshape")
+
+    with patch("tracecat.dsl.workflow.workflow.execute_activity", new=execute_activity):
+        await workflow._execute_action_activity_once(task, cast(RunActionInput, arg))
+
+    sent_call = execute_activity.await_args
+    assert sent_call is not None
+    run_input = sent_call.kwargs["args"][0]
+    if wake_enabled:
+        arg.model_copy.assert_called_once_with(update={"wake_on_release": True})
+        assert run_input is sent
+    else:
+        arg.model_copy.assert_not_called()
+        assert run_input is arg
+
+
+def test_wake_signal_for_a_run_without_the_wake_is_ignored() -> None:
+    workflow = _build_workflow()
+    workflow._action_admission._active = 1  # pyright: ignore[reportPrivateUsage]
+
+    workflow._on_admission_wake()
+
+    assert workflow._action_admission._woken is False  # pyright: ignore[reportPrivateUsage]
 
 
 def test_resolve_child_loop_batch_plan_uses_dispatch_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The plan is (requested batch size, configured dispatch window), independent
-    of the tier action cap and the concurrency flag."""
-    workflow = _build_workflow(limits=_effective_limits(max_concurrent_actions=1))
+    """The plan is (requested batch size, configured dispatch window)."""
+    workflow = _build_workflow()
     monkeypatch.setattr(config, "TRACECAT__CHILD_WORKFLOW_DISPATCH_WINDOW", 12)
 
-    for enabled in (False, True):
-        workflow.workflow_concurrency_limits_enabled = enabled
-        assert workflow._resolve_child_loop_batch_plan(
-            total_count=10,
-            requested_batch_size=6,
-        ) == (6, 12)
+    assert workflow._resolve_child_loop_batch_plan(
+        total_count=10,
+        requested_batch_size=6,
+    ) == (6, 12)
 
 
 @pytest.mark.anyio
@@ -954,26 +1036,3 @@ async def test_run_cancellation_safe_cleanup_completes_after_cancellation() -> N
     await cleanup_task
 
     assert completed.is_set()
-
-
-@pytest.mark.anyio
-async def test_release_workflow_permit_is_idempotent() -> None:
-    workflow = _build_workflow()
-    workflow._workflow_permit_acquired = True
-    execute_activity_mock = AsyncMock(return_value=None)
-
-    with (
-        patch(
-            "tracecat.dsl.workflow.workflow.execute_activity",
-            new=execute_activity_mock,
-        ),
-        patch(
-            "tracecat.dsl.workflow.workflow.info",
-            return_value=SimpleNamespace(workflow_id="wf-id"),
-        ),
-    ):
-        await workflow._release_workflow_permit()
-        await workflow._release_workflow_permit()
-
-    assert execute_activity_mock.await_count == 1
-    assert workflow._workflow_permit_acquired is False

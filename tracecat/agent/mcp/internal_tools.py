@@ -42,6 +42,8 @@ from tracecat.logger import logger
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 
+INTERNAL_TOOL_PREFIX = "internal."
+
 # Tool name constants - these are the canonical names for internal tools
 BUILDER_INTERNAL_TOOL_NAMES = [
     "internal.builder.get_preset_summary",
@@ -471,7 +473,9 @@ async def get_session(args: dict[str, Any], claims: MCPTokenClaims) -> dict[str,
 
             messages = await service.list_messages(session.id)
             return AgentSessionReadWithMessages(
-                **build_session_read(session, role).model_dump(),
+                **build_session_read(
+                    session, role, access=await service.session_access(session)
+                ).model_dump(),
                 messages=messages,
             ).model_dump(mode="json")
     except InternalToolError:

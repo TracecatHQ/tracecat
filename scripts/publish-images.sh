@@ -18,6 +18,7 @@ ADD_SHA_TAG=1
 LATEST_MODE=auto
 SEMVER_ALIASES=auto
 CLEANUP_DIGEST_DIR=
+BUILD_VERSION=
 
 NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
 NEXT_PUBLIC_APP_ENV=${NEXT_PUBLIC_APP_ENV:-production}
@@ -294,6 +295,23 @@ resolve_tags() {
   done
 }
 
+# Same stamp as the publish workflow's "Compute build version" step: the
+# release tag for release tags, else <__version__>+<commit UTC time>.<sha7>.
+resolve_build_version() {
+  local primary_tag base commit_ts short_sha stable
+  primary_tag="${USER_TAGS[0]}"
+  stable='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+  if [[ "$primary_tag" =~ ^${stable}(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+    BUILD_VERSION="$primary_tag"
+    return
+  fi
+  base=$(sed -nE 's/^__version__ = "([^"]+)"$/\1/p' "$REPO_ROOT/tracecat/__init__.py")
+  [[ -n "$base" ]] || abort "Could not read __version__ from tracecat/__init__.py."
+  commit_ts=$(TZ=UTC git -C "$REPO_ROOT" show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)
+  short_sha=$(git -C "$REPO_ROOT" rev-parse --short=7 HEAD)
+  BUILD_VERSION="${base}+${commit_ts}.${short_sha}"
+}
+
 image_ref_for_key() {
   case "$1" in
     api)
@@ -413,6 +431,7 @@ build_platform_digest() {
   case "$image_key" in
     api)
       BUILD_CMD+=(
+        --build-arg "TRACECAT__BUILD_VERSION=$BUILD_VERSION"
         --build-arg "TRACECAT__BUILD_COMMIT=$(git -C "$REPO_ROOT" rev-parse HEAD)"
         --build-arg "TRACECAT__BUILD_TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
         --target production "$REPO_ROOT"
@@ -480,6 +499,7 @@ main() {
   resolve_images
   infer_tags
   resolve_tags
+  resolve_build_version
   print_plan
   confirm_publish
   preflight
