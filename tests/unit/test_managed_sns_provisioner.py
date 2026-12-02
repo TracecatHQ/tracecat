@@ -15,13 +15,14 @@ import pytest
 from botocore import UNSIGNED
 from botocore.exceptions import ClientError
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.db.models import EventOutbox, EventSource, Organization, Workspace
+from tracecat.db.rls import set_rls_context, temporary_rls_bypass
 from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import TracecatManagementError, TracecatValidationError
 from tracecat.organization import management as org_management
@@ -105,6 +106,7 @@ class FakeManagedSnsClient:
         self.fail_next: dict[str, ManagedSnsClientError] = {}
         self.auto_confirm_subscriptions: bool = False
         self.on_create_topic: Any = None
+        self.on_subscribe: Any = None
 
     def _maybe_fail(self, action: str) -> None:
         if exc := self.fail_next.pop(action, None):
@@ -215,6 +217,8 @@ class FakeManagedSnsClient:
                 subscription_arn=stored_arn, protocol="https", endpoint=endpoint
             )
         )
+        if self.on_subscribe is not None:
+            await self.on_subscribe(topic_arn, returned_arn)
         return returned_arn
 
     async def unsubscribe(self, *, region: str, subscription_arn: str) -> None:
@@ -274,12 +278,6 @@ def bind_bypass_rls_session(
 
     monkeypatch.setattr(
         managed_sns_service, "get_async_session_bypass_rls_context_manager", _session_cm
-    )
-    monkeypatch.setattr(
-        workspaces_service, "get_async_session_bypass_rls_context_manager", _session_cm
-    )
-    monkeypatch.setattr(
-        org_management, "get_async_session_bypass_rls_context_manager", _session_cm
     )
 
 
@@ -1391,14 +1389,49 @@ async def test_persist_topic_arn_takes_config_lock_and_update_uses_row_lock(
     assert updated.config["topic_arn"] in fake.topics
 
 
-async def test_org_and_workspace_delete_guards_use_rls_bypass_session(
+async def test_org_and_workspace_delete_guards_use_in_session_rls_bypass(
     service: TriggersService,
     session: AsyncSession,
     svc_workspace: Workspace,
     managed_sns_enabled: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both delete guards query EventSource via bypass-RLS so org roles see workspace rows."""
+    """Delete guards toggle RLS bypass on the existing session (no nested pool checkout)."""
+    # First verify temporary_rls_bypass toggles and restores app.rls_bypass on
+    # both normal exit and exception exit.
+    await set_rls_context(
+        session,
+        org_id=svc_workspace.organization_id,
+        workspace_id=None,
+        bypass=False,
+    )
+    assert (
+        await session.scalar(text("SELECT current_setting('app.rls_bypass', true)"))
+        == "off"
+    )
+    async with temporary_rls_bypass(session):
+        assert (
+            await session.scalar(text("SELECT current_setting('app.rls_bypass', true)"))
+            == "on"
+        )
+    assert (
+        await session.scalar(text("SELECT current_setting('app.rls_bypass', true)"))
+        == "off"
+    )
+    with pytest.raises(RuntimeError, match="boom"):
+        async with temporary_rls_bypass(session):
+            assert (
+                await session.scalar(
+                    text("SELECT current_setting('app.rls_bypass', true)")
+                )
+                == "on"
+            )
+            raise RuntimeError("boom")
+    assert (
+        await session.scalar(text("SELECT current_setting('app.rls_bypass', true)"))
+        == "off"
+    )
+
     second_ws = Workspace(
         name="second-ws-rls", organization_id=svc_workspace.organization_id
     )
@@ -1409,27 +1442,25 @@ async def test_org_and_workspace_delete_guards_use_rls_bypass_session(
         EventSourceCreate(name="RLS guard", config=_managed())
     )
 
-    bypass_calls: list[str] = []
+    # Forbid nested DB session checkouts (which deadlock under pool_size=1, max_overflow=0).
+    def _forbid_nested_session() -> Any:
+        pytest.fail("Delete guard must not check out a nested DB session")
 
-    def _counting_cm(label: str) -> Any:
-        @asynccontextmanager
-        async def _cm() -> AsyncIterator[AsyncSession]:
-            bypass_calls.append(label)
-            yield session
-
-        return _cm
-
-    monkeypatch.setattr(
-        workspaces_service,
-        "get_async_session_bypass_rls_context_manager",
-        _counting_cm("workspace"),
-    )
     monkeypatch.setattr(
         org_management,
         "get_async_session_bypass_rls_context_manager",
-        _counting_cm("org"),
+        _forbid_nested_session,
+    )
+    assert not hasattr(
+        workspaces_service, "get_async_session_bypass_rls_context_manager"
     )
 
+    await set_rls_context(
+        session,
+        org_id=svc_workspace.organization_id,
+        workspace_id=None,
+        bypass=False,
+    )
     org_role = Role(
         type="service",
         service_id="tracecat-service",
@@ -1440,6 +1471,10 @@ async def test_org_and_workspace_delete_guards_use_rls_bypass_session(
     ws_service = WorkspaceService(session=session, role=org_role)
     with pytest.raises(TracecatManagementError, match="managed SNS event sources"):
         await ws_service.delete_workspace(svc_workspace.id)
+    assert (
+        await session.scalar(text("SELECT current_setting('app.rls_bypass', true)"))
+        == "off"
+    )
 
     org = await session.get(Organization, svc_workspace.organization_id)
     assert org is not None
@@ -1447,5 +1482,52 @@ async def test_org_and_workspace_delete_guards_use_rls_bypass_session(
         await delete_organization_with_cleanup(
             session, organization=org, operator_user_id=None
         )
+    assert (
+        await session.scalar(text("SELECT current_setting('app.rls_bypass', true)"))
+        == "off"
+    )
 
-    assert bypass_calls == ["workspace", "org"]
+
+async def test_subscription_repair_does_not_overwrite_concurrent_confirmation(
+    service: TriggersService, session: AsyncSession, managed_sns_enabled: None
+) -> None:
+    """Fast confirmation callback arriving during Subscribe must not be clobbered to pending."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Repair race", config=_managed())
+    )
+    fake = FakeManagedSnsClient()
+    fake.auto_confirm_subscriptions = True
+    provisioner = ManagedSnsProvisioner(fake)
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
+    assert (
+        await provisioner.reconcile_ready_source(source.id)
+        is ReconcileReadyOutcome.REPAIRED
+    )
+    await session.refresh(source)
+    topic_arn = source.config["topic_arn"]
+    assert source.subscription_status == SubscriptionStatus.CONFIRMED.value
+
+    # Delete subscription out-of-band so reconciler must re-subscribe.
+    fake.topics[topic_arn].subscriptions.clear()
+    new_confirmed_arn = f"{topic_arn}:fast-confirmed"
+
+    async def _confirm_during_subscribe(_arn: str, _returned_sub_arn: str) -> None:
+        # Simulate the API ConfirmSubscription callback landing before Subscribe returns.
+        await session.execute(
+            update(EventSource)
+            .where(EventSource.id == source.id)
+            .values(
+                subscription_status=SubscriptionStatus.CONFIRMED.value,
+                subscription_ref=new_confirmed_arn,
+            )
+        )
+        await session.commit()
+
+    fake.on_subscribe = _confirm_during_subscribe
+    assert (
+        await provisioner.reconcile_ready_source(source.id)
+        is ReconcileReadyOutcome.REPAIRED
+    )
+    await session.refresh(source)
+    assert source.subscription_status == SubscriptionStatus.CONFIRMED.value
+    assert source.subscription_ref == new_confirmed_arn

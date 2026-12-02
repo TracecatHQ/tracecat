@@ -38,6 +38,7 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.db.models import Role as DBRole
+from tracecat.db.rls import temporary_rls_bypass
 from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers import OrganizationID
@@ -227,12 +228,13 @@ async def delete_organization_with_cleanup(
     for workspace_id in workspace_ids:
         await lock_trigger_config(session, workspace_id)
     if workspace_ids:
-        # Check under RLS bypass after locking every workspace's trigger config:
+        # Check under in-session RLS bypass (same connection, no nested pool
+        # checkout) after locking every workspace's trigger config:
         # DELETE /organization runs with an org-scoped role (workspace_id=NULL),
         # which cannot see workspace-scoped event_source rows under
         # TRACECAT__RLS_MODE=enforce.
-        async with get_async_session_bypass_rls_context_manager() as rls_session:
-            has_managed_sns = await rls_session.scalar(
+        async with temporary_rls_bypass(session):
+            has_managed_sns = await session.scalar(
                 with_deleted(
                     select(EventSource.id)
                     .where(

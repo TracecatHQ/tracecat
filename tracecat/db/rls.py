@@ -16,7 +16,9 @@ Key features:
 
 from __future__ import annotations
 
+import contextlib
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -268,6 +270,41 @@ async def clear_rls_context(session: AsyncSession) -> None:
         user_id=None,
         bypass=False,
     )
+
+
+@contextlib.asynccontextmanager
+async def temporary_rls_bypass(session: AsyncSession) -> AsyncIterator[None]:
+    """Temporarily enable ``app.rls_bypass=on`` on an existing session.
+
+    Runs inside a savepoint on the caller's existing connection using
+    transaction-local ``set_config(..., true)`` so no second connection is
+    checked out from the pool (safe even when ``pool_size=1, max_overflow=0``).
+    On normal exit the previous ``app.rls_bypass`` value is restored; on
+    exception the savepoint rolls back and automatically reverts the GUC.
+    """
+    async with session.begin_nested():
+        previous = (
+            await session.scalar(
+                text(f"SELECT current_setting('{RLS_VAR_BYPASS}', true)")
+            )
+            or RLS_UNSET_VALUE
+        )
+        await session.execute(
+            text(f"SELECT set_config('{RLS_VAR_BYPASS}', :bypass, true)"),
+            {"bypass": RLS_BYPASS_ON},
+        )
+        failed = False
+        try:
+            yield
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            if not failed:
+                await session.execute(
+                    text(f"SELECT set_config('{RLS_VAR_BYPASS}', :bypass, true)"),
+                    {"bypass": previous},
+                )
 
 
 async def verify_rls_access(

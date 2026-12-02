@@ -737,13 +737,13 @@ class ManagedSnsProvisioner:
             topic.region in config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS
             and endpoint_url.startswith("https://")
         ):
-            await self.client.subscribe(
-                region=topic.region,
-                topic_arn=topic.arn,
-                endpoint=endpoint_url,
-                delivery_policy=MANAGED_SNS_DELIVERY_POLICY,
-            )
-            if source.subscription_status != SubscriptionStatus.PENDING.value:
+            # Mark pending BEFORE calling Subscribe so a fast
+            # SubscriptionConfirmation callback arriving while Subscribe is in
+            # flight cannot be overwritten back to pending after Subscribe returns.
+            if (
+                source.subscription_status != SubscriptionStatus.PENDING.value
+                or source.subscription_ref is not None
+            ):
                 await self._sync_subscription_state(
                     source_id=source.id,
                     workspace_id=source.workspace_id,
@@ -751,6 +751,12 @@ class ManagedSnsProvisioner:
                     status=SubscriptionStatus.PENDING,
                     subscription_ref=None,
                 )
+            await self.client.subscribe(
+                region=topic.region,
+                topic_arn=topic.arn,
+                endpoint=endpoint_url,
+                delivery_policy=MANAGED_SNS_DELIVERY_POLICY,
+            )
             return True
 
         logger.warning(
