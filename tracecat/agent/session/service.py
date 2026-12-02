@@ -131,6 +131,7 @@ from tracecat.agent.session.schemas import (
 )
 from tracecat.agent.session.title_generator import (
     TITLE_PROMPT_MAX_CHARS,
+    fallback_session_title,
     generate_session_title,
     is_broken_session_title,
 )
@@ -1904,17 +1905,30 @@ class AgentSessionService(BaseWorkspaceService):
             )
             return
 
+        used_fallback = False
         if not new_title:
+            new_title = fallback_session_title(prompt)
+            if not new_title:
+                logger.info(
+                    "session_auto_title_skip",
+                    session_id=str(agent_session.id),
+                    entity_type=entity_type,
+                    prompt_length=len(prompt),
+                    old_title_length=len(old_title),
+                    new_title_length=0,
+                    reason="generation_failed_or_empty",
+                )
+                return
+            used_fallback = True
             logger.info(
-                "session_auto_title_skip",
+                "session_auto_title_fallback",
                 session_id=str(agent_session.id),
                 entity_type=entity_type,
                 prompt_length=len(prompt),
                 old_title_length=len(old_title),
-                new_title_length=0,
-                reason="generation_failed_or_empty",
+                new_title_length=len(new_title),
+                reason="generation_empty",
             )
-            return
 
         if new_title == old_title:
             logger.info(
@@ -1964,6 +1978,7 @@ class AgentSessionService(BaseWorkspaceService):
                 prompt_length=len(prompt),
                 old_title_length=len(old_title),
                 new_title_length=len(new_title),
+                used_fallback=used_fallback,
             )
             return
 

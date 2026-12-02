@@ -15,6 +15,11 @@ BROKEN_TITLE_MIN_CHARS = 5
 BROKEN_TITLE_MIN_WORDS = 2
 TITLE_GEN_TIMEOUT_SECONDS = 15.0
 TITLE_PROMPT_MAX_CHARS = 2000
+# Reasoning models share max_tokens/max_completion_tokens across internal
+# reasoning and visible output; a small cap like 30 is exhausted by reasoning
+# before any title text is emitted. Non-reasoning models still stop naturally
+# after a few tokens.
+TITLE_GEN_MAX_TOKENS = 1024
 
 _DEFAULT_TITLE_PATTERN = re.compile(
     r"^(?:chat(?:\s+\d+)?|new\s+chat(?:\s*[-–—:].*)?|slack\s+thread)$",
@@ -77,6 +82,14 @@ def sanitize_session_title(raw_title: str) -> str | None:
     return normalized or None
 
 
+def fallback_session_title(user_prompt: str) -> str | None:
+    """Build a plain truncated title from the first usable line of ``user_prompt``."""
+    for line in user_prompt.splitlines():
+        if candidate := sanitize_session_title(line):
+            return candidate
+    return None
+
+
 async def generate_session_title(
     *,
     user_prompt: str,
@@ -92,7 +105,7 @@ async def generate_session_title(
         system_prompt=_SYSTEM_PROMPT,
         session=session,
         role=role,
-        max_tokens=30,
+        max_tokens=TITLE_GEN_MAX_TOKENS,
         timeout_seconds=timeout_seconds,
     )
     return sanitize_session_title(raw) if raw else None

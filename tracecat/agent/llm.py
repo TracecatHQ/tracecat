@@ -195,6 +195,8 @@ def _extract_chat_completion_content(resp: httpx.Response) -> str:
         content = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError, ValueError) as e:
         raise LLMCompletionError("LLM completion response was malformed") from e
+    if content is None:
+        return ""
     if not isinstance(content, str):
         raise LLMCompletionError("LLM completion response content was not text")
     return content
