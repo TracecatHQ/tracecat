@@ -11,7 +11,7 @@ from sqlalchemy.exc import MultipleResultsFound, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tracecat.audit.logger import audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
@@ -148,6 +148,60 @@ class SecretsService(BaseOrgService):
     def secret_key_names(self, secret: BaseSecret) -> list[str]:
         """Return declared key names without contacting any remote store."""
         return secret_key_names(self, secret)
+
+    # === Audit metadata ===
+
+    def _secret_create_audit_details(self, params: SecretCreate) -> AuditEventDetails:
+        return AuditEventDetails(
+            data={
+                "secret_name": params.name,
+                "key_names": [kv.key for kv in params.keys],
+            }
+        )
+
+    def _base_secret_update_audit_details(
+        self, secret: BaseSecret, params: SecretUpdate
+    ) -> AuditEventDetails:
+        key_names = (
+            [kv.key for kv in params.keys]
+            if params.keys is not None
+            else self.secret_key_names(secret)
+        )
+        return AuditEventDetails(
+            data={
+                "secret_name": secret.name,
+                "key_names": key_names,
+                "changed_fields": sorted(params.model_fields_set),
+            }
+        )
+
+    def _base_secret_delete_audit_details(
+        self, secret: BaseSecret
+    ) -> AuditEventDetails:
+        return AuditEventDetails(
+            data={
+                "secret_name": secret.name,
+                "key_names": self.secret_key_names(secret),
+            }
+        )
+
+    def _secret_update_audit_details(
+        self, secret: Secret, params: SecretUpdate
+    ) -> AuditEventDetails:
+        return self._base_secret_update_audit_details(secret, params)
+
+    def _secret_delete_audit_details(self, secret: Secret) -> AuditEventDetails:
+        return self._base_secret_delete_audit_details(secret)
+
+    def _org_secret_update_audit_details(
+        self, secret: OrganizationSecret, params: SecretUpdate
+    ) -> AuditEventDetails:
+        return self._base_secret_update_audit_details(secret, params)
+
+    def _org_secret_delete_audit_details(
+        self, org_secret: OrganizationSecret
+    ) -> AuditEventDetails:
+        return self._base_secret_delete_audit_details(org_secret)
 
     # === Base secrets ===
 
@@ -368,7 +422,11 @@ class SecretsService(BaseOrgService):
             ) from e
 
     @require_scope("secret:create")
-    @audit_log(resource_type="secret", action="create")
+    @audit_log(
+        resource_type="secret",
+        action="create",
+        attempt_metadata=_secret_create_audit_details,
+    )
     async def create_secret(self, params: SecretCreate) -> Secret:
         """Create a workspace secret."""
         workspace_id = self._require_workspace_id()
@@ -393,7 +451,11 @@ class SecretsService(BaseOrgService):
         return secret
 
     @require_scope("secret:update")
-    @audit_log(resource_type="secret", action="update")
+    @audit_log(
+        resource_type="secret",
+        action="update",
+        attempt_metadata=_secret_update_audit_details,
+    )
     async def update_secret(self, secret: Secret, params: SecretUpdate) -> Secret:
         """Update a workspace secret.
 
@@ -427,7 +489,11 @@ class SecretsService(BaseOrgService):
         return secret
 
     @require_scope("secret:delete")
-    @audit_log(resource_type="secret", action="delete")
+    @audit_log(
+        resource_type="secret",
+        action="delete",
+        attempt_metadata=_secret_delete_audit_details,
+    )
     async def delete_secret(self, secret: Secret) -> None:
         """Delete a workspace secret."""
 
@@ -540,7 +606,11 @@ class SecretsService(BaseOrgService):
         """Create a new organization secret."""
         return await self._create_org_secret(params)
 
-    @audit_log(resource_type="organization_secret", action="create")
+    @audit_log(
+        resource_type="organization_secret",
+        action="create",
+        attempt_metadata=_secret_create_audit_details,
+    )
     async def _create_org_secret(self, params: SecretCreate) -> OrganizationSecret:
         """Create an organization secret for callers with their own access gate."""
         if params.type == SecretType.SSH_KEY:
@@ -569,7 +639,11 @@ class SecretsService(BaseOrgService):
         await self._update_org_secret(secret=secret, params=params)
         return secret
 
-    @audit_log(resource_type="organization_secret", action="update")
+    @audit_log(
+        resource_type="organization_secret",
+        action="update",
+        attempt_metadata=_org_secret_update_audit_details,
+    )
     async def _update_org_secret(
         self, secret: OrganizationSecret, params: SecretUpdate
     ) -> None:
@@ -583,6 +657,7 @@ class SecretsService(BaseOrgService):
     @audit_log(
         resource_type="organization_secret",
         action="delete",
+        attempt_metadata=_org_secret_delete_audit_details,
     )
     async def _delete_org_secret(self, org_secret: OrganizationSecret) -> None:
         """Delete an organization secret for callers with their own access gate."""

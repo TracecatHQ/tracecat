@@ -1,6 +1,10 @@
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat.audit.enums import AuditEventStatus
+from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.variables.schemas import VariableCreate, VariableSearch, VariableUpdate
@@ -96,3 +100,32 @@ class TestVariablesService:
         )
         assert len(results) == 1
         assert results[0].id == created.id
+
+
+@pytest.mark.anyio
+async def test_variable_audit_events_carry_name_and_key_names(
+    service: VariablesService, variable_create_params: VariableCreate
+) -> None:
+    with patch.object(AuditService, "create_event", AsyncMock()) as create_event:
+        created = await service.create_variable(variable_create_params)
+        await service.update_variable(created, VariableUpdate(values={"timeout": 30}))
+        await service.delete_variable(created)
+
+    data_by_action = {
+        call.kwargs["action"]: call.kwargs["data"]
+        for call in create_event.await_args_list
+        if call.kwargs["status"] == AuditEventStatus.SUCCESS
+    }
+    assert data_by_action["create"] == {
+        "variable_name": "api_config",
+        "key_names": ["base_url", "token"],
+    }
+    assert data_by_action["update"] == {
+        "variable_name": "api_config",
+        "key_names": ["timeout"],
+        "changed_fields": ["values"],
+    }
+    assert data_by_action["delete"] == {
+        "variable_name": "api_config",
+        "key_names": ["timeout"],
+    }

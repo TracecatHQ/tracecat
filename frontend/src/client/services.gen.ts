@@ -1321,6 +1321,8 @@ import type {
   WorkflowExecutionsCreateDraftWorkflowExecutionResponse,
   WorkflowExecutionsCreateWorkflowExecutionData,
   WorkflowExecutionsCreateWorkflowExecutionResponse,
+  WorkflowExecutionsCreateWorkflowExecutionViewData,
+  WorkflowExecutionsCreateWorkflowExecutionViewResponse,
   WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData,
   WorkflowExecutionsGetWorkflowExecutionByWorkflowIdResponse,
   WorkflowExecutionsGetWorkflowExecutionCollectionPageData,
@@ -1381,6 +1383,8 @@ import type {
   WorkflowsGetSyncDiffResponse,
   WorkflowsGetSyncOperationData,
   WorkflowsGetSyncOperationResponse,
+  WorkflowsGetWorkflowActivityData,
+  WorkflowsGetWorkflowActivityResponse,
   WorkflowsGetWorkflowData,
   WorkflowsGetWorkflowDefinitionData,
   WorkflowsGetWorkflowDefinitionResponse,
@@ -19481,6 +19485,33 @@ export const workflowExecutionsGetWorkflowExecutionCompact = (
 }
 
 /**
+ * Create Workflow Execution View
+ * Record that the current user viewed a workflow execution.
+ *
+ * Repeat views by the same user within a few minutes are not recorded again.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.executionId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const workflowExecutionsCreateWorkflowExecutionView = (
+  data: WorkflowExecutionsCreateWorkflowExecutionViewData
+): CancelablePromise<WorkflowExecutionsCreateWorkflowExecutionViewResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/views",
+    path: {
+      workspace_id: data.workspaceId,
+      execution_id: data.executionId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
  * Get Workflow Execution Object Download
  * Generate a presigned download URL for a workflow execution result object.
  * @param data The data for the request.
@@ -20237,6 +20268,31 @@ export const workflowsMoveWorkflowToFolder = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Workflow Activity
+ * Get a workflow's activity and runs from the last 7 days, newest first.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.workflowId
+ * @returns WorkflowActivity Successful Response
+ * @throws ApiError
+ */
+export const workflowsGetWorkflowActivity = (
+  data: WorkflowsGetWorkflowActivityData
+): CancelablePromise<WorkflowsGetWorkflowActivityResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/workflows/{workflow_id}/activity",
+    path: {
+      workspace_id: data.workspaceId,
+      workflow_id: data.workflowId,
+    },
     errors: {
       422: "Validation Error",
     },

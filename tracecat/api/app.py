@@ -273,6 +273,7 @@ from tracecat.variables.router import router as variables_router
 from tracecat.vcs.router import org_router as vcs_router
 from tracecat.webhooks.router import router as webhook_router
 from tracecat.workflow.actions.router import router as workflow_actions_router
+from tracecat.workflow.events.router import router as workflow_events_router
 from tracecat.workflow.executions.router import (
     router as workflow_executions_router,
 )
@@ -842,6 +843,7 @@ def create_app(**kwargs) -> FastAPI:
     app.include_router(mcp_personal_access_tokens_router)
     app.include_router(mcp_access_router)
     _include_workspace_scoped_router(app, workflow_management_router)
+    _include_workspace_scoped_router(app, workflow_events_router)
     _include_workspace_scoped_router(app, workflow_executions_workflow_router)
     _include_workspace_scoped_router(app, workflow_graph_router)
     _include_workspace_scoped_router(app, workflow_executions_router)

@@ -13,6 +13,7 @@ import { AlertNotification } from "@/components/notifications"
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useRecordWorkflowExecutionView } from "@/hooks/use-workflow-activity"
 import { useCompactWorkflowExecution } from "@/lib/hooks"
 import { useWorkflowBuilder } from "@/providers/builder"
 
@@ -77,6 +78,7 @@ function BuilderSidebarEventsList({
 
   const { execution, executionIsLoading, executionError } =
     useCompactWorkflowExecution(executionId)
+  useRecordWorkflowExecutionView(executionId)
 
   if (executionIsLoading) {
     return <EventsLoading message="Fetching events..." />

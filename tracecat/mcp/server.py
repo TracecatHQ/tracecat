@@ -395,6 +395,8 @@ from tracecat.workflow.case_triggers.schemas import (
     CaseTriggerUpdate,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.activity import WorkflowActivityService
+from tracecat.workflow.events.schemas import WorkflowActivity
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
@@ -6267,6 +6269,42 @@ async def list_workflow_executions(
     except Exception as e:
         logger.error("Failed to list workflow executions", error=str(e))
         raise ToolError(f"Failed to list workflow executions: {e}") from None
+
+
+@mcp.tool()
+async def list_workflow_activity(
+    workspace_id: uuid.UUID,
+    workflow_id: MCPWorkflowUUID,
+) -> WorkflowActivity:
+    """List who did what to a workflow in the last 7 days, newest first.
+
+    Covers who created, updated, or published the workflow, who started each
+    run (with its trigger type and status), and who viewed a run in the UI.
+
+    Args:
+        workspace_id: The workspace ID.
+        workflow_id: The workflow ID (short or full format).
+
+    Returns JSON with `events` (each has `type`, `user_id`, `created_at`, and
+    type-specific fields), `users` (resolving each `user_id`), `since`, and
+    `runs_truncated` (true when more runs started than were returned).
+    """
+
+    try:
+        workflow_id = WorkflowUUID.new(workflow_id)
+        _, role = await _resolve_workspace_role(workspace_id)
+        async with WorkflowsManagementService.with_session(role=role) as mgmt_svc:
+            if await mgmt_svc.get_workflow(workflow_id) is None:
+                raise ToolError(f"Workflow {workflow_id} not found")
+            activity_svc = WorkflowActivityService(mgmt_svc.session, role=role)
+            return await activity_svc.get_activity(workflow_id)
+    except ToolError:
+        raise
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list workflow activity", error=str(e))
+        raise ToolError(f"Failed to list workflow activity: {e}") from None
 
 
 @mcp.tool()

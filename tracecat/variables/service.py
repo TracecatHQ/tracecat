@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.exc import MultipleResultsFound, NoResultFound
 
-from tracecat.audit.logger import audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.authz.controls import require_scope
 from tracecat.contexts import ctx_role, ctx_run
 from tracecat.db.models import WorkspaceVariable
@@ -158,8 +158,43 @@ class VariablesService(BaseWorkspaceService):
                 " Please double check that the name was correctly input."
             ) from exc
 
+    # === Audit metadata ===
+
+    def _variable_create_audit_details(
+        self, params: VariableCreate
+    ) -> AuditEventDetails:
+        return AuditEventDetails(
+            data={"variable_name": params.name, "key_names": list(params.values)}
+        )
+
+    def _variable_update_audit_details(
+        self, variable: WorkspaceVariable, params: VariableUpdate
+    ) -> AuditEventDetails:
+        values = params.values if params.values is not None else variable.values
+        return AuditEventDetails(
+            data={
+                "variable_name": variable.name,
+                "key_names": list(values or {}),
+                "changed_fields": sorted(params.model_fields_set),
+            }
+        )
+
+    def _variable_delete_audit_details(
+        self, variable: WorkspaceVariable
+    ) -> AuditEventDetails:
+        return AuditEventDetails(
+            data={
+                "variable_name": variable.name,
+                "key_names": list(variable.values or {}),
+            }
+        )
+
     @require_scope("variable:create")
-    @audit_log(resource_type="workspace_variable", action="create")
+    @audit_log(
+        resource_type="workspace_variable",
+        action="create",
+        attempt_metadata=_variable_create_audit_details,
+    )
     async def create_variable(self, params: VariableCreate) -> WorkspaceVariable:
         await hold_for_customer_write(self.session, self.workspace_id)
         variable = WorkspaceVariable(
@@ -176,7 +211,11 @@ class VariablesService(BaseWorkspaceService):
         return variable
 
     @require_scope("variable:update")
-    @audit_log(resource_type="workspace_variable", action="update")
+    @audit_log(
+        resource_type="workspace_variable",
+        action="update",
+        attempt_metadata=_variable_update_audit_details,
+    )
     async def update_variable(
         self, variable: WorkspaceVariable, params: VariableUpdate
     ) -> WorkspaceVariable:
@@ -212,7 +251,11 @@ class VariablesService(BaseWorkspaceService):
         return variable
 
     @require_scope("variable:delete")
-    @audit_log(resource_type="workspace_variable", action="delete")
+    @audit_log(
+        resource_type="workspace_variable",
+        action="delete",
+        attempt_metadata=_variable_delete_audit_details,
+    )
     async def delete_variable(self, variable: WorkspaceVariable) -> None:
         await ensure_unmanaged(
             self.session,

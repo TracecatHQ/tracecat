@@ -15,6 +15,8 @@ from cryptography.x509.oid import NameOID
 from pydantic import SecretStr, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat.audit.enums import AuditEventStatus
+from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
 from tracecat.exceptions import (
     ScopeDeniedError,
@@ -715,3 +717,23 @@ class TestSecretsService:
         assert all(
             s.environment == secret_create_params.environment for s in env_secrets
         )
+
+
+@pytest.mark.anyio
+async def test_secret_audit_events_carry_name_and_key_names(
+    service: SecretsService, secret_create_params: SecretCreate
+) -> None:
+    with patch.object(AuditService, "create_event", AsyncMock()) as create_event:
+        secret = await service.create_secret(secret_create_params)
+        await service.delete_secret(secret)
+
+    data_by_action = {
+        call.kwargs["action"]: call.kwargs["data"]
+        for call in create_event.await_args_list
+        if call.kwargs["status"] == AuditEventStatus.SUCCESS
+    }
+    expected = {
+        "secret_name": secret_create_params.name,
+        "key_names": [kv.key for kv in secret_create_params.keys],
+    }
+    assert data_by_action == {"create": expected, "delete": expected}

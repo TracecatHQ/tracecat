@@ -97,6 +97,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "agent_preset_skill",
     "agent_preset_version_skill",
     "agent_preset_version_resource",
+    "workflow_event",
     "workspace_sync_resource_mapping",
     "form",
     "form_submission",

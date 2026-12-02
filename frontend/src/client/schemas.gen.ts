@@ -37535,6 +37535,83 @@ export const $RunContext = {
     "This is the runtime context model for a workflow run. Passed into activities.",
 } as const
 
+export const $RunStartedActivity = {
+  properties: {
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user who caused the activity. Null when system generated.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+    type: {
+      type: "string",
+      const: "run_started",
+      title: "Type",
+      default: "run_started",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The workflow execution ID.",
+    },
+    status: {
+      anyOf: [
+        {
+          type: "string",
+          enum: [
+            "RUNNING",
+            "COMPLETED",
+            "FAILED",
+            "CANCELED",
+            "TERMINATED",
+            "CONTINUED_AS_NEW",
+            "TIMED_OUT",
+          ],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Status",
+      description: "The current status of the run.",
+    },
+    trigger_type: {
+      $ref: "#/components/schemas/TriggerType",
+      description: "How the run was started.",
+    },
+    close_time: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Close Time",
+      description: "When the run finished, if it has.",
+    },
+  },
+  type: "object",
+  required: ["created_at", "wf_exec_id", "trigger_type"],
+  title: "RunStartedActivity",
+} as const
+
 export const $RunUsage = {
   properties: {
     requests: {
@@ -37561,6 +37638,45 @@ export const $RunUsage = {
   type: "object",
   title: "RunUsage",
   description: "LLM usage associated with an agent run.",
+} as const
+
+export const $RunViewedActivity = {
+  properties: {
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user who caused the activity. Null when system generated.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+    type: {
+      type: "string",
+      const: "run_viewed",
+      title: "Type",
+      default: "run_viewed",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The workflow execution that was viewed.",
+    },
+  },
+  type: "object",
+  required: ["created_at", "wf_exec_id"],
+  title: "RunViewedActivity",
 } as const
 
 export const $RuntimeErrorKind = {
@@ -51343,6 +51459,72 @@ export const $WebhookWaitFailureDetail = {
   description: "Public metadata for a user-owned workflow failure.",
 } as const
 
+export const $WorkflowActivity = {
+  properties: {
+    events: {
+      items: {
+        oneOf: [
+          {
+            $ref: "#/components/schemas/WorkflowCreatedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowUpdatedActivity",
+          },
+          {
+            $ref: "#/components/schemas/WorkflowPublishedActivity",
+          },
+          {
+            $ref: "#/components/schemas/RunViewedActivity",
+          },
+          {
+            $ref: "#/components/schemas/RunStartedActivity",
+          },
+        ],
+        discriminator: {
+          propertyName: "type",
+          mapping: {
+            run_started: "#/components/schemas/RunStartedActivity",
+            run_viewed: "#/components/schemas/RunViewedActivity",
+            workflow_created: "#/components/schemas/WorkflowCreatedActivity",
+            workflow_published:
+              "#/components/schemas/WorkflowPublishedActivity",
+            workflow_updated: "#/components/schemas/WorkflowUpdatedActivity",
+          },
+        },
+      },
+      type: "array",
+      title: "Events",
+      description: "Workflow activity, newest first.",
+    },
+    users: {
+      items: {
+        $ref: "#/components/schemas/UserRead",
+      },
+      type: "array",
+      title: "Users",
+      description: "Users referenced by the activity.",
+    },
+    since: {
+      type: "string",
+      format: "date-time",
+      title: "Since",
+      description: "Start of the activity window.",
+    },
+    runs_truncated: {
+      type: "boolean",
+      title: "Runs Truncated",
+      description:
+        "Whether more runs started in the window than were returned.",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["events", "users", "since"],
+  title: "WorkflowActivity",
+  description:
+    "Workflow activity in a time window, newest first, with the users involved.",
+} as const
+
 export const $WorkflowAlias = {
   properties: {
     component_id: {
@@ -51479,6 +51661,40 @@ export const $WorkflowCommitResponse = {
   type: "object",
   required: ["workflow_id", "status", "message"],
   title: "WorkflowCommitResponse",
+} as const
+
+export const $WorkflowCreatedActivity = {
+  properties: {
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user who caused the activity. Null when system generated.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+    type: {
+      type: "string",
+      const: "workflow_created",
+      title: "Type",
+      default: "workflow_created",
+    },
+  },
+  type: "object",
+  required: ["created_at"],
+  title: "WorkflowCreatedActivity",
 } as const
 
 export const $WorkflowDefinitionRead = {
@@ -53608,6 +53824,52 @@ export const $WorkflowMoveToFolder = {
   title: "WorkflowMoveToFolder",
 } as const
 
+export const $WorkflowPublishedActivity = {
+  properties: {
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user who caused the activity. Null when system generated.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+    type: {
+      type: "string",
+      const: "workflow_published",
+      title: "Type",
+      default: "workflow_published",
+    },
+    version: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Version",
+      description: "The published version.",
+    },
+  },
+  type: "object",
+  required: ["created_at"],
+  title: "WorkflowPublishedActivity",
+} as const
+
 export const $WorkflowRead = {
   properties: {
     id: {
@@ -54922,6 +55184,48 @@ export const $WorkflowUpdate = {
   },
   type: "object",
   title: "WorkflowUpdate",
+} as const
+
+export const $WorkflowUpdatedActivity = {
+  properties: {
+    user_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "User Id",
+      description:
+        "The user who caused the activity. Null when system generated.",
+    },
+    created_at: {
+      type: "string",
+      format: "date-time",
+      title: "Created At",
+      description: "When the activity happened.",
+    },
+    type: {
+      type: "string",
+      const: "workflow_updated",
+      title: "Type",
+      default: "workflow_updated",
+    },
+    changed_fields: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Changed Fields",
+      description: "Workflow settings that changed.",
+    },
+  },
+  type: "object",
+  required: ["created_at"],
+  title: "WorkflowUpdatedActivity",
 } as const
 
 export const $WorkspaceAgentModelAccessRead = {

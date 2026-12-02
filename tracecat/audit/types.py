@@ -28,6 +28,7 @@ class AuditWebhookConfig:
 
 AuditAction = Literal[
     "create",
+    "read",
     "update",
     "upsert",
     "delete",

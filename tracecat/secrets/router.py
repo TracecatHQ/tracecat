@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
+from tracecat.audit.logger import emit_audit_event
 from tracecat.auth.dependencies import OrgActorRole, WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
@@ -194,6 +195,14 @@ async def get_secret_by_name(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found"
         ) from e
+    await emit_audit_event(
+        resource_type="secret",
+        action="read",
+        resource_id=secret.id,
+        data={"secret_name": secret.name},
+        role=role,
+        session=session,
+    )
     return SecretRead.from_database(secret)
 
 
