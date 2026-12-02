@@ -105,6 +105,9 @@ EDITOR_SCOPES: frozenset[str] = VIEWER_SCOPES | frozenset(
 ADMIN_SCOPES: frozenset[str] = EDITOR_SCOPES | frozenset(
     {
         # Pulling overwrites workspace resources from Git, so editors can only push.
+        "workspace_sync:read",
+        "workspace_sync:update",
+        "workspace_sync:delete",
         "workspace_sync:pull",
         "form:delete",
         "form:submission:delete",
@@ -175,6 +178,10 @@ ORG_OWNER_SCOPES: frozenset[str] = frozenset(
         "org:settings:read",
         "org:settings:update",
         "org:settings:delete",
+        # Org VCS provider credentials management
+        "org:vcs:read",
+        "org:vcs:update",
+        "org:vcs:delete",
         # Registry management (org-level custom actions)
         "org:registry:read",
         "org:registry:create",
@@ -204,6 +211,9 @@ ORG_OWNER_SCOPES: frozenset[str] = frozenset(
         "form:submission:read",
         "form:submission:delete",
         "workflow:read",
+        "workspace_sync:read",
+        "workspace_sync:update",
+        "workspace_sync:delete",
         "workspace_sync:push",
         "workspace_sync:pull",
         "workflow:create",
@@ -290,6 +300,10 @@ ORG_ADMIN_SCOPES: frozenset[str] = frozenset(
         "org:settings:read",
         "org:settings:update",
         "org:settings:delete",
+        # Org VCS provider credentials management
+        "org:vcs:read",
+        "org:vcs:update",
+        "org:vcs:delete",
         # Registry management (org-level custom actions)
         "org:registry:read",
         "org:registry:create",
@@ -319,6 +333,9 @@ ORG_ADMIN_SCOPES: frozenset[str] = frozenset(
         "form:submission:read",
         "form:submission:delete",
         "workflow:read",
+        "workspace_sync:read",
+        "workspace_sync:update",
+        "workspace_sync:delete",
         "workspace_sync:push",
         "workspace_sync:pull",
         "workflow:create",
@@ -452,6 +469,7 @@ WORKSPACE_OPERATIONAL_SCOPES: frozenset[str] = frozenset(
         "form:submission:read",
         "form:submission:delete",
         "workflow:read",
+        "workspace_sync:read",
         "workspace_sync:push",
         "workspace_sync:pull",
         "workflow:create",

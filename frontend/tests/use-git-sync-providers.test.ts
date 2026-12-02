@@ -11,7 +11,7 @@ let mockCanReadOrgSettings: boolean | undefined = true
 
 jest.mock("@/components/auth/scope-guard", () => ({
   useScopeCheck: (scope: string) =>
-    scope === "org:settings:read" ? mockCanReadOrgSettings : false,
+    scope === "org:vcs:read" ? mockCanReadOrgSettings : false,
 }))
 
 jest.mock("@/lib/query", () => ({

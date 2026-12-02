@@ -38,15 +38,20 @@ jest.mock("@/components/workspace-sync/git-sync-view", () => ({
   GitSyncView: ({
     canPush,
     canPull,
-    canManageConnection,
+    canReadConnection,
+    canUpdateConnection,
+    canDeleteConnection,
   }: {
     canPush: boolean
     canPull: boolean
-    canManageConnection: boolean
+    canReadConnection?: boolean
+    canUpdateConnection?: boolean
+    canDeleteConnection?: boolean
   }) => (
     <div>
-      Git Sync view push={String(canPush)} pull={String(canPull)} manage=
-      {String(canManageConnection)}
+      Git Sync view push={String(canPush)} pull={String(canPull)} read=
+      {String(canReadConnection)} update={String(canUpdateConnection)} delete=
+      {String(canDeleteConnection)}
     </div>
   ),
 }))
@@ -55,7 +60,9 @@ beforeEach(() => {
   mockScopes = {
     "workspace_sync:push": true,
     "workspace_sync:pull": true,
-    "workspace:update": true,
+    "workspace_sync:read": true,
+    "workspace_sync:update": true,
+    "workspace_sync:delete": true,
   }
 })
 
@@ -96,7 +103,7 @@ describe("WorkspaceGitSyncPage", () => {
     render(<WorkspaceGitSyncPage />)
 
     expect(screen.getByText(/Git Sync view/)).toHaveTextContent(
-      "push=true pull=true manage=true"
+      "push=true pull=true read=true update=true delete=true"
     )
   })
 
@@ -113,7 +120,9 @@ describe("WorkspaceGitSyncPage", () => {
       mockScopes = {
         "workspace_sync:push": true,
         "workspace_sync:pull": undefined,
-        "workspace:update": true,
+        "workspace_sync:read": true,
+        "workspace_sync:update": true,
+        "workspace_sync:delete": true,
       }
 
       render(<WorkspaceGitSyncPage />)
@@ -125,7 +134,9 @@ describe("WorkspaceGitSyncPage", () => {
       mockScopes = {
         "workspace_sync:push": false,
         "workspace_sync:pull": false,
-        "workspace:update": false,
+        "workspace_sync:read": false,
+        "workspace_sync:update": false,
+        "workspace_sync:delete": false,
       }
 
       render(<WorkspaceGitSyncPage />)
@@ -140,13 +151,15 @@ describe("WorkspaceGitSyncPage", () => {
       mockScopes = {
         "workspace_sync:push": false,
         "workspace_sync:pull": false,
-        "workspace:update": true,
+        "workspace_sync:read": true,
+        "workspace_sync:update": true,
+        "workspace_sync:delete": false,
       }
 
       render(<WorkspaceGitSyncPage />)
 
       expect(screen.getByText(/Git Sync view/)).toHaveTextContent(
-        "push=false pull=false manage=true"
+        "push=false pull=false read=true update=true delete=false"
       )
     })
 
@@ -154,13 +167,15 @@ describe("WorkspaceGitSyncPage", () => {
       mockScopes = {
         "workspace_sync:push": true,
         "workspace_sync:pull": false,
-        "workspace:update": false,
+        "workspace_sync:read": false,
+        "workspace_sync:update": false,
+        "workspace_sync:delete": false,
       }
 
       render(<WorkspaceGitSyncPage />)
 
       expect(screen.getByText(/Git Sync view/)).toHaveTextContent(
-        "push=true pull=false manage=false"
+        "push=true pull=false read=false update=false delete=false"
       )
     })
   })

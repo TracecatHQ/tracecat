@@ -170,7 +170,12 @@ async def get_workspace(
 
 
 @router.patch("/{workspace_id}", status_code=status.HTTP_200_OK)
-@require_scope("workspace:update")
+@require_scope(
+    "workspace:update",
+    "workspace_sync:update",
+    "workspace_sync:delete",
+    require_all=False,
+)
 async def update_workspace(
     *,
     role: WorkspaceUserInPath,

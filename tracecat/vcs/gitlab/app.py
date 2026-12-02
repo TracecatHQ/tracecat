@@ -90,7 +90,7 @@ class GitLabTokenService(BaseOrgService):
         return GitLabTokenSecretState.VALID, secret, credentials
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:update")
+    @require_scope("org:vcs:update")
     async def save_gitlab_token_credentials(
         self,
         *,
@@ -138,7 +138,7 @@ class GitLabTokenService(BaseOrgService):
         raise GitLabError("Failed to save GitLab token credentials")
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:delete")
+    @require_scope("org:vcs:delete")
     async def delete_gitlab_token_credentials(self) -> None:
         """Delete GitLab token credentials for the organization."""
         try:
@@ -156,7 +156,7 @@ class GitLabTokenService(BaseOrgService):
             raise GitLabError("Failed to delete GitLab token credentials") from e
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:read")
+    @require_scope("org:vcs:read")
     async def get_gitlab_token_credentials_status(self) -> dict[str, Any]:
         """Return GitLab credential status without exposing the token."""
         secret_state, secret, credentials = await self._get_gitlab_token_secret_state()
