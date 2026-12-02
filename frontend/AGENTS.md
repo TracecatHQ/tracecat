@@ -62,6 +62,13 @@ Use these rules for work in `frontend/`.
   Agents entry in the sidebar. Do not use `BotIcon` or any robot glyph for
   agents; reserve `BotIcon` for non-agent machine identities such as service
   accounts.
+- Align stacked horizontal bands on a shared vertical grid: when a toolbar,
+  table header, and rows share a leading gutter (such as a select checkbox),
+  match the gutter width plus gap across every band so the first content column
+  starts at the exact same x-offset and keeps equal spacing from the control.
+- Avoid decorative vertical guide lines (`border-l` tree connectors) under
+  collapsible headers; indent nested items cleanly so their leading edge aligns
+  with the parent label instead of adding an extra offset that breaks spacing.
 
 ## Input and focus consistency
 

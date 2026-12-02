@@ -24,7 +24,8 @@ import type { CaseSortField, CaseSortValue } from "@/components/cases/case-sort"
 import { ScrollBar } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 
-const CHECKBOX_WIDTH = 28
+// Matches CasesHeader Row 2: w-7 (28px) checkbox slot + gap-2 (8px) before the first filter chip.
+const CHECKBOX_WIDTH = 36
 const SUMMARY_MIN_WIDTH = 240
 const CUSTOM_COLUMN_WIDTH = 140
 const HEADER_HEIGHT = 32
