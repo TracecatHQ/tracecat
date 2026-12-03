@@ -204,6 +204,24 @@ class CaseSearchAggregateRead(Schema):
         return self
 
 
+class CaseTypeRef(Schema):
+    """The type of a case."""
+
+    name: str = Field(description="`default` for a case with no case type.")
+    title: str
+    version: int
+
+
+DEFAULT_CASE_TYPE = CaseTypeRef(name="default", title="Default", version=1)
+
+
+class CaseTaskGroupRead(Schema):
+    """The case type task group a task belongs to."""
+
+    index: int = Field(description="Position of the group in the case type.")
+    title: str = Field(description="Group title with expressions rendered.")
+
+
 class CaseRead(Schema):
     id: uuid.UUID
     short_id: str
@@ -223,6 +241,10 @@ class CaseRead(Schema):
     rows: list[CaseTableRowRead] = Field(default_factory=list)
     parent: CaseParentRead | None = None
     num_sub_cases: int
+    case_type: CaseTypeRef = Field(
+        default=DEFAULT_CASE_TYPE,
+        description="The case's type, pinned to the version it was created with.",
+    )
 
 
 class CaseCreate(Schema):
@@ -241,6 +263,14 @@ class CaseCreate(Schema):
     parent_id: uuid.UUID | None = Field(
         default=None,
         description="Create the case as a sub-case of this top-level case.",
+    )
+    case_type: str | None = Field(
+        default=None,
+        description=(
+            "Name of the case type to create the case with. The case gets the "
+            "type's latest version and keeps it. Omit or `default` for the "
+            "default type."
+        ),
     )
 
 
@@ -585,6 +615,16 @@ class CaseTaskRead(Schema):
         description="Registry action the task runs, when its response action is an action.",
     )
     default_trigger_values: dict[str, Any] | None = None
+    position: int | None = Field(
+        default=None,
+        description=(
+            "Order of a task that comes from the case's type. Null for a task "
+            "of a default-type case."
+        ),
+    )
+    group: CaseTaskGroupRead | None = Field(
+        default=None, description="Case type task group the task belongs to."
+    )
 
     @field_validator("workflow_id", mode="before")
     @classmethod

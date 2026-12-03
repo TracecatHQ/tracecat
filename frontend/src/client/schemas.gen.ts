@@ -10651,6 +10651,19 @@ export const $CaseCreate = {
       title: "Parent Id",
       description: "Create the case as a sub-case of this top-level case.",
     },
+    case_type: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Type",
+      description:
+        "Name of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.",
+    },
   },
   type: "object",
   required: ["summary", "description", "status", "priority", "severity"],
@@ -13658,6 +13671,16 @@ export const $CaseRead = {
       type: "integer",
       title: "Num Sub Cases",
     },
+    case_type: {
+      $ref: "#/components/schemas/CaseTypeRef",
+      description:
+        "The case's type, pinned to the version it was created with.",
+      default: {
+        name: "default",
+        title: "Default",
+        version: 1,
+      },
+    },
   },
   type: "object",
   required: [
@@ -14818,6 +14841,25 @@ export const $CaseTaskCreate = {
   title: "CaseTaskCreate",
 } as const
 
+export const $CaseTaskGroupRead = {
+  properties: {
+    index: {
+      type: "integer",
+      title: "Index",
+      description: "Position of the group in the case type.",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+      description: "Group title with expressions rendered.",
+    },
+  },
+  type: "object",
+  required: ["index", "title"],
+  title: "CaseTaskGroupRead",
+  description: "The case type task group a task belongs to.",
+} as const
+
 export const $CaseTaskRead = {
   properties: {
     id: {
@@ -14919,6 +14961,30 @@ export const $CaseTaskRead = {
         },
       ],
       title: "Default Trigger Values",
+    },
+    position: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Position",
+      description:
+        "Order of a task that comes from the case's type. Null for a task of a default-type case.",
+    },
+    group: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/CaseTaskGroupRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Case type task group the task belongs to.",
     },
   },
   type: "object",
@@ -15185,6 +15251,28 @@ export const $CaseTriggerUpdate = {
   },
   type: "object",
   title: "CaseTriggerUpdate",
+} as const
+
+export const $CaseTypeRef = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+      description: `\`default\` for a case with no case type.`,
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    version: {
+      type: "integer",
+      title: "Version",
+    },
+  },
+  type: "object",
+  required: ["name", "title", "version"],
+  title: "CaseTypeRef",
+  description: "The type of a case.",
 } as const
 
 export const $CaseUpdate = {

@@ -3032,6 +3032,10 @@ export type CaseCreate = {
    * Create the case as a sub-case of this top-level case.
    */
   parent_id?: string | null
+  /**
+   * Name of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.
+   */
+  case_type?: string | null
 }
 
 /**
@@ -3875,6 +3879,10 @@ export type CaseRead = {
   rows?: Array<CaseTableRowRead>
   parent?: CaseParentRead | null
   num_sub_cases: number
+  /**
+   * The case's type, pinned to the version it was created with.
+   */
+  case_type?: CaseTypeRef
 }
 
 export type CaseReadMinimal = {
@@ -4171,6 +4179,20 @@ export type CaseTaskCreate = {
   } | null
 }
 
+/**
+ * The case type task group a task belongs to.
+ */
+export type CaseTaskGroupRead = {
+  /**
+   * Position of the group in the case type.
+   */
+  index: number
+  /**
+   * Group title with expressions rendered.
+   */
+  title: string
+}
+
 export type CaseTaskRead = {
   id: string
   created_at: string
@@ -4190,6 +4212,14 @@ export type CaseTaskRead = {
   default_trigger_values?: {
     [key: string]: unknown
   } | null
+  /**
+   * Order of a task that comes from the case's type. Null for a task of a default-type case.
+   */
+  position?: number | null
+  /**
+   * Case type task group the task belongs to.
+   */
+  group?: CaseTaskGroupRead | null
 }
 
 /**
@@ -4242,6 +4272,18 @@ export type CaseTriggerUpdate = {
   status?: "online" | "offline" | null
   event_types?: Array<CaseEventType> | null
   tag_filters?: Array<string> | null
+}
+
+/**
+ * The type of a case.
+ */
+export type CaseTypeRef = {
+  /**
+   * `default` for a case with no case type.
+   */
+  name: string
+  title: string
+  version: number
 }
 
 export type CaseUpdate = {
