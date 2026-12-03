@@ -134,6 +134,10 @@ class ChangeSetService(BaseWorkspaceService):
             _CACHE_KEY, weakref.WeakKeyDictionary()
         )
         key = (self.workspace_id, system)
+        if sync_session.get_transaction() is None:
+            # Begin now (no I/O) so the change set is cached on the transaction
+            # the caller's flush would otherwise start lazily.
+            sync_session.begin()
         current = (
             sync_session.get_nested_transaction() or sync_session.get_transaction()
         )
