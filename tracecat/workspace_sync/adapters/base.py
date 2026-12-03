@@ -200,16 +200,22 @@ class SyncMappingService(BaseWorkspaceService):
         *,
         mapping_provider: VcsProvider = VcsProvider.GITHUB,
         mapping_namespace: str | None = None,
+        commit_spec: WorkspaceSpec | None = None,
     ) -> None:
         """Initialize with the provider namespace for sync resource mappings.
 
         ``mapping_namespace`` replaces the provider as the mapping namespace.
         Managed rollouts pass :data:`MANAGED_MAPPING_NAMESPACE` so their
         identities never mix with the workspace's own Git sync mappings.
+
+        ``commit_spec`` is the whole commit a pull applies, when the spec an
+        import receives is only the slice of it that changed. Adapters check
+        what a resource references against it, not against that slice.
         """
         super().__init__(session=session, role=role)
         self._mapping_provider = mapping_provider
         self._mapping_namespace = mapping_namespace
+        self.commit_spec = commit_spec
 
     @property
     def _mapping_provider_value(self) -> str:

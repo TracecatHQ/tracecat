@@ -2050,14 +2050,16 @@ class WorkspaceSyncService(SyncMappingService):
                             ]
                         )
                         if has_non_workflow_resources:
-                            # Response actions reference workflows: import them
-                            # once the workflows and their mappings exist.
+                            # Response actions and triggers reference workflows:
+                            # import them once the workflows and their mappings
+                            # exist, checking references against the whole commit.
                             imported_resources.extend(
                                 await WorkspaceResourceImportService(
                                     session=self.session,
                                     role=self.role,
                                     mapping_provider=self._mapping_provider,
                                     mapping_namespace=self._mapping_namespace,
+                                    commit_spec=snapshot.spec,
                                 ).import_post_workflow_resources(import_spec)
                             )
                             await self._upsert_mappings(

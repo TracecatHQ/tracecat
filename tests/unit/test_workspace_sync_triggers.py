@@ -764,6 +764,69 @@ async def test_pull_never_binds_to_another_workspace(
     assert bound_elsewhere is None
 
 
+async def test_pull_of_only_changed_resources_keeps_unchanged_targets(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A durable apply writes only what changed, but checks the whole commit.
+
+    The table, workflow and agent preset stay unchanged while the trigger
+    changes: the pull succeeds and keeps both bindings.
+    """
+    table = await _table(session, svc_role)
+    workflow = await _workflow(session, svc_role, "Enrich alert")
+    await _preset(session, svc_role, "triage")
+    source_id = str(uuid.uuid4())
+
+    def trigger(status: TriggerStatus) -> TriggerResourceSpec:
+        return _trigger_spec(
+            table=table.name,
+            source_id=source_id,
+            status=status,
+            bindings=[
+                TriggerBindingSpec(workflow=WorkflowUUID.new(workflow.id).short()),
+                TriggerBindingSpec(agent="triage", instruction=INSTRUCTION),
+            ],
+        )
+
+    first = await _pull(
+        session,
+        svc_role,
+        await _commit_files(
+            session,
+            svc_role,
+            workflows=[workflow],
+            triggers=[trigger(TriggerStatus.ONLINE)],
+        ),
+    )
+    assert first.success, first.diagnostics
+    pulled = await session.scalar(
+        select(Trigger).where(Trigger.workspace_id == svc_role.workspace_id)
+    )
+    assert pulled is not None
+    before = {b.id for b in await _bindings(session, pulled.id)}
+    assert len(before) == 2
+
+    sync = WorkspaceSyncService(session, svc_role)
+    files = await _commit_files(
+        session,
+        svc_role,
+        workflows=[workflow],
+        triggers=[trigger(TriggerStatus.OFFLINE)],
+    )
+    snapshot, diagnostics = await sync.parse_files(files, commit_sha="e" * 40)
+    assert diagnostics == []
+    result = await sync.import_prepared_snapshot(
+        snapshot,
+        sync_schedules=False,
+        changed_resources={(SyncResourceType.TRIGGER.value, source_id)},
+    )
+
+    assert result.success, result.diagnostics
+    await session.refresh(pulled)
+    assert pulled.status == "offline"
+    assert {b.id for b in await _bindings(session, pulled.id)} == before
+
+
 async def test_raw_id_never_adopts_a_trigger_synced_under_another_id(
     session: AsyncSession, svc_role: Role
 ) -> None:

@@ -199,16 +199,20 @@ class TriggerAdapter(FlatManifestAdapter):
         """Create or update each trigger and reconcile its bindings.
 
         Runs after workflows, so the targets the commit carries are imported
-        and mapped. Bindings to targets the commit lacks are skipped.
+        and mapped. Bindings to targets the commit lacks are skipped. A pull
+        that applies only what changed passes the whole commit as
+        ``commit_spec``: references are checked against it, so an unchanged
+        table or target still counts as in the commit.
         """
         if workspace_service.is_managed_rollout or not workspace_spec.triggers:
             return []
+        commit = workspace_service.commit_spec or workspace_spec
         service = _service(workspace_service)
         imported: list[ImportedResource] = []
         for source_id, spec in sorted(workspace_spec.triggers.items()):
             table_id = (
                 await _local_table_id(workspace_service, spec.settings.table)
-                if _table_in_commit(workspace_spec, spec.settings.table)
+                if _table_in_commit(commit, spec.settings.table)
                 else None
             )
             if table_id is None:
@@ -241,7 +245,7 @@ class TriggerAdapter(FlatManifestAdapter):
                 trigger_id,
                 current_bindings,
                 spec,
-                workspace_spec,
+                commit,
             )
             imported.append(self.imported_resource(source_id, trigger_id))
         return imported
@@ -349,7 +353,7 @@ async def _reconcile_bindings(
     trigger_id: uuid.UUID,
     current: list[TriggerBindingRead],
     spec: TriggerResourceSpec,
-    workspace_spec: WorkspaceSpec,
+    commit: WorkspaceSpec,
 ) -> None:
     """Make the trigger's bindings match the file, skipping missing targets.
 
@@ -362,7 +366,7 @@ async def _reconcile_bindings(
     }
     wanted: set[tuple[TriggerTargetType, uuid.UUID]] = set()
     for binding in spec.bindings:
-        target = await _local_target(workspace_service, workspace_spec, binding)
+        target = await _local_target(workspace_service, commit, binding)
         if target is None:
             continue
         wanted.add(target)
@@ -455,11 +459,11 @@ def _target_in_commit(spec: WorkspaceSpec, binding: TriggerBindingSpec) -> bool:
 
 async def _local_target(
     workspace_service: SyncMappingService,
-    workspace_spec: WorkspaceSpec,
+    commit: WorkspaceSpec,
     binding: TriggerBindingSpec,
 ) -> tuple[TriggerTargetType, uuid.UUID] | None:
     """Resolve a binding's target to what the commit imported, or ``None``."""
-    if not _target_in_commit(workspace_spec, binding):
+    if not _target_in_commit(commit, binding):
         return None
     if binding.workflow is not None:
         workflow_id = await _local_workflow_id(workspace_service, binding.workflow)
