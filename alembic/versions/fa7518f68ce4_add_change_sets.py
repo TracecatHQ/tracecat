@@ -1,7 +1,7 @@
 """add change sets
 
 Revision ID: fa7518f68ce4
-Revises: a13ab93d3aee
+Revises: 7afda51e6af7
 Create Date: 2026-12-02 22:00:00.000000
 
 Additive only: creates ``change_set`` (who made a transaction's changes) and
@@ -24,7 +24,7 @@ from tracecat.db.tenant_rls import (
 
 # revision identifiers, used by Alembic.
 revision: str = "fa7518f68ce4"
-down_revision: str | None = "a13ab93d3aee"
+down_revision: str | None = "7afda51e6af7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

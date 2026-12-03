@@ -123,6 +123,7 @@ POST_RLS_WORKSPACE_SCOPED_TABLES = (
     "event_outbox",
     "table_trigger",
     "response_action",
+    "change_set",
 )
 
 POST_RLS_ORG_SCOPED_TABLES = (
