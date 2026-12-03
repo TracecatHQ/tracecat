@@ -29,8 +29,8 @@ sign-in (CI, headless runners, shared dev containers), authenticate with a
 workspace-scoped personal access token (PAT) instead. PATs work the same on
 self-hosted and Tracecat Cloud.
 
-1. In your workspace, go to **Settings → MCP** and create a token. Set a name and
-   expiration.
+1. In your workspace sidebar, open `MCP access` and click `Create token`. Set a
+   name and expiration.
 2. Copy the token when it is shown. It is only displayed once and cannot be
    retrieved again.
 3. Pass it as a bearer header from your MCP client — see the **PAT** option in
@@ -42,7 +42,7 @@ self-hosted and Tracecat Cloud.
   or a query string, where it leaks into server, proxy, and browser logs. Keep it
   out of command output and application logs, and supply it through an environment
   variable or secrets vault rather than hardcoding it in a config file. Revoke it
-  from **Settings → MCP** if it is exposed, and prefer short expirations.
+  from `MCP access` if it is exposed, and prefer short expirations.
 </Note>
 
 ## Starter prompts
