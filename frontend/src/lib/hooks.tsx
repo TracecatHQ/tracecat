@@ -1231,7 +1231,7 @@ export function useWorkflowExecution(
  * an earlier attempt; the latest run is read when it is omitted.
  *
  * With `trackView`, the first successful fetch per run while tracking records a
- * run view; polls and later reopens of the same run do not.
+ * run view; polls and reopening the last tracked run do not.
  */
 export function useCompactWorkflowExecution(
   workflowExecutionId?: string,
