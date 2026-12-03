@@ -1648,21 +1648,6 @@ async def insert_row(
     )
 
 
-_CASE_TYPE_DEFINITION_DOC = (
-    "The case type definition. Keys, all optional: `fields` (IDs of the custom "
-    "fields a case of this type has), `tables` (names of tables always shown "
-    "on the case, even with no rows), `task_groups` (`[{title, tasks}]`) and "
-    "`tasks` (ungrouped, after the groups). A task is `{title, description, "
-    "priority, response_action, args}`: `response_action` is a response "
-    "action ID and `args` its static inputs. Titles may hold "
-    "`${{ case.fields.<field> }}`; task descriptions may also hold "
-    "`${{ case.tables.<table> }}`. Nothing else is allowed inside `${{ }}`. "
-    "In a workflow, write the definition with a `core.transform.reshape` "
-    "raw string or pass it from trigger inputs so the workflow does not "
-    "evaluate these expressions itself."
-)
-
-
 @registry.register(
     default_title="List case types",
     display_group="Cases",
@@ -1702,51 +1687,6 @@ async def get_case_type(
     ] = None,
 ) -> dict[str, Any]:
     return await ctx.cases.aio.get_case_type(name, version=version)
-
-
-@registry.register(
-    default_title="Create case type",
-    display_group="Cases",
-    description="Create a case type at version 1.",
-    namespace="core.cases",
-    required_entitlements=["case_addons"],
-)
-async def create_case_type(
-    name: Annotated[
-        str,
-        Doc("Immutable slug used to create cases of this type, e.g. `phishing`."),
-    ],
-    title: Annotated[str, Doc("The display title.")],
-    definition: Annotated[dict[str, Any], Doc(_CASE_TYPE_DEFINITION_DOC)],
-    description: Annotated[str | None, Doc("A description of the type.")] = None,
-) -> dict[str, Any]:
-    return await ctx.cases.aio.create_case_type(
-        name=name, title=title, definition=definition, description=description
-    )
-
-
-@registry.register(
-    default_title="Update case type",
-    display_group="Cases",
-    description=(
-        "Update a case type. A changed definition is saved as a new version; "
-        "existing cases keep the version they were created with."
-    ),
-    namespace="core.cases",
-    required_entitlements=["case_addons"],
-)
-async def update_case_type(
-    name: Annotated[str, Doc("The case type name.")],
-    title: Annotated[str | None, Doc("A new display title.")] = None,
-    description: Annotated[str | None, Doc("A new description.")] = None,
-    definition: Annotated[
-        dict[str, Any] | None,
-        Doc("Replaces the whole definition. " + _CASE_TYPE_DEFINITION_DOC),
-    ] = None,
-) -> dict[str, Any]:
-    return await ctx.cases.aio.update_case_type(
-        name, title=title, description=description, definition=definition
-    )
 
 
 @registry.register(

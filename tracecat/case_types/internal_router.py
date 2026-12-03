@@ -6,18 +6,16 @@ enforces the ``case_addons`` entitlement and scopes.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query
 
 from tracecat import config
 from tracecat.auth.dependencies import ExecutorWorkspaceRole
 from tracecat.case_types.router import run_service_call
 from tracecat.case_types.schemas import (
-    CaseTypeCreate,
     CaseTypePreviewCreate,
     CaseTypePreviewRead,
     CaseTypeRead,
     CaseTypeReadMinimal,
-    CaseTypeUpdate,
 )
 from tracecat.case_types.service import CaseTypesService
 from tracecat.db.dependencies import AsyncDBSession
@@ -51,15 +49,6 @@ async def list_case_types(
     )
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
-async def create_case_type(
-    *, role: ExecutorWorkspaceRole, session: AsyncDBSession, params: CaseTypeCreate
-) -> CaseTypeRead:
-    return await run_service_call(
-        CaseTypesService(session, role).create_case_type(params)
-    )
-
-
 @router.post("/previews")
 async def create_case_type_preview(
     *,
@@ -80,17 +69,4 @@ async def get_case_type(
 ) -> CaseTypeRead:
     return await run_service_call(
         CaseTypesService(session, role).get_case_type(name, version)
-    )
-
-
-@router.patch("/{name}")
-async def update_case_type(
-    *,
-    role: ExecutorWorkspaceRole,
-    session: AsyncDBSession,
-    name: str,
-    params: CaseTypeUpdate,
-) -> CaseTypeRead:
-    return await run_service_call(
-        CaseTypesService(session, role).update_case_type(name, params)
     )

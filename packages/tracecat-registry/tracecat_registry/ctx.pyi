@@ -511,22 +511,6 @@ class _CasesAsync:
     async def get_case_type(
         self, name: str, *, version: int | None = ...
     ) -> dict[str, Any]: ...
-    async def create_case_type(
-        self,
-        *,
-        name: str,
-        title: str,
-        definition: dict[str, Any],
-        description: str | None = ...,
-    ) -> dict[str, Any]: ...
-    async def update_case_type(
-        self,
-        name: str,
-        *,
-        title: str | None = ...,
-        description: str | None = ...,
-        definition: dict[str, Any] | None = ...,
-    ) -> dict[str, Any]: ...
     async def preview_case_type(
         self,
         *,
@@ -925,22 +909,6 @@ class _Cases:
     ) -> dict[str, Any]: ...
     def get_case_type(
         self, name: str, *, version: int | None = ...
-    ) -> dict[str, Any]: ...
-    def create_case_type(
-        self,
-        *,
-        name: str,
-        title: str,
-        definition: dict[str, Any],
-        description: str | None = ...,
-    ) -> dict[str, Any]: ...
-    def update_case_type(
-        self,
-        name: str,
-        *,
-        title: str | None = ...,
-        description: str | None = ...,
-        definition: dict[str, Any] | None = ...,
     ) -> dict[str, Any]: ...
     def preview_case_type(
         self,

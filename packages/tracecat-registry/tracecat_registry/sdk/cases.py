@@ -868,38 +868,6 @@ class CasesClient:
         params = {"version": version} if version is not None else {}
         return await self._client.get(f"/case-types/{name}", params=params)
 
-    async def create_case_type(
-        self,
-        *,
-        name: str,
-        title: str,
-        definition: dict[str, Any],
-        description: str | None = None,
-    ) -> dict[str, Any]:
-        """Create a case type at version 1."""
-        data: dict[str, Any] = {"name": name, "title": title, "definition": definition}
-        if description is not None:
-            data["description"] = description
-        return await self._client.post("/case-types", json=data)
-
-    async def update_case_type(
-        self,
-        name: str,
-        *,
-        title: str | None = None,
-        description: str | None = None,
-        definition: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Update a case type; a changed definition becomes a new version."""
-        data: dict[str, Any] = {}
-        if title is not None:
-            data["title"] = title
-        if description is not None:
-            data["description"] = description
-        if definition is not None:
-            data["definition"] = definition
-        return await self._client.patch(f"/case-types/{name}", json=data)
-
     async def preview_case_type(
         self,
         *,
