@@ -240,38 +240,43 @@ class _ActionGatewaySdkPatchingLoader:
 class _ActionGatewaySdkImportHook:
     """Lazy ``sys.meta_path`` finder that patches legacy SDK clients only if imported."""
 
-    def __init__(self) -> None:
-        self._active = False
-
     def find_spec(
         self,
         fullname: str,
         path: Sequence[str] | None = None,
         target: ModuleType | None = None,
     ) -> ModuleSpec | None:
+        if fullname != _SDK_CLIENT_MODULE or _ACTION_GATEWAY_SOCKET is None:
+            return None
+        # Lazy import: importlib.machinery is only loaded when an action imports the SDK.
+        import importlib.machinery
+
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
         if (
-            fullname != _SDK_CLIENT_MODULE
-            or self._active
-            or _ACTION_GATEWAY_SOCKET is None
+            spec is not None
+            and spec.loader is not None
+            and hasattr(spec.loader, "exec_module")
         ):
-            return None
-        self._active = True
-        try:
-            for finder in list(sys.meta_path):
-                if finder is self or isinstance(finder, _ActionGatewaySdkImportHook):
-                    continue
-                # Meta path finders have heterogeneous types; check PEP 451 hook.
-                find_spec = getattr(finder, "find_spec", None)
-                if find_spec is None:
-                    continue
-                spec = find_spec(fullname, path, target)
-                if spec is not None:
-                    if spec.loader is not None and hasattr(spec.loader, "exec_module"):
-                        spec.loader = _ActionGatewaySdkPatchingLoader(spec.loader)
-                    return spec
-            return None
-        finally:
-            self._active = False
+            spec.loader = cast("Loader", _ActionGatewaySdkPatchingLoader(spec.loader))
+        return spec
+
+
+def _install_process_action_gateway_sdk_import_hook() -> None:
+    """Install the lazy SDK import hook for the lifetime of the runner subprocess.
+
+    Keeping the hook installed until interpreter exit ensures background
+    non-daemon threads that import ``tracecat_registry.sdk.client`` after the
+    action function returns still receive the legacy gateway shim.
+    """
+    if _ACTION_GATEWAY_SOCKET is None:
+        return
+    if (loaded := sys.modules.get(_SDK_CLIENT_MODULE)) is not None:
+        _patch_action_gateway_sdk_client(loaded)
+        return
+    if not any(
+        isinstance(finder, _ActionGatewaySdkImportHook) for finder in sys.meta_path
+    ):
+        sys.meta_path.insert(0, _ActionGatewaySdkImportHook())
 
 
 @contextlib.contextmanager
@@ -284,6 +289,10 @@ def _action_gateway_sdk_import_hook() -> Iterator[None]:
     loaded = sys.modules.get(_SDK_CLIENT_MODULE)
     if loaded is not None:
         _patch_action_gateway_sdk_client(loaded)
+        yield
+        return
+
+    if any(isinstance(finder, _ActionGatewaySdkImportHook) for finder in sys.meta_path):
         yield
         return
 
@@ -897,6 +906,10 @@ if __name__ == "__main__":
     # httpx falls back to its stub `main`. Set only here, never at module
     # import, because the executor process also imports this module.
     sys.modules.setdefault("httpx._main", cast(ModuleType, None))
+
+    # Install once for the subprocess lifetime so background non-daemon threads
+    # importing a legacy SDK after the action returns still get patched.
+    _install_process_action_gateway_sdk_import_hook()
 
     _enforce_nproc_limit()
 

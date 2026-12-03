@@ -1446,36 +1446,70 @@ def _write_synthetic_registry(tmp_path: Path, client_src: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("sdk_variant", "lazy_import_in_fn"),
+    ("sdk_variant", "import_mode"),
     [
         pytest.param(
-            "legacy_pre_transport", False, id="legacy-pre-transport-top-level"
+            "legacy_pre_transport", "top_level", id="legacy-pre-transport-top-level"
         ),
-        pytest.param("legacy_locked_no_retry", False, id="legacy-locked-top-level"),
-        pytest.param("legacy_locked_no_retry", True, id="legacy-locked-lazy-import"),
-        pytest.param("modern", False, id="modern-sdk-unpatched"),
+        pytest.param(
+            "legacy_locked_no_retry", "top_level", id="legacy-locked-top-level"
+        ),
+        pytest.param(
+            "legacy_locked_no_retry", "lazy_in_fn", id="legacy-locked-lazy-import"
+        ),
+        pytest.param(
+            "legacy_locked_no_retry",
+            "importlib",
+            id="legacy-locked-importlib-import-module",
+        ),
+        pytest.param("legacy_locked_no_retry", "thread", id="legacy-locked-in-thread"),
+        pytest.param("modern", "top_level", id="modern-sdk-unpatched"),
     ],
 )
 def test_sandbox_runner_lazy_import_hook_sdk_parity(
     tmp_path: Path,
     sdk_variant: str,
-    lazy_import_in_fn: bool,
+    import_mode: str,
 ) -> None:
     """Isolation gate B4: lazy SDK import hook preserves legacy retries and leaves modern SDKs intact.
 
     Runs minimal_runner.py in an isolated subprocess with a synthetic
     tracecat_registry package on sys.path (not pre-loaded in sys.modules) so
-    the real sys.meta_path hook intercepts tracecat_registry.sdk.client.
+    the real sys.meta_path hook intercepts tracecat_registry.sdk.client across
+    top-level, function-body, importlib.import_module, and threaded imports.
     """
     case = _SDK_PARITY_CASES[sdk_variant]
     _write_synthetic_registry(tmp_path, case.client_src)
 
-    if lazy_import_in_fn:
+    if import_mode == "lazy_in_fn":
         action_src = (
             "async def run():\n"
             "    import tracecat_registry.sdk.client as sdk_client\n"
             "    from tracecat_registry.sdk.client import TracecatClient\n"
             + case.action_body
+        )
+    elif import_mode == "importlib":
+        action_src = (
+            "import importlib\n"
+            "async def run():\n"
+            "    sdk_client = importlib.import_module('tracecat_registry.sdk.client')\n"
+            "    TracecatClient = sdk_client.TracecatClient\n" + case.action_body
+        )
+    elif import_mode == "thread":
+        action_src = (
+            "import asyncio, threading\n"
+            "def _worker(out):\n"
+            "    import tracecat_registry.sdk.client as sdk_client\n"
+            "    from tracecat_registry.sdk.client import TracecatClient\n"
+            "    async def _inner():\n"
+            + "".join(f"    {line}\n" for line in case.action_body.splitlines())
+            + "    out['result'] = asyncio.run(_inner())\n"
+            "def run():\n"
+            "    out = {}\n"
+            "    t = threading.Thread(target=_worker, args=(out,))\n"
+            "    t.start()\n"
+            "    t.join(timeout=10)\n"
+            "    return out['result']\n"
         )
     else:
         action_src = (
@@ -1524,6 +1558,54 @@ def test_sandbox_runner_lazy_import_hook_sdk_parity(
     decoded = orjson.loads(proc.stdout)
     assert decoded["success"] is True, decoded
     assert decoded["result"] == case.expected_result
+
+
+def test_sandbox_runner_main_keeps_sdk_import_hook_for_post_return_non_daemon_thread(
+    tmp_path: Path,
+) -> None:
+    """When run as __main__, a non-daemon thread importing legacy SDK after return still gets patched."""
+    _write_synthetic_registry(
+        tmp_path, _SDK_PARITY_CASES["legacy_pre_transport"].client_src
+    )
+    marker_file = tmp_path / "thread-result.txt"
+    (tmp_path / "post_return_thread_action.py").write_text(
+        "import threading, time\n"
+        "from pathlib import Path\n"
+        "def _background():\n"
+        "    time.sleep(0.05)\n"
+        "    from tracecat_registry.sdk.client import TracecatClient\n"
+        "    patched = getattr(TracecatClient, '_tracecat_action_gateway_transport', False)\n"
+        f"    Path({str(marker_file)!r}).write_text(str(patched))\n"
+        "def run():\n"
+        "    threading.Thread(target=_background, daemon=False).start()\n"
+        "    return {'started': True}\n"
+    )
+    payload = orjson.dumps(
+        {
+            "resolved_context": {
+                "action_impl": {
+                    "type": "udf",
+                    "module": "post_return_thread_action",
+                    "name": "run",
+                },
+                "evaluated_args": {},
+            },
+            "secret_env": {},
+        }
+    )
+    proc = subprocess.run(
+        [sys.executable, minimal_runner.__file__],
+        input=payload,
+        capture_output=True,
+        env={
+            "PYTHONPATH": str(tmp_path),
+            "TRACECAT__ACTION_GATEWAY_SOCKET": "/var/run/tracecat/gateway.sock",
+        },
+        check=True,
+        timeout=60,
+    )
+    assert orjson.loads(proc.stdout) == {"success": True, "result": {"started": True}}
+    assert marker_file.read_text().strip() == "True"
 
 
 def test_run_udf_dispatches_partial_and_marked_coroutine_functions(

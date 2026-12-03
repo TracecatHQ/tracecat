@@ -1,4 +1,4 @@
-"""Unit tests for event-driven process-group containment in sandbox utils."""
+"""Unit tests for process-group containment and adaptive exit polling in sandbox utils."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 import time
 from collections.abc import AsyncIterator, Coroutine
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 import uvloop
@@ -63,12 +63,6 @@ def _run_on_loop(loop_kind: str, coro: Coroutine[Any, Any, None]) -> None:
         uvloop.run(coro)
     else:
         asyncio.run(coro)
-
-
-def _assert_protocol_restored(proc: asyncio.subprocess.Process) -> None:
-    protocol = getattr(proc, "_protocol", None)
-    assert protocol is not None
-    assert "process_exited" not in protocol.__dict__
 
 
 @contextlib.asynccontextmanager
@@ -125,13 +119,7 @@ def test_communicate_process_group_kills_grandchild_holding_stdout_on_leader_exi
     tmp_path: Path,
     loop_kind: str,
 ) -> None:
-    """Isolation gate B4: leader exit kills stdout-holding grandchildren immediately.
-
-    A naive ``await process.wait()`` stalls on CPython's stdlib event loop when
-    a background descendant inherits stdout. Observing the leader's exit event
-    lets ``communicate_process_group`` tear down the whole process group as soon
-    as the leader exits and still return the leader's captured output.
-    """
+    """Isolation gate B4: leader exit kills stdout-holding grandchildren immediately."""
 
     async def scenario() -> None:
         async with _spawn_leader_with_grandchild(
@@ -149,37 +137,6 @@ def test_communicate_process_group_kills_grandchild_holding_stdout_on_leader_exi
             assert await _wait_until_dead(grandchild_pid), (
                 f"grandchild {grandchild_pid} survived leader exit"
             )
-            _assert_protocol_restored(proc)
-
-    _run_on_loop(loop_kind, scenario())
-
-
-@pytest.mark.parametrize("loop_kind", ["asyncio", "uvloop"])
-def test_communicate_process_group_wakes_without_polling_sleep(
-    monkeypatch: pytest.MonkeyPatch,
-    loop_kind: str,
-) -> None:
-    """Real subprocesses wake via SubprocessProtocol.process_exited without polling."""
-
-    async def fail_on_poll(_delay: float) -> None:
-        raise AssertionError(
-            "communicate_process_group must not poll with asyncio.sleep"
-        )
-
-    monkeypatch.setattr(sandbox_utils.asyncio, "sleep", fail_on_poll)
-
-    async def scenario() -> None:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            "print('event-driven')",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-        stdout, stderr = await communicate_process_group(proc, timeout=5.0)
-        assert stdout.strip() == b"event-driven", stderr.decode()
-        assert proc.returncode == 0
 
     _run_on_loop(loop_kind, scenario())
 
@@ -209,11 +166,11 @@ def test_communicate_process_group_handles_already_exited_leader_with_grandchild
 
 
 @pytest.mark.parametrize("loop_kind", ["asyncio", "uvloop"])
-def test_communicate_process_group_timeout_kills_group_and_restores_protocol(
+def test_communicate_process_group_timeout_and_cancellation_kill_group(
     tmp_path: Path,
     loop_kind: str,
 ) -> None:
-    """Timeout tears down leader and descendants and leaves no hooked callback behind."""
+    """Timeout and cancellation both tear down the leader and its grandchildren."""
 
     async def scenario() -> None:
         async with _spawn_leader_with_grandchild(tmp_path, leader_sleep=30.0) as (
@@ -221,117 +178,55 @@ def test_communicate_process_group_timeout_kills_group_and_restores_protocol(
             pid_file,
         ):
             grandchild_pid = await _read_pid_file(pid_file)
-
             with pytest.raises(TimeoutError):
                 await communicate_process_group(proc, timeout=0.05)
-
             assert proc.returncode is not None
             assert await _wait_until_dead(grandchild_pid)
-            _assert_protocol_restored(proc)
 
-    _run_on_loop(loop_kind, scenario())
-
-
-@pytest.mark.parametrize("loop_kind", ["asyncio", "uvloop"])
-def test_communicate_process_group_cancellation_kills_group_and_restores_protocol(
-    tmp_path: Path,
-    loop_kind: str,
-) -> None:
-    """Task cancellation tears down leader and descendants and restores protocol."""
-
-    async def scenario() -> None:
         async with _spawn_leader_with_grandchild(tmp_path, leader_sleep=30.0) as (
             proc,
             pid_file,
         ):
             grandchild_pid = await _read_pid_file(pid_file)
-            protocol = getattr(proc, "_protocol", None)
-            assert protocol is not None
-
             task = asyncio.create_task(communicate_process_group(proc, timeout=30.0))
-            deadline = time.monotonic() + 2.0
-            while "process_exited" not in protocol.__dict__ and (
-                time.monotonic() < deadline
-            ):
-                await asyncio.sleep(0.005)
-            assert "process_exited" in protocol.__dict__
-
+            await asyncio.sleep(0.02)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-
             assert proc.returncode is not None
             assert await _wait_until_dead(grandchild_pid)
-            _assert_protocol_restored(proc)
 
     _run_on_loop(loop_kind, scenario())
 
 
-@pytest.mark.parametrize("loop_kind", ["asyncio", "uvloop"])
-def test_communicate_process_group_preserves_existing_instance_process_exited(
-    loop_kind: str,
+def test_communicate_process_group_uses_adaptive_poll_intervals(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """If the protocol already had an instance-level process_exited callback, restore it."""
+    """Fast 1 ms polling runs for the first 100 ms, then backs off to 10 ms."""
+    real_sleep = asyncio.sleep
+    recorded: list[float] = []
+
+    async def spy_sleep(delay: float) -> None:
+        recorded.append(delay)
+        await real_sleep(delay)
+
+    monkeypatch.setattr(sandbox_utils.asyncio, "sleep", spy_sleep)
+    monkeypatch.setattr(sandbox_utils, "_PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS", 0.02)
 
     async def scenario() -> None:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-c",
-            "print('custom-cb')",
+            "import time; time.sleep(0.06); print('done')",
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
         )
-        protocol = getattr(proc, "_protocol", None)
-        assert isinstance(protocol, asyncio.SubprocessProtocol)
-        original = protocol.process_exited
-        called: list[bool] = []
-
-        def custom_exited() -> None:
-            called.append(True)
-            original()
-
-        protocol.process_exited = custom_exited
         stdout, stderr = await communicate_process_group(proc, timeout=5.0)
-        assert stdout.strip() == b"custom-cb", stderr.decode()
-        assert called == [True]
-        assert protocol.process_exited is custom_exited
+        assert stdout.strip() == b"done", stderr.decode()
 
-    _run_on_loop(loop_kind, scenario())
-
-
-def test_wait_for_process_exit_falls_back_to_polling_for_slotted_and_mock_protocols() -> (
-    None
-):
-    """Non-standard / slotted protocols cleanly fall back to polling returncode."""
-
-    class _SlottedProtocol(asyncio.SubprocessProtocol):
-        __slots__ = ()
-
-    class _FakeProcess:
-        def __init__(self, protocol: object | None) -> None:
-            self.returncode: int | None = None
-            if protocol is not None:
-                self._protocol = protocol
-
-    async def scenario(protocol: object | None) -> None:
-        proc = _FakeProcess(protocol)
-
-        async def finish_soon() -> None:
-            await asyncio.sleep(0.02)
-            proc.returncode = 0
-
-        finisher = asyncio.create_task(finish_soon())
-        try:
-            await asyncio.wait_for(
-                sandbox_utils._wait_for_process_exit(
-                    cast(asyncio.subprocess.Process, proc)
-                ),
-                timeout=2.0,
-            )
-            assert proc.returncode == 0
-        finally:
-            await finisher
-
-    asyncio.run(scenario(None))
-    asyncio.run(scenario(_SlottedProtocol()))
+    asyncio.run(scenario())
+    assert sandbox_utils._PROCESS_EXIT_FAST_POLL_INTERVAL_SECONDS in recorded
+    assert sandbox_utils._PROCESS_EXIT_POLL_INTERVAL_SECONDS in recorded
+    assert recorded[0] == sandbox_utils._PROCESS_EXIT_FAST_POLL_INTERVAL_SECONDS
+    assert recorded[-1] == sandbox_utils._PROCESS_EXIT_POLL_INTERVAL_SECONDS
