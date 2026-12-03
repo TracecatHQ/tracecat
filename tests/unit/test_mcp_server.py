@@ -12765,3 +12765,81 @@ async def test_search_table_rows_clamps_limit_to_cursor_max_and_passes_cursor(
     assert result["next_cursor"] == "cursor-2"
     assert len(result["items"]) == 1
     assert result["items"][0]["id"] == str(row_id)
+
+
+@pytest.mark.anyio
+async def test_lookup_table_rows_clamps_limit_and_forwards_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    row_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    captured: dict[str, Any] = {}
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, role
+
+    class _TablesService:
+        async def get_table(self, tid: uuid.UUID) -> Any:
+            return SimpleNamespace(id=tid, name="alerts")
+
+        async def lookup_rows_page(
+            self,
+            table_name: str,
+            *,
+            columns: list[str],
+            values: list[Any],
+            limit: int | None = None,
+            cursor: str | None = None,
+        ) -> CursorPaginatedResponse[dict[str, Any]]:
+            captured["table_name"] = table_name
+            captured["columns"] = columns
+            captured["values"] = values
+            captured["limit"] = limit
+            captured["cursor"] = cursor
+            return CursorPaginatedResponse(
+                items=[
+                    {
+                        "id": row_id,
+                        "created_at": datetime.now(UTC),
+                        "updated_at": datetime.now(UTC),
+                        "case_id": None,
+                        "status": "open",
+                    }
+                ],
+                next_cursor="cursor-2",
+                prev_cursor=None,
+                has_more=True,
+                has_previous=False,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.TablesService,
+        "with_session",
+        lambda role: _AsyncContext(_TablesService()),
+    )
+
+    result = _payload(
+        await _tool(mcp_server.lookup_table_rows)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            column="status",
+            value="open",
+            limit=1000,
+            cursor="cursor-1",
+        )
+    )
+
+    assert captured == {
+        "table_name": "alerts",
+        "columns": ["status"],
+        "values": ["open"],
+        "limit": mcp_server.config.TRACECAT__LIMIT_CURSOR_MAX,
+        "cursor": "cursor-1",
+    }
+    assert result["has_more"] is True
+    assert result["next_cursor"] == "cursor-2"
+    assert len(result["items"]) == 1
+    assert result["items"][0]["id"] == str(row_id)

@@ -24,6 +24,7 @@ from tracecat.pagination import (
     PaginationErrorCode,
     _Boundary,
     _normalize_ordering,
+    _query_fingerprint,
     _seek_predicate,
     paginate,
     read_cursor_anchor,
@@ -1214,3 +1215,27 @@ class TestPaginate:
                 page=PageParams(limit=1),
                 order_by=(items.c.score.asc(),),
             )
+
+
+def test_query_fingerprint_handles_bigint_jsonb_filters() -> None:
+    """Query fingerprinting must not fail on integers outside orjson's 64-bit range."""
+    payload = sa.column("payload", JSONB)
+    row_id = sa.column("id", sa.Integer)
+    ordering = _normalize_ordering((row_id.asc(),))
+
+    class _FakeSession:
+        def get_bind(self) -> Any:
+            return type("_Bind", (), {"dialect": postgresql.dialect()})()
+
+    fake_session = cast(AsyncSession, _FakeSession())
+    huge_a = 10**25
+    huge_b = -(10**25)
+
+    stmt_a = sa.select(row_id).where(payload == {"big": huge_a, "flag": True})
+    stmt_b = sa.select(row_id).where(payload == {"big": huge_b, "flag": True})
+
+    fp_a = _query_fingerprint(fake_session, stmt_a, ordering)
+    fp_b = _query_fingerprint(fake_session, stmt_b, ordering)
+
+    assert fp_a != fp_b
+    assert fp_a == _query_fingerprint(fake_session, stmt_a, ordering)
