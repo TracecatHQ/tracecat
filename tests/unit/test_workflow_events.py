@@ -613,23 +613,25 @@ async def test_list_activity_rejects_bad_cursors(
     other_page = await service.list_activity(other_id, PageParams(limit=1))
     assert other_page.next_cursor is not None
 
-    # Past either end of the window: rounding or UTC conversion would overflow.
-    out_of_window = [
-        _encode_cursor(
+    def cursor_at(created_at: datetime) -> str:
+        return _encode_cursor(
             wf_id,
             _ActivityPosition(
                 created_at=created_at, is_event=False, event_id=0, run_id="x"
             ),
         )
-        for created_at in (
-            datetime.fromisoformat("9999-12-31T23:59:59.5+00:00"),
-            datetime.fromisoformat("0001-01-01T00:00:00.5+05:00"),
-        )
-    ]
+
+    # Rounding or UTC conversion of either extreme would overflow.
+    future = cursor_at(datetime.fromisoformat("9999-12-31T23:59:59.5+00:00"))
+    ancient = cursor_at(datetime.fromisoformat("0001-01-01T00:00:00.5+05:00"))
     pages_read = fake_executions.pages_read
-    for cursor in ("not-a-cursor", other_page.next_cursor, *out_of_window):
+    for cursor in ("not-a-cursor", other_page.next_cursor, future):
         with pytest.raises(PaginationError):
             await service.list_activity(wf_id, PageParams(cursor=cursor))
+    # A cursor the sliding window has passed ends the feed.
+    for cursor in (ancient, cursor_at(now - timedelta(days=8))):
+        page = await service.list_activity(wf_id, PageParams(cursor=cursor))
+        assert page.items == [] and page.has_more is False
     assert fake_executions.pages_read == pages_read
 
 
