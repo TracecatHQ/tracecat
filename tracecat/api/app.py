@@ -244,6 +244,7 @@ from tracecat.query.errors import (
 from tracecat.registry.actions.router import router as registry_actions_router
 from tracecat.registry.repositories.router import router as registry_repos_router
 from tracecat.registry.sync.jobs import sync_platform_registry_on_startup
+from tracecat.response_actions.router import d3fend_router
 from tracecat.response_actions.router import router as response_actions_router
 from tracecat.search.embeddings.router import router as embedding_configuration_router
 from tracecat.secrets.router import org_router as org_secrets_router
@@ -850,6 +851,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workflow_store_router)
     _include_workspace_scoped_router(app, managed_resources_router)
     _include_workspace_scoped_router(app, response_actions_router)
+    _include_workspace_scoped_router(app, d3fend_router)
     _include_workspace_scoped_router(app, sync_operations_router)
     # EE references register first so POST /secrets/aws wins over /secrets/{secret_id}.
     _include_workspace_scoped_router(app, external_secrets_router)

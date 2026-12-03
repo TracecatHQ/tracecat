@@ -917,6 +917,8 @@ import type {
   ResponseActionsCreateResponseActionRunResponse,
   ResponseActionsDeleteResponseActionData,
   ResponseActionsDeleteResponseActionResponse,
+  ResponseActionsListD3FendCatalogTechniquesData,
+  ResponseActionsListD3FendCatalogTechniquesResponse,
   ResponseActionsListResponseActionsData,
   ResponseActionsListResponseActionsResponse,
   ResponseActionsUpdateResponseActionData,
@@ -13868,6 +13870,8 @@ export const registryRepositoriesGetPreviousRegistryVersion = (
  * @param data.cursor
  * @param data.search
  * @param data.kind
+ * @param data.d3FendTechnique D3FEND technique ID; also matches techniques below it.
+ * @param data.d3FendTactic
  * @param data.sortBy
  * @param data.descending
  * @returns Page_ResponseActionRead_ Successful Response
@@ -13887,6 +13891,8 @@ export const responseActionsListResponseActions = (
       cursor: data.cursor,
       search: data.search,
       kind: data.kind,
+      d3fend_technique: data.d3FendTechnique,
+      d3fend_tactic: data.d3FendTactic,
       sort_by: data.sortBy,
       descending: data.descending,
     },
@@ -13997,6 +14003,38 @@ export const responseActionsCreateResponseActionRun = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List D3Fend Catalog Techniques
+ * List the bundled MITRE D3FEND techniques for tagging response actions.
+ *
+ * The catalog is a fixed set of a few hundred techniques, so it is returned
+ * whole rather than paginated.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.tactic
+ * @param data.search
+ * @returns D3FENDCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const responseActionsListD3FendCatalogTechniques = (
+  data: ResponseActionsListD3FendCatalogTechniquesData
+): CancelablePromise<ResponseActionsListD3FendCatalogTechniquesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/d3fend/techniques",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      tactic: data.tactic,
+      search: data.search,
+    },
     errors: {
       422: "Validation Error",
     },

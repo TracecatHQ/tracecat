@@ -4435,6 +4435,13 @@ class ResponseAction(WorkspaceModel):
         nullable=True,
         doc="Default arguments for an action; may hold TRIGGER expressions.",
     )
+    d3fend_techniques: Mapped[list[str]] = mapped_column(
+        ARRAY(String(16)),
+        nullable=False,
+        default=list,
+        server_default=text("'{}'"),
+        doc="MITRE D3FEND technique IDs it implements, sorted, such as D3-NI.",
+    )
 
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
 

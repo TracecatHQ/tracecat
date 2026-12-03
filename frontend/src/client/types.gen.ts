@@ -6263,6 +6263,58 @@ export type CustomOAuthProviderCreate = {
 }
 
 /**
+ * The MITRE D3FEND techniques bundled with Tracecat.
+ */
+export type D3FENDCatalogRead = {
+  /**
+   * D3FEND release, for example `1.6.0`.
+   */
+  version: string
+  /**
+   * Techniques in D3FEND matrix order.
+   */
+  techniques: Array<D3FENDTechniqueRead>
+}
+
+/**
+ * MITRE D3FEND tactics. Every technique belongs to exactly one.
+ */
+export type D3FENDTactic =
+  | "Model"
+  | "Harden"
+  | "Detect"
+  | "Isolate"
+  | "Deceive"
+  | "Evict"
+  | "Restore"
+
+/**
+ * A MITRE D3FEND technique, resolved from the bundled catalog.
+ */
+export type D3FENDTechniqueRead = {
+  /**
+   * D3FEND technique ID, for example `D3-NI`.
+   */
+  id: string
+  /**
+   * Technique name. Null when the ID is not in the bundled catalog.
+   */
+  name?: string | null
+  /**
+   * The D3FEND tactic the technique belongs to.
+   */
+  tactic?: D3FENDTactic | null
+  /**
+   * ID of the parent technique, if any.
+   */
+  parent_id?: string | null
+  /**
+   * D3FEND reference page.
+   */
+  url?: string | null
+}
+
+/**
  * This is the runtime configuration for the workflow.
  *
  * Activities don't need access to this.
@@ -11344,6 +11396,10 @@ export type ResponseActionCreate = {
    * Hex color such as `#ef4444`. Applies to `lucide:` icons.
    */
   icon_color?: string | null
+  /**
+   * MITRE D3FEND technique IDs this response action implements, for example `D3-NI` (Network Isolation). IDs must be in the bundled D3FEND catalog.
+   */
+  d3fend_techniques?: Array<string> | null
 }
 
 /**
@@ -11387,6 +11443,10 @@ export type ResponseActionRead = {
    */
   icon_color?: string | null
   /**
+   * MITRE D3FEND techniques this response action implements.
+   */
+  d3fend_techniques?: Array<D3FENDTechniqueRead>
+  /**
    * Case tasks that use it.
    */
   task_count?: number
@@ -11427,6 +11487,10 @@ export type ResponseActionUpdate = {
    * Hex color such as `#ef4444`. Applies to `lucide:` icons.
    */
   icon_color?: string | null
+  /**
+   * MITRE D3FEND technique IDs this response action implements, for example `D3-NI` (Network Isolation). IDs must be in the bundled D3FEND catalog. Replaces the current list; null or an empty list clears it.
+   */
+  d3fend_techniques?: Array<string> | null
 }
 
 export type ResultMessage = {
@@ -21415,6 +21479,11 @@ export type RegistryRepositoriesGetPreviousRegistryVersionResponse =
 
 export type ResponseActionsListResponseActionsData = {
   cursor?: string | null
+  d3FendTactic?: D3FENDTactic | null
+  /**
+   * D3FEND technique ID; also matches techniques below it.
+   */
+  d3FendTechnique?: string | null
   descending?: boolean
   kind?: ResponseActionKind | null
   limit?: number
@@ -21456,6 +21525,15 @@ export type ResponseActionsCreateResponseActionRunData = {
 
 export type ResponseActionsCreateResponseActionRunResponse =
   WorkflowExecutionCreateResponse
+
+export type ResponseActionsListD3FendCatalogTechniquesData = {
+  search?: string | null
+  tactic?: D3FENDTactic | null
+  workspaceId: string
+}
+
+export type ResponseActionsListD3FendCatalogTechniquesResponse =
+  D3FENDCatalogRead
 
 export type SchedulesListSchedulesData = {
   workflowId?: string | null
@@ -30597,6 +30675,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         202: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/d3fend/techniques": {
+    get: {
+      req: ResponseActionsListD3FendCatalogTechniquesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: D3FENDCatalogRead
         /**
          * Validation Error
          */

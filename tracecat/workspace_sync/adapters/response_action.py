@@ -106,6 +106,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     description=response_action.description,
                     action=response_action.action_name,
                     args=response_action.args or None,
+                    d3fend_techniques=response_action.d3fend_techniques or None,
                 )
             else:
                 spec = ResponseActionResourceSpec(
@@ -124,6 +125,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     args=response_action.args or None,
                     icon=response_action.icon,
                     icon_color=response_action.icon_color,
+                    d3fend_techniques=response_action.d3fend_techniques or None,
                 )
             specs[source_id] = spec
             resources.append(self.projected_resource(source_id, response_action.id))
@@ -266,6 +268,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             response_action.args = spec.args or None
             response_action.icon = spec.icon
             response_action.icon_color = spec.icon_color
+            response_action.d3fend_techniques = spec.d3fend_techniques or []
             session.add(response_action)
             await session.flush()
             imported.append(self.imported_resource(source_id, response_action.id))

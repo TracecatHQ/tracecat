@@ -29,6 +29,28 @@ A response action uses the title and description of its workflow or action until
 
 Clear a field to use the workflow's or action's own value again.
 
+## Tag D3FEND techniques
+
+Tag a response action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).
+
+1. Open the row menu and select `Edit details`.
+2. Select `Add technique` and pick techniques. The picker groups them by tactic and indents each under its parent technique.
+3. Select `Save`.
+
+Rows show the technique IDs; hover one to see its name and tactic.
+Filter the list by tactic with the `D3FEND tactic` filter.
+
+Tracecat bundles the D3FEND catalog, so tagging works without internet access.
+Git sync writes the IDs to the response action's YAML file:
+
+```yaml
+d3fend_techniques:
+  - D3-NI
+  - D3-PT
+```
+
+A pull keeps IDs that this version's catalog does not list, such as IDs added in a newer D3FEND release, and shows them as unknown.
+
 ## Set inputs
 
 A response action runs with the inputs you save on it.

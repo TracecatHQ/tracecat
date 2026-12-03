@@ -7,6 +7,7 @@ import {
   ListChecksIcon,
   PencilLineIcon,
   ShapesIcon,
+  ShieldIcon,
   SquareFunctionIcon,
   WorkflowIcon,
 } from "lucide-react"
@@ -14,6 +15,7 @@ import Link from "next/link"
 import { useState } from "react"
 import type {
   ApiError,
+  D3FENDTactic,
   ResponseActionRead,
   ResponseActionSortBy,
 } from "@/client"
@@ -29,6 +31,10 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
+import {
+  D3FEND_TACTICS,
+  D3fendTechniqueBadges,
+} from "@/components/response-actions/d3fend-techniques"
 import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
@@ -77,6 +83,7 @@ import {
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type KindFilter = "all" | "workflow" | "action"
+type TacticFilter = "all" | D3FENDTactic
 
 const RESPONSE_ACTION_SORT_OPTIONS: Array<
   ListSortFieldOption<ResponseActionSortBy>
@@ -95,6 +102,7 @@ export function ResponseActionsDashboard() {
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch] = useDebounce(searchQuery, 300)
   const [kindFilter, setKindFilter] = useState<KindFilter>("all")
+  const [tacticFilter, setTacticFilter] = useState<TacticFilter>("all")
   const [sort, setSort] = useState<ListSortValue<ResponseActionSortBy>>({
     field: "name",
     direction: "asc",
@@ -121,6 +129,7 @@ export function ResponseActionsDashboard() {
   } = useResponseActions(workspaceId, {
     search: debouncedSearch.trim(),
     kind: kindFilter === "all" ? undefined : kindFilter,
+    d3fendTactic: tacticFilter === "all" ? undefined : tacticFilter,
     sortBy: sort.field,
     descending: sort.direction === "desc",
   })
@@ -137,6 +146,18 @@ export function ResponseActionsDashboard() {
         { value: "all", label: "All types", icon: ShapesIcon },
         { value: "workflow", label: "Workflows", icon: WorkflowIcon },
         { value: "action", label: "Actions", icon: SquareFunctionIcon },
+      ],
+      widthClassName: "w-[150px]",
+    },
+    {
+      key: "d3fend-tactic",
+      value: tacticFilter,
+      onValueChange: (value) => setTacticFilter(value as TacticFilter),
+      placeholder: "D3FEND tactic",
+      allValue: "all",
+      options: [
+        { value: "all", label: "All tactics", icon: ShieldIcon },
+        ...D3FEND_TACTICS.map((tactic) => ({ value: tactic, label: tactic })),
       ],
       widthClassName: "w-[150px]",
     },
@@ -171,7 +192,10 @@ export function ResponseActionsDashboard() {
     return <AlertNotification level="error" message={error.message} />
   }
 
-  const hasFilters = debouncedSearch.trim() !== "" || kindFilter !== "all"
+  const hasFilters =
+    debouncedSearch.trim() !== "" ||
+    kindFilter !== "all" ||
+    tacticFilter !== "all"
 
   let countLabel = "response actions"
   if (hasNextPage) {
@@ -375,6 +399,9 @@ function ResponseActionRow({
             Unavailable
           </Badge>
         ) : null}
+        <D3fendTechniqueBadges
+          techniques={responseAction.d3fend_techniques ?? []}
+        />
         <ResponseActionTypeBadge responseAction={responseAction} />
         <Badge variant="secondary" className={badgeClassName}>
           {taskCount} {taskCount === 1 ? "task" : "tasks"}

@@ -13,7 +13,9 @@ from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
 from tracecat.dsl.common import DSLInput
 from tracecat.response_actions.schemas import (
+    D3FEND_TECHNIQUES_MAX_ITEMS,
     LUCIDE_ICON_PREFIX,
+    D3FENDTechniqueID,
     ResponseActionIcon,
     ResponseActionIconColor,
 )
@@ -659,6 +661,20 @@ class ResponseActionResourceSpec(BaseModel):
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description="Hex color of a lucide icon."
     )
+    d3fend_techniques: list[D3FENDTechniqueID] | None = Field(
+        default=None,
+        max_length=D3FEND_TECHNIQUES_MAX_ITEMS,
+        description=(
+            "MITRE D3FEND technique IDs it implements, such as `D3-NI`. IDs "
+            "missing from this version's catalog are kept as written."
+        ),
+    )
+
+    @field_validator("d3fend_techniques")
+    @classmethod
+    def normalize_d3fend_techniques(cls, value: list[str] | None) -> list[str] | None:
+        """Sort and deduplicate so YAML diffs stay stable; empty means unset."""
+        return sorted(set(value)) if value else None
 
     @field_validator("id")
     @classmethod

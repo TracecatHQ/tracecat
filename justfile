@@ -92,6 +92,9 @@ skill-library *args:
 gen-mcp-docs:
 	uv run python scripts/generate_mcp_docs.py
 
+gen-d3fend-catalog:
+	uv run python scripts/generate_d3fend_catalog.py
+
 gen-tool-docs:
 	uv run python scripts/generate_tool_docs.py
 

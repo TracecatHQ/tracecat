@@ -19,6 +19,7 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.enums import (
+    D3FENDTactic,
     ResponseActionErrorCode,
     ResponseActionKind,
     ResponseActionSortBy,
@@ -351,3 +352,58 @@ async def test_title_and_description_override_the_workflow_until_cleared(
     assert updated.description is None
     read = (await service.to_read([updated]))[0]
     assert (read.title, read.description) == ("Isolate endpoint", None)
+
+
+async def test_d3fend_techniques_are_validated_resolved_and_filterable(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    isolate = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            d3fend_techniques=["D3-FRIDL", "D3-NI", "D3-NI"],
+        )
+    )
+    assert isolate.d3fend_techniques == ["D3-FRIDL", "D3-NI"]
+    reshape = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    assert reshape.d3fend_techniques == []
+
+    read = (await service.to_read([isolate]))[0]
+    assert [(t.id, t.name, t.tactic) for t in read.d3fend_techniques] == [
+        ("D3-FRIDL", "Forward Resolution IP Denylisting", D3FENDTactic.ISOLATE),
+        ("D3-NI", "Network Isolation", D3FENDTactic.ISOLATE),
+    ]
+
+    with pytest.raises(TracecatValidationError, match="D3-NOPE"):
+        await service.create_response_action(
+            ResponseActionCreate(
+                action_name="core.transform.filter", d3fend_techniques=["D3-NOPE"]
+            )
+        )
+
+    async def ids(**filters) -> list[uuid.UUID]:
+        page = await service.list_response_actions(page=PageParams(limit=10), **filters)
+        return [item.id for item in page.items]
+
+    # A parent technique matches the techniques stored below it
+    assert await ids(d3fend_technique="D3-DNSDL") == [isolate.id]
+    assert await ids(d3fend_tactic=D3FENDTactic.ISOLATE) == [isolate.id]
+    assert await ids(d3fend_tactic=D3FENDTactic.EVICT) == []
+    assert len(await ids()) == 2
+
+    # Omitted keeps the techniques; an empty list clears them
+    kept = await service.update_response_action(
+        isolate.id, ResponseActionUpdate(title="Contain host")
+    )
+    assert kept.d3fend_techniques == ["D3-FRIDL", "D3-NI"]
+    updated = await service.update_response_action(
+        reshape.id, ResponseActionUpdate(d3fend_techniques=["D3-PT"])
+    )
+    assert updated.d3fend_techniques == ["D3-PT"]
+    assert await ids(d3fend_tactic=D3FENDTactic.EVICT) == [reshape.id]
+    cleared = await service.update_response_action(
+        isolate.id, ResponseActionUpdate(d3fend_techniques=[])
+    )
+    assert cleared.d3fend_techniques == []

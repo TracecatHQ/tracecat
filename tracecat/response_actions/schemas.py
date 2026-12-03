@@ -9,7 +9,25 @@ from pydantic import Field, StringConstraints, field_validator, model_validator
 from tracecat.core.schemas import Schema
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
-from tracecat.response_actions.enums import ResponseActionKind
+from tracecat.response_actions.enums import D3FENDTactic, ResponseActionKind
+
+D3FEND_TECHNIQUE_ID_PATTERN = r"^D3-[A-Z0-9]+$"
+D3FEND_TECHNIQUE_ID_MAX_LENGTH = 16
+D3FEND_TECHNIQUES_MAX_ITEMS = 50
+
+D3FENDTechniqueID = Annotated[
+    str,
+    StringConstraints(
+        pattern=D3FEND_TECHNIQUE_ID_PATTERN,
+        max_length=D3FEND_TECHNIQUE_ID_MAX_LENGTH,
+    ),
+]
+"""A MITRE D3FEND technique ID such as `D3-NI`."""
+
+_D3FEND_TECHNIQUES_DESCRIPTION = (
+    "MITRE D3FEND technique IDs this response action implements, for example "
+    "`D3-NI` (Network Isolation). IDs must be in the bundled D3FEND catalog."
+)
 
 ResponseActionIcon = Annotated[
     str,
@@ -46,6 +64,33 @@ _DESCRIPTION_DESCRIPTION = (
 )
 
 
+class D3FENDTechniqueRead(Schema):
+    """A MITRE D3FEND technique, resolved from the bundled catalog."""
+
+    id: str = Field(..., description="D3FEND technique ID, for example `D3-NI`.")
+    name: str | None = Field(
+        default=None,
+        description="Technique name. Null when the ID is not in the bundled catalog.",
+    )
+    tactic: D3FENDTactic | None = Field(
+        default=None,
+        description="The D3FEND tactic the technique belongs to.",
+    )
+    parent_id: str | None = Field(
+        default=None, description="ID of the parent technique, if any."
+    )
+    url: str | None = Field(default=None, description="D3FEND reference page.")
+
+
+class D3FENDCatalogRead(Schema):
+    """The MITRE D3FEND techniques bundled with Tracecat."""
+
+    version: str = Field(..., description="D3FEND release, for example `1.6.0`.")
+    techniques: list[D3FENDTechniqueRead] = Field(
+        ..., description="Techniques in D3FEND matrix order."
+    )
+
+
 class ResponseActionRead(Schema):
     """A workflow or registry action that case tasks and comment commands may run."""
 
@@ -71,6 +116,10 @@ class ResponseActionRead(Schema):
     args: dict[str, Any] | None = None
     icon: str | None = Field(default=None, description=_ICON_DESCRIPTION)
     icon_color: str | None = Field(default=None, description=_ICON_COLOR_DESCRIPTION)
+    d3fend_techniques: list[D3FENDTechniqueRead] = Field(
+        default_factory=list,
+        description="MITRE D3FEND techniques this response action implements.",
+    )
     task_count: int = Field(default=0, description="Case tasks that use it.")
     created_at: datetime
     updated_at: datetime
@@ -112,6 +161,11 @@ class ResponseActionCreate(Schema):
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description=_ICON_COLOR_DESCRIPTION
     )
+    d3fend_techniques: list[D3FENDTechniqueID] | None = Field(
+        default=None,
+        max_length=D3FEND_TECHNIQUES_MAX_ITEMS,
+        description=_D3FEND_TECHNIQUES_DESCRIPTION,
+    )
 
     @model_validator(mode="after")
     def exactly_one_target(self) -> Self:
@@ -141,6 +195,12 @@ class ResponseActionUpdate(Schema):
     icon: ResponseActionIcon | None = Field(default=None, description=_ICON_DESCRIPTION)
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description=_ICON_COLOR_DESCRIPTION
+    )
+    d3fend_techniques: list[D3FENDTechniqueID] | None = Field(
+        default=None,
+        max_length=D3FEND_TECHNIQUES_MAX_ITEMS,
+        description=_D3FEND_TECHNIQUES_DESCRIPTION
+        + " Replaces the current list; null or an empty list clears it.",
     )
 
 

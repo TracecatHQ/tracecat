@@ -23,7 +23,13 @@ from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.d3fend import (
+    d3fend_technique_ids_under,
+    normalize_d3fend_technique_ids,
+    to_d3fend_technique_read,
+)
 from tracecat.response_actions.enums import (
+    D3FENDTactic,
     ResponseActionErrorCode,
     ResponseActionKind,
     ResponseActionSortBy,
@@ -62,10 +68,16 @@ class ResponseActionsService(BaseWorkspaceService):
         page: PageParams,
         search: str | None = None,
         kind: ResponseActionKind | None = None,
+        d3fend_technique: str | None = None,
+        d3fend_tactic: D3FENDTactic | None = None,
         sort_by: ResponseActionSortBy = ResponseActionSortBy.NAME,
         descending: bool = False,
     ) -> Page[ResponseActionRead]:
-        """List the workspace's response actions, one page at a time."""
+        """List the workspace's response actions, one page at a time.
+
+        ``d3fend_technique`` also matches the techniques below it in the
+        D3FEND tree, and ``d3fend_tactic`` matches any technique in the tactic.
+        """
         statement = (
             select(ResponseAction)
             .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
@@ -73,6 +85,13 @@ class ResponseActionsService(BaseWorkspaceService):
         )
         if kind is not None:
             statement = statement.where(ResponseAction.kind == kind.value)
+        if d3fend_technique is not None or d3fend_tactic is not None:
+            technique_ids = d3fend_technique_ids_under(
+                technique_id=d3fend_technique, tactic=d3fend_tactic
+            )
+            statement = statement.where(
+                ResponseAction.d3fend_techniques.overlap(sorted(technique_ids))
+            )
         if search and (term := search.strip()):
             pattern = f"%{term}%"
             statement = statement.where(
@@ -136,6 +155,10 @@ class ResponseActionsService(BaseWorkspaceService):
                 "args": response_action.args,
                 "icon": response_action.icon,
                 "icon_color": response_action.icon_color,
+                "d3fend_techniques": [
+                    to_d3fend_technique_read(technique_id)
+                    for technique_id in response_action.d3fend_techniques
+                ],
                 "task_count": counts.get(response_action.id, 0),
                 "created_at": response_action.created_at,
                 "updated_at": response_action.updated_at,
@@ -223,6 +246,9 @@ class ResponseActionsService(BaseWorkspaceService):
             "workspace_id": self.workspace_id,
             "title": params.title,
             "description": params.description or None,
+            "d3fend_techniques": normalize_d3fend_technique_ids(
+                params.d3fend_techniques
+            ),
         }
         if params.workflow_id is not None:
             workflow_id = WorkflowUUID.new(params.workflow_id)
@@ -294,6 +320,10 @@ class ResponseActionsService(BaseWorkspaceService):
             response_action.description = description
         if "args" in fields:
             response_action.args = params.args
+        if "d3fend_techniques" in fields:
+            response_action.d3fend_techniques = normalize_d3fend_technique_ids(
+                params.d3fend_techniques
+            )
         if "icon" in fields:
             if is_action and params.icon is not None:
                 raise TracecatValidationError("A custom icon applies to workflows only")

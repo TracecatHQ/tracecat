@@ -8,6 +8,18 @@ class ResponseActionKind(StrEnum):
     ACTION = "action"
 
 
+class D3FENDTactic(StrEnum):
+    """MITRE D3FEND tactics. Every technique belongs to exactly one."""
+
+    MODEL = "Model"
+    HARDEN = "Harden"
+    DETECT = "Detect"
+    ISOLATE = "Isolate"
+    DECEIVE = "Deceive"
+    EVICT = "Evict"
+    RESTORE = "Restore"
+
+
 class ResponseActionSortBy(StrEnum):
     NAME = "name"
     CREATED_AT = "created_at"

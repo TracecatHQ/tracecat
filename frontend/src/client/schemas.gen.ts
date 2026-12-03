@@ -20642,6 +20642,97 @@ export const $CustomOAuthProviderCreate = {
   description: "Request payload for creating a custom OAuth provider.",
 } as const
 
+export const $D3FENDCatalogRead = {
+  properties: {
+    version: {
+      type: "string",
+      title: "Version",
+      description: "D3FEND release, for example `1.6.0`.",
+    },
+    techniques: {
+      items: {
+        $ref: "#/components/schemas/D3FENDTechniqueRead",
+      },
+      type: "array",
+      title: "Techniques",
+      description: "Techniques in D3FEND matrix order.",
+    },
+  },
+  type: "object",
+  required: ["version", "techniques"],
+  title: "D3FENDCatalogRead",
+  description: "The MITRE D3FEND techniques bundled with Tracecat.",
+} as const
+
+export const $D3FENDTactic = {
+  type: "string",
+  enum: ["Model", "Harden", "Detect", "Isolate", "Deceive", "Evict", "Restore"],
+  title: "D3FENDTactic",
+  description: "MITRE D3FEND tactics. Every technique belongs to exactly one.",
+} as const
+
+export const $D3FENDTechniqueRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+      description: "D3FEND technique ID, for example `D3-NI`.",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description:
+        "Technique name. Null when the ID is not in the bundled catalog.",
+    },
+    tactic: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/D3FENDTactic",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "The D3FEND tactic the technique belongs to.",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+      description: "ID of the parent technique, if any.",
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
+      description: "D3FEND reference page.",
+    },
+  },
+  type: "object",
+  required: ["id"],
+  title: "D3FENDTechniqueRead",
+  description: "A MITRE D3FEND technique, resolved from the bundled catalog.",
+} as const
+
 export const $DSLConfig_Input = {
   properties: {
     scheduler: {
@@ -36388,6 +36479,25 @@ export const $ResponseActionCreate = {
       title: "Icon Color",
       description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
     },
+    d3fend_techniques: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            maxLength: 16,
+            pattern: "^D3-[A-Z0-9]+$",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "D3Fend Techniques",
+      description:
+        "MITRE D3FEND technique IDs this response action implements, for example `D3-NI` (Network Isolation). IDs must be in the bundled D3FEND catalog.",
+    },
   },
   type: "object",
   title: "ResponseActionCreate",
@@ -36540,6 +36650,14 @@ export const $ResponseActionRead = {
       title: "Icon Color",
       description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
     },
+    d3fend_techniques: {
+      items: {
+        $ref: "#/components/schemas/D3FENDTechniqueRead",
+      },
+      type: "array",
+      title: "D3Fend Techniques",
+      description: "MITRE D3FEND techniques this response action implements.",
+    },
     task_count: {
       type: "integer",
       title: "Task Count",
@@ -36670,6 +36788,25 @@ export const $ResponseActionUpdate = {
       ],
       title: "Icon Color",
       description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+    d3fend_techniques: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            maxLength: 16,
+            pattern: "^D3-[A-Z0-9]+$",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "D3Fend Techniques",
+      description:
+        "MITRE D3FEND technique IDs this response action implements, for example `D3-NI` (Network Isolation). IDs must be in the bundled D3FEND catalog. Replaces the current list; null or an empty list clears it.",
     },
   },
   type: "object",
