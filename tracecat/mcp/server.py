@@ -354,7 +354,6 @@ from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
 from tracecat.triggers.enums import (
-    EventSourceKind,
     TriggerKind,
     TriggerStatus,
     TriggerTargetType,
@@ -373,6 +372,7 @@ from tracecat.triggers.schemas import (
     EventSourceCreate,
     EventSourceRead,
     EventSourceUpdate,
+    ManagedSnsSettingsRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
@@ -383,7 +383,11 @@ from tracecat.triggers.schemas import (
     TriggerSortDirection,
     TriggerUpdate,
 )
-from tracecat.triggers.service import TriggersService, read_event_source
+from tracecat.triggers.service import (
+    TriggersService,
+    managed_sns_settings,
+    read_event_source,
+)
 from tracecat.validation.schemas import (
     ValidationDetail,
     ValidationResult,
@@ -7049,8 +7053,10 @@ async def list_event_sources(
     """List the event sources of a workspace, newest first.
 
     An event source is a configured inbound feed of events. Kind `aws_sns` is a
-    customer-owned SNS topic, pinned by its ARN, that S3 publishes to. Triggers
-    read a source; one source can feed many triggers.
+    customer-owned SNS topic, pinned by its ARN, that S3 publishes to. Kind
+    `aws_sns_managed` is an SNS topic Tracecat creates and owns for one S3
+    bucket; `config.topic_arn` is its ARN once `provisioning_status` is
+    `ready`. Triggers read a source; one source can feed many triggers.
 
     Args:
         workspace_id: The workspace ID.
@@ -7090,7 +7096,12 @@ async def get_event_source(
     Returns the source as JSON. `endpoint_url` (null without `trigger:update`)
     is the HTTPS URL the feed must
     deliver to (for `aws_sns`, the SNS subscription endpoint). It never changes.
-    `subscription_ref` is also null without `trigger:update`.
+    `subscription_ref` is also null without `trigger:update`. For
+    `aws_sns_managed`, `endpoint_url` is always null (Tracecat subscribes its
+    own ingest endpoint to the topic), `provisioning_status` is `pending`,
+    `ready` or `failed`, and `config.topic_arn` is the topic the bucket's S3
+    event notification must point at once it is `ready`. A deleted source is
+    not found while Tracecat tears its topic down.
     """
     async with _triggers_service(
         workspace_id, "get event source", "trigger:read", event_sources=True
@@ -7099,10 +7110,21 @@ async def get_event_source(
         return read_event_source(source, svc.role)
 
 
-_MANAGED_SNS_NOT_ON_MCP = (
-    "Managed SNS event sources (`aws_sns_managed`) are not yet supported via MCP."
-    " Use the Tracecat API or wait for the next release."
-)
+@mcp.tool()
+async def get_managed_sns_settings(workspace_id: uuid.UUID) -> ManagedSnsSettingsRead:
+    """Whether managed SNS event sources can be created here, and in which regions.
+
+    Args:
+        workspace_id: The workspace ID.
+
+    Returns JSON with `enabled` and `allowed_regions`. `create_event_source`
+    refuses `aws_sns_managed` when `enabled` is false or the bucket's region is
+    not in `allowed_regions`.
+    """
+    async with _triggers_service(
+        workspace_id, "get managed SNS settings", "trigger:read", event_sources=True
+    ):
+        return managed_sns_settings()
 
 
 @mcp.tool()
@@ -7125,6 +7147,19 @@ async def create_event_source(
     `aws:SourceArn` and `aws:SourceAccount` conditions remain the ownership
     controls.
 
+    For `{"kind": "aws_sns_managed", "bucket": "<name or bucket ARN>",
+    "aws_account_id": "<12 digits>", "region": "<bucket's region>"}`, Tracecat
+    creates an SNS topic in that region that only that bucket in that account
+    can publish to, and subscribes it itself. The source starts with
+    `provisioning_status` `pending`; poll `get_event_source` until it is
+    `ready` or `failed`. On `failed`, callers with `trigger:update` can read
+    `provisioning_error` and send the same config to `update_event_source` to
+    retry. Once `ready`, the bucket's
+    owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at
+    `config.topic_arn`. Check
+    `get_managed_sns_settings` first: the kind must be enabled and the region
+    allowed. A workspace holds a capped number of managed sources.
+
     Args:
         workspace_id: The workspace ID.
         name: A display name.
@@ -7133,8 +7168,6 @@ async def create_event_source(
 
     Returns the new source as JSON, in the same shape as `get_event_source`.
     """
-    if config.kind == EventSourceKind.AWS_SNS_MANAGED:
-        raise ToolError(_MANAGED_SNS_NOT_ON_MCP)
     async with _triggers_service(
         workspace_id, "create event source", "trigger:create", event_sources=True
     ) as svc:
@@ -7161,7 +7194,11 @@ async def update_event_source(
     Turning a source online, or changing the config of a source that stays or
     becomes online, also needs `workflow:execute` or `agent:execute` for the
     targets its online triggers run.
-    The kind cannot change. The endpoint URL never changes.
+    The kind cannot change. The endpoint URL never changes. For
+    `aws_sns_managed`, send the whole config with the same `region` (it cannot
+    change); a new `bucket` or `aws_account_id` sets `provisioning_status` back
+    to `pending` while Tracecat updates the topic policy, and the topic ARN
+    stays. Sending the same config to a `failed` source retries provisioning.
 
     Args:
         workspace_id: The workspace ID.
@@ -7177,10 +7214,6 @@ async def update_event_source(
         workspace_id, "update event source", "trigger:update", event_sources=True
     ) as svc:
         coerced_source_id = _coerce_uuid_arg(source_id, "source_id")
-        existing = await svc.get_event_source(coerced_source_id)
-        managed = EventSourceKind.AWS_SNS_MANAGED
-        if existing.kind == managed or (config is not None and config.kind == managed):
-            raise ToolError(_MANAGED_SNS_NOT_ON_MCP)
         params = EventSourceUpdate(
             name=name,
             config=config,
@@ -7448,7 +7481,8 @@ async def create_trigger(
 
     For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`,
     the source must be an event source of this workspace that delivers object
-    events (kind `aws_sns`). An empty `key_prefix` matches every key. A
+    events (kind `aws_sns` or `aws_sns_managed`). An empty `key_prefix`
+    matches every key. A
     workflow that writes under the prefix it watches triggers itself. Needs
     the `object_triggers` plan feature.
 

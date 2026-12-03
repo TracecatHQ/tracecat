@@ -123,8 +123,12 @@ from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, PageParams
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.service import TablesService
-from tracecat.triggers.enums import TriggerTargetType
-from tracecat.triggers.schemas import LockedTriggerCount, TriggerListResponse
+from tracecat.triggers.enums import TriggerErrorCode, TriggerTargetType
+from tracecat.triggers.schemas import (
+    AwsSnsManagedSourceConfig,
+    LockedTriggerCount,
+    TriggerListResponse,
+)
 from tracecat.validation.schemas import (
     ValidationDetail,
     ValidationResult,
@@ -10651,6 +10655,7 @@ _TRIGGER_TOOL_ARGUMENTS: dict[str, tuple[dict[str, Any], str]] = {
         "trigger:create",
     ),
     "update_event_source": ({"source_id": str(uuid.uuid4())}, "trigger:update"),
+    "get_managed_sns_settings": ({}, "trigger:read"),
     "list_triggers": ({}, "trigger:read"),
     "get_trigger": ({"trigger_id": str(uuid.uuid4())}, "trigger:read"),
     "create_trigger": (
@@ -10764,7 +10769,9 @@ async def test_list_triggers_sends_forms_to_list_forms() -> None:
 
 
 _EVENT_SOURCE_TOOLS = [
-    name for name in _TRIGGER_TOOL_ARGUMENTS if "event_source" in name
+    name
+    for name in _TRIGGER_TOOL_ARGUMENTS
+    if "event_source" in name or "managed_sns" in name
 ]
 
 
@@ -10819,16 +10826,8 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
         saved.append(params)
         return _stored_source(params, source_id)
 
-    managed_source_id = uuid.uuid4()
-
-    async def _get(requested_id: uuid.UUID) -> SimpleNamespace:
-        if requested_id == managed_source_id:
-            return SimpleNamespace(id=managed_source_id, kind="aws_sns_managed")
-        return SimpleNamespace(id=requested_id, kind="aws_sns")
-
     _patch_triggers(
         monkeypatch,
-        get_event_source=_get,
         create_event_source=_create,
         update_event_source=_update,
     )
@@ -10872,43 +10871,136 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
     assert saved[-1].config.bucket is None
     assert len(saved) == 2
 
-    # Managed SNS event sources are refused over MCP until the next PR.
-    managed_config = {
-        "kind": "aws_sns_managed",
-        "bucket": "uploads-bucket",
-        "aws_account_id": "123456789012",
-        "region": "us-east-1",
-    }
-    with pytest.raises(ToolError, match="not yet supported via MCP"):
+    assert len(saved) == 2
+
+
+_MANAGED_CONFIG = {
+    "kind": "aws_sns_managed",
+    "bucket": "arn:aws:s3:::uploads-bucket",
+    "aws_account_id": "123456789012",
+    "region": "us-east-1",
+}
+_MANAGED_TOPIC_ARN = "arn:aws:sns:us-east-1:987654321098:tracecat-ingest-" + "a" * 32
+
+
+def _stored_managed_source(
+    params: Any, source_id: uuid.UUID, *, topic_arn: str | None
+) -> SimpleNamespace:
+    """A managed source row as the service saves it, with its topic once made."""
+    stored = _stored_source(params, source_id)
+    stored.kind = "aws_sns_managed"
+    if topic_arn is not None:
+        stored.config = {**stored.config, "topic_arn": topic_arn}
+    stored.provisioning_status = "ready" if topic_arn else "pending"
+    stored.subscription_status = "confirmed" if topic_arn else "pending"
+    return stored
+
+
+@pytest.mark.anyio
+async def test_event_source_tools_create_update_and_show_a_managed_sns_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_id = uuid.uuid4()
+    saved: list[Any] = []
+
+    async def _create(params: Any) -> SimpleNamespace:
+        saved.append(params)
+        return _stored_managed_source(params, source_id, topic_arn=None)
+
+    async def _update(requested_id: uuid.UUID, params: Any) -> SimpleNamespace:
+        assert requested_id == source_id
+        saved.append(params)
+        return _stored_managed_source(params, source_id, topic_arn=_MANAGED_TOPIC_ARN)
+
+    _patch_triggers(
+        monkeypatch, create_event_source=_create, update_event_source=_update
+    )
+
+    # Through the tool's own argument validation, as an MCP client sends it.
+    created = await mcp_server.mcp.call_tool(
+        "create_event_source",
+        {
+            "workspace_id": str(uuid.uuid4()),
+            "name": "managed-bucket",
+            "config": _MANAGED_CONFIG,
+        },
+    )
+    content = created.structured_content
+    assert content is not None
+    assert content["kind"] == "aws_sns_managed"
+    assert content["provisioning_status"] == "pending"
+    assert content["config"]["bucket"] == "uploads-bucket"
+    assert content["config"].get("topic_arn") is None
+    # Tracecat subscribes its own topic: there is no URL to hand out.
+    assert content["endpoint_url"] is None
+    assert isinstance(saved[-1].config, AwsSnsManagedSourceConfig)
+
+    updated = await mcp_server.mcp.call_tool(
+        "update_event_source",
+        {
+            "workspace_id": str(uuid.uuid4()),
+            "source_id": str(source_id),
+            "config": {**_MANAGED_CONFIG, "aws_account_id": "210987654321"},
+            "status": "online",
+        },
+    )
+    content = updated.structured_content
+    assert content is not None
+    assert content["provisioning_status"] == "ready"
+    assert content["config"]["topic_arn"] == _MANAGED_TOPIC_ARN
+    assert content["endpoint_url"] is None
+    assert saved[-1].config.aws_account_id == "210987654321"
+    assert len(saved) == 2
+
+    # The argument check refuses a bad account ID before the service runs.
+    with pytest.raises(McpError, match="aws_account_id"):
         await mcp_server.mcp.call_tool(
             "create_event_source",
             {
                 "workspace_id": str(uuid.uuid4()),
                 "name": "managed-bucket",
-                "config": managed_config,
-            },
-        )
-    with pytest.raises(ToolError, match="not yet supported via MCP"):
-        await mcp_server.mcp.call_tool(
-            "update_event_source",
-            {
-                "workspace_id": str(uuid.uuid4()),
-                "source_id": str(source_id),
-                "config": managed_config,
-            },
-        )
-    # Updating an existing managed source even with config=None (rename/status) is also refused.
-    with pytest.raises(ToolError, match="not yet supported via MCP"):
-        await mcp_server.mcp.call_tool(
-            "update_event_source",
-            {
-                "workspace_id": str(uuid.uuid4()),
-                "source_id": str(managed_source_id),
-                "name": "renamed-managed",
-                "status": "online",
+                "config": {**_MANAGED_CONFIG, "aws_account_id": "1234"},
             },
         )
     assert len(saved) == 2
+
+
+@pytest.mark.anyio
+async def test_event_source_tools_pass_managed_sns_refusals_through(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refusal = mcp_server.TriggerError(
+        TriggerErrorCode.INVALID,
+        "A managed SNS source's region cannot change.",
+    )
+    _patch_triggers(monkeypatch, update_event_source=AsyncMock(side_effect=refusal))
+
+    with pytest.raises(ToolError, match="region cannot change"):
+        await _call_trigger_tool(
+            "update_event_source",
+            config=mcp_server.EventSourceCreate.model_validate(
+                {"name": "x", "config": {**_MANAGED_CONFIG, "region": "eu-west-1"}}
+            ).config,
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("enabled", "regions"), [(False, ()), (True, ("us-east-1", "eu-west-1"))]
+)
+async def test_get_managed_sns_settings_reports_the_deployment_settings(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, regions: tuple[str, ...]
+) -> None:
+    _patch_triggers(monkeypatch)
+    monkeypatch.setattr(tracecat_config, "TRACECAT__MANAGED_SNS_ENABLED", enabled)
+    monkeypatch.setattr(
+        tracecat_config, "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", regions
+    )
+
+    result = await _call_trigger_tool("get_managed_sns_settings")
+
+    assert result.enabled is enabled
+    assert result.allowed_regions == list(regions)
 
 
 @pytest.mark.anyio

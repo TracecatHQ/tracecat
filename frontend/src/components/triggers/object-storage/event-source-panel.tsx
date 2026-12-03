@@ -159,26 +159,28 @@ export function EventSourcePanel({
         </Alert>
       ) : null}
 
-      <div className="space-y-2">
-        <p className="text-xs font-medium">Endpoint URL</p>
-        {source.endpoint_url ? (
-          <>
-            <CopyableValue
-              value={source.endpoint_url}
-              toastMessage="Endpoint URL copied"
-            />
+      {provider?.sender === null ? null : (
+        <div className="space-y-2">
+          <p className="text-xs font-medium">Endpoint URL</p>
+          {source.endpoint_url ? (
+            <>
+              <CopyableValue
+                value={source.endpoint_url}
+                toastMessage="Endpoint URL copied"
+              />
+              <p className="text-xs text-muted-foreground">
+                Treat it like a secret: the URL is how events reach this source,
+                and it doesn't change.
+              </p>
+            </>
+          ) : (
             <p className="text-xs text-muted-foreground">
-              Treat it like a secret: the URL is how events reach this source,
-              and it doesn't change.
+              Hidden. Only members who can change triggers (trigger:update) can
+              see the URL {provider?.sender ?? "the provider"} delivers to.
             </p>
-          </>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            Hidden. Only members who can change triggers (trigger:update) can
-            see the URL {provider?.sender ?? "the provider"} delivers to.
-          </p>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {provider ? (
         <provider.Setup workspaceId={workspaceId} source={source} />
@@ -213,7 +215,7 @@ export function EventSourcePanel({
             <AlertDialogDescription>
               Queued and stopped events for this source will be discarded. You
               can't delete a source while any trigger uses it—delete or repoint
-              those triggers first.
+              those triggers first. {provider?.deleteNote}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

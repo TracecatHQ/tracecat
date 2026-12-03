@@ -199,11 +199,22 @@ an update's config to clear it; changing it does not reset the subscription.
 The pin checks only the bucket name written in each message; it is not an
 ownership check. The topic policy's `aws:SourceArn` and `aws:SourceAccount`
 conditions remain the ownership controls.
+An `aws_sns_managed` source config holds `bucket`, `aws_account_id` and
+`region`: Tracecat creates an SNS topic in that region that only that bucket in
+that account can publish to, and subscribes it itself, so `endpoint_url` is
+always null. `provisioning_status` moves from `pending` to `ready` (or
+`failed`), and `config.topic_arn` is then the topic the bucket's owner points
+the bucket's S3 event notification at. `get_managed_sns_settings` says whether
+the deployment allows the kind and in which regions. The region cannot change;
+a new bucket or account ID sends the source back to `pending` while Tracecat
+updates the topic policy, and the same config sent to a `failed` source
+retries.
 
 - `list_event_sources(workspace_id, limit=..., cursor=None)`
 - `get_event_source(workspace_id, source_id)`
 - `create_event_source(workspace_id, name, config, status="offline")`
 - `update_event_source(workspace_id, source_id, name=None, config=None, status=None)`
+- `get_managed_sns_settings(workspace_id)`
 - `list_triggers(workspace_id, kind=None, source_id=None, workflow_id=None, agent_preset_id=None, status=None, search=None, order_by="created_at", sort=None, limit=..., cursor=None)`
 - `get_trigger(workspace_id, trigger_id)`
 - `create_trigger(workspace_id, name, config, status=None)`
@@ -233,7 +244,8 @@ redacted error and never the event; it also needs `workflow:read` and `agent:rea
 way, from a run (`workflow:read`) or an agent session (`agent:read`) to its
 trigger.
 
-An event source is an inbound feed (kind `aws_sns`: a customer SNS topic). A
+An event source is an inbound feed (kind `aws_sns`: a customer SNS topic; kind
+`aws_sns_managed`: an SNS topic Tracecat owns for one S3 bucket). A
 trigger is a rule over a source's events (kind `object_storage`), a workflow
 schedule (kind `schedule`), a workflow's webhook (kind `webhook`) or a
 workflow's case trigger (kind `case_trigger`). A binding starts a workflow or an agent preset for

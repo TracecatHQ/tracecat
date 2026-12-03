@@ -321,6 +321,19 @@ class EventSourceRead(Schema):
     updated_at: datetime
 
 
+class ManagedSnsSettingsRead(Schema):
+    """Whether this deployment can create managed SNS sources, and where."""
+
+    enabled: bool = Field(
+        description="Whether `aws_sns_managed` sources can be created here."
+    )
+    allowed_regions: list[str] = Field(
+        description="AWS regions a managed source's bucket may be in."
+        " Empty when none are enabled.",
+        examples=[["us-east-1"]],
+    )
+
+
 # ----- Triggers -----
 
 
