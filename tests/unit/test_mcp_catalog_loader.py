@@ -692,6 +692,27 @@ def test_socket_row_discovers_oauth_with_read_scopes() -> None:
     assert spec.oauth_token_endpoint == "https://api.socket.dev/v1/oauth2/token"
 
 
+def test_deel_row_discovers_oauth_with_read_only_scopes() -> None:
+    """Deel runs DCR on its API host and the row requests only read scopes."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "deel-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Deel"
+    assert entry.category == "HR"
+    spec = entry.connection_spec
+    assert spec is not None
+    assert spec.kind == "http_oauth2"
+    assert spec.requires_config is False
+    assert spec.credentials == []
+    assert spec.server_uri == "https://api.letsdeel.com/mcp"
+    assert spec.oauth_authorization_endpoint is None
+    assert spec.oauth_token_endpoint is None
+    assert spec.scopes
+    assert all(scope.endswith(":read") for scope in spec.scopes)
+
+
 def test_devin_row_uses_api_key_headers() -> None:
     """Devin's OAuth server has no DCR, so the row connects with an API key."""
     _clear_catalog_cache()

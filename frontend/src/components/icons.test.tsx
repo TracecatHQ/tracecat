@@ -270,6 +270,19 @@ describe("Socket MCP catalog icon", () => {
   })
 })
 
+describe("Deel icons", () => {
+  it("resolves the Deel catalog slug to its icon", () => {
+    expect(providerIcons.deel_mcp).toBeDefined()
+    expect(getMcpProviderIconId("deel-mcp")).toBe("deel_mcp")
+  })
+
+  it("registers the Deel mark for actions and secrets", () => {
+    const { container } = render(getIcon("tools.deel.list_people"))
+    expect(container.innerHTML).toContain("fill-[#1B1B1B]")
+    expect(secretIcons.deel).toBeDefined()
+  })
+})
+
 describe("Swif registry icon mappings", () => {
   it.each(["tools.swif", "tools.swif.list_script_reports"])(
     "renders the Swif mark for %s",
