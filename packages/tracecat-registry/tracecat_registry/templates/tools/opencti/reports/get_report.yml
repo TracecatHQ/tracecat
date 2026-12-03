@@ -45,7 +45,7 @@ definition:
                 }
               }
             }
-            created modified confidence revoked name description report_types published objects(first: 500) {
+            created modified confidence revoked name description report_types published objects(all: true) {
               edges {
                 node {
                   ... on BasicObject {
