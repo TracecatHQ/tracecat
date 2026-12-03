@@ -1,0 +1,102 @@
+type: action
+definition:
+  title: Create note
+  description: Create a note and attach it to entities.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_note.py
+  namespace: tools.opencti
+  name: create_note
+  expects:
+    content:
+      type: str
+      description: Note content.
+    attribute_abstract:
+      type: str | None
+      description: Note abstract.
+      default: null
+    note_types:
+      type: list[str] | None
+      description: Note types, e.g. analysis, assessment.
+      default: null
+    objects:
+      type: list[str] | None
+      description: IDs of entities the note is about.
+      default: null
+    confidence:
+      type: int | None
+      description: Confidence level (0-100).
+      default: null
+    createdBy:
+      type: str | None
+      description: ID of the author identity.
+      default: null
+    objectMarking:
+      type: list[str] | None
+      description: IDs of marking definitions (e.g. TLP).
+      default: null
+    objectLabel:
+      type: list[str] | None
+      description: Label IDs or values.
+      default: null
+    externalReferences:
+      type: list[str] | None
+      description: IDs of external references.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation NoteAdd($input: NoteAddInput!) {
+          noteAdd(input: $input) {
+            id standard_id entity_type parent_types created_at updated_at createdBy {
+              id
+              name
+              entity_type
+            }
+            objectMarking {
+              id
+              definition
+            }
+            objectLabel {
+              id
+              value
+            }
+            externalReferences {
+              edges {
+                node {
+                  id
+                  source_name
+                  url
+                  external_id
+                }
+              }
+            }
+            created
+            modified
+            confidence
+            revoked
+            attribute_abstract
+            content
+            note_types
+            likelihood
+          }
+        }
+      operation_name: NoteAdd
+      variables:
+        input:
+          content: ${{ inputs.content }}
+          attribute_abstract: ${{ inputs.attribute_abstract }}
+          note_types: ${{ inputs.note_types }}
+          objects: ${{ inputs.objects }}
+          confidence: ${{ inputs.confidence }}
+          createdBy: ${{ inputs.createdBy }}
+          objectMarking: ${{ inputs.objectMarking }}
+          objectLabel: ${{ inputs.objectLabel }}
+          externalReferences: ${{ inputs.externalReferences }}
+  returns: ${{ steps.call_graphql.result }}

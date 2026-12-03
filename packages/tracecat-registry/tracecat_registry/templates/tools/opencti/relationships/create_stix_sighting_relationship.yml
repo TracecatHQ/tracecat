@@ -1,0 +1,96 @@
+type: action
+definition:
+  title: Create sighting
+  description: Record a sighting of an entity or indicator, typically by an identity or system.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_stix_sighting_relationship.py
+  namespace: tools.opencti
+  name: create_stix_sighting_relationship
+  expects:
+    fromId:
+      type: str
+      description: ID of the sighted entity or indicator.
+    toId:
+      type: str
+      description: ID of the identity or location where it was sighted.
+    attribute_count:
+      type: int
+      description: Number of times it was sighted.
+    first_seen:
+      type: str | None
+      description: First seen (ISO 8601).
+      default: null
+    last_seen:
+      type: str | None
+      description: Last seen (ISO 8601).
+      default: null
+    x_opencti_negative:
+      type: bool | None
+      description: Whether the sighting is a false positive.
+      default: null
+    description:
+      type: str | None
+      description: Description.
+      default: null
+    confidence:
+      type: int | None
+      description: Confidence level (0-100).
+      default: null
+    createdBy:
+      type: str | None
+      description: ID of the author identity.
+      default: null
+    objectMarking:
+      type: list[str] | None
+      description: IDs of marking definitions (e.g. TLP).
+      default: null
+    objectLabel:
+      type: list[str] | None
+      description: Label IDs or values.
+      default: null
+    externalReferences:
+      type: list[str] | None
+      description: IDs of external references.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation StixSightingRelationshipAdd($input: StixSightingRelationshipAddInput!) {
+          stixSightingRelationshipAdd(input: $input) {
+            id standard_id entity_type parent_types created_at updated_at description first_seen last_seen attribute_count x_opencti_negative confidence from {
+              ... on BasicObject {
+                id
+                entity_type
+              }
+            }
+            to {
+              ... on BasicObject {
+                id
+                entity_type
+              }
+            }
+          }
+        }
+      operation_name: StixSightingRelationshipAdd
+      variables:
+        input:
+          fromId: ${{ inputs.fromId }}
+          toId: ${{ inputs.toId }}
+          attribute_count: ${{ inputs.attribute_count }}
+          first_seen: ${{ inputs.first_seen }}
+          last_seen: ${{ inputs.last_seen }}
+          x_opencti_negative: ${{ inputs.x_opencti_negative }}
+          description: ${{ inputs.description }}
+          confidence: ${{ inputs.confidence }}
+          createdBy: ${{ inputs.createdBy }}
+          objectMarking: ${{ inputs.objectMarking }}
+          objectLabel: ${{ inputs.objectLabel }}
+          externalReferences: ${{ inputs.externalReferences }}
+  returns: ${{ steps.call_graphql.result }}

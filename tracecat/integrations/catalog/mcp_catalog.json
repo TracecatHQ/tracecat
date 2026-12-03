@@ -162,6 +162,13 @@
       "icon": "https://raw.githubusercontent.com/MISP/MISP/2.5/INSTALL/logos/misp-logo.svg"
     },
     {
+      "slug": "opencti-mcp",
+      "name": "OpenCTI",
+      "description": "Search, read, and update threat intelligence entities, observables, indicators, relationships, and containers in OpenCTI",
+      "category": "Threat Intelligence",
+      "icon": "https://raw.githubusercontent.com/OpenCTI-Platform/opencti/master/opencti-platform/opencti-front/src/static/images/logo_light.svg"
+    },
+    {
       "slug": "microsoft-entra-id-mcp",
       "name": "Microsoft Entra ID",
       "description": "Query users, groups, and access policies through Microsoft Graph",
@@ -467,11 +474,25 @@
       "icon": "https://www.google.com/s2/favicons?domain=cribl.io&sz=128"
     },
     {
+      "slug": "sysdig-mcp",
+      "name": "Sysdig",
+      "description": "Explore Kubernetes clusters, workloads, and logs, run PromQL queries, and troubleshoot with Sysdig Monitor",
+      "category": "Observability",
+      "icon": "https://cdn.prod.website-files.com/681a1c8e5b6ebfc0f8529533/6949b653bba4e2246dc01ebb_webclip.png"
+    },
+    {
       "slug": "workday-mcp",
       "name": "Workday",
       "description": "Look up workers, organizations, and business processes with Workday Agent-Ready MCP tools",
       "category": "HR",
       "icon": "https://www.google.com/s2/favicons?domain=www.workday.com&sz=128"
+    },
+    {
+      "slug": "deel-mcp",
+      "name": "Deel",
+      "description": "Look up people, organization structure, time off, and contracts in Deel HR",
+      "category": "HR",
+      "icon": "https://www.google.com/s2/favicons?domain=deel.com&sz=128"
     }
   ]
 }

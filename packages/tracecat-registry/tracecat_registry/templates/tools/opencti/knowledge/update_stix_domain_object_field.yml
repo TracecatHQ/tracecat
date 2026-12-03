@@ -1,0 +1,40 @@
+type: action
+definition:
+  title: Update entity fields
+  description: Patch fields of an entity (e.g. a case status, severity or description).
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_stix_domain_object.py
+  namespace: tools.opencti
+  name: update_stix_domain_object_field
+  expects:
+    id:
+      type: str
+      description: Entity ID.
+    input:
+      type: list[dict[str, Any]]
+      description: 'List of EditInput objects: `{key, value: [...], operation}` where operation is replace
+        (default), add or remove.'
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation StixDomainObjectEdit($id: ID!, $input: [EditInput]!) {
+          stixDomainObjectEdit(id: $id) {
+            fieldPatch(input: $input) {
+              id standard_id entity_type parent_types created_at updated_at ... on StixDomainObject {
+                modified
+              }
+            }
+          }
+        }
+      operation_name: StixDomainObjectEdit
+      variables:
+        id: ${{ inputs.id }}
+        input: ${{ inputs.input }}
+  returns: ${{ steps.call_graphql.result }}
