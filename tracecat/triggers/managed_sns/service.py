@@ -78,6 +78,8 @@ ORPHAN_DELETE_DELAY_SECONDS = 0.5
 # Stop starting new sources after this long, well inside the activity's
 # start-to-close timeout, and return the cursor so the next page resumes.
 CONVERGE_PAGE_SECONDS = 300
+# The same for a work batch; the rows left over are taken by the next run.
+WORK_BATCH_SECONDS = 300
 
 _KIND = EventSourceKind.AWS_SNS_MANAGED.value
 _PENDING = ProvisioningStatus.PENDING.value
@@ -212,12 +214,13 @@ class ManagedSnsProvisioner:
 
     async def reconcile_work_batch(self) -> None:
         """Provision or tear down one batch of due ``pending`` and ``deleting`` rows."""
+        deadline = time.monotonic() + WORK_BATCH_SECONDS
         for source_id, status in await self._due_work(limit=WORK_BATCH_SIZE):
             if status == _DELETING:
                 await self.teardown_source(source_id)
             else:
                 await self.provision_source(source_id)
-            if self.throttled:
+            if self.throttled or time.monotonic() >= deadline:
                 return
 
     async def reconcile_converge_batch(
@@ -317,9 +320,11 @@ class ManagedSnsProvisioner:
         )
 
     async def reconcile_ready_source(self, source_id: uuid.UUID) -> None:
-        """Recreate a missing topic and re-subscribe a missing subscription.
+        """Recreate a missing topic, re-apply the policy, and re-subscribe.
 
-        Errors are logged and the source stays ``ready``: its topic and
+        The policy is written again because a stale attempt may have written
+        an old one after a newer attempt marked the row ``ready``. Errors are
+        logged and the source stays ``ready``: its topic and
         subscription may still deliver, and a final 409 would drop events.
         """
         source = await self._load_source(source_id)
@@ -343,6 +348,7 @@ class ManagedSnsProvisioner:
                 # Deleted out of band: provisioning recreates the same topic.
                 await self.provision_source(source.id)
                 return
+            await self._set_policy(cfg, topic)
             repaired = await self._repair_subscription(source, topic, subscriptions)
         except (_Refused, ManagedSnsClientError) as exc:
             self._note_throttling(exc)
@@ -727,8 +733,8 @@ class ManagedSnsProvisioner:
         """Send the row back to ``pending`` if it was edited and is already ``ready``.
 
         A newer attempt made it ready, but this stale attempt may have written
-        its policy after the newer one did, and ``ready`` sources do not repair
-        the policy. Provisioning again rewrites it from the current config.
+        its policy after the newer one did. Provisioning again rewrites it from
+        the current config now, instead of at the next ``ready`` pass.
         """
         await self._update(
             source,

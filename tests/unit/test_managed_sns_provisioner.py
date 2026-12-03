@@ -1044,6 +1044,39 @@ async def test_teardown_and_repair_never_touch_topics_outside_the_prefix(
 # ----- Periodic repair of ready sources -----
 
 
+async def test_repair_rewrites_a_stale_topic_policy(
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+) -> None:
+    """A stale attempt can leave an old policy on a ``ready`` topic; the next
+    repair pass writes the policy for the current config again."""
+    source = await new_source()
+    await provisioner.provision_source(source.id)
+    row = await _row(session, source.id)
+    assert row is not None
+    topic_arn = row.config["topic_arn"]
+    fake.topics[topic_arn].policy = orjson.dumps(
+        build_managed_topic_policy(
+            topic_arn=topic_arn,
+            bucket="old-bucket",
+            aws_account_id=OTHER_ACCOUNT,
+            partition="aws",
+        )
+    ).decode()
+
+    await provisioner.reconcile_ready_source(source.id)
+    assert orjson.loads(
+        fake.topics[topic_arn].policy or "{}"
+    ) == build_managed_topic_policy(
+        topic_arn=topic_arn,
+        bucket="customer-logs",
+        aws_account_id=CUSTOMER_ACCOUNT,
+        partition="aws",
+    )
+
+
 async def test_repair_resubscribes_and_recreates_a_deleted_topic(
     session: AsyncSession,
     fake: FakeManagedSnsClient,
@@ -1219,6 +1252,39 @@ async def test_converge_page_out_of_time_resumes_after_the_last_finished_source(
 
 
 # ----- Batches, backoff, and throttling -----
+
+
+async def test_work_batch_out_of_time_leaves_the_rest_for_the_next_run(
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow batch stops taking new rows at its deadline, so it cannot
+    outlast the activity timeout; the next run provisions the rest."""
+    ids = [(await new_source(f"bucket-{idx}")).id for idx in range(3)]
+
+    async def _slow_create(_arn: str) -> None:
+        await asyncio.sleep(0.2)
+
+    monkeypatch.setattr(managed_sns_service, "WORK_BATCH_SECONDS", 0.1)
+    fake.on_create_topic = _slow_create
+    await provisioner.reconcile_work_batch()
+    statuses = []
+    for source_id in ids:
+        row = await _row(session, source_id)
+        assert row is not None
+        statuses.append(row.provisioning_status)
+    assert sorted(statuses) == [PENDING, PENDING, READY]
+
+    monkeypatch.setattr(managed_sns_service, "WORK_BATCH_SECONDS", 300)
+    fake.on_create_topic = None
+    await provisioner.reconcile_work_batch()
+    for source_id in ids:
+        row = await _row(session, source_id)
+        assert row is not None
+        assert row.provisioning_status == READY
 
 
 async def test_work_waits_for_the_retry_backoff_after_an_error(
