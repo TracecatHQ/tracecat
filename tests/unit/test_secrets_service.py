@@ -737,3 +737,23 @@ async def test_secret_audit_events_carry_name_and_key_names(
         "key_names": [kv.key for kv in secret_create_params.keys],
     }
     assert data_by_action == {"create": expected, "delete": expected}
+
+
+@pytest.mark.anyio
+async def test_read_secret_by_name_audits_only_the_actor_read(
+    service: SecretsService, secret_create_params: SecretCreate
+) -> None:
+    created = await service.create_secret(secret_create_params)
+
+    with patch.object(AuditService, "create_event", AsyncMock()) as create_event:
+        await service.get_secret_by_name(created.name)
+        assert create_event.await_count == 0
+        secret = await service.read_secret_by_name(created.name)
+
+    assert secret.id == created.id
+    create_event.assert_awaited_once_with(
+        resource_type="secret",
+        action="read",
+        resource_id=created.id,
+        data={"secret_name": secret_create_params.name},
+    )

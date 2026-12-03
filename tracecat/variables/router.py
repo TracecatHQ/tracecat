@@ -3,7 +3,6 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
-from tracecat.audit.logger import emit_audit_event
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
@@ -82,24 +81,13 @@ async def get_variable_by_name(
 ) -> VariableRead:
     service = VariablesService(session, role=role)
     try:
-        variable = await service.get_variable_by_name(
+        variable = await service.read_variable_by_name(
             variable_name, environment=environment
         )
     except TracecatNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Variable not found"
         ) from exc
-    await emit_audit_event(
-        resource_type="workspace_variable",
-        action="read",
-        resource_id=variable.id,
-        data={
-            "variable_name": variable.name,
-            "key_names": list(variable.values or {}),
-        },
-        role=role,
-        session=session,
-    )
     return VariableRead.from_database(variable)
 
 

@@ -129,3 +129,23 @@ async def test_variable_audit_events_carry_name_and_key_names(
         "variable_name": "api_config",
         "key_names": ["timeout"],
     }
+
+
+@pytest.mark.anyio
+async def test_read_variable_by_name_audits_only_the_actor_read(
+    service: VariablesService, variable_create_params: VariableCreate
+) -> None:
+    created = await service.create_variable(variable_create_params)
+
+    with patch.object(AuditService, "create_event", AsyncMock()) as create_event:
+        await service.get_variable_by_name(created.name, environment="test")
+        assert create_event.await_count == 0
+        variable = await service.read_variable_by_name(created.name, environment="test")
+
+    assert variable.id == created.id
+    create_event.assert_awaited_once_with(
+        resource_type="workspace_variable",
+        action="read",
+        resource_id=created.id,
+        data={"variable_name": "api_config", "key_names": ["base_url", "token"]},
+    )
