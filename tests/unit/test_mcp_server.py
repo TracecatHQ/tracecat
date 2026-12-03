@@ -26,7 +26,7 @@ from mcp import McpError
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolRequestParams
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,6 +84,7 @@ from tracecat.agent.skill.types import (
     SkillTableResource,
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
+from tracecat.audit.service import AuditService
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseFieldReadType,
@@ -128,6 +129,7 @@ from tracecat.mcp.middleware import (
 )
 from tracecat.mcp.personal_access_tokens.constants import MCP_PAT_PREFIX
 from tracecat.pagination import CursorPaginatedResponse, PageParams
+from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
 from tracecat.storage.object import ExternalObject, ObjectRef
 from tracecat.tables.service import TablesService
 from tracecat.triggers.enums import TriggerTargetType
@@ -137,6 +139,7 @@ from tracecat.validation.schemas import (
     ValidationResult,
     ValidationResultType,
 )
+from tracecat.variables.schemas import VariableCreate
 from tracecat.views.schemas import ViewVisibility
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
@@ -4100,6 +4103,46 @@ async def test_list_secrets_metadata_returns_keys_not_values(monkeypatch):
     payload = _payload(result)
     assert payload["items"][0]["keys"] == ["API_KEY"]
     assert payload["has_more"] is False
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_get_secret_metadata_audits_the_read(
+    session: AsyncSession, svc_admin_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = mcp_server.SecretsService(session, role=svc_admin_role)
+    secret = await service.create_secret(
+        SecretCreate(
+            name="slack",
+            keys=[SecretKeyValue(key="API_KEY", value=SecretStr("super-secret"))],
+        )
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return uuid.uuid4(), svc_admin_role
+
+    create_event = AsyncMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.SecretsService,
+        "with_session",
+        lambda role: _AsyncContext(mcp_server.SecretsService(session, role=role)),
+    )
+    monkeypatch.setattr(AuditService, "create_event", create_event)
+
+    payload = _payload(
+        await _tool(mcp_server.get_secret_metadata)(
+            workspace_id=str(svc_admin_role.workspace_id), secret_name="slack"
+        )
+    )
+
+    assert payload["keys"] == ["API_KEY"]
+    create_event.assert_awaited_once_with(
+        resource_type="secret",
+        action="read",
+        resource_id=secret.id,
+        data={"secret_name": "slack"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -12094,6 +12137,43 @@ async def test_delete_variable_reports_missing_variable(monkeypatch):
         )
 
     assert calls["delete"] == []
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_get_variable_audits_the_read(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = mcp_server.VariablesService(session, role=svc_role)
+    variable = await service.create_variable(
+        VariableCreate(name="splunk", values={"url": "https://splunk.example.com"})
+    )
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return uuid.uuid4(), svc_role
+
+    create_event = AsyncMock()
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.VariablesService,
+        "with_session",
+        lambda role: _AsyncContext(mcp_server.VariablesService(session, role=role)),
+    )
+    monkeypatch.setattr(AuditService, "create_event", create_event)
+
+    payload = _payload(
+        await _tool(mcp_server.get_variable)(
+            workspace_id=str(svc_role.workspace_id), variable_name="splunk"
+        )
+    )
+
+    assert payload["keys"] == ["url"]
+    create_event.assert_awaited_once_with(
+        resource_type="workspace_variable",
+        action="read",
+        resource_id=variable.id,
+        data={"variable_name": "splunk", "key_names": ["url"]},
+    )
 
 
 def test_workflow_artifact_redis_uses_resolved_url(

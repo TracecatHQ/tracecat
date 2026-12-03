@@ -11910,7 +11910,7 @@ async def get_variable(
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "variable:read")
         async with VariablesService.with_session(role=role) as svc:
-            variable = await svc.get_variable_by_name(
+            variable = await svc.read_variable_by_name(
                 variable_name, environment=environment
             )
             return _variable_response(variable)
@@ -12160,7 +12160,7 @@ async def get_secret_metadata(
         _, role = await _resolve_workspace_role(workspace_id)
         async with SecretsService.with_session(role=role) as svc:
             try:
-                secret = await svc.get_secret_by_name(
+                secret = await svc.read_secret_by_name(
                     secret_name, environment=environment
                 )
             except TracecatNotFoundError:

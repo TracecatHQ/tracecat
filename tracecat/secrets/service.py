@@ -11,7 +11,7 @@ from sqlalchemy.exc import MultipleResultsFound, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tracecat.audit.logger import AuditEventDetails, audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log, emit_audit_event
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
@@ -418,6 +418,25 @@ class SecretsService(BaseOrgService):
                 f"Secret {secret_name!r} (env: {environment!r}) not found when searching by name."
                 " Please double check that the name was correctly input."
             ) from e
+
+    @require_scope("secret:read")
+    async def read_secret_by_name(
+        self, secret_name: str, environment: str | None = None
+    ) -> Secret:
+        """Get a workspace secret by name for an actor and audit the read.
+
+        Internal reads, such as workflow validation, use ``get_secret_by_name``.
+        """
+        secret = await self.get_secret_by_name(secret_name, environment)
+        await emit_audit_event(
+            resource_type="secret",
+            action="read",
+            resource_id=secret.id,
+            data={"secret_name": secret.name},
+            role=self.role,
+            session=self.session,
+        )
+        return secret
 
     @require_scope("secret:create")
     @audit_log(

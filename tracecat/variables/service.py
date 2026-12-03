@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.exc import MultipleResultsFound, NoResultFound
 
-from tracecat.audit.logger import AuditEventDetails, audit_log
+from tracecat.audit.logger import AuditEventDetails, audit_log, emit_audit_event
 from tracecat.authz.controls import require_scope
 from tracecat.contexts import ctx_role, ctx_run
 from tracecat.db.models import WorkspaceVariable
@@ -157,6 +157,28 @@ class VariablesService(BaseWorkspaceService):
                 f"Variable {name!r} (env: {environment!r}) not found when searching by name."
                 " Please double check that the name was correctly input."
             ) from exc
+
+    @require_scope("variable:read")
+    async def read_variable_by_name(
+        self, name: str, *, environment: str | None = None
+    ) -> WorkspaceVariable:
+        """Get a variable by name for an actor and audit the read.
+
+        Internal reads, such as the executor route, use ``get_variable_by_name``.
+        """
+        variable = await self.get_variable_by_name(name, environment=environment)
+        await emit_audit_event(
+            resource_type="workspace_variable",
+            action="read",
+            resource_id=variable.id,
+            data={
+                "variable_name": variable.name,
+                "key_names": list(variable.values or {}),
+            },
+            role=self.role,
+            session=self.session,
+        )
+        return variable
 
     # === Audit metadata ===
 
