@@ -7,13 +7,13 @@ import {
 import { SYSTEM_USER, User } from "@/lib/auth"
 
 const mockOpenChatSession = jest.fn()
-let mockCanReadAgents: boolean | undefined = true
+let mockGrantedScopes = new Set(["agent:read", "workflow:read"])
 
 jest.mock("@/hooks/use-case-chat-session", () => ({
   useCaseChatSession: () => ({ openChatSession: mockOpenChatSession }),
 }))
 jest.mock("@/components/auth/scope-guard", () => ({
-  useScopeCheck: () => mockCanReadAgents,
+  useScopeCheck: (scope: string) => mockGrantedScopes.has(scope),
 }))
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => ({ appInfo: { public_app_url: "https://app.test" } }),
@@ -50,7 +50,7 @@ function makeEvent(
 
 beforeEach(() => {
   mockOpenChatSession.mockReset()
-  mockCanReadAgents = true
+  mockGrantedScopes = new Set(["agent:read", "workflow:read"])
 })
 
 describe("getCaseEventPerson", () => {
@@ -85,7 +85,7 @@ describe("CaseEventActorSource", () => {
   })
 
   it("shows a plain label to viewers who cannot read agent sessions", () => {
-    mockCanReadAgents = false
+    mockGrantedScopes = new Set(["workflow:read"])
     render(
       <CaseEventActorSource
         event={makeEvent({
@@ -110,6 +110,20 @@ describe("CaseEventActorSource", () => {
     const link = screen.getByRole("link", { name: "via workflow" })
     expect(link.getAttribute("href")).toContain("wf_abc")
     expect(link.getAttribute("href")).toContain("exec_def")
+  })
+
+  it("shows a plain workflow label to viewers who cannot read runs", () => {
+    mockGrantedScopes = new Set(["agent:read"])
+    render(
+      <CaseEventActorSource
+        event={makeEvent({
+          actor_type: "workflow",
+          wf_exec_id: "wf_abc/exec_def",
+        })}
+      />
+    )
+    expect(screen.getByText("via workflow")).toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 
   it("shows a plain label when the run is not a full execution ID", () => {

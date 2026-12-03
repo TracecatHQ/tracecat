@@ -125,7 +125,8 @@ export type ExecutionId = {
  */
 export function tryExecutionId(fullExecutionId: string): ExecutionId | null {
   try {
-    return executionId(fullExecutionId)
+    const parts = executionId(fullExecutionId)
+    return parts.wf && parts.exec ? parts : null
   } catch {
     return null
   }
