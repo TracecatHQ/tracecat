@@ -496,9 +496,33 @@ Required secrets:
 
 ### Input fields
 
+<ParamField path="band_placements" type="array[string] | null">
+
+Employee's current band placement. Allowed values: ABOVE, WITHIN, BELOW.
+
+Default: `null`.
+
+</ParamField>
+
 <ParamField path="base_url" type="string | null">
 
 Deel API host. Defaults to production (https://api.letsdeel.com); use https://api-staging.letsdeel.com for the Deel sandbox.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="comparative_ratios_from" type="string | null">
+
+Employee's minimum band placement.
+
+Default: `null`.
+
+</ParamField>
+
+<ParamField path="comparative_ratios_to" type="string | null">
+
+Employee's maximum band placement.
 
 Default: `null`.
 

@@ -49,6 +49,21 @@ definition:
         onboarding, onboarding_at_risk, onboarding_overdue, onboarded, offboarding, active,
         inactive, in_review, quote_requires_changes.
       default: null
+    band_placements:
+      type: list[str] | None
+      description: >-
+        Employee's current band placement. Allowed values: ABOVE, WITHIN, BELOW.
+      default: null
+    comparative_ratios_from:
+      type: str | None
+      description: >-
+        Employee's minimum band placement.
+      default: null
+    comparative_ratios_to:
+      type: str | None
+      description: >-
+        Employee's maximum band placement.
+      default: null
     hiring_types:
       type: list[str] | None
       description: >-
@@ -104,6 +119,9 @@ definition:
           sort_by: ${{ inputs.sort_by }}
           sort_order: ${{ inputs.sort_order }}
           hiring_statuses: ${{ inputs.hiring_statuses }}
+          band_placements: ${{ inputs.band_placements }}
+          comparative_ratios_from: ${{ inputs.comparative_ratios_from }}
+          comparative_ratios_to: ${{ inputs.comparative_ratios_to }}
           hiring_types: ${{ inputs.hiring_types }}
           person_statuses: ${{ inputs.person_statuses }}
           countries: ${{ inputs.countries }}
