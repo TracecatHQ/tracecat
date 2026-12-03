@@ -174,15 +174,23 @@ class TablesClient:
         column: str,
         value: Any,
         limit: int | Unset = UNSET,
-    ) -> list[dict[str, Any]]:
+        cursor: str | Unset = UNSET,
+        paginate: bool | Unset = UNSET,
+    ) -> types.TableSearchResponse | list[dict[str, Any]]:
         """Lookup multiple rows by column value."""
         data: dict[str, Any] = {"columns": [column], "values": [value]}
         if is_set(limit):
             data["limit"] = limit
-        rows = await self._client.post(f"/tables/{table}/lookup", json=data)
-        if not isinstance(rows, list):
-            raise ValueError("Unexpected lookup response")
-        return rows
+        if is_set(cursor):
+            data["cursor"] = cursor
+        if is_set(paginate):
+            data["paginate"] = paginate
+        response = await self._client.post(f"/tables/{table}/lookup", json=data)
+        if isinstance(response, list):
+            return cast(list[dict[str, Any]], response)
+        if isinstance(response, dict) and isinstance(response.get("items"), list):
+            return cast(types.TableSearchResponse, response)
+        raise ValueError("Unexpected lookup response")
 
     async def exists(
         self,
