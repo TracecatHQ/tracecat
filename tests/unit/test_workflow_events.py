@@ -135,3 +135,76 @@ def test_run_started_activity_reads_trigger_user() -> None:
     activity = _run_started_activity(execution)  # pyright: ignore[reportArgumentType]
     assert activity.user_id == user_id
     assert activity.trigger_type == TriggerType.MANUAL
+
+
+@pytest.mark.anyio
+async def test_record_workflow_updated_coalesces_and_skips_layout(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    mgmt = WorkflowsManagementService(session, role=svc_role)
+    workflow = await mgmt.create_workflow(WorkflowCreate(title="Coalesce test"))
+    wf_id = WorkflowUUID.new(workflow.id)
+    service = WorkflowEventsService(session, role=svc_role)
+
+    assert await service.record_workflow_updated(wf_id, ["layout"]) is None
+    first = await service.record_workflow_updated(wf_id, ["definition"])
+    await session.flush()
+    merged = await service.record_workflow_updated(wf_id, ["title", "layout"])
+    await session.commit()
+
+    assert merged is first
+    events = await _events(session, workflow.id)
+    assert [event.type for event in events] == [
+        WorkflowEventType.WORKFLOW_CREATED,
+        WorkflowEventType.WORKFLOW_UPDATED,
+    ]
+    assert events[1].data == {"changed_fields": ["definition", "title"]}
+
+    separate = await service.record_workflow_updated(
+        wf_id, ["description"], coalesce_window=timedelta(0)
+    )
+    assert separate is not first
+
+
+@pytest.mark.anyio
+async def test_graph_edits_record_workflow_updated(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    from tracecat.workflow.graph.service import WorkflowGraphService
+    from tracecat.workflow.management.schemas import (
+        GraphOperation,
+        GraphOperationType,
+    )
+
+    mgmt = WorkflowsManagementService(session, role=svc_role)
+    workflow = await mgmt.create_workflow(WorkflowCreate(title="Graph test"))
+    wf_id = WorkflowUUID.new(workflow.id)
+    graph = WorkflowGraphService(session, role=svc_role)
+
+    await graph.apply_operations(
+        wf_id,
+        workflow.graph_version,
+        [
+            GraphOperation(
+                type=GraphOperationType.UPDATE_VIEWPORT,
+                payload={"x": 1.0, "y": 2.0, "zoom": 1.0},
+            )
+        ],
+    )
+    assert [event.type for event in await _events(session, workflow.id)] == [
+        WorkflowEventType.WORKFLOW_CREATED
+    ]
+
+    await graph.apply_operations(
+        wf_id,
+        workflow.graph_version,
+        [
+            GraphOperation(
+                type=GraphOperationType.ADD_NODE,
+                payload={"type": "core.transform.reshape", "title": "Step"},
+            )
+        ],
+    )
+    events = await _events(session, workflow.id)
+    assert events[-1].type == WorkflowEventType.WORKFLOW_UPDATED
+    assert events[-1].data == {"changed_fields": ["definition"]}

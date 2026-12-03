@@ -854,12 +854,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
             # Safe because params has been validated
             setattr(workflow, key, value)
         self.session.add(workflow)
-        if changed:
-            WorkflowEventsService(self.session, role=self.role).add_event(
-                workflow_uuid,
-                WorkflowEventType.WORKFLOW_UPDATED,
-                {"changed_fields": changed},
-            )
+        await WorkflowEventsService(
+            self.session, role=self.role
+        ).record_workflow_updated(workflow_uuid, changed)
         await self.session.commit()
         await self.session.refresh(workflow)
         return workflow

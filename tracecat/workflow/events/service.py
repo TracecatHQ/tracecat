@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,6 +16,9 @@ from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.events.enums import WorkflowEventType
 
 RUN_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
+WORKFLOW_UPDATE_COALESCE_WINDOW = timedelta(minutes=5)
+# Node positions and viewport only; the audit log still records them.
+_LAYOUT_ONLY_FIELDS = frozenset({"layout"})
 
 
 def changed_workflow_fields(
@@ -49,6 +52,54 @@ class WorkflowEventsService(BaseWorkspaceService):
         )
         self.session.add(event)
         return event
+
+    async def record_workflow_updated(
+        self,
+        workflow_id: WorkflowID | uuid.UUID,
+        changed_fields: Iterable[str],
+        *,
+        coalesce_window: timedelta = WORKFLOW_UPDATE_COALESCE_WINDOW,
+    ) -> WorkflowEvent | None:
+        """Add a ``workflow_updated`` event to the session without committing.
+
+        Folds into the workflow's latest event when that is the same user's
+        update within ``coalesce_window``, so a burst of edits is one entry.
+        """
+        fields = set(changed_fields) - _LAYOUT_ONLY_FIELDS
+        if not fields:
+            return None
+        if self.role.user_id is not None:
+            latest = await self._latest_event(workflow_id)
+            if (
+                latest is not None
+                and latest.type == WorkflowEventType.WORKFLOW_UPDATED.value
+                and latest.user_id == self.role.user_id
+                and latest.created_at >= datetime.now(UTC) - coalesce_window
+            ):
+                merged = fields | set(latest.data.get("changed_fields", []))
+                latest.data = {**latest.data, "changed_fields": sorted(merged)}
+                return latest
+        return self.add_event(
+            workflow_id,
+            WorkflowEventType.WORKFLOW_UPDATED,
+            {"changed_fields": sorted(fields)},
+        )
+
+    async def _latest_event(
+        self, workflow_id: WorkflowID | uuid.UUID
+    ) -> WorkflowEvent | None:
+        statement = (
+            select(WorkflowEvent)
+            .where(
+                WorkflowEvent.workspace_id == self.workspace_id,
+                WorkflowEvent.workflow_id == WorkflowUUID.new(workflow_id),
+            )
+            .order_by(
+                WorkflowEvent.created_at.desc(), WorkflowEvent.surrogate_id.desc()
+            )
+            .limit(1)
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none()
 
     @require_scope("workflow:read")
     async def record_run_viewed(
