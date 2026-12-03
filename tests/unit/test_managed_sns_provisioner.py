@@ -728,6 +728,40 @@ async def test_edit_during_create_topic_does_not_mark_stale_config_ready(
     ]["ArnEquals"] == {"aws:SourceArn": "arn:aws:s3:::bucket-b"}
 
 
+async def test_stale_attempt_policy_landing_after_a_newer_ready_is_reapplied(
+    service: TriggersService,
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+) -> None:
+    """A stale attempt for bucket A can write its policy after a newer attempt
+    already made the row ready for bucket B. The stale attempt cannot mark the
+    row ready, so it sends it back to ``pending`` and the policy is rewritten."""
+    source = await new_source("bucket-a")
+
+    async def _edit_and_newer_attempt_finishes(_arn: str) -> None:
+        fake.on_create_topic = None
+        await service.update_event_source(
+            source.id, EventSourceUpdate(config=_managed(bucket="bucket-b"))
+        )
+        await ManagedSnsProvisioner(fake).provision_source(source.id)
+
+    fake.on_create_topic = _edit_and_newer_attempt_finishes
+    await provisioner.provision_source(source.id)
+    row = await _row(session, source.id)
+    assert row is not None
+    assert row.provisioning_status == PENDING
+
+    await provisioner.provision_source(source.id)
+    row = await _row(session, source.id)
+    assert row is not None
+    assert row.provisioning_status == READY
+    assert orjson.loads(fake.topics[row.config["topic_arn"]].policy or "{}")[
+        "Statement"
+    ][0]["Condition"]["ArnEquals"] == {"aws:SourceArn": "arn:aws:s3:::bucket-b"}
+
+
 async def test_delete_during_create_topic_saves_arn_for_teardown(
     service: TriggersService,
     session: AsyncSession,

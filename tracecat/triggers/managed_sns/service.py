@@ -282,15 +282,25 @@ class ManagedSnsProvisioner:
             await self._record_failure(source, exc, region=region)
             return
 
-        if await self._mark_ready(source, cfg, confirmed_arn):
-            logger.info(
-                "Provisioned managed SNS event source",
-                source_id=str(source.id),
-                workspace_id=str(source.workspace_id),
-                region=region,
-                topic_arn=topic.arn,
-                subscription_confirmed=confirmed_arn is not None,
+        if not await self._mark_ready(source, cfg, confirmed_arn):
+            # Edited meanwhile. A newer attempt may already be ready, and this
+            # attempt's policy may have landed after its policy, so provision
+            # again with the current config.
+            await self._update(
+                source,
+                EventSource.deleted_at.is_(None),
+                EventSource.provisioning_status != _DELETING,
+                values={"provisioning_status": _PENDING, "provisioning_error": None},
             )
+            return
+        logger.info(
+            "Provisioned managed SNS event source",
+            source_id=str(source.id),
+            workspace_id=str(source.workspace_id),
+            region=region,
+            topic_arn=topic.arn,
+            subscription_confirmed=confirmed_arn is not None,
+        )
 
     async def reconcile_ready_source(self, source_id: uuid.UUID) -> None:
         """Recreate a missing topic and re-subscribe a missing subscription.
