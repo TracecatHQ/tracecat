@@ -26,17 +26,12 @@ export interface EventsSidebarRef extends ImperativePanelHandle {
   setActiveTab: (tab: EventsSidebarTabs) => void
   /** Gets the current active tab */
   getActiveTab: () => EventsSidebarTabs
-  /** Sets the open state of the events sidebar */
-  setOpen: (open: boolean) => void
-  /** Gets the open state of the events sidebar */
-  isOpen: () => boolean
 }
 
 export function BuilderSidebarEvents() {
-  const { sidebarRef } = useWorkflowBuilder()
+  const { sidebarRef, isSidebarCollapsed } = useWorkflowBuilder()
   const [activeTab, setActiveTab] =
     useState<EventsSidebarTabs>("workflow-events")
-  const [open, setOpen] = useState(false)
   const resolved = useResolvedLastExecution()
 
   // Set up the ref methods
@@ -44,15 +39,8 @@ export function BuilderSidebarEvents() {
     if (sidebarRef.current) {
       sidebarRef.current.setActiveTab = setActiveTab
       sidebarRef.current.getActiveTab = () => activeTab
-      sidebarRef.current.setOpen = (newOpen: boolean) => {
-        setOpen(newOpen)
-        if (sidebarRef.current?.collapse && sidebarRef.current?.expand) {
-          newOpen ? sidebarRef.current.expand() : sidebarRef.current.collapse()
-        }
-      }
-      sidebarRef.current.isOpen = () => open
     }
-  }, [sidebarRef, activeTab, setOpen, open])
+  }, [sidebarRef, activeTab])
 
   if (resolved.status === "pending") {
     return resolved.node
@@ -62,7 +50,7 @@ export function BuilderSidebarEvents() {
     <BuilderSidebarEventsList
       activeTab={activeTab}
       executionId={resolved.executionId}
-      open={open}
+      open={!isSidebarCollapsed}
     />
   )
 }

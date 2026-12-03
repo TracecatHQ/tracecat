@@ -23,6 +23,8 @@ MAX_ACTIVITY_ITEMS = 500
 """Cap on stored events, and separately on runs, in one activity read."""
 
 # Keys are WorkflowUpdate fields and WorkflowEditDocument sections.
+# Layout-only edits are not activity, so layout maps to no section.
+_IGNORED_WORKFLOW_FIELDS = frozenset({"layout"})
 _WORKFLOW_FIELD_TO_SECTION: dict[str, WorkflowUpdateSection] = {
     "metadata": WorkflowUpdateSection.METADATA,
     "title": WorkflowUpdateSection.METADATA,
@@ -38,7 +40,6 @@ _WORKFLOW_FIELD_TO_SECTION: dict[str, WorkflowUpdateSection] = {
     "expects_order": WorkflowUpdateSection.DEFINITION,
     "returns": WorkflowUpdateSection.DEFINITION,
     "config": WorkflowUpdateSection.DEFINITION,
-    "layout": WorkflowUpdateSection.LAYOUT,
     "schedules": WorkflowUpdateSection.SCHEDULES,
     "case_trigger": WorkflowUpdateSection.CASE_TRIGGER,
 }
@@ -50,7 +51,11 @@ def workflow_update_sections(fields: Iterable[str]) -> set[WorkflowUpdateSection
     Raises:
         KeyError: If a name has no section, so new fields cannot go unrecorded.
     """
-    return {_WORKFLOW_FIELD_TO_SECTION[field] for field in fields}
+    return {
+        _WORKFLOW_FIELD_TO_SECTION[field]
+        for field in fields
+        if field not in _IGNORED_WORKFLOW_FIELDS
+    }
 
 
 class WorkflowEventsService(BaseWorkspaceService):
@@ -81,10 +86,10 @@ class WorkflowEventsService(BaseWorkspaceService):
     ) -> WorkflowEvent | None:
         """Add a ``workflow_updated`` event to the session without committing.
 
-        Layout-only changes are not recorded. Folds into the workflow's latest
-        event when that is the same user's update within the coalesce window.
+        Empty updates are not recorded. Folds into the workflow's latest event
+        when that is the same user's update within the coalesce window.
         """
-        sections = set(changed_sections) - {WorkflowUpdateSection.LAYOUT}
+        sections = set(changed_sections)
         if not sections:
             return None
         if self.role.user_id is not None:

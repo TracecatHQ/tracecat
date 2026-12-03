@@ -551,7 +551,7 @@ export function WorkflowEvents({
                 disabled={!canViewInput}
                 onClick={(e) => {
                   e.stopPropagation()
-                  sidebarRef.current?.setOpen(true)
+                  sidebarRef.current?.expand()
                   sidebarRef.current?.setActiveTab("action-input")
                   setSelectedActionEventRef(actionRef)
                 }}
@@ -563,7 +563,7 @@ export function WorkflowEvents({
                 disabled={!canViewResult}
                 onClick={(e) => {
                   e.stopPropagation()
-                  sidebarRef.current?.setOpen(true)
+                  sidebarRef.current?.expand()
                   sidebarRef.current?.setActiveTab("action-result")
                   setSelectedActionEventRef(actionRef)
                 }}

@@ -9,18 +9,17 @@ const WORKFLOW_ACTIVITY_QUERY_KEY = "workflow-activity"
  * Load a workflow's activity (edits, publishes, run views and runs) from the
  * last 7 days.
  */
-export function useWorkflowActivity(workflowId: string | null | undefined) {
+export function useWorkflowActivity(workflowId: string) {
   const workspaceId = useWorkspaceId()
   const { data, isLoading, error } = useQuery<
     WorkflowActivity,
     TracecatApiError
   >({
-    enabled: !!workflowId,
     queryKey: [WORKFLOW_ACTIVITY_QUERY_KEY, workspaceId, workflowId],
     queryFn: async () =>
       await workflowsGetWorkflowActivity({
         workspaceId,
-        workflowId: workflowId ?? "",
+        workflowId,
       }),
   })
   return {

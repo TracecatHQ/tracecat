@@ -397,10 +397,7 @@ from tracecat.workflow.case_triggers.schemas import (
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
 from tracecat.workflow.events.schemas import WorkflowActivity
-from tracecat.workflow.events.service import (
-    WorkflowEventsService,
-    workflow_update_sections,
-)
+from tracecat.workflow.events.service import workflow_update_sections
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
 from tracecat.workflow.executions.rerun import WorkflowRerunPlan
@@ -2358,10 +2355,14 @@ def _workflow_yaml_update_declared_fields(
 def _try_build_workflow_edit_document(
     workflow: Workflow,
 ) -> WorkflowEditDocument | None:
-    """Build the edit document, or ``None`` when metadata is outside edit bounds."""
+    """Build the edit document, or ``None`` when stored state cannot be rendered.
+
+    Out-of-bounds metadata raises ``WorkflowEditError``; malformed stored action
+    inputs or control flow raise ``ValidationError`` or ``yaml.YAMLError``.
+    """
     try:
         return build_workflow_edit_document(workflow)
-    except WorkflowEditError:
+    except (WorkflowEditError, ValidationError, yaml.YAMLError):
         return None
 
 
@@ -2554,7 +2555,7 @@ async def _apply_workflow_yaml_update(
         if yaml_payload.case_trigger is not None:
             await service.session.refresh(workflow, ["case_trigger"])
     after_document = _try_build_workflow_edit_document(workflow)
-    # Out-of-bounds metadata cannot be diffed; fall back to the declared sections.
+    # Unrenderable stored state cannot be diffed; fall back to the declared sections.
     if before_document is None or after_document is None:
         changed_fields = _workflow_yaml_update_declared_fields(
             update_params, yaml_payload
@@ -2563,7 +2564,7 @@ async def _apply_workflow_yaml_update(
         changed_fields = workflow_edit_document_changed_sections(
             before_document, after_document
         )
-    await WorkflowEventsService(service.session, role=role).record_workflow_updated(
+    await service.events.record_workflow_updated(
         workflow_id, workflow_update_sections(changed_fields)
     )
     await service.session.commit()

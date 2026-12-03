@@ -55188,10 +55188,10 @@ export const $WorkflowUpdate = {
 
 export const $WorkflowUpdateSection = {
   type: "string",
-  enum: ["metadata", "definition", "layout", "schedules", "case_trigger"],
+  enum: ["metadata", "definition", "schedules", "case_trigger"],
   title: "WorkflowUpdateSection",
   description:
-    "Canonical workflow sections reported in audit logs and activity events.",
+    "Workflow sections recorded in ``workflow_updated`` activity events.",
 } as const
 
 export const $WorkflowUpdatedActivity = {

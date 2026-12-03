@@ -1227,8 +1227,8 @@ export function useWorkflowExecution(
 /**
  * Fetch a compact workflow execution, polling while it runs.
  *
- * With `trackView`, the first fetch per mount and run records a run view;
- * polls do not.
+ * With `trackView`, the first successful fetch per run while tracking records a
+ * run view; polls do not. Turning tracking off and on again records a new view.
  */
 export function useCompactWorkflowExecution(
   workflowExecutionId?: string,
@@ -1249,14 +1249,23 @@ export function useCompactWorkflowExecution(
       if (!workflowExecutionId) return null
       const shouldTrackView =
         trackView && trackedExecutionIdRef.current !== workflowExecutionId
+      // Mark before the request so the effect below does not send a duplicate.
       if (shouldTrackView) {
         trackedExecutionIdRef.current = workflowExecutionId
       }
-      return await workflowExecutionsGetWorkflowExecutionCompact({
-        workspaceId,
-        executionId: workflowExecutionId,
-        trackView: shouldTrackView,
-      })
+      try {
+        return await workflowExecutionsGetWorkflowExecutionCompact({
+          workspaceId,
+          executionId: workflowExecutionId,
+          trackView: shouldTrackView,
+        })
+      } catch (error) {
+        // A failed request recorded nothing; let the 404 retry or next fetch track.
+        if (shouldTrackView) {
+          trackedExecutionIdRef.current = null
+        }
+        throw error
+      }
     },
     // Add retry logic for potential 404s when the execution hasn't been fully registered
     retry: (failureCount, error) => error?.status === 404 && failureCount < 10,
@@ -1282,8 +1291,11 @@ export function useCompactWorkflowExecution(
 
   // Cached data skips the fetch when tracking turns on, so fetch once to record it.
   useEffect(() => {
+    if (!trackView) {
+      trackedExecutionIdRef.current = null
+      return
+    }
     if (
-      trackView &&
       workflowExecutionId &&
       trackedExecutionIdRef.current !== workflowExecutionId
     ) {
