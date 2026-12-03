@@ -42,14 +42,32 @@ export function AdminOrganizationsTable() {
   const { appInfo } = useAppInfo()
   const multiTenantEnabled = appInfo?.ee_multi_tenant === true
   const { organizations } = useAdminOrganizations()
-  const { tiers } = useAdminTiers(true)
+  const {
+    tiers,
+    isLoading: tiersLoading,
+    error: tiersError,
+  } = useAdminTiers(true)
   const orgIds = useMemo(
     () => organizations?.map((org) => org.id) ?? [],
     [organizations]
   )
-  const { orgTiers, isLoading: orgTiersLoading } = useAdminOrgTiers(orgIds)
+  const {
+    orgTiers,
+    isLoading: orgTiersLoading,
+    error: orgTiersError,
+  } = useAdminOrgTiers(orgIds)
+
+  const tierDataLoading = orgTiersLoading || tiersLoading
+  const tierDataError = orgTiersError ?? tiersError
+  const tierDataReady = !tierDataLoading && !tierDataError
 
   const summaryByOrgId = useMemo(() => {
+    if (!tierDataReady) {
+      return new Map<
+        string,
+        ReturnType<typeof resolveOrgTierAssignments>["orgSummaries"][number]
+      >()
+    }
     const { orgSummaries } = resolveOrgTierAssignments(
       organizations ?? [],
       orgTiers,
@@ -58,13 +76,15 @@ export function AdminOrganizationsTable() {
     return new Map(
       orgSummaries.map((summary) => [summary.organization.id, summary])
     )
-  }, [organizations, orgTiers, tiers])
+  }, [tierDataReady, organizations, orgTiers, tiers])
 
   const toolbarProps = useMemo<DataTableToolbarProps<OrgRead>>(() => {
-    const tierOptions = (tiers ?? []).map((tier) => ({
-      label: tier.display_name,
-      value: tier.id,
-    }))
+    const tierOptions = tierDataReady
+      ? (tiers ?? []).map((tier) => ({
+          label: tier.display_name,
+          value: tier.id,
+        }))
+      : []
     return {
       filterProps: {
         placeholder: "Filter organizations...",
@@ -75,7 +95,7 @@ export function AdminOrganizationsTable() {
           ? [{ column: "tier", title: "Tier", options: tierOptions }]
           : undefined,
     }
-  }, [tiers])
+  }, [tierDataReady, tiers])
 
   return (
     <>
@@ -124,7 +144,9 @@ export function AdminOrganizationsTable() {
           {
             id: "tier",
             accessorFn: (row) =>
-              summaryByOrgId.get(row.id)?.effectiveTierId ?? "",
+              tierDataReady
+                ? (summaryByOrgId.get(row.id)?.effectiveTierId ?? "")
+                : "",
             filterFn: (row, id, filterValues: string[]) => {
               if (!filterValues || filterValues.length === 0) {
                 return true
@@ -139,10 +161,18 @@ export function AdminOrganizationsTable() {
               />
             ),
             cell: ({ row }) => {
-              if (orgTiersLoading) {
+              if (tierDataLoading) {
                 return (
                   <span className="text-xs text-muted-foreground">
                     Loading...
+                  </span>
+                )
+              }
+
+              if (tierDataError) {
+                return (
+                  <span className="text-xs text-muted-foreground">
+                    Unavailable
                   </span>
                 )
               }

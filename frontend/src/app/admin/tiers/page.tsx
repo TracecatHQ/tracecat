@@ -25,18 +25,35 @@ export default function AdminTiersPage() {
   const orgsPanelRef = useRef<HTMLDivElement | null>(null)
 
   const { tiers, isLoading, error } = useAdminTiers(true)
-  const { organizations, isLoading: orgsLoading } = useAdminOrganizations()
-  const { orgTiers, isLoading: orgTiersLoading } = useAdminOrgTiers()
+  const {
+    organizations,
+    isLoading: orgsLoading,
+    error: orgsError,
+  } = useAdminOrganizations()
+  const {
+    orgTiers,
+    isLoading: orgTiersLoading,
+    error: orgTiersError,
+  } = useAdminOrgTiers()
+
+  const orgsLoadError = orgsError ?? orgTiersError
+  const orgsDataReady = !orgsLoading && !orgTiersLoading && !orgsLoadError
 
   useEffect(() => {
-    if (tierFromUrl) {
-      setSelectedTierId(tierFromUrl)
-    }
+    setSelectedTierId(tierFromUrl)
   }, [tierFromUrl])
 
   const { orgSummaries, orgCountByTierId, overrideOrgCountByTierId } = useMemo(
-    () => resolveOrgTierAssignments(organizations ?? [], orgTiers, tiers ?? []),
-    [organizations, orgTiers, tiers]
+    () =>
+      orgsDataReady
+        ? resolveOrgTierAssignments(organizations ?? [], orgTiers, tiers ?? [])
+        : {
+            orgSummaries: [],
+            orgCountByTierId: new Map<string, number>(),
+            overrideOrgCountByTierId: new Map<string, number>(),
+            defaultTier: null,
+          },
+    [orgsDataReady, organizations, orgTiers, tiers]
   )
 
   function handleSelectTierFromTable(tierId: string) {
@@ -79,8 +96,11 @@ export default function AdminTiersPage() {
           </AlertDescription>
         </Alert>
         <AdminTiersTable
-          orgCountByTierId={orgCountByTierId}
-          overrideOrgCountByTierId={overrideOrgCountByTierId}
+          orgCountByTierId={orgsDataReady ? orgCountByTierId : undefined}
+          overrideOrgCountByTierId={
+            orgsDataReady ? overrideOrgCountByTierId : undefined
+          }
+          orgsUnavailable={Boolean(orgsLoadError)}
           selectedTierId={selectedTierId}
           onSelectTierOrgs={handleSelectTierFromTable}
         />
@@ -88,10 +108,11 @@ export default function AdminTiersPage() {
           <AdminTierOrganizationsPanel
             tiers={tiers ?? []}
             orgSummaries={orgSummaries}
-            orgCountByTierId={orgCountByTierId}
+            orgCountByTierId={orgsDataReady ? orgCountByTierId : undefined}
             selectedTierId={selectedTierId}
             onSelectTier={setSelectedTierId}
             isLoading={orgsLoading || orgTiersLoading}
+            error={orgsLoadError}
           />
         </div>
       </div>

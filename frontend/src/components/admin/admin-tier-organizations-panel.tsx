@@ -14,10 +14,11 @@ import { cn } from "@/lib/utils"
 export interface AdminTierOrganizationsPanelProps {
   tiers: readonly TierRead[]
   orgSummaries: readonly OrgTierSummary[]
-  orgCountByTierId: ReadonlyMap<string, number>
+  orgCountByTierId?: ReadonlyMap<string, number>
   selectedTierId: string | null
   onSelectTier: (tierId: string) => void
   isLoading?: boolean
+  error?: Error | null
 }
 
 /** Split panel for browsing organizations by tier and searching across all tiers. */
@@ -28,6 +29,7 @@ export function AdminTierOrganizationsPanel({
   selectedTierId,
   onSelectTier,
   isLoading = false,
+  error = null,
 }: AdminTierOrganizationsPanelProps) {
   const [searchQuery, setSearchQuery] = useState("")
   const [activeOrgId, setActiveOrgId] = useState<string | null>(null)
@@ -63,11 +65,12 @@ export function AdminTierOrganizationsPanel({
     )
   }, [isSearching, normalizedQuery, orgSummaries, effectiveSelectedTierId])
 
-  const rightHeading = isSearching
-    ? "Search results in all tiers"
-    : selectedTier
-      ? `Organizations on ${selectedTier.display_name}`
-      : "Organizations"
+  let rightHeading = "Organizations"
+  if (isSearching) {
+    rightHeading = "Search results in all tiers"
+  } else if (selectedTier) {
+    rightHeading = `Organizations on ${selectedTier.display_name}`
+  }
 
   return (
     <section className="space-y-4">
@@ -91,10 +94,15 @@ export function AdminTierOrganizationsPanel({
           ) : (
             <div className="space-y-1.5">
               {tiers.map((tier) => {
-                const count = orgCountByTierId.get(tier.id) ?? 0
+                const count = orgCountByTierId
+                  ? (orgCountByTierId.get(tier.id) ?? 0)
+                  : undefined
                 const isPressed =
                   !isSearching && tier.id === effectiveSelectedTierId
-                const orgNoun = count === 1 ? "org" : "orgs"
+                let countLabel = "—"
+                if (count !== undefined) {
+                  countLabel = `${count} ${count === 1 ? "org" : "orgs"}`
+                }
 
                 return (
                   <button
@@ -139,7 +147,7 @@ export function AdminTierOrganizationsPanel({
                       ) : null}
                     </span>
                     <span className="shrink-0 tabular-nums text-muted-foreground">
-                      {count} {orgNoun}
+                      {countLabel}
                     </span>
                   </button>
                 )
@@ -153,7 +161,7 @@ export function AdminTierOrganizationsPanel({
             <h4 className="text-xs font-medium text-muted-foreground">
               {rightHeading}
             </h4>
-            {!isLoading ? (
+            {!isLoading && !error ? (
               <span className="text-xs tabular-nums text-muted-foreground">
                 {visibleOrgs.length}{" "}
                 {visibleOrgs.length === 1 ? "organization" : "organizations"}
@@ -187,6 +195,10 @@ export function AdminTierOrganizationsPanel({
           {isLoading ? (
             <p className="py-4 text-xs text-muted-foreground">
               Loading organizations...
+            </p>
+          ) : error ? (
+            <p className="py-4 text-xs text-destructive" role="alert">
+              Failed to load organizations. Refresh the page to try again.
             </p>
           ) : visibleOrgs.length === 0 ? (
             <p className="py-4 text-xs text-muted-foreground">

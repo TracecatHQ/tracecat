@@ -1,6 +1,11 @@
 "use client"
 
-import { DotsHorizontalIcon } from "@radix-ui/react-icons"
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CaretSortIcon,
+  DotsHorizontalIcon,
+} from "@radix-ui/react-icons"
 import { AlertTriangleIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import type { TierRead } from "@/client"
@@ -51,10 +56,35 @@ import {
 import { formatTierLimit } from "@/lib/tier-limits"
 import { cn } from "@/lib/utils"
 
+type TierSortKey =
+  | "display_name"
+  | "orgs"
+  | "max_concurrent_actions"
+  | "max_concurrent_tool_calls"
+  | "max_concurrent_agent_turns"
+  | "max_action_executions_per_workflow"
+  | "api_rate_limit"
+  | "features"
+
+type TierSortState = {
+  key: TierSortKey
+  direction: "asc" | "desc"
+} | null
+
+function compareNullableLimit(
+  a: number | null | undefined,
+  b: number | null | undefined
+): number {
+  const numA = a ?? Number.POSITIVE_INFINITY
+  const numB = b ?? Number.POSITIVE_INFINITY
+  return numA - numB
+}
+
 /** Props for the admin tiers table. */
 export interface AdminTiersTableProps {
   orgCountByTierId?: ReadonlyMap<string, number>
   overrideOrgCountByTierId?: ReadonlyMap<string, number>
+  orgsUnavailable?: boolean
   selectedTierId?: string | null
   onSelectTierOrgs?: (tierId: string) => void
 }
@@ -63,10 +93,12 @@ export interface AdminTiersTableProps {
 export function AdminTiersTable({
   orgCountByTierId,
   overrideOrgCountByTierId,
+  orgsUnavailable = false,
   selectedTierId,
   onSelectTierOrgs,
 }: AdminTiersTableProps) {
   const [filterText, setFilterText] = useState("")
+  const [sortState, setSortState] = useState<TierSortState>(null)
   const [editTierId, setEditTierId] = useState<string | null>(null)
   const [selectedTier, setSelectedTier] = useState<TierRead | null>(null)
   const { tiers, deleteTier } = useAdminTiers()
@@ -75,16 +107,77 @@ export function AdminTiersTable({
   const showConcurrencyOffBanner =
     hasFeatureData && !isFeatureEnabled("workflow-concurrency-limits")
 
+  function handleToggleSort(key: TierSortKey) {
+    setSortState((prev) => {
+      if (!prev || prev.key !== key) {
+        return { key, direction: "asc" }
+      }
+      if (prev.direction === "asc") {
+        return { key, direction: "desc" }
+      }
+      return null
+    })
+  }
+
   const filteredTiers = useMemo(() => {
     const list = tiers ?? []
     const query = filterText.trim().toLowerCase()
-    if (!query) {
-      return list
+    const matching = query
+      ? list.filter((tier) => tier.display_name.toLowerCase().includes(query))
+      : list
+
+    if (!sortState) {
+      return matching
     }
-    return list.filter((tier) =>
-      tier.display_name.toLowerCase().includes(query)
-    )
-  }, [tiers, filterText])
+
+    const factor = sortState.direction === "asc" ? 1 : -1
+    return [...matching].sort((a, b) => {
+      let cmp = 0
+      switch (sortState.key) {
+        case "display_name":
+          cmp = a.display_name.localeCompare(b.display_name)
+          break
+        case "orgs":
+          cmp =
+            (orgCountByTierId?.get(a.id) ?? 0) -
+            (orgCountByTierId?.get(b.id) ?? 0)
+          break
+        case "max_concurrent_actions":
+          cmp = compareNullableLimit(
+            a.max_concurrent_actions,
+            b.max_concurrent_actions
+          )
+          break
+        case "max_concurrent_tool_calls":
+          cmp = compareNullableLimit(
+            a.max_concurrent_tool_calls,
+            b.max_concurrent_tool_calls
+          )
+          break
+        case "max_concurrent_agent_turns":
+          cmp = compareNullableLimit(
+            a.max_concurrent_agent_turns,
+            b.max_concurrent_agent_turns
+          )
+          break
+        case "max_action_executions_per_workflow":
+          cmp = compareNullableLimit(
+            a.max_action_executions_per_workflow,
+            b.max_action_executions_per_workflow
+          )
+          break
+        case "api_rate_limit":
+          cmp = compareNullableLimit(a.api_rate_limit, b.api_rate_limit)
+          break
+        case "features":
+          cmp =
+            getEnabledTierEntitlements(a).length -
+            getEnabledTierEntitlements(b).length
+          break
+      }
+      return cmp * factor
+    })
+  }, [tiers, filterText, sortState, orgCountByTierId])
 
   async function handleDeleteTier() {
     if (!selectedTier) {
@@ -118,11 +211,12 @@ export function AdminTiersTable({
             Concurrency limits are off for this deployment
           </AlertTitle>
           <AlertDescription>
-            Values below are saved but not enforced until the{" "}
+            Concurrency and per-run values below are saved but not enforced
+            until the{" "}
             <code className="rounded bg-amber-100/80 px-1 py-0.5 font-mono text-xs text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
               workflow-concurrency-limits
             </code>{" "}
-            flag is on.
+            flag is on. API rate limits remain enforced.
           </AlertDescription>
         </Alert>
       ) : null}
@@ -149,10 +243,20 @@ export function AdminTiersTable({
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead rowSpan={2} className="text-xs whitespace-nowrap">
-                  Tier
+                  <SortableHeaderButton
+                    label="Tier"
+                    sortKey="display_name"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
                 <TableHead rowSpan={2} className="text-xs whitespace-nowrap">
-                  Orgs
+                  <SortableHeaderButton
+                    label="Orgs"
+                    sortKey="orgs"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
                 <TableHead
                   colSpan={3}
@@ -170,7 +274,12 @@ export function AdminTiersTable({
                   rowSpan={2}
                   className="border-l border-border text-xs whitespace-nowrap"
                 >
-                  Features
+                  <SortableHeaderButton
+                    label="Features"
+                    sortKey="features"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
                 <TableHead rowSpan={2} className="w-10 text-right">
                   <span className="sr-only">Actions</span>
@@ -178,19 +287,44 @@ export function AdminTiersTable({
               </TableRow>
               <TableRow className="hover:bg-transparent">
                 <TableHead className="border-l border-border text-xs whitespace-nowrap">
-                  Actions
+                  <SortableHeaderButton
+                    label="Actions"
+                    sortKey="max_concurrent_actions"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
                 <TableHead className="text-xs whitespace-nowrap">
-                  Tool calls
+                  <SortableHeaderButton
+                    label="Tool calls"
+                    sortKey="max_concurrent_tool_calls"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
                 <TableHead className="text-xs whitespace-nowrap">
-                  Agent turns
+                  <SortableHeaderButton
+                    label="Agent turns"
+                    sortKey="max_concurrent_agent_turns"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
                 <TableHead className="border-l border-border text-xs whitespace-nowrap">
-                  Actions per run
+                  <SortableHeaderButton
+                    label="Actions per run"
+                    sortKey="max_action_executions_per_workflow"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
                 <TableHead className="border-l border-border text-xs whitespace-nowrap">
-                  Requests/s
+                  <SortableHeaderButton
+                    label="Requests/s"
+                    sortKey="api_rate_limit"
+                    sortState={sortState}
+                    onSort={handleToggleSort}
+                  />
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -206,9 +340,14 @@ export function AdminTiersTable({
                 </TableRow>
               ) : (
                 filteredTiers.map((tier) => {
-                  const orgCount = orgCountByTierId?.get(tier.id) ?? 0
-                  const overrideOrgCount =
-                    overrideOrgCountByTierId?.get(tier.id) ?? 0
+                  const hasOrgCounts =
+                    !orgsUnavailable && orgCountByTierId !== undefined
+                  const orgCount = hasOrgCounts
+                    ? (orgCountByTierId.get(tier.id) ?? 0)
+                    : null
+                  const overrideOrgCount = hasOrgCounts
+                    ? (overrideOrgCountByTierId?.get(tier.id) ?? 0)
+                    : 0
                   const isSelected = selectedTierId === tier.id
 
                   return (
@@ -247,7 +386,9 @@ export function AdminTiersTable({
                         </div>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                        {onSelectTierOrgs ? (
+                        {orgCount === null ? (
+                          <span className="text-muted-foreground">—</span>
+                        ) : onSelectTierOrgs ? (
                           <button
                             type="button"
                             className="inline-flex items-center gap-1 rounded-sm text-left hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
@@ -369,7 +510,11 @@ export function AdminTiersTable({
       {editTierId ? (
         <AdminTierEditDialog
           tierId={editTierId}
-          orgCount={orgCountByTierId?.get(editTierId)}
+          orgCount={
+            !orgsUnavailable && orgCountByTierId
+              ? (orgCountByTierId.get(editTierId) ?? 0)
+              : undefined
+          }
           open
           onOpenChange={(isOpen) => {
             if (!isOpen) {
@@ -379,6 +524,37 @@ export function AdminTiersTable({
         />
       ) : null}
     </div>
+  )
+}
+
+function SortableHeaderButton({
+  label,
+  sortKey,
+  sortState,
+  onSort,
+}: {
+  label: string
+  sortKey: TierSortKey
+  sortState: TierSortState
+  onSort: (key: TierSortKey) => void
+}) {
+  const isActive = sortState?.key === sortKey
+  let icon = <CaretSortIcon className="size-3.5 text-muted-foreground/70" />
+  if (isActive && sortState.direction === "asc") {
+    icon = <ArrowUpIcon className="size-3 text-foreground" />
+  } else if (isActive && sortState.direction === "desc") {
+    icon = <ArrowDownIcon className="size-3 text-foreground" />
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(sortKey)}
+      className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <span>{label}</span>
+      {icon}
+    </button>
   )
 }
 

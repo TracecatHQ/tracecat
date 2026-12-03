@@ -6,6 +6,7 @@ import { useForm, useWatch } from "react-hook-form"
 import { z } from "zod"
 import {
   buildTierLimitsFormValue,
+  limitEntrySchema,
   serializeTierLimitsFormValue,
   TierEntitlementsFormSection,
   TierLimitsFormSections,
@@ -45,6 +46,7 @@ import {
 
 const editTierFormSchema = tierBaseFormSchema.extend({
   is_active: z.boolean(),
+  legacy_max_concurrent_workflows: limitEntrySchema,
 })
 
 type EditTierFormValues = z.infer<typeof editTierFormSchema>
@@ -88,9 +90,12 @@ export function AdminTierEditDialog({
       is_default: false,
       is_active: true,
       limits: buildTierLimitsFormValue(),
+      legacy_max_concurrent_workflows: { unlimited: true, value: "" },
       entitlements: withDefaultTierEntitlements(),
     },
   })
+
+  const showLegacyWorkflowLimit = tier?.max_concurrent_workflows != null
 
   useEffect(() => {
     if (tier && dialogOpen) {
@@ -100,6 +105,13 @@ export function AdminTierEditDialog({
         is_default: tier.is_default,
         is_active: tier.is_active,
         limits: buildTierLimitsFormValue(tier),
+        legacy_max_concurrent_workflows: {
+          unlimited: tier.max_concurrent_workflows == null,
+          value:
+            tier.max_concurrent_workflows == null
+              ? ""
+              : String(tier.max_concurrent_workflows),
+        },
         entitlements: withDefaultTierEntitlements(tier.entitlements),
       })
     }
@@ -123,6 +135,9 @@ export function AdminTierEditDialog({
         tier.max_action_executions_per_workflow,
       api_rate_limit: tier.api_rate_limit,
       api_burst_capacity: tier.api_burst_capacity,
+      ...(tier.max_concurrent_workflows != null
+        ? { max_concurrent_workflows: tier.max_concurrent_workflows }
+        : {}),
       entitlements: withDefaultTierEntitlements(tier.entitlements),
     }
   }, [tier])
@@ -132,7 +147,7 @@ export function AdminTierEditDialog({
     if (!limits) {
       return false
     }
-    return TIER_LIMIT_FIELDS.some((field) => {
+    const anyStandardInvalid = TIER_LIMIT_FIELDS.some((field) => {
       const entry = limits[field.key]
       return (
         entry !== undefined &&
@@ -140,16 +155,41 @@ export function AdminTierEditDialog({
         parsePositiveInteger(entry.value ?? "") === null
       )
     })
-  }, [watchedValues.limits])
+    if (anyStandardInvalid) {
+      return true
+    }
+    if (showLegacyWorkflowLimit) {
+      const legacy = watchedValues.legacy_max_concurrent_workflows
+      if (
+        legacy !== undefined &&
+        !legacy.unlimited &&
+        parsePositiveInteger(legacy.value ?? "") === null
+      ) {
+        return true
+      }
+    }
+    return false
+  }, [
+    watchedValues.limits,
+    watchedValues.legacy_max_concurrent_workflows,
+    showLegacyWorkflowLimit,
+  ])
 
   const changes = useMemo(() => {
-    if (!initialSnapshot || !watchedValues.limits) {
+    if (!initialSnapshot || !watchedValues.limits || hasInvalidLimit) {
       return []
     }
     const serializedLimits = serializeTierLimitsFormValue(
       watchedValues.limits as EditTierFormValues["limits"]
     )
     const parsedSortOrder = Number(watchedValues.sort_order)
+    const legacyEntry = watchedValues.legacy_max_concurrent_workflows
+    const serializedLegacyWorkflows =
+      showLegacyWorkflowLimit && legacyEntry
+        ? legacyEntry.unlimited
+          ? null
+          : parsePositiveInteger(legacyEntry.value ?? "")
+        : undefined
     const currentSnapshot: TierEditableSnapshot = {
       display_name: (watchedValues.display_name ?? "").trim(),
       sort_order: Number.isNaN(parsedSortOrder)
@@ -158,14 +198,27 @@ export function AdminTierEditDialog({
       is_default: watchedValues.is_default ?? initialSnapshot.is_default,
       is_active: watchedValues.is_active ?? initialSnapshot.is_active,
       ...serializedLimits,
+      ...(showLegacyWorkflowLimit
+        ? { max_concurrent_workflows: serializedLegacyWorkflows ?? null }
+        : {}),
       entitlements: withDefaultTierEntitlements(watchedValues.entitlements),
     }
     return computeTierChanges(initialSnapshot, currentSnapshot)
-  }, [initialSnapshot, watchedValues])
+  }, [initialSnapshot, watchedValues, hasInvalidLimit, showLegacyWorkflowLimit])
 
   async function onSubmit(values: EditTierFormValues) {
     try {
       const limits = serializeTierLimitsFormValue(values.limits)
+      const legacyWorkflowsPayload = showLegacyWorkflowLimit
+        ? {
+            max_concurrent_workflows: values.legacy_max_concurrent_workflows
+              .unlimited
+              ? null
+              : parsePositiveInteger(
+                  values.legacy_max_concurrent_workflows.value
+                ),
+          }
+        : {}
       await updateTier({
         display_name: values.display_name,
         max_action_executions_per_workflow:
@@ -175,6 +228,7 @@ export function AdminTierEditDialog({
         max_concurrent_agent_turns: limits.max_concurrent_agent_turns,
         api_rate_limit: limits.api_rate_limit,
         api_burst_capacity: limits.api_burst_capacity,
+        ...legacyWorkflowsPayload,
         entitlements: values.entitlements,
         is_default: values.is_default,
         is_active: values.is_active,
@@ -301,6 +355,7 @@ export function AdminTierEditDialog({
                 <TierLimitsFormSections
                   control={form.control}
                   idPrefix="edit-tier"
+                  showLegacyWorkflowLimit={showLegacyWorkflowLimit}
                 />
                 <TierEntitlementsFormSection control={form.control} />
               </DialogBody>
@@ -309,38 +364,7 @@ export function AdminTierEditDialog({
                   className="min-w-0 flex-1 text-xs text-muted-foreground"
                   aria-live="polite"
                 >
-                  {changes.length === 0 ? (
-                    hasInvalidLimit ? (
-                      "Enter a whole number of 1 or more for each limited field."
-                    ) : (
-                      "No changes."
-                    )
-                  ) : (
-                    <span className="leading-relaxed">
-                      {changes.map((change, index) => (
-                        <Fragment key={change.key}>
-                          {index > 0 ? " · " : null}
-                          <span>
-                            {change.label}:{" "}
-                            <del className="text-muted-foreground/70">
-                              {change.from}
-                            </del>{" "}
-                            →{" "}
-                            <strong className="font-medium text-foreground">
-                              {change.to}
-                            </strong>
-                          </span>
-                        </Fragment>
-                      ))}
-                      {orgCount !== undefined && orgCount > 0 ? (
-                        <span>
-                          {" "}
-                          · applies to {orgCount}{" "}
-                          {orgCount === 1 ? "organization" : "organizations"}
-                        </span>
-                      ) : null}
-                    </span>
-                  )}
+                  {renderEditFooterStatus(changes, hasInvalidLimit, orgCount)}
                 </div>
                 <Button
                   size="sm"
@@ -357,6 +381,40 @@ export function AdminTierEditDialog({
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function renderEditFooterStatus(
+  changes: ReturnType<typeof computeTierChanges>,
+  hasInvalidLimit: boolean,
+  orgCount: number | undefined
+): React.ReactNode {
+  if (hasInvalidLimit) {
+    return "Enter a whole number of 1 or more for each limited field."
+  }
+  if (changes.length === 0) {
+    return "No changes."
+  }
+  return (
+    <span className="leading-relaxed">
+      {changes.map((change, index) => (
+        <Fragment key={change.key}>
+          {index > 0 ? " · " : null}
+          <span>
+            {change.label}:{" "}
+            <del className="text-muted-foreground/70">{change.from}</del> →{" "}
+            <strong className="font-medium text-foreground">{change.to}</strong>
+          </span>
+        </Fragment>
+      ))}
+      {orgCount !== undefined && orgCount > 0 ? (
+        <span>
+          {" "}
+          · applies to {orgCount}{" "}
+          {orgCount === 1 ? "organization" : "organizations"}
+        </span>
+      ) : null}
+    </span>
   )
 }
 

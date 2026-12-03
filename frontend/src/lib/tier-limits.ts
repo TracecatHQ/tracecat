@@ -137,6 +137,7 @@ export type TierEditableSnapshot = {
   max_action_executions_per_workflow: number | null
   api_rate_limit: number | null
   api_burst_capacity: number | null
+  max_concurrent_workflows?: number | null
   entitlements: TierEntitlementsFormValue
 }
 
@@ -300,6 +301,19 @@ export function computeTierChanges(
         to: formatTierLimit(nextVal),
       })
     }
+  }
+
+  if (
+    initial.max_concurrent_workflows !== undefined &&
+    current.max_concurrent_workflows !== undefined &&
+    initial.max_concurrent_workflows !== current.max_concurrent_workflows
+  ) {
+    changes.push({
+      key: "max_concurrent_workflows",
+      label: "Workflows (legacy)",
+      from: formatTierLimit(initial.max_concurrent_workflows),
+      to: formatTierLimit(current.max_concurrent_workflows),
+    })
   }
 
   const addedFeatures: string[] = []

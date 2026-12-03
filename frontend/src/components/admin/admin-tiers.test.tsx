@@ -166,6 +166,9 @@ describe("AdminTiersTable", () => {
       await screen.findByText("Concurrency limits are off for this deployment")
     ).toBeInTheDocument()
     expect(screen.getByText("workflow-concurrency-limits")).toBeInTheDocument()
+    expect(
+      screen.getByText(/API rate limits remain enforced/i)
+    ).toBeInTheDocument()
 
     const enterpriseRow = screen.getByText("Enterprise").closest("tr")
     expect(enterpriseRow).not.toBeNull()
@@ -203,6 +206,29 @@ describe("AdminTiersTable", () => {
       screen.queryByText("Concurrency limits are off for this deployment")
     ).not.toBeInTheDocument()
   })
+
+  it("sorts rows by clickable column headers and shows dash when org counts are unavailable", async () => {
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER, STARTER_TIER])
+    api.getFeatureFlags.mockResolvedValue({
+      enabled_features: ["workflow-concurrency-limits"],
+    })
+
+    renderWithQuery(<AdminTiersTable orgsUnavailable />)
+
+    await screen.findByText("Enterprise")
+    expect(screen.getAllByText("—")).toHaveLength(2)
+
+    const actionsHeader = screen.getByRole("button", { name: "Actions" })
+    await userEvent.click(actionsHeader)
+    const rowsAsc = screen.getAllByRole("row").slice(2)
+    expect(within(rowsAsc[0]).getByText("Starter")).toBeInTheDocument()
+    expect(within(rowsAsc[1]).getByText("Enterprise")).toBeInTheDocument()
+
+    await userEvent.click(actionsHeader)
+    const rowsDesc = screen.getAllByRole("row").slice(2)
+    expect(within(rowsDesc[0]).getByText("Enterprise")).toBeInTheDocument()
+    expect(within(rowsDesc[1]).getByText("Starter")).toBeInTheDocument()
+  })
 })
 
 describe("AdminTierEditDialog", () => {
@@ -224,10 +250,19 @@ describe("AdminTierEditDialog", () => {
     ).toBeInTheDocument()
     expect(screen.getByText("No changes.")).toBeInTheDocument()
 
-    // Reject 0 on tool calls
+    // Reject 0 on tool calls and suppress misleading "-> Unlimited" summary
     const toolCallsInput = screen.getByLabelText("Concurrent tool calls")
+    expect(toolCallsInput).toHaveAccessibleDescription(
+      "Tool calls agents make at the same time."
+    )
     await userEvent.clear(toolCallsInput)
     await userEvent.type(toolCallsInput, "0")
+    expect(screen.queryByText(/→ Unlimited/)).not.toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "Enter a whole number of 1 or more for each limited field."
+      )
+    ).toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
     expect(
       await screen.findByText(
@@ -263,6 +298,40 @@ describe("AdminTierEditDialog", () => {
           max_action_executions_per_workflow: 50000,
           api_rate_limit: 100,
           api_burst_capacity: 200,
+        }),
+      })
+    )
+  })
+
+  it("displays and allows clearing a legacy max_concurrent_workflows value when present", async () => {
+    const legacyTier: TierRead = {
+      ...ENTERPRISE_TIER,
+      max_concurrent_workflows: 25,
+    }
+    api.getTier.mockResolvedValue(legacyTier)
+    api.updateTier.mockResolvedValue({
+      ...legacyTier,
+      max_concurrent_workflows: null,
+    })
+
+    renderWithQuery(<AdminTierEditDialog tierId={legacyTier.id} open />)
+
+    expect(
+      await screen.findByLabelText("Concurrent workflows (legacy)")
+    ).toHaveValue(25)
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Unlimited workflows (legacy)" })
+    )
+    expect(
+      screen.getByLabelText("Concurrent workflows (legacy)")
+    ).toBeDisabled()
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }))
+
+    await waitFor(() =>
+      expect(api.updateTier).toHaveBeenCalledWith({
+        tierId: legacyTier.id,
+        requestBody: expect.objectContaining({
+          max_concurrent_workflows: null,
         }),
       })
     )
@@ -400,6 +469,37 @@ describe("AdminOrgTierDialog", () => {
       })
     )
   })
+
+  it("keeps unsaved override edits when queries refresh while the dialog is open", async () => {
+    api.getOrg.mockResolvedValue(ORG_ALPHA)
+    api.getOrgTier.mockResolvedValue(ORG_ALPHA_TIER)
+    api.listTiers.mockResolvedValue([ENTERPRISE_TIER, STARTER_TIER])
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <AdminOrgTierDialog orgId={ORG_ALPHA.id} open />
+      </QueryClientProvider>
+    )
+
+    const actionsOverride = await screen.findByLabelText(
+      "Concurrent actions override"
+    )
+    await userEvent.clear(actionsOverride)
+    await userEvent.type(actionsOverride, "99")
+
+    api.getOrgTier.mockResolvedValue({
+      ...ORG_ALPHA_TIER,
+      max_concurrent_actions: 60,
+    })
+    await client.invalidateQueries({
+      queryKey: ["admin", "organizations", ORG_ALPHA.id, "tier"],
+    })
+
+    expect(screen.getByLabelText("Concurrent actions override")).toHaveValue(99)
+  })
 })
 
 describe("AdminTierOrganizationsPanel", () => {
@@ -452,5 +552,24 @@ describe("AdminTierOrganizationsPanel", () => {
         "No organization matches. Check the spelling, or clear the search to browse by tier."
       )
     ).toBeInTheDocument()
+  })
+
+  it("surfaces organization query errors instead of rendering an empty list", () => {
+    renderWithQuery(
+      <AdminTierOrganizationsPanel
+        tiers={[ENTERPRISE_TIER]}
+        orgSummaries={[]}
+        selectedTierId={ENTERPRISE_TIER.id}
+        onSelectTier={jest.fn()}
+        error={new Error("Request failed")}
+      />
+    )
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Failed to load organizations."
+    )
+    expect(
+      screen.queryByText("No organizations on this tier.")
+    ).not.toBeInTheDocument()
   })
 })

@@ -6,6 +6,7 @@ import { z } from "zod"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -26,7 +27,8 @@ import {
   type TierLimitKey,
 } from "@/lib/tier-limits"
 
-const limitEntrySchema = z
+/** Zod schema for one numeric limit entry with an explicit Unlimited switch. */
+export const limitEntrySchema = z
   .object({
     unlimited: z.boolean(),
     value: z.string(),
@@ -110,7 +112,15 @@ export function serializeTierLimitsFormValue(
 /** Grouped tier limit sections with explicit Unlimited switches. */
 export function TierLimitsFormSections<
   TFormValues extends TierSectionsFormValues,
->({ control, idPrefix }: { control: Control<TFormValues>; idPrefix: string }) {
+>({
+  control,
+  idPrefix,
+  showLegacyWorkflowLimit = false,
+}: {
+  control: Control<TFormValues>
+  idPrefix: string
+  showLegacyWorkflowLimit?: boolean
+}) {
   return (
     <>
       {TIER_LIMIT_GROUPS.map((group) => (
@@ -120,85 +130,119 @@ export function TierLimitsFormSections<
             <p className="text-xs text-muted-foreground">{group.description}</p>
           </div>
           <div className="space-y-2.5">
-            {group.fields.map((field) => {
-              const name = `limits.${field.key}` as FieldPath<TFormValues>
-              const inputId = `${idPrefix}-${field.key}`
-              const switchId = `${idPrefix}-${field.key}-unlimited`
-
-              return (
-                <FormField
-                  key={field.key}
-                  control={control}
-                  name={name}
-                  render={({ field: rhfField }) => {
-                    const entry = rhfField.value as TierLimitEntryValue
-                    return (
-                      <FormItem className="space-y-1">
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_116px_104px] sm:items-center sm:gap-3">
-                          <div className="min-w-0">
-                            <FormLabel
-                              htmlFor={inputId}
-                              className="text-xs font-medium"
-                            >
-                              {field.label}
-                            </FormLabel>
-                            <p className="text-xs text-muted-foreground">
-                              {field.description}
-                            </p>
-                          </div>
-                          <FormControl>
-                            <Input
-                              id={inputId}
-                              type="number"
-                              min={1}
-                              step={1}
-                              inputMode="numeric"
-                              aria-label={field.inputAriaLabel}
-                              disabled={entry.unlimited}
-                              placeholder={entry.unlimited ? "Unlimited" : ""}
-                              value={entry.unlimited ? "" : entry.value}
-                              className="h-8 text-xs tabular-nums focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                              onChange={(event) => {
-                                rhfField.onChange({
-                                  unlimited: false,
-                                  value: event.target.value,
-                                })
-                              }}
-                              onBlur={rhfField.onBlur}
-                            />
-                          </FormControl>
-                          <div className="flex items-center gap-2">
-                            <Switch
-                              id={switchId}
-                              size="sm"
-                              checked={entry.unlimited}
-                              aria-label={`Unlimited ${field.label.toLowerCase()}`}
-                              onCheckedChange={(checked) => {
-                                rhfField.onChange({
-                                  unlimited: checked,
-                                  value: entry.value,
-                                })
-                              }}
-                            />
-                            <Label
-                              htmlFor={switchId}
-                              className="cursor-pointer text-xs font-normal text-muted-foreground"
-                            >
-                              Unlimited
-                            </Label>
-                          </div>
-                        </div>
-                        <FormMessage className="text-xs" />
-                      </FormItem>
-                    )
-                  }}
-                />
-              )
-            })}
+            {group.fields.map((field) => (
+              <TierLimitFieldRow
+                key={field.key}
+                control={control}
+                name={`limits.${field.key}` as FieldPath<TFormValues>}
+                inputId={`${idPrefix}-${field.key}`}
+                switchId={`${idPrefix}-${field.key}-unlimited`}
+                label={field.label}
+                description={field.description}
+                inputAriaLabel={field.inputAriaLabel}
+              />
+            ))}
+            {group.id === "concurrency" && showLegacyWorkflowLimit ? (
+              <TierLimitFieldRow
+                control={control}
+                name={
+                  "legacy_max_concurrent_workflows" as FieldPath<TFormValues>
+                }
+                inputId={`${idPrefix}-max_concurrent_workflows`}
+                switchId={`${idPrefix}-max_concurrent_workflows-unlimited`}
+                label="Workflows (legacy)"
+                description="Legacy workflow cap retained from earlier configuration. Set Unlimited to clear."
+                inputAriaLabel="Concurrent workflows (legacy)"
+              />
+            ) : null}
           </div>
         </section>
       ))}
     </>
+  )
+}
+
+function TierLimitFieldRow<TFormValues extends TierSectionsFormValues>({
+  control,
+  name,
+  inputId,
+  switchId,
+  label,
+  description,
+  inputAriaLabel,
+}: {
+  control: Control<TFormValues>
+  name: FieldPath<TFormValues>
+  inputId: string
+  switchId: string
+  label: string
+  description: string
+  inputAriaLabel: string
+}) {
+  return (
+    <FormField
+      control={control}
+      name={name}
+      render={({ field: rhfField }) => {
+        const entry = rhfField.value as TierLimitEntryValue
+        return (
+          <FormItem className="space-y-1">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_116px_104px] sm:items-center sm:gap-3">
+              <div className="min-w-0">
+                <FormLabel htmlFor={inputId} className="text-xs font-medium">
+                  {label}
+                </FormLabel>
+                <FormDescription className="text-xs">
+                  {description}
+                </FormDescription>
+              </div>
+              <FormControl>
+                <Input
+                  id={inputId}
+                  type="number"
+                  min={1}
+                  step={1}
+                  inputMode="numeric"
+                  aria-label={inputAriaLabel}
+                  disabled={entry.unlimited}
+                  placeholder={entry.unlimited ? "Unlimited" : ""}
+                  value={entry.unlimited ? "" : entry.value}
+                  className="h-8 text-xs tabular-nums focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  onChange={(event) => {
+                    rhfField.onChange({
+                      unlimited: false,
+                      value: event.target.value,
+                    })
+                  }}
+                  onBlur={rhfField.onBlur}
+                />
+              </FormControl>
+              <div className="flex items-center gap-2">
+                <Switch
+                  id={switchId}
+                  size="sm"
+                  checked={entry.unlimited}
+                  aria-label={`Unlimited ${label.toLowerCase()}`}
+                  onCheckedChange={(checked) => {
+                    rhfField.onChange({
+                      unlimited: checked,
+                      value: entry.value,
+                    })
+                  }}
+                />
+                <Label
+                  htmlFor={switchId}
+                  className="cursor-pointer text-xs font-normal text-muted-foreground"
+                >
+                  Unlimited
+                </Label>
+              </div>
+            </div>
+            <FormMessage className="text-xs" />
+          </FormItem>
+        )
+      }}
+    />
   )
 }
 

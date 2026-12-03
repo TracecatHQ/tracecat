@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { OrganizationTierUpdate, TierRead } from "@/client"
 import { Button } from "@/components/ui/button"
 import {
@@ -132,12 +132,24 @@ export function AdminOrgTierDialog({
   )
   const [validationError, setValidationError] = useState<string | null>(null)
 
+  const initializedOrgRef = useRef<string | null>(null)
+
   const { organization } = useAdminOrganization(orgId, dialogOpen)
-  const { orgTier, isLoading, updateOrgTier, updatePending } = useAdminOrgTier(
-    orgId,
-    dialogOpen
-  )
-  const { tiers } = useAdminTiers(true, dialogOpen)
+  const {
+    orgTier,
+    isLoading: orgTierLoading,
+    error: orgTierError,
+    updateOrgTier,
+    updatePending,
+  } = useAdminOrgTier(orgId, dialogOpen)
+  const {
+    tiers,
+    isLoading: tiersLoading,
+    error: tiersError,
+  } = useAdminTiers(true, dialogOpen)
+
+  const isLoading = orgTierLoading || tiersLoading
+  const loadError = orgTierError ?? tiersError
 
   const defaultTier = useMemo(
     () => tiers?.find((tier) => tier.is_default && tier.is_active) ?? null,
@@ -147,12 +159,18 @@ export function AdminOrgTierDialog({
   const initialTierId = orgTier?.tier_id ?? defaultTier?.id ?? null
 
   useEffect(() => {
-    if (dialogOpen && !isLoading) {
-      setSelectedTierId(orgTier?.tier_id ?? defaultTier?.id ?? null)
-      setOverrideDrafts(buildInitialOverrides(orgTier))
-      setValidationError(null)
+    if (!dialogOpen) {
+      initializedOrgRef.current = null
+      return
     }
-  }, [dialogOpen, isLoading, orgTier, defaultTier?.id])
+    if (isLoading || loadError || initializedOrgRef.current === orgId) {
+      return
+    }
+    initializedOrgRef.current = orgId
+    setSelectedTierId(orgTier?.tier_id ?? defaultTier?.id ?? null)
+    setOverrideDrafts(buildInitialOverrides(orgTier))
+    setValidationError(null)
+  }, [dialogOpen, orgId, isLoading, loadError, orgTier, defaultTier?.id])
 
   const activeTier = useMemo<TierRead | null>(() => {
     if (selectedTierId) {
@@ -291,12 +309,12 @@ export function AdminOrgTierDialog({
   }
 
   const tierLabel = activeTier?.display_name ?? "Default"
-  const overrideCountSummary =
-    activeOverrideCount === 0
-      ? "No overrides on this organization."
-      : activeOverrideCount === 1
-        ? "1 override on this organization."
-        : `${activeOverrideCount} overrides on this organization.`
+  let overrideCountSummary = `${activeOverrideCount} overrides on this organization.`
+  if (activeOverrideCount === 0) {
+    overrideCountSummary = "No overrides on this organization."
+  } else if (activeOverrideCount === 1) {
+    overrideCountSummary = "1 override on this organization."
+  }
 
   return (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -312,6 +330,13 @@ export function AdminOrgTierDialog({
           {isLoading ? (
             <div className="py-8 text-center text-sm text-muted-foreground">
               Loading...
+            </div>
+          ) : loadError ? (
+            <div
+              className="py-8 text-center text-sm text-destructive"
+              role="alert"
+            >
+              Failed to load organization tier settings. Close and try again.
             </div>
           ) : (
             <div className="space-y-5">
@@ -507,7 +532,9 @@ export function AdminOrgTierDialog({
           <Button
             size="sm"
             onClick={handleSave}
-            disabled={updatePending || !hasChanges}
+            disabled={
+              isLoading || Boolean(loadError) || updatePending || !hasChanges
+            }
           >
             {updatePending ? "Saving..." : "Save changes"}
           </Button>
