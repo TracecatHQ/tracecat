@@ -41,6 +41,7 @@ from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 
 WORKFLOW_ACTIVITY_WINDOW = timedelta(days=7)
+CURSOR_CLOCK_SKEW = timedelta(hours=1)
 
 _StoredActivityAdapter: TypeAdapter[StoredWorkflowActivity] = TypeAdapter(
     StoredWorkflowActivity
@@ -81,13 +82,13 @@ def _encode_cursor(workflow_id: WorkflowID, position: _ActivityPosition) -> str:
 
 
 def _decode_cursor(
-    cursor: str, workflow_id: WorkflowID, *, since: datetime, now: datetime
+    cursor: str, workflow_id: WorkflowID, *, now: datetime
 ) -> _ActivityPosition:
     """Read a cursor's position.
 
     Raises:
         PaginationError: If the cursor is malformed, for another workflow, or
-            positioned outside ``[since, now]``.
+            positioned in the future beyond clock skew.
     """
     try:
         decoded = _ActivityCursor.model_validate_json(
@@ -101,11 +102,10 @@ def _decode_cursor(
         raise PaginationError(
             "Cursor is for another workflow", code=PaginationErrorCode.INVALID_CURSOR
         )
-    # In-window values stay in range for whole-second rounding and UTC conversion.
-    if not since <= decoded.position.created_at <= now:
+    # Bounded values stay in range for whole-second rounding and UTC conversion.
+    if decoded.position.created_at > now + CURSOR_CLOCK_SKEW:
         raise PaginationError(
-            "Cursor is outside the activity window",
-            code=PaginationErrorCode.INVALID_CURSOR,
+            "Cursor is in the future", code=PaginationErrorCode.INVALID_CURSOR
         )
     return decoded.position
 
@@ -340,13 +340,18 @@ class WorkflowActivityService(BaseWorkspaceService):
         now = datetime.now(UTC)
         since = now - WORKFLOW_ACTIVITY_WINDOW
         before = (
-            _decode_cursor(page.cursor, workflow_id, since=since, now=now)
+            _decode_cursor(page.cursor, workflow_id, now=now)
             if page.cursor is not None
             else None
         )
         workflows = WorkflowsManagementService(self.session, role=self.role)
         if not await workflows.workflow_exists(workflow_id):
             raise TracecatNotFoundError(f"Workflow {workflow_id} not found")
+        # The window slid past the cursor, so nothing older remains in it.
+        if before is not None and before.created_at < since:
+            return WorkflowActivityPage(
+                items=[], next_cursor=None, has_more=False, users=[], since=since
+            )
         events, runs = await asyncio.gather(
             self._list_events(
                 workflow_id, since=since, before=before, limit=page.limit + 1
