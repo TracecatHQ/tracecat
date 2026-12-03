@@ -19,6 +19,7 @@ The background worker drives every managed source through
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -64,6 +65,9 @@ CONVERGE_BATCH_SIZE = 100
 RETRY_BACKOFF = timedelta(seconds=30)
 ORPHAN_DELETE_ATTEMPTS = 3
 ORPHAN_DELETE_DELAY_SECONDS = 0.5
+# Stop starting new sources after this long, well inside the activity's
+# start-to-close timeout, and return the cursor so the next page resumes.
+CONVERGE_PAGE_SECONDS = 300
 
 _KIND = EventSourceKind.AWS_SNS_MANAGED.value
 _PENDING = ProvisioningStatus.PENDING.value
@@ -207,9 +211,10 @@ class ManagedSnsProvisioner:
 
         Returns:
             Where the next ``ready`` page starts, or ``None`` after the last
-            page. When throttled, the last row finished, so the pass resumes
-            there.
+            page. When throttled or out of time, the last row finished, so the
+            pass resumes there.
         """
+        deadline = time.monotonic() + CONVERGE_PAGE_SECONDS
         failed_stmt = (
             select(EventSource.id)
             .where(
@@ -236,13 +241,15 @@ class ManagedSnsProvisioner:
 
         for source_id in failed_ids:
             await self.provision_source(source_id)
-            if self.throttled:
+            if self.throttled or time.monotonic() >= deadline:
                 return ready_after_id
         for source_id in ready_ids:
             await self.reconcile_ready_source(source_id)
             if self.throttled:
                 return ready_after_id
             ready_after_id = source_id
+            if time.monotonic() >= deadline:
+                return ready_after_id
         return ready_after_id if len(ready_ids) == CONVERGE_BATCH_SIZE else None
 
     # ----- One source -----
@@ -308,15 +315,6 @@ class ManagedSnsProvisioner:
             )
             if subscriptions is None:
                 # Deleted out of band: provisioning recreates the same topic.
-                # Its subscription went with it, so the row must not stay
-                # confirmed while the new one waits for confirmation.
-                await self._set_subscription_state(
-                    source,
-                    topic,
-                    SubscriptionStatus.PENDING,
-                    None,
-                    only_if_unchanged=True,
-                )
                 await self.provision_source(source.id)
                 return
             repaired = await self._repair_subscription(source, topic, subscriptions)
@@ -347,9 +345,9 @@ class ManagedSnsProvisioner:
             or source.provisioning_status != _DELETING
         ):
             return
+        loaded_at = source.updated_at
         region = str(source.config.get("region", ""))
-        saved_arn: str | None = source.config.get(TOPIC_ARN_KEY) or None
-        topic_arn = saved_arn
+        topic_arn: str | None = source.config.get(TOPIC_ARN_KEY) or None
         try:
             if topic_arn is None:
                 # CreateTopic may have succeeded before its ARN was saved: the
@@ -383,14 +381,10 @@ class ManagedSnsProvisioner:
             await self._record_teardown_error(source, self._error_text(exc, region))
             return
 
-        # Delete only if topic_arn is still what this pass loaded: a stale
-        # attempt may have saved a newly created topic since, and removing the
-        # row now would orphan that topic.
-        saved_arn_unchanged = (
-            EventSource.config[TOPIC_ARN_KEY].astext.is_(None)
-            if saved_arn is None
-            else EventSource.config[TOPIC_ARN_KEY].astext == saved_arn
-        )
+        # Delete only if nothing wrote the row since this pass loaded it. A
+        # stale attempt may have created a topic and saved its ARN meanwhile,
+        # even the same ARN recreated after the DeleteTopic above; removing the
+        # row now would orphan that topic. The next pass deletes it instead.
         async with get_async_session_bypass_rls_context_manager() as session:
             removed = await session.scalar(
                 delete(EventSource)
@@ -399,7 +393,7 @@ class ManagedSnsProvisioner:
                     EventSource.workspace_id == source.workspace_id,
                     EventSource.provisioning_status == _DELETING,
                     EventSource.deleted_at.is_not(None),
-                    saved_arn_unchanged,
+                    EventSource.updated_at == loaded_at,
                 )
                 .returning(EventSource.id)
             )
@@ -419,9 +413,9 @@ class ManagedSnsProvisioner:
         """Create the topic and save its ARN on the row before using it.
 
         Returns:
-            The topic, or ``None`` if the row is ``deleting`` or gone. Either
-            way the topic is deleted here: teardown may already have deleted
-            this same ARN and passed the point where it would notice.
+            The topic, or ``None`` if the row is ``deleting`` (saving the ARN
+            keeps the row for teardown's next pass, which deletes the topic) or
+            gone (the topic is deleted here, since nothing else knows it exists).
         """
         _require_region_allowed(region)
         topic_arn = await self.client.create_topic(
@@ -435,7 +429,9 @@ class ManagedSnsProvisioner:
         match await self._save_topic_arn(source, topic_arn):
             case "live":
                 return topic
-            case "deleting" | "missing":
+            case "deleting":
+                return None
+            case "missing":
                 await self._delete_orphaned_topic(source, topic)
                 return None
 
@@ -451,6 +447,15 @@ class ManagedSnsProvisioner:
                 raise
         recreated = await self._create_topic(source, cfg.region)
         if recreated is not None:
+            # The old subscription went with the old topic, so the row must
+            # not stay confirmed while the new one waits for confirmation.
+            await self._set_subscription_state(
+                source,
+                recreated,
+                SubscriptionStatus.PENDING,
+                None,
+                only_if_unchanged=True,
+            )
             await self._set_policy(cfg, recreated)
         return recreated
 
@@ -542,7 +547,7 @@ class ManagedSnsProvisioner:
     async def _delete_orphaned_topic(
         self, source: EventSource, topic: SnsTopic
     ) -> None:
-        """Delete a topic created after its row was deleted or removed, retrying transient errors."""
+        """Delete a topic created after its row was removed, retrying transient errors."""
         for attempt in range(1, ORPHAN_DELETE_ATTEMPTS + 1):
             try:
                 await self.client.delete_topic(region=topic.region, topic_arn=topic.arn)
@@ -554,7 +559,7 @@ class ManagedSnsProvisioner:
                     )
                     continue
                 _log_failure(
-                    "Failed to delete SNS topic created after its source was deleted",
+                    "Failed to delete SNS topic created after its source was removed",
                     source,
                     exc,
                     region=topic.region,
@@ -562,7 +567,7 @@ class ManagedSnsProvisioner:
                 )
                 return
             logger.info(
-                "Deleted SNS topic created after its source was deleted",
+                "Deleted SNS topic created after its source was removed",
                 source_id=str(source.id),
                 workspace_id=str(source.workspace_id),
                 topic_arn=topic.arn,

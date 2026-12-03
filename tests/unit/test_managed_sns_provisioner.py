@@ -532,6 +532,24 @@ async def test_edit_keeps_topic_and_subscription_and_forbids_region_change(
         partition="aws",
     )
 
+    # The topic was deleted out of band before an edit: re-provisioning
+    # recreates it, and the row waits for the new subscription's confirmation.
+    fake.auto_confirm = False
+    await _set_subscription(session, source.id, "arn:aws:sns:old-subscription")
+    fake.topics.clear()
+    await service.update_event_source(
+        source.id, EventSourceUpdate(config=_managed(bucket="third-bucket"))
+    )
+    await provisioner.provision_source(source.id)
+    assert list(fake.topics) == [topic_arn]
+    row = await _row(session, source.id)
+    assert row is not None
+    assert (row.provisioning_status, row.subscription_status, row.subscription_ref) == (
+        READY,
+        SubscriptionStatus.PENDING.value,
+        None,
+    )
+
 
 # ----- Provisioning -----
 
@@ -719,10 +737,10 @@ async def test_delete_during_create_topic_saves_arn_for_teardown(
     row = await _row(session, source.id)
     assert row is not None
     assert row.provisioning_status == DELETING
-    assert row.config["topic_arn"] is not None
-    assert fake.topics == {}
+    assert row.config["topic_arn"] in fake.topics
 
     await provisioner.teardown_source(source.id)
+    assert fake.topics == {}
     assert await _row(session, source.id) is None
 
 
@@ -838,15 +856,21 @@ async def test_teardown_after_crash_before_saving_arn_rebuilds_it_from_sts(
     assert await _row(session, source.id) is None
 
 
+@pytest.mark.parametrize("topic_saved", [False, True])
 async def test_teardown_keeps_row_when_stale_attempt_saves_topic_arn_meanwhile(
     service: TriggersService,
     session: AsyncSession,
     fake: FakeManagedSnsClient,
     provisioner: ManagedSnsProvisioner,
     new_source: NewSource,
+    topic_saved: bool,
 ) -> None:
-    """The final DELETE only runs if topic_arn is still what teardown loaded."""
+    """The final DELETE only runs if nothing wrote the row since teardown
+    loaded it, so a topic saved meanwhile is never orphaned. With
+    ``topic_saved`` the stale attempt recreates the same ARN."""
     source = await new_source()
+    if topic_saved:
+        await provisioner.provision_source(source.id)
     await service.delete_event_source(source.id)
     stale = ManagedSnsProvisioner(fake)
 
@@ -861,35 +885,11 @@ async def test_teardown_keeps_row_when_stale_attempt_saves_topic_arn_meanwhile(
     row = await _row(session, source.id)
     assert row is not None
     assert row.provisioning_status == DELETING
-    assert row.config["topic_arn"] is not None
-    assert fake.topics == {}
+    assert row.config["topic_arn"] in fake.topics
 
     await provisioner.teardown_source(source.id)
-    assert await _row(session, source.id) is None
-
-
-async def test_stale_attempt_recreating_the_same_topic_during_teardown_deletes_it(
-    service: TriggersService,
-    session: AsyncSession,
-    fake: FakeManagedSnsClient,
-    provisioner: ManagedSnsProvisioner,
-    new_source: NewSource,
-) -> None:
-    """The saved ARN does not change, so teardown removes the row: the stale
-    attempt must delete the topic it recreated."""
-    source = await new_source()
-    await provisioner.provision_source(source.id)
-    await service.delete_event_source(source.id)
-    stale = ManagedSnsProvisioner(fake)
-
-    async def _stale_create_lands() -> None:
-        fake.on_delete_topic = None
-        assert await stale._create_topic(source, "us-east-1") is None
-
-    fake.on_delete_topic = _stale_create_lands
-    await provisioner.teardown_source(source.id)
-    assert await _row(session, source.id) is None
     assert fake.topics == {}
+    assert await _row(session, source.id) is None
 
 
 @pytest.mark.parametrize(
@@ -1099,6 +1099,26 @@ async def test_converge_pages_through_every_ready_source(
     assert cursor is not None
     assert await provisioner.reconcile_converge_batch(ready_after_id=cursor) is None
     assert all(len(topic.subscriptions) == 1 for topic in fake.topics.values())
+
+
+async def test_converge_page_out_of_time_resumes_after_the_last_finished_source(
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow page returns its cursor before the activity times out, and always
+    finishes at least one source, so the pass keeps moving."""
+    monkeypatch.setattr(managed_sns_service, "CONVERGE_PAGE_SECONDS", 0)
+    ids = []
+    for idx in range(2):
+        source = await new_source(f"bucket-{idx}")
+        await provisioner.provision_source(source.id)
+        ids.append(source.id)
+    first, second = sorted(ids)
+
+    assert await provisioner.reconcile_converge_batch() == first
+    assert await provisioner.reconcile_converge_batch(ready_after_id=first) == second
+    assert await provisioner.reconcile_converge_batch(ready_after_id=second) is None
 
 
 # ----- Batches, backoff, and throttling -----
