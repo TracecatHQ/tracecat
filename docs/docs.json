@@ -679,6 +679,50 @@
     {
       "source": "/quickstart/github-workflow-sync-setup",
       "destination": "/gitops/workspace-git-sync"
+    },
+    {
+      "source": "/self-hosting/deployment-options/docker-compose",
+      "destination": "/self-hosting/docker-compose"
+    },
+    {
+      "source": "/self-hosting/deployment-options/aws-ecs",
+      "destination": "/self-hosting/aws-fargate"
+    },
+    {
+      "source": "/self-hosting/overview",
+      "destination": "/overview/getting-started#self-host"
+    },
+    {
+      "source": "/self-hosting/authentication/saml-sso",
+      "destination": "/authentication/saml"
+    },
+    {
+      "source": "/self-hosting/authentication/oidc",
+      "destination": "/authentication/oidc"
+    },
+    {
+      "source": "/self-hosting/authentication/basic",
+      "destination": "/authentication/basic"
+    },
+    {
+      "source": "/introduction",
+      "destination": "/overview/introduction"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/overview/getting-started"
+    },
+    {
+      "source": "/quickstart/install",
+      "destination": "/overview/getting-started"
+    },
+    {
+      "source": "/installation",
+      "destination": "/overview/getting-started"
+    },
+    {
+      "source": "/automations/core-concepts/tables",
+      "destination": "/automations/tables"
     }
   ],
   "logo": {
