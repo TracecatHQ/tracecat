@@ -161,7 +161,7 @@ example-repo/
   ![GitLab repository tree with tracecat.json and folders for workflows, tables, variables, secret metadata, case fields, and case tags](/img/manage-platform/git-sync-repo-tree.png)
 </Frame>
 
-Exports also include agent presets, skills, case dropdowns, case durations, and response actions when the workspace has them. Tracecat excludes schedules.
+Exports also include agent presets, skills, case dropdowns, case durations, response actions, and table triggers when the workspace has them. Tracecat excludes schedules.
 
 ### Response actions
 
@@ -205,6 +205,49 @@ args:
 - A pull updates the existing response action for the same workflow or action in place.
 - `Push` on the `Response actions` page exports every response action and the workflows they run.
 - Tracecat keeps case tasks and run history out of the repository.
+
+### Table triggers
+
+Tracecat writes one file per table trigger under `triggers/`, named after the trigger. Workspaces need the `table_triggers` plan feature to push or pull them.
+
+```yaml triggers/New-high-severity-alerts.yml
+version: 1
+type: trigger
+id: 3c9f0a71-5e2b-4b8d-9f14-6a2d7c8e0b53
+name: New high severity alerts
+kind: table
+status: online
+settings:
+  table: alerts
+  operations:
+  - insert
+  filter:
+    field: severity
+    op: eq
+    value: high
+bindings:
+- agent: triage
+  instruction: Summarize the alert and suggest next steps.
+  status: online
+- workflow: wf_4f2a8c1d0e9b7a65f3c2d1e0
+  status: online
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `kind` | `table`. Other trigger kinds do not sync yet. |
+| `status` | `online` or `offline`. A pull applies it as written. |
+| `settings.table` | The `id` in the table's `table.yml`. |
+| `settings.filter` | The table query filter, over column names. Optional. |
+| `bindings[].workflow` | The `id` in the workflow's `definition.yml`. |
+| `bindings[].agent`, `instruction` | The `id` in the agent preset's file, and what the agent does with each row. |
+
+- A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `table:read`, the right to run each target, and `trigger:delete` to remove a binding the file no longer lists.
+- The preview fails when a trigger's table is in neither the commit nor the workspace.
+- A binding whose workflow or agent preset is in neither the commit nor the workspace does not block the pull. The preview lists it under `To fix after pulling`, and the trigger arrives without it.
+- References resolve only inside the workspace you pull into.
+- Managed resource rollouts do not carry triggers.
 
 ### File names and identity
 

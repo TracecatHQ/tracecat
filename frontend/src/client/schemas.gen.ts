@@ -34632,6 +34632,13 @@ export const $PullResult = {
       type: "array",
       title: "Skipped Managed",
     },
+    warnings: {
+      items: {
+        $ref: "#/components/schemas/PullDiagnostic",
+      },
+      type: "array",
+      title: "Warnings",
+    },
     catalog_mapping_requirements: {
       anyOf: [
         {
@@ -44258,6 +44265,7 @@ export const $SyncResourceType = {
     "variable",
     "secret_metadata",
     "response_action",
+    "trigger",
   ],
   title: "SyncResourceType",
   description: `Kind of workspace resource that can be synced to and from Git.

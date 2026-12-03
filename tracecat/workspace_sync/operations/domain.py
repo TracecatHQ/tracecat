@@ -704,6 +704,10 @@ class DurableSyncService(WorkspaceSyncService):
                     "Database import failed and was rolled back",
                     non_retryable=True,
                 )
+            # Non-blocking problems (skipped trigger bindings) come from the
+            # reviewed preview; the apply does not recompute them.
+            if isinstance(prepared.preview, PullResult) and prepared.preview.warnings:
+                result = replace(result, warnings=prepared.preview.warnings)
             return result
 
 

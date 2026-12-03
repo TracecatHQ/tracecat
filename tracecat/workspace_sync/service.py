@@ -87,6 +87,7 @@ from tracecat.workspace_sync.adapters import (
     RESOURCE_ADAPTERS_BY_TYPE,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     SECRET_METADATA_RESOURCE_ADAPTER,
+    TRIGGER_RESOURCE_ADAPTER,
     WORKFLOW_RESOURCE_ADAPTER,
     WORKSPACE_RESOURCE_ADAPTERS,
     ResourceAdapter,
@@ -1003,6 +1004,7 @@ class WorkspaceSyncService(SyncMappingService):
             secret_store_mapping_requirements=prepared.secret_store_mapping_requirements,
             library_skill_installs=prepared.library_skill_installs,
             skipped_managed=skipped_managed,
+            warnings=prepared.warnings,
         )
         return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
 
@@ -1054,6 +1056,24 @@ class WorkspaceSyncService(SyncMappingService):
                 selection[SyncResourceType.WORKFLOW] = referenced
             elif referenced and selected_workflows:
                 selected_workflows.update(referenced)
+        if (
+            validate_export
+            and selection is not None
+            and SyncResourceType.TRIGGER in selection
+        ):
+            # A push of triggers carries the tables, workflows and agent
+            # presets they reference, so a pull can resolve them.
+            for resource_type, local_ids in (
+                await TRIGGER_RESOURCE_ADAPTER.referenced_local_ids(
+                    self, selection[SyncResourceType.TRIGGER]
+                )
+            ).items():
+                selected = selection.get(resource_type)
+                # An empty selection already means every resource of the type
+                if selected is None:
+                    selection[resource_type] = local_ids
+                elif selected:
+                    selected.update(local_ids)
         entitled_non_workflow_types = await self._entitled_non_workflow_types(
             full_workspace_export=full_workspace_export,
             selection=selection,
@@ -1720,6 +1740,9 @@ class WorkspaceSyncService(SyncMappingService):
                 self, snapshot.spec, paths=paths
             )
         )
+        trigger_references = await TRIGGER_RESOURCE_ADAPTER.reference_check(
+            self, snapshot.spec, paths=paths
+        )
         requested_library_skills = normalize_library_slugs(
             slug
             for spec in correlated_mcp.presets.values()
@@ -1746,11 +1769,13 @@ class WorkspaceSyncService(SyncMappingService):
                 *correlated_stores.diagnostics,
                 *library_diagnostics,
                 *response_action_diagnostics,
+                *trigger_references.errors,
             ],
             catalog_mapping_requirements=correlated.requirements,
             mcp_integration_mapping_requirements=correlated_mcp.requirements,
             secret_store_mapping_requirements=correlated_stores.requirements,
             library_skill_installs=library_skill_installs,
+            warnings=trigger_references.warnings,
         )
 
     async def _import_snapshot(
@@ -1805,7 +1830,9 @@ class WorkspaceSyncService(SyncMappingService):
                 changed_resources=changed_resources,
                 commit=commit,
             )
-            return replace(result, skipped_managed=skipped_managed)
+            return replace(
+                result, skipped_managed=skipped_managed, warnings=prepared.warnings
+            )
         except Exception as e:
             await self.session.rollback()
             # The synchronous API reports diagnostics; durable callers retain

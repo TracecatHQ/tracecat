@@ -15,6 +15,7 @@ from tracecat.db.models import (
     Secret,
     Skill,
     Table,
+    Trigger,
     Workflow,
     WorkspaceVariable,
 )
@@ -34,6 +35,7 @@ _ROW_MODELS = {
     SyncResourceType.VARIABLE: WorkspaceVariable,
     SyncResourceType.SECRET_METADATA: Secret,
     SyncResourceType.RESPONSE_ACTION: ResponseAction,
+    SyncResourceType.TRIGGER: Trigger,
 }
 
 

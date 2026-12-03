@@ -88,6 +88,11 @@ class HandlerContext:
     session: AsyncSession
     role: Role
     workspace_id: uuid.UUID
+    commit: bool = True
+    """Whether writes commit. Workspace sync passes ``False`` to write inside
+    its own transaction; then the helpers below flush instead and leave
+    rollback to the caller. Only the standalone kinds (``object_storage``,
+    ``table``) honour it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,9 +350,10 @@ async def create_standalone_trigger(
         # The settings row's foreign key needs the header first.
         await ctx.session.flush()
         await write_config(ctx, trigger, params.config)
-        await ctx.session.commit()
+        await _commit_or_flush(ctx)
     except BaseException:
-        await ctx.session.rollback()
+        if ctx.commit:
+            await ctx.session.rollback()
         raise
     await ctx.session.refresh(trigger)
     return trigger
@@ -369,12 +375,21 @@ async def update_standalone_trigger(
             await write_config(ctx, trigger, params.config)
             # The header's timestamp covers its settings too.
             trigger.updated_at = func.now()
-        await ctx.session.commit()
+        await _commit_or_flush(ctx)
     except BaseException:
-        await ctx.session.rollback()
+        if ctx.commit:
+            await ctx.session.rollback()
         raise
     await ctx.session.refresh(trigger)
     return trigger
+
+
+async def _commit_or_flush(ctx: HandlerContext) -> None:
+    """Commit, or only flush when the caller owns the transaction."""
+    if ctx.commit:
+        await ctx.session.commit()
+    else:
+        await ctx.session.flush()
 
 
 async def delete_trigger_row(ctx: HandlerContext, trigger: Trigger) -> None:

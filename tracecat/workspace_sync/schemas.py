@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
 from tracecat.dsl.common import DSLInput
+from tracecat.query.filters import Filter
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
     ResponseActionIcon,
@@ -24,6 +25,7 @@ from tracecat.secrets.schemas import (
     SecretKeyMapping,
 )
 from tracecat.sync import CommitInfo, PullResourceDiff
+from tracecat.triggers.enums import TableTriggerOperation, TriggerKind, TriggerStatus
 from tracecat.workflow.store.schemas import (
     RemoteCaseTrigger,
     RemoteForm,
@@ -52,6 +54,7 @@ CASE_DURATION_ROOT = "case_durations"
 VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
 RESPONSE_ACTION_ROOT = "response_actions"
+TRIGGER_ROOT = "triggers"
 WORKFLOW_DEFINITION_FILENAME = "definition.yml"
 
 
@@ -103,6 +106,10 @@ class WorkspaceManifestResources(BaseModel):
     response_actions: str = Field(
         default=f"{RESPONSE_ACTION_ROOT}/",
         description="Repository-relative root directory for response action files.",
+    )
+    triggers: str = Field(
+        default=f"{TRIGGER_ROOT}/",
+        description="Repository-relative root directory for trigger files.",
     )
 
 
@@ -684,6 +691,122 @@ class ResponseActionResourceSpec(BaseModel):
         return self
 
 
+class TriggerBindingSpec(BaseModel):
+    """One target a trigger starts, named by its Git source id.
+
+    Set exactly one of ``workflow`` or ``agent``. The destination resolves the
+    source id to its own workflow or agent preset; a target it cannot find is
+    skipped on pull and listed in the pull preview.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow: str | None = Field(
+        default=None, min_length=1, description="Git source id of the workflow."
+    )
+    agent: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Git source id of the agent preset.",
+    )
+    instruction: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=20_000,
+        description="What the agent does with each event. Agent targets only.",
+    )
+    status: TriggerStatus = Field(
+        default=TriggerStatus.ONLINE,
+        description="Whether the binding starts its target.",
+    )
+
+    @model_validator(mode="after")
+    def validate_target(self) -> TriggerBindingSpec:
+        """Require exactly one target, and an instruction for agents only."""
+        if (self.workflow is None) == (self.agent is None):
+            raise ValueError("Set exactly one of workflow or agent")
+        if self.agent is not None and self.instruction is None:
+            raise ValueError("An agent target needs an instruction")
+        if self.workflow is not None and self.instruction is not None:
+            raise ValueError("instruction applies to agent targets only")
+        return self
+
+    def target_key(self) -> tuple[str, str]:
+        """Return ``(target type, source id)``, unique within one trigger."""
+        if self.workflow is not None:
+            return ("workflow", self.workflow)
+        return ("agent", self.agent or "")
+
+
+class TableTriggerSettingsSpec(BaseModel):
+    """Settings of a ``table`` trigger, with its table named by Git source id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str = Field(min_length=1, description="Git source id of the table.")
+    operations: list[TableTriggerOperation] = Field(
+        min_length=1, description="Row changes it fires on: `insert`, `update`."
+    )
+    filter: Filter | None = Field(
+        default=None,
+        description="Table query filter over column names. Omitted matches all rows.",
+    )
+
+    @field_validator("operations")
+    @classmethod
+    def validate_operations(
+        cls, value: list[TableTriggerOperation]
+    ) -> list[TableTriggerOperation]:
+        """Store operations deduplicated and sorted, as the trigger service does."""
+        return sorted(set(value))
+
+
+class TriggerResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for one trigger and its bindings.
+
+    ``kind`` selects the shape of ``settings``. Only ``table`` triggers sync
+    today. Credentials and other deployment-local values never appear here:
+    the destination creates its own.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["trigger"] = Field(
+        default="trigger", description="Resource type discriminator."
+    )
+    id: str = Field(
+        description="Stable UUID. It identifies the trigger; its name and path do not.",
+    )
+    name: str = Field(min_length=1, max_length=255, description="Trigger name.")
+    kind: Literal[TriggerKind.TABLE] = Field(description="What the trigger listens to.")
+    status: TriggerStatus = Field(
+        default=TriggerStatus.OFFLINE,
+        description="Whether the trigger fires. A pull applies it as written.",
+    )
+    settings: TableTriggerSettingsSpec = Field(description="The kind's settings.")
+    bindings: list[TriggerBindingSpec] = Field(
+        default_factory=list, description="Targets the trigger starts."
+    )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
+
+    @model_validator(mode="after")
+    def validate_bindings(self) -> TriggerResourceSpec:
+        """Reject two bindings to the same target."""
+        keys = [binding.target_key() for binding in self.bindings]
+        if len(keys) != len(set(keys)):
+            raise ValueError("A trigger can bind each target once")
+        return self
+
+
 class CaseFieldResourceSpec(BaseModel):
     """Canonical Git-owned desired state for a custom case field."""
 
@@ -866,6 +989,7 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.VARIABLE, "variables", "Variable"),
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
     (SyncResourceType.RESPONSE_ACTION, "response_actions", "Response action"),
+    (SyncResourceType.TRIGGER, "triggers", "Trigger"),
 )
 
 
@@ -909,6 +1033,9 @@ class WorkspaceSpec(BaseModel):
     )
     response_actions: dict[str, ResponseActionResourceSpec] = Field(
         default_factory=dict, description="Response action specs keyed by source id."
+    )
+    triggers: dict[str, TriggerResourceSpec] = Field(
+        default_factory=dict, description="Trigger specs keyed by source id."
     )
 
     @model_validator(mode="after")
