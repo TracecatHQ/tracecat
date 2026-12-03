@@ -116,11 +116,11 @@ def require_online(source: IngestSource) -> None:
     """Refuse events for a source that is offline or not yet provisioned.
 
     Raises:
-        IngestError: ``SOURCE_OFFLINE`` (409, final) when offline, failed, or
-            not yet provisioned with a topic, or ``UNAVAILABLE`` (503,
-            retryable) when a source with an existing topic is ``pending``
-            during a policy/config update so SNS retries instead of dropping
-            events.
+        IngestError: ``SOURCE_OFFLINE`` (409, final) when the source is offline,
+            or when ``pending``/``failed`` with no topic provisioned yet;
+            ``UNAVAILABLE`` (503, retryable) when an online source with an
+            existing topic is ``pending`` or ``failed`` so SNS retries instead
+            of dropping events.
     """
     if source.status != TriggerStatus.ONLINE:
         # Refused with a 4xx, which the provider treats as final: SNS moves

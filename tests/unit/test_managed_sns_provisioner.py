@@ -247,8 +247,10 @@ class FakeManagedSnsClient:
         if self.on_delete_topic is not None:
             await self.on_delete_topic(topic_arn)
 
-    async def get_caller_identity(self) -> tuple[str, str]:
-        self.calls.append(("GetCallerIdentity", {}))
+    async def get_caller_identity(
+        self, *, fallback_region: str | None = None
+    ) -> tuple[str, str]:
+        self.calls.append(("GetCallerIdentity", {"fallback_region": fallback_region}))
         self._maybe_fail("GetCallerIdentity")
         return (self.partition, self.account_id)
 
@@ -1272,24 +1274,41 @@ async def test_aioboto3_client_uses_only_permitted_actions_and_paginates() -> No
                 "Arn": f"arn:aws:sts::{PLATFORM_ACCOUNT}:assumed-role/worker/1",
             }
 
+    sts_regions: list[str] = []
+
     class _FakeSession:
-        region_name = "eu-west-1"
+        def __init__(self, region_name: str | None) -> None:
+            self.region_name = region_name
 
         def client(
             self, service_name: str, *, region_name: str, config: Any
         ) -> _FakeSnsApi | _FakeStsApi:
             assert service_name in {"sns", "sts"}
             if service_name == "sts":
-                assert region_name == "eu-west-1"
+                sts_regions.append(region_name)
                 return _FakeStsApi()
             assert region_name == "us-east-1"
             return _FakeSnsApi()
 
-    client = Aioboto3ManagedSnsClient(session=_FakeSession())  # type: ignore[arg-type]
-    assert await client.get_caller_identity() == (
+    # Prefers worker's own region over fallback_region.
+    client = Aioboto3ManagedSnsClient(session=_FakeSession("eu-west-1"))  # type: ignore[arg-type]
+    assert await client.get_caller_identity(fallback_region="us-gov-west-1") == (
         "aws",
         PLATFORM_ACCOUNT,
     )
+    assert sts_regions == ["eu-west-1"]
+
+    # Falls back to fallback_region (e.g. GovCloud) when worker has no region set,
+    # and fails with a retryable error when neither is configured.
+    no_region_client = Aioboto3ManagedSnsClient(session=_FakeSession(None))  # type: ignore[arg-type]
+    assert await no_region_client.get_caller_identity(
+        fallback_region="us-gov-west-1"
+    ) == ("aws", PLATFORM_ACCOUNT)
+    assert sts_regions == ["eu-west-1", "us-gov-west-1"]
+    with pytest.raises(ManagedSnsClientError) as missing_region_exc:
+        await no_region_client.get_caller_identity()
+    assert missing_region_exc.value.code == "MissingRegion"
+    assert missing_region_exc.value.retryable is True
     arn = await client.create_topic(
         region="us-east-1",
         name=f"{TOPIC_PREFIX}abc",

@@ -414,7 +414,9 @@ class ManagedSnsProvisioner:
             # region (no IAM permission required) and clean up idempotently.
             try:
                 self._beat()
-                partition, account_id = await self.client.get_caller_identity()
+                partition, account_id = await self.client.get_caller_identity(
+                    fallback_region=configured_region
+                )
             except ManagedSnsClientError as exc:
                 if exc.is_throttling:
                     self._throttled_in_batch = True

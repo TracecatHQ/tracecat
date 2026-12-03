@@ -151,13 +151,14 @@ class ManagedSnsClient(Protocol):
         """Delete a topic, treating ``NotFound`` as already deleted."""
         ...
 
-    async def get_caller_identity(self) -> tuple[str, str]:
+    async def get_caller_identity(
+        self, *, fallback_region: str | None = None
+    ) -> tuple[str, str]:
         """Return ``(partition, account_id)`` for the worker's AWS identity.
 
-        Calls ``sts:GetCallerIdentity`` in the worker's own region (never the
-        source's configured region), which requires no IAM permissions in AWS,
-        so teardown can reconstruct a deterministic topic ARN if a crash
-        occurred between ``CreateTopic`` and persisting ``topic_arn``.
+        Calls ``sts:GetCallerIdentity`` in the worker's own region, falling
+        back to ``fallback_region`` if the worker session has no region set,
+        and failing with a retryable error if neither is set.
         """
         ...
 
@@ -330,14 +331,22 @@ class Aioboto3ManagedSnsClient:
         except BotoCoreError as exc:
             raise _wrap_botocore_error("DeleteTopic", exc) from None
 
-    async def get_caller_identity(self) -> tuple[str, str]:
-        # Call STS in the worker's own region (falling back to us-east-1 if
-        # AWS_REGION is unset) so an un-opted-in source region never causes
-        # RegionDisabledException on STS or NoRegionError.
-        worker_region = getattr(self._session, "region_name", None) or "us-east-1"
+    async def get_caller_identity(
+        self, *, fallback_region: str | None = None
+    ) -> tuple[str, str]:
+        # Prefer the worker's own AWS region so an un-opted-in source region
+        # cannot break STS; fall back to the source's configured region (never
+        # a hardcoded commercial region) if the worker has no region configured.
+        sts_region = getattr(self._session, "region_name", None) or fallback_region
+        if not sts_region:
+            raise ManagedSnsClientError(
+                action="GetCallerIdentity",
+                code="MissingRegion",
+                retryable=True,
+            )
         try:
             async with self._session.client(
-                "sts", region_name=worker_region, config=_WORKER_SNS_CLIENT_CONFIG
+                "sts", region_name=sts_region, config=_WORKER_SNS_CLIENT_CONFIG
             ) as sts:
                 response = await sts.get_caller_identity()
         except ClientError as exc:
