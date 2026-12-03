@@ -297,6 +297,7 @@ class TestManifestCache:
                 new_callable=AsyncMock,
                 return_value=entry,
             ),
+            patch.object(registry_resolver, "logger") as mock_logger,
         ):
             await registry_resolver._get_manifest_entry(
                 "tracecat_registry", "1.0.0", uuid.uuid4()
@@ -306,6 +307,8 @@ class TestManifestCache:
                 "tracecat_registry", "1.0.0", uuid.uuid4()
             )
             await asyncio.gather(*version_ids._lookups.values(), return_exceptions=True)
+            # Nothing awaited the background refresh, so it is logged.
+            mock_logger.warning.assert_called_once()
 
             with pytest.raises(RegistryError, match="version not found"):
                 await registry_resolver._get_manifest_entry(

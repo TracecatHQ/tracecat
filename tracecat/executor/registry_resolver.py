@@ -116,7 +116,14 @@ class _VersionIdCache[K: Hashable]:
             return
         del self._lookups[key]
         if failed:
-            self._entries.pop(key, None)
+            if self._entries.pop(key, None) is not None:
+                # A background refresh: its caller already got the stale ID,
+                # so nothing else reports the failure.
+                logger.warning(
+                    "Registry version ID refresh failed; the next read retries",
+                    key=key,
+                    error=None if task.cancelled() else repr(task.exception()),
+                )
             return
         self._entries[key] = _CachedVersionId(
             version_id=task.result(),
