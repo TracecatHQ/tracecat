@@ -177,25 +177,6 @@ class _VersionManifestRow(NamedTuple):
     source: str
 
 
-class _RepoIndexRow(NamedTuple):
-    """Repository index row: list_actions_from_index_by_repository (no source)."""
-
-    id: uuid.UUID
-    namespace: str
-    name: str
-    action_type: str
-    description: str
-    default_title: str | None
-    display_group: str | None
-    options: dict
-    doc_url: str | None
-    author: str | None
-    deprecated: str | None
-    manifest: dict
-    origin: str
-    repo_id: uuid.UUID
-
-
 class _SearchIndexRow(NamedTuple):
     """Search index row: search_actions_from_index (no manifest)."""
 
@@ -510,9 +491,10 @@ class RegistryActionsService(BaseOrgService):
                 RegistryIndex.doc_url,
                 RegistryIndex.author,
                 RegistryIndex.deprecated,
-                RegistryVersion.manifest,
+                RegistryIndex.registry_version_id,
                 RegistryRepository.origin,
                 RegistryRepository.id.label("repo_id"),
+                literal("org", type_=String).label("source"),
             )
             .join(
                 RegistryVersion,
@@ -543,9 +525,10 @@ class RegistryActionsService(BaseOrgService):
                 PlatformRegistryIndex.doc_url,
                 PlatformRegistryIndex.author,
                 PlatformRegistryIndex.deprecated,
-                PlatformRegistryVersion.manifest,
+                PlatformRegistryIndex.registry_version_id,
                 PlatformRegistryRepository.origin,
                 PlatformRegistryRepository.id.label("repo_id"),
+                literal("platform", type_=String).label("source"),
             )
             .join(
                 PlatformRegistryVersion,
@@ -565,53 +548,61 @@ class RegistryActionsService(BaseOrgService):
         # Single query combining both table sets
         combined = union_all(org_statement, platform_statement)
         result = await self.session.execute(combined)
-        rows = typing_cast(list[_RepoIndexRow], result.all())
+        rows = typing_cast(list[_ActionMetadataRow], result.all())
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
+        visible_rows = [
+            row
+            for row in rows
+            if allow_custom_origins or not self._is_custom_origin(row.origin)
+        ]
 
         required_any: set[str] = set()
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
-                continue
+        for row in visible_rows:
             required_any |= self._normalize_required_entitlements(row.options or {})
-        enabled_entitlements: set[str] | None = None
         if required_any:
             enabled_entitlements = await self._get_enabled_entitlements()
+            visible_rows = [
+                row
+                for row in visible_rows
+                if self._normalize_required_entitlements(row.options or {}).issubset(
+                    enabled_entitlements
+                )
+            ]
+
+        # Every row shares its version's manifest; load it once, not per row.
+        manifests = await self._load_action_manifests(visible_rows)
 
         actions: list[RegistryActionRead] = []
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
+        for row in visible_rows:
+            manifest = manifests.get((row.source, row.registry_version_id))
+            if manifest is None:
                 continue
-            required = self._normalize_required_entitlements(row.options or {})
-            if required and enabled_entitlements is not None:
-                if not required.issubset(enabled_entitlements):
-                    continue
-            manifest = RegistryVersionManifest.model_validate(row.manifest)
-            action_name = f"{row.namespace}.{row.name}"
-            manifest_action = manifest.actions.get(action_name)
-            if manifest_action:
-                index_entry = IndexEntry(
-                    id=row.id,
-                    namespace=row.namespace,
-                    name=row.name,
-                    action_type=row.action_type,
-                    description=row.description,
-                    default_title=row.default_title,
-                    display_group=row.display_group,
-                    options=row.options or {},
-                    doc_url=row.doc_url,
-                    author=row.author,
-                    deprecated=row.deprecated,
+            manifest_action = manifest.actions.get(f"{row.namespace}.{row.name}")
+            if manifest_action is None:
+                continue
+            index_entry = IndexEntry(
+                id=row.id,
+                namespace=row.namespace,
+                name=row.name,
+                action_type=row.action_type,
+                description=row.description,
+                default_title=row.default_title,
+                display_group=row.display_group,
+                options=row.options or {},
+                doc_url=row.doc_url,
+                author=row.author,
+                deprecated=row.deprecated,
+            )
+            actions.append(
+                RegistryActionRead.from_index_and_manifest(
+                    index_entry,
+                    manifest_action,
+                    row.origin,
+                    row.repo_id,
                 )
-                actions.append(
-                    RegistryActionRead.from_index_and_manifest(
-                        index_entry,
-                        manifest_action,
-                        row.origin,
-                        row.repo_id,
-                    )
-                )
+            )
         return actions
 
     async def get_action_from_index(

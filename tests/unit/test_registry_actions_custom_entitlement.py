@@ -25,6 +25,7 @@ from tracecat.db.models import (
     RegistryRepository,
     RegistryVersion,
 )
+from tracecat.registry.actions import service as service_module
 from tracecat.registry.actions.service import (
     RegistryActionsService,
     _ActionMetadataRow,
@@ -621,6 +622,37 @@ async def test_list_actions_from_index_by_repository_returns_empty_for_custom_re
         actions = await service.list_actions_from_index_by_repository(custom_repo.id)
 
     assert actions == []
+
+
+@pytest.mark.anyio
+async def test_list_actions_from_index_by_repository_parses_manifest_once(
+    svc_role: Role,
+    session: AsyncSession,
+) -> None:
+    action_names = [f"acme.repo.action_{i}" for i in range(5)]
+    custom_repo = await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin="git+ssh://git@github.com/acme/many-actions-registry.git",
+        version="many-1.0",
+        action_names=action_names,
+    )
+    org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(
+        maxsize=64 * 1024 * 1024, getsizeof=lambda entry: entry.json_size
+    )
+    service = RegistryActionsService(session, role=svc_role)
+    with (
+        patch("tracecat.registry.actions.service._org_manifests", org_manifests),
+        patch(
+            "tracecat.registry.actions.service._parse_manifest",
+            wraps=service_module._parse_manifest,
+        ) as parse_manifest,
+        patch.object(service, "has_entitlement", new=AsyncMock(return_value=True)),
+    ):
+        actions = await service.list_actions_from_index_by_repository(custom_repo.id)
+
+    assert sorted(action.action for action in actions) == sorted(action_names)
+    assert parse_manifest.call_count == 1
 
 
 @pytest.mark.anyio
