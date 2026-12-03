@@ -238,15 +238,16 @@ bindings:
 | `id` | A UUID. Use any new UUID in a file you write by hand. |
 | `kind` | `table`. Other trigger kinds do not sync yet. |
 | `status` | `online` or `offline`. A pull applies it as written. |
-| `settings.table` | The `id` in the table's `table.yml`. |
+| `settings.table` | The table's `name`, as in its `table.yml`. |
 | `settings.filter` | The table query filter, over column names. Optional. |
 | `bindings[].workflow` | The `id` in the workflow's `definition.yml`. |
-| `bindings[].agent`, `instruction` | The `id` in the agent preset's file, and what the agent does with each row. |
+| `bindings[].agent`, `instruction` | The agent preset's `slug`, and what the agent does with each row. |
 
 - A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `table:read`, the right to run each target, and `trigger:delete` to remove a binding the file no longer lists.
-- The preview fails when a trigger's table is in neither the commit nor the workspace.
-- A binding whose workflow or agent preset is in neither the commit nor the workspace does not block the pull. The preview lists it under `To fix after pulling`, and the trigger arrives without it.
-- References resolve only inside the workspace you pull into.
+- Every table, workflow, and agent preset a trigger names must be in the same commit. A push of triggers also exports the tables, workflows, and agent presets they reference.
+- The preview fails when a trigger's table is not in the commit.
+- A binding whose workflow or agent preset is not in the commit does not block the pull. The preview lists it under `To fix after pulling`, and the trigger arrives without it.
+- A pull binds each trigger only to what the commit imports into the workspace you pull into.
 - Managed resource rollouts do not carry triggers.
 
 ### File names and identity

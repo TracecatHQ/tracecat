@@ -33,6 +33,7 @@ from tracecat.managed_resources.rollout import (
 from tracecat.query.filters import Condition, FilterOp
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseOrgService
+from tracecat.sync import PullResult
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TableTriggerOperation,
@@ -205,6 +206,43 @@ def _snapshot(spec: WorkspaceSpec) -> WorkspaceRemoteSnapshot:
             }
         },
     )
+
+
+async def _commit_files(
+    session: AsyncSession,
+    role: Role,
+    *,
+    workflows: list[Workflow],
+    triggers: list[TriggerResourceSpec],
+) -> dict[str, str]:
+    """Repository files as a push from ``role``'s workspace writes them.
+
+    Carries every table and agent preset of that workspace, the given
+    workflows under their short ids, and the given trigger files.
+    """
+    source = _SyncService(session=session, role=role)
+    files = {MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest())}
+    for adapter in (TABLE_RESOURCE_ADAPTER, AGENT_PRESET_RESOURCE_ADAPTER):
+        for source_id, spec in (await adapter.project(source)).specs.items():
+            path = adapter.path_for_key(adapter.path_key(source_id, spec))
+            files[path] = adapter.serialize_primary(spec)
+    for workflow in workflows:
+        short_id = WorkflowUUID.new(workflow.id).short()
+        files[f"workflows/{short_id}/definition.yml"] = serialize_workflow_spec(
+            _workflow_spec(short_id, workflow.title)
+        )
+    for trigger in triggers:
+        adapter = TRIGGER_RESOURCE_ADAPTER
+        path = adapter.path_for_key(adapter.path_key(trigger.id, trigger))
+        files[path] = adapter.serialize_primary(trigger)
+    return files
+
+
+async def _pull(session: AsyncSession, role: Role, files: dict[str, str]) -> PullResult:
+    sync = WorkspaceSyncService(session, role)
+    snapshot, diagnostics = await sync.parse_files(files, commit_sha="d" * 40)
+    assert diagnostics == []
+    return await sync._import_snapshot(snapshot, sync_schedules=False)
 
 
 async def _bindings(
@@ -547,32 +585,30 @@ async def test_pull_updates_in_place_and_reconciles_bindings(
     table = await _table(session, svc_role)
     first = await _workflow(session, svc_role, "First")
     second = await _workflow(session, svc_role, "Second")
-    sync = WorkspaceSyncService(session, svc_role)
     source_id = str(uuid.uuid4())
 
-    def spec(status: TriggerStatus, *workflows: Workflow) -> WorkspaceSpec:
-        return WorkspaceSpec(
-            triggers={
-                source_id: _trigger_spec(
-                    table=table.name,
-                    source_id=source_id,
-                    status=status,
-                    bindings=[
-                        TriggerBindingSpec(workflow=WorkflowUUID.new(wf.id).short())
-                        for wf in workflows
-                    ],
-                )
-            }
+    async def files(status: TriggerStatus, workflow: Workflow) -> dict[str, str]:
+        trigger = _trigger_spec(
+            table=table.name,
+            source_id=source_id,
+            status=status,
+            bindings=[
+                TriggerBindingSpec(workflow=WorkflowUUID.new(workflow.id).short())
+            ],
+        )
+        return await _commit_files(
+            session, svc_role, workflows=[first, second], triggers=[trigger]
         )
 
-    first_pull = await sync._import_snapshot(
-        _snapshot(spec(TriggerStatus.ONLINE, first)), sync_schedules=False
+    first_pull = await _pull(
+        session, svc_role, await files(TriggerStatus.ONLINE, first)
     )
-    second_pull = await sync._import_snapshot(
-        _snapshot(spec(TriggerStatus.OFFLINE, second)), sync_schedules=False
+    second_pull = await _pull(
+        session, svc_role, await files(TriggerStatus.OFFLINE, second)
     )
 
-    assert first_pull.success and second_pull.success
+    assert first_pull.success, first_pull.diagnostics
+    assert second_pull.success, second_pull.diagnostics
     triggers = list(
         await session.scalars(
             select(Trigger).where(Trigger.workspace_id == svc_role.workspace_id)
@@ -584,60 +620,65 @@ async def test_pull_updates_in_place_and_reconciles_bindings(
     ]
 
 
-async def test_missing_binding_target_is_skipped_and_listed(
+async def test_binding_target_missing_from_the_commit_is_skipped_and_listed(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """Q4: keep the trigger, skip the binding, and tell the user."""
+    """Q4: keep the trigger, skip the binding, and tell the user.
+
+    A target only the workspace has, outside the commit, is skipped too.
+    """
     table = await _table(session, svc_role)
-    workflow = await _workflow(session, svc_role, "Enrich alert")
-    source_id = str(uuid.uuid4())
-    spec = WorkspaceSpec(
-        triggers={
-            source_id: _trigger_spec(
-                table=table.name,
-                source_id=source_id,
-                bindings=[
-                    TriggerBindingSpec(workflow=WorkflowUUID.new(workflow.id).short()),
-                    TriggerBindingSpec(workflow="wf_missing"),
-                    TriggerBindingSpec(agent="ghost", instruction=INSTRUCTION),
-                ],
-            )
-        }
+    pushed = await _workflow(session, svc_role, "Enrich alert")
+    local_only = await _workflow(session, svc_role, "Local only")
+    trigger = _trigger_spec(
+        table=table.name,
+        bindings=[
+            TriggerBindingSpec(workflow=WorkflowUUID.new(pushed.id).short()),
+            TriggerBindingSpec(workflow="wf_missing"),
+            TriggerBindingSpec(workflow=WorkflowUUID.new(local_only.id).short()),
+            TriggerBindingSpec(agent="ghost", instruction=INSTRUCTION),
+        ],
+    )
+    files = await _commit_files(
+        session, svc_role, workflows=[pushed], triggers=[trigger]
     )
 
-    result = await WorkspaceSyncService(session, svc_role)._import_snapshot(
-        _snapshot(spec), sync_schedules=False
-    )
+    result = await _pull(session, svc_role, files)
 
     assert result.success, result.diagnostics
     assert [
         (w.details["target_type"], w.details["target"]) for w in result.warnings
-    ] == [("workflow", "wf_missing"), ("agent", "ghost")]
-    assert all(
-        w.workflow_path == f"{TRIGGER_ROOT}/{source_id}.yml" for w in result.warnings
-    )
-    trigger = await session.scalar(
+    ] == [
+        ("workflow", "wf_missing"),
+        ("workflow", WorkflowUUID.new(local_only.id).short()),
+        ("agent", "ghost"),
+    ]
+    assert all(w.workflow_path.startswith(f"{TRIGGER_ROOT}/") for w in result.warnings)
+    pulled = await session.scalar(
         select(Trigger).where(Trigger.workspace_id == svc_role.workspace_id)
     )
-    assert trigger is not None
-    assert [b.workflow_id for b in await _bindings(session, trigger.id)] == [
-        workflow.id
-    ]
+    assert pulled is not None
+    assert [b.workflow_id for b in await _bindings(session, pulled.id)] == [pushed.id]
 
 
-async def test_missing_table_blocks_the_pull(
+async def test_table_missing_from_the_commit_blocks_the_pull(
     session: AsyncSession, svc_role: Role
 ) -> None:
+    """Even a table the workspace has blocks it, when the commit lacks it."""
+    await _table(session, svc_role, name="local_only")
     sync = _SyncService(session=session, role=svc_role)
     spec = WorkspaceSpec(
-        triggers={(s := _trigger_spec(table="gone", bindings=[])).id: s}
+        triggers={
+            (gone := _trigger_spec(table="gone", bindings=[])).id: gone,
+            (local := _trigger_spec(table="local_only", bindings=[])).id: local,
+        }
     )
+    paths = {SyncResourceType.TRIGGER: {gone.id: "triggers/a.yml", local.id: "b"}}
 
-    check = await TRIGGER_RESOURCE_ADAPTER.reference_check(
-        sync, spec, paths={SyncResourceType.TRIGGER: {s.id: "triggers/x.yml"}}
-    )
+    check = TRIGGER_RESOURCE_ADAPTER.reference_check(spec, paths=paths)
 
-    assert [d.details["code"] for d in check.errors] == ["trigger_table_not_found"]
+    assert sorted(d.details["table"] for d in check.errors) == ["gone", "local_only"]
+    assert {d.details["code"] for d in check.errors} == {"trigger_table_not_found"}
     result = await WorkspaceSyncService(session, svc_role)._import_snapshot(
         _snapshot(spec), sync_schedules=False
     )
@@ -649,11 +690,15 @@ async def test_missing_table_blocks_the_pull(
 async def test_pull_never_binds_to_another_workspace(
     session: AsyncSession, svc_role: Role, dest_role: Role
 ) -> None:
-    """References resolve inside the destination only, even by raw id or slug."""
-    other_table = await _table(session, svc_role, name="alerts")
+    """Every reference resolves to what the pull imports into the destination.
+
+    The commit names the source workspace's table, preset and workflow by
+    the same name, slug and raw short id; another workflow by a source id the
+    source workspace maps. None of them binds outside the destination.
+    """
+    await _table(session, svc_role, name="alerts")
     other_workflow = await _workflow(session, svc_role, "Enrich alert")
     other_preset = await _preset(session, svc_role, "triage")
-    # The source workspace's own sync mappings must not resolve either.
     await WorkspaceSyncService(session, svc_role)._upsert_mappings(
         [
             SyncMappingTarget(
@@ -664,45 +709,52 @@ async def test_pull_never_binds_to_another_workspace(
             )
         ]
     )
-    dest_table = await _table(session, dest_role, name="dest_alerts")
-    source_id = str(uuid.uuid4())
-    spec = WorkspaceSpec(
-        triggers={
-            source_id: _trigger_spec(
-                table=dest_table.name,
-                source_id=source_id,
-                bindings=[
-                    TriggerBindingSpec(
-                        workflow=WorkflowUUID.new(other_workflow.id).short()
-                    ),
-                    TriggerBindingSpec(workflow="wf_mapped_elsewhere"),
-                    TriggerBindingSpec(agent="triage", instruction=INSTRUCTION),
-                ],
+    other_short_id = WorkflowUUID.new(other_workflow.id).short()
+    trigger = _trigger_spec(
+        table="alerts",
+        bindings=[
+            TriggerBindingSpec(workflow=other_short_id),
+            TriggerBindingSpec(workflow="wf_mapped_elsewhere"),
+            TriggerBindingSpec(agent="triage", instruction=INSTRUCTION),
+        ],
+    )
+    files = await _commit_files(
+        session, svc_role, workflows=[other_workflow], triggers=[trigger]
+    )
+    files["workflows/wf_mapped_elsewhere/definition.yml"] = serialize_workflow_spec(
+        _workflow_spec("wf_mapped_elsewhere", "Mapped elsewhere")
+    )
+
+    result = await _pull(session, dest_role, files)
+
+    assert result.success, result.diagnostics
+    assert result.warnings == []
+    pulled = await session.scalar(
+        select(Trigger).where(Trigger.workspace_id == dest_role.workspace_id)
+    )
+    assert pulled is not None
+    bindings = await _bindings(session, pulled.id)
+    assert len(bindings) == 3
+    dest_workflows = set(
+        await session.scalars(
+            select(Workflow.id).where(Workflow.workspace_id == dest_role.workspace_id)
+        )
+    )
+    dest_presets = set(
+        await session.scalars(
+            select(AgentPreset.id).where(
+                AgentPreset.workspace_id == dest_role.workspace_id
             )
-        }
+        )
     )
-    # The other workspace's table name does not resolve in the destination.
-    other_spec = WorkspaceSpec(
-        triggers={
-            (s := _trigger_spec(table=other_table.name, bindings=[])).id: s,
-        }
+    assert {b.workflow_id for b in bindings if b.workflow_id} <= dest_workflows
+    assert {b.agent_preset_id for b in bindings if b.agent_preset_id} <= dest_presets
+    dest_table = await session.scalar(
+        select(Table.id).where(Table.workspace_id == dest_role.workspace_id)
     )
-
-    dest = _SyncService(session=session, role=dest_role)
-    check = await TRIGGER_RESOURCE_ADAPTER.reference_check(
-        dest, spec, paths={SyncResourceType.TRIGGER: {source_id: "triggers/x.yml"}}
-    )
-    assert check.errors == []
-    assert len(check.warnings) == 3
-    other_check = await TRIGGER_RESOURCE_ADAPTER.reference_check(
-        dest, other_spec, paths={SyncResourceType.TRIGGER: {s.id: "triggers/y.yml"}}
-    )
-    assert [d.details["code"] for d in other_check.errors] == [
-        "trigger_table_not_found"
-    ]
-
-    (imported,) = await TRIGGER_RESOURCE_ADAPTER.import_specs(dest, spec)
-    assert await _bindings(session, imported.local_id) == []
+    read = await TriggersService(session, dest_role).get_trigger(pulled.id)
+    assert isinstance(read.config, TableTriggerConfigRead)
+    assert read.config.table_id == dest_table
     bound_elsewhere = await session.scalar(
         select(TriggerBinding.id).where(
             (TriggerBinding.workflow_id == other_workflow.id)
@@ -710,6 +762,46 @@ async def test_pull_never_binds_to_another_workspace(
         )
     )
     assert bound_elsewhere is None
+
+
+async def test_raw_id_never_adopts_a_trigger_synced_under_another_id(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    table = await _table(session, svc_role)
+    service = TriggersService(session, svc_role)
+    existing = await service.create_trigger(
+        TriggerCreate(
+            name="Synced",
+            config=TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table.id,
+                operations=[TableTriggerOperation.INSERT],
+            ),
+        )
+    )
+    sync = WorkspaceSyncService(session, svc_role)
+    await sync._upsert_mappings(
+        [
+            SyncMappingTarget(
+                resource_type=SyncResourceType.TRIGGER.value,
+                source_id=str(uuid.uuid4()),
+                source_path="triggers/Synced.yml",
+                local_id=existing.id,
+            )
+        ]
+    )
+    copy = _trigger_spec(table=table.name, bindings=[], source_id=str(existing.id))
+    files = await _commit_files(session, svc_role, workflows=[], triggers=[copy])
+
+    result = await _pull(session, svc_role, files)
+
+    assert result.success, result.diagnostics
+    names = await session.scalars(
+        select(Trigger.name)
+        .where(Trigger.workspace_id == svc_role.workspace_id)
+        .order_by(Trigger.name)
+    )
+    assert list(names) == ["New alerts", "Synced"]
 
 
 async def test_pull_without_the_entitlement_is_refused(

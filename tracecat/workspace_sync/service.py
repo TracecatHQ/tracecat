@@ -1740,8 +1740,8 @@ class WorkspaceSyncService(SyncMappingService):
                 self, snapshot.spec, paths=paths
             )
         )
-        trigger_references = await TRIGGER_RESOURCE_ADAPTER.reference_check(
-            self, snapshot.spec, paths=paths
+        trigger_references = TRIGGER_RESOURCE_ADAPTER.reference_check(
+            snapshot.spec, paths=paths
         )
         requested_library_skills = normalize_library_slugs(
             slug
@@ -1991,10 +1991,13 @@ class WorkspaceSyncService(SyncMappingService):
             with queue.checkpointed():
                 with queue.deferred():
                     async with self.session.begin_nested():
-                        if sync_schedules and self.workspace_id is not None:
+                        if (
+                            sync_schedules or import_spec.triggers
+                        ) and self.workspace_id is not None:
                             # Before any resource row lock (presets, workflows):
                             # trigger binding writes take it first too, so they
-                            # serialize with a sync that replaces schedules.
+                            # serialize with a sync that replaces schedules or
+                            # writes triggers instead of deadlocking with it.
                             await lock_trigger_config(self.session, self.workspace_id)
                         # Reconcile every required slug, including installs removed
                         # after preview, before lock-validating the preset bindings.

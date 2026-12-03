@@ -692,22 +692,24 @@ class ResponseActionResourceSpec(BaseModel):
 
 
 class TriggerBindingSpec(BaseModel):
-    """One target a trigger starts, named by its Git source id.
+    """One target a trigger starts: a workflow by Git source id, or an agent by slug.
 
-    Set exactly one of ``workflow`` or ``agent``. The destination resolves the
-    source id to its own workflow or agent preset; a target it cannot find is
-    skipped on pull and listed in the pull preview.
+    Set exactly one of ``workflow`` or ``agent``. The target must be in the same
+    commit; a pull skips a binding whose target is not, and lists it in the
+    pull preview.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     workflow: str | None = Field(
-        default=None, min_length=1, description="Git source id of the workflow."
+        default=None,
+        min_length=1,
+        description="Git source id of the workflow (its definition.yml `id`).",
     )
     agent: str | None = Field(
         default=None,
         min_length=1,
-        description="Git source id of the agent preset.",
+        description="Slug of the agent preset.",
     )
     instruction: str | None = Field(
         default=None,
@@ -739,11 +741,11 @@ class TriggerBindingSpec(BaseModel):
 
 
 class TableTriggerSettingsSpec(BaseModel):
-    """Settings of a ``table`` trigger, with its table named by Git source id."""
+    """Settings of a ``table`` trigger, with its table named as in its table.yml."""
 
     model_config = ConfigDict(extra="forbid")
 
-    table: str = Field(min_length=1, description="Git source id of the table.")
+    table: str = Field(min_length=1, description="Name of the table.")
     operations: list[TableTriggerOperation] = Field(
         min_length=1, description="Row changes it fires on: `insert`, `update`."
     )

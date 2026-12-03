@@ -5,12 +5,13 @@ Only ``table`` triggers sync today. Reads and writes go through
 Triggers tab and the MCP tools, so a pull runs the same checks: the kind's
 entitlement, ``table:read``, and the right to run each target it binds.
 
-Every reference is a Git source id: the table, and each binding's workflow or
-agent preset. A pull resolves them inside the destination workspace only, via
-its sync mappings or the resource's own id or name there. A binding whose
-target is neither in the commit nor in the workspace is skipped (the trigger
-still syncs) and listed in the pull preview; a trigger whose table is missing
-blocks the pull.
+A trigger names what it references the way those resources import: its table
+by name, a workflow binding by the workflow's Git source id, an agent binding
+by the preset's slug. Every reference must be in the same commit, and a pull
+resolves it to the resource that commit imports into the destination
+workspace, never to anything outside it. A binding whose target is not in the
+commit is skipped (the trigger still syncs) and listed in the pull preview; a
+trigger whose table is not in the commit blocks the pull.
 """
 
 from __future__ import annotations
@@ -44,7 +45,6 @@ from tracecat.triggers.schemas import (
     WorkflowBindingTarget,
 )
 from tracecat.triggers.service import TriggersService
-from tracecat.workspace_sync.adapters.agent_preset import AgentPresetAdapter
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
     ImportedResource,
@@ -52,7 +52,6 @@ from tracecat.workspace_sync.adapters.base import (
     ResourceProjection,
     SyncMappingService,
 )
-from tracecat.workspace_sync.adapters.table import TableAdapter
 from tracecat.workspace_sync.adapters.workflow import WorkflowAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.schemas import (
@@ -64,10 +63,8 @@ from tracecat.workspace_sync.schemas import (
 )
 from tracecat.workspace_sync.types import PathsByType
 
-# Only used to read and mint the source ids of what triggers reference.
-_TABLES = TableAdapter()
+# Only used to read the source ids of the workflows triggers start.
 _WORKFLOWS = WorkflowAdapter()
-_PRESETS = AgentPresetAdapter()
 
 _SYNCED_KINDS = (TriggerKind.TABLE,)
 """Trigger kinds this adapter projects and imports."""
@@ -112,9 +109,9 @@ class TriggerAdapter(FlatManifestAdapter):
         if not triggers:
             return ResourceProjection(specs={}, resources=[])
         mapped = await self.source_ids_by_local_id(workspace_service)
-        table_ids = await _table_source_ids(workspace_service)
-        workflow_ids = await _workflow_source_ids(workspace_service)
-        preset_ids = await _preset_source_ids(workspace_service)
+        table_names = await _table_names(workspace_service)
+        workflow_ids = await _WORKFLOWS.source_ids_by_local_id(workspace_service)
+        preset_slugs = await _preset_slugs(workspace_service)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
         for trigger in triggers:
@@ -126,12 +123,12 @@ class TriggerAdapter(FlatManifestAdapter):
                 kind=TriggerKind.TABLE,
                 status=trigger.status,
                 settings=TableTriggerSettingsSpec(
-                    table=table_ids[config.table_id],
+                    table=table_names[config.table_id],
                     operations=config.operations,
                     filter=config.filter,
                 ),
                 bindings=[
-                    _binding_spec(binding, workflow_ids, preset_ids)
+                    _binding_spec(binding, workflow_ids, preset_slugs)
                     for binding in sorted(
                         trigger.bindings,
                         key=lambda each: (each.target_type, str(each.target_id)),
@@ -167,23 +164,16 @@ class TriggerAdapter(FlatManifestAdapter):
                         referenced[SyncResourceType.AGENT_PRESET].add(binding.target_id)
         return {resource_type: ids for resource_type, ids in referenced.items() if ids}
 
-    async def reference_check(
-        self,
-        workspace_service: SyncMappingService,
-        spec: WorkspaceSpec,
-        *,
-        paths: PathsByType,
+    def reference_check(
+        self, spec: WorkspaceSpec, *, paths: PathsByType
     ) -> TriggerReferenceCheck:
-        """Check what each trigger references, in the commit first, then locally."""
+        """Check that each trigger's table and binding targets are in the commit."""
         errors: list[PullDiagnostic] = []
         warnings: list[PullDiagnostic] = []
         for source_id, trigger in sorted(spec.triggers.items()):
             path = self.path_in(paths, source_id)
             table = trigger.settings.table
-            if (
-                table not in spec.tables
-                and await _local_table_id(workspace_service, table) is None
-            ):
+            if not _table_in_commit(spec, table):
                 errors.append(
                     PullDiagnostic(
                         workflow_path=path,
@@ -191,15 +181,14 @@ class TriggerAdapter(FlatManifestAdapter):
                         error_type="dependency",
                         message=(
                             f"Trigger {trigger.name!r} fires on table {table!r}, "
-                            "which is in neither this commit nor the workspace"
+                            "which is not in this commit"
                         ),
                         details={"code": "trigger_table_not_found", "table": table},
                     )
                 )
             for binding in trigger.bindings:
-                if await _binding_in_commit_or_local(workspace_service, spec, binding):
-                    continue
-                warnings.append(_skipped_binding(path, trigger, binding))
+                if not _target_in_commit(spec, binding):
+                    warnings.append(_skipped_binding(path, trigger, binding))
         return TriggerReferenceCheck(errors=errors, warnings=warnings)
 
     async def import_specs(
@@ -209,19 +198,23 @@ class TriggerAdapter(FlatManifestAdapter):
     ) -> list[ImportedResource]:
         """Create or update each trigger and reconcile its bindings.
 
-        Runs after workflows, so the targets the commit carries are mapped.
-        Bindings to targets the workspace lacks are skipped.
+        Runs after workflows, so the targets the commit carries are imported
+        and mapped. Bindings to targets the commit lacks are skipped.
         """
         if workspace_service.is_managed_rollout or not workspace_spec.triggers:
             return []
         service = _service(workspace_service)
         imported: list[ImportedResource] = []
         for source_id, spec in sorted(workspace_spec.triggers.items()):
-            table_id = await _local_table_id(workspace_service, spec.settings.table)
+            table_id = (
+                await _local_table_id(workspace_service, spec.settings.table)
+                if _table_in_commit(workspace_spec, spec.settings.table)
+                else None
+            )
             if table_id is None:
                 raise TracecatValidationError(
-                    f"Trigger {spec.name!r} fires on a table that does not exist "
-                    "in this workspace"
+                    f"Trigger {spec.name!r} fires on table "
+                    f"{spec.settings.table!r}, which is not in this commit"
                 )
             config = TableTriggerConfig(
                 kind=TriggerKind.TABLE,
@@ -243,7 +236,12 @@ class TriggerAdapter(FlatManifestAdapter):
                     await service.update_trigger(trigger_id, update, commit=False)
                 current_bindings = current.bindings
             await _reconcile_bindings(
-                workspace_service, service, trigger_id, current_bindings, spec
+                workspace_service,
+                service,
+                trigger_id,
+                current_bindings,
+                spec,
+                workspace_spec,
             )
             imported.append(self.imported_resource(source_id, trigger_id))
         return imported
@@ -254,24 +252,25 @@ class TriggerAdapter(FlatManifestAdapter):
         """Find the workspace's synced trigger for ``source_id``.
 
         Falls back to the trigger whose own id is ``source_id``: the id a first
-        push mints, before any mapping exists. Either way the trigger must be
-        a synced kind in this workspace.
+        push mints, before any mapping exists. That fallback skips a trigger
+        already synced under another source id, so one trigger never takes two
+        Git identities. Either way the trigger must be a synced kind in this
+        workspace.
         """
-        candidates = [await self.local_id_for_source_id(workspace_service, source_id)]
-        candidates.append(uuid.UUID(source_id))
-        for candidate in candidates:
-            if candidate is None:
-                continue
-            found = await workspace_service.session.scalar(
-                select(Trigger.id).where(
-                    Trigger.workspace_id == workspace_service.workspace_id,
-                    Trigger.id == candidate,
-                    Trigger.kind.in_([kind.value for kind in _SYNCED_KINDS]),
-                )
+        candidate = await self.local_id_for_source_id(workspace_service, source_id)
+        if candidate is None:
+            own_id = uuid.UUID(source_id)
+            mapped = await self.source_ids_by_local_id(workspace_service)
+            if own_id in mapped:
+                return None
+            candidate = own_id
+        return await workspace_service.session.scalar(
+            select(Trigger.id).where(
+                Trigger.workspace_id == workspace_service.workspace_id,
+                Trigger.id == candidate,
+                Trigger.kind.in_([kind.value for kind in _SYNCED_KINDS]),
             )
-            if found is not None:
-                return found
-        return None
+        )
 
 
 def _service(workspace_service: SyncMappingService) -> TriggersService:
@@ -300,7 +299,7 @@ async def _list_triggers(service: TriggersService) -> list[TriggerRead]:
 def _binding_spec(
     binding: TriggerBindingRead,
     workflow_ids: Mapping[uuid.UUID, str],
-    preset_ids: Mapping[uuid.UUID, str],
+    preset_slugs: Mapping[uuid.UUID, str],
 ) -> TriggerBindingSpec:
     match binding.target_type:
         case TriggerTargetType.WORKFLOW:
@@ -311,7 +310,7 @@ def _binding_spec(
             )
         case TriggerTargetType.AGENT:
             return TriggerBindingSpec(
-                agent=preset_ids.get(binding.target_id) or str(binding.target_id),
+                agent=preset_slugs.get(binding.target_id) or str(binding.target_id),
                 instruction=binding.instruction,
                 status=binding.status,
             )
@@ -350,6 +349,7 @@ async def _reconcile_bindings(
     trigger_id: uuid.UUID,
     current: list[TriggerBindingRead],
     spec: TriggerResourceSpec,
+    workspace_spec: WorkspaceSpec,
 ) -> None:
     """Make the trigger's bindings match the file, skipping missing targets.
 
@@ -362,7 +362,7 @@ async def _reconcile_bindings(
     }
     wanted: set[tuple[TriggerTargetType, uuid.UUID]] = set()
     for binding in spec.bindings:
-        target = await _local_target(workspace_service, binding)
+        target = await _local_target(workspace_service, workspace_spec, binding)
         if target is None:
             continue
         wanted.add(target)
@@ -427,9 +427,9 @@ def _skipped_binding(
         workflow_title=trigger.name,
         error_type="dependency",
         message=(
-            f"Trigger {trigger.name!r} will not start {noun} {target!r}: it is in "
-            "neither this commit nor the workspace. The trigger is pulled without "
-            "it; add the target in the Triggers tab once it exists."
+            f"Trigger {trigger.name!r} will not start {noun} {target!r}: it is "
+            "not in this commit. The trigger is pulled without it; push the "
+            "target with the trigger, or add it in the Triggers tab."
         ),
         details={
             "code": "trigger_binding_target_not_found",
@@ -439,22 +439,28 @@ def _skipped_binding(
     )
 
 
-async def _binding_in_commit_or_local(
-    workspace_service: SyncMappingService,
-    spec: WorkspaceSpec,
-    binding: TriggerBindingSpec,
-) -> bool:
-    if binding.workflow is not None and binding.workflow in spec.workflows:
-        return True
-    if binding.agent is not None and binding.agent in spec.agent_presets:
-        return True
-    return await _local_target(workspace_service, binding) is not None
+def _table_in_commit(spec: WorkspaceSpec, name: str) -> bool:
+    return any(table.name == name for table in spec.tables.values())
+
+
+def _target_in_commit(spec: WorkspaceSpec, binding: TriggerBindingSpec) -> bool:
+    if binding.workflow is not None:
+        return binding.workflow in spec.workflows
+    if binding.agent is not None:
+        return any(
+            preset.slug == binding.agent for preset in spec.agent_presets.values()
+        )
+    return False
 
 
 async def _local_target(
-    workspace_service: SyncMappingService, binding: TriggerBindingSpec
+    workspace_service: SyncMappingService,
+    workspace_spec: WorkspaceSpec,
+    binding: TriggerBindingSpec,
 ) -> tuple[TriggerTargetType, uuid.UUID] | None:
-    """Resolve a binding's target inside this workspace, or ``None``."""
+    """Resolve a binding's target to what the commit imported, or ``None``."""
+    if not _target_in_commit(workspace_spec, binding):
+        return None
     if binding.workflow is not None:
         workflow_id = await _local_workflow_id(workspace_service, binding.workflow)
         if workflow_id is None:
@@ -469,21 +475,12 @@ async def _local_target(
 
 
 async def _local_table_id(
-    workspace_service: SyncMappingService, source_id: str
+    workspace_service: SyncMappingService, name: str
 ) -> uuid.UUID | None:
-    """Resolve a table source id: its mapping, else a table of that name."""
-    session = workspace_service.session
-    workspace_id = workspace_service.workspace_id
-    if mapped := await _TABLES.local_id_for_source_id(workspace_service, source_id):
-        if found := await session.scalar(
-            select(Table.id).where(
-                Table.workspace_id == workspace_id, Table.id == mapped
-            )
-        ):
-            return found
-    return await session.scalar(
+    """The workspace's table of this name; table names are unique per workspace."""
+    return await workspace_service.session.scalar(
         select(Table.id).where(
-            Table.workspace_id == workspace_id, Table.name == source_id
+            Table.workspace_id == workspace_service.workspace_id, Table.name == name
         )
     )
 
@@ -491,84 +488,48 @@ async def _local_table_id(
 async def _local_workflow_id(
     workspace_service: SyncMappingService, source_id: str
 ) -> uuid.UUID | None:
-    """Resolve a workflow source id: its mapping, else the workflow's own short id."""
-    session = workspace_service.session
-    workspace_id = workspace_service.workspace_id
-    candidates: list[uuid.UUID] = []
-    if mapped := await _WORKFLOWS.local_id_for_source_id(workspace_service, source_id):
-        candidates.append(mapped)
-    try:
-        candidates.append(WorkflowUUID.new(source_id))
-    except ValueError:
-        pass
-    for candidate in candidates:
-        if found := await session.scalar(
-            select(Workflow.id).where(
-                Workflow.workspace_id == workspace_id, Workflow.id == candidate
-            )
-        ):
-            return found
-    return None
+    """The workspace's workflow mapped to ``source_id`` by this pull."""
+    mapped = await _WORKFLOWS.local_id_for_source_id(workspace_service, source_id)
+    if mapped is None:
+        return None
+    return await workspace_service.session.scalar(
+        select(Workflow.id).where(
+            Workflow.workspace_id == workspace_service.workspace_id,
+            Workflow.id == mapped,
+        )
+    )
 
 
 async def _local_preset_id(
-    workspace_service: SyncMappingService, source_id: str
+    workspace_service: SyncMappingService, slug: str
 ) -> uuid.UUID | None:
-    """Resolve an agent preset source id: its mapping, else a preset of that slug."""
-    session = workspace_service.session
-    workspace_id = workspace_service.workspace_id
-    if mapped := await _PRESETS.local_id_for_source_id(workspace_service, source_id):
-        if found := await session.scalar(
-            select(AgentPreset.id).where(
-                AgentPreset.workspace_id == workspace_id,
-                AgentPreset.id == mapped,
-                AgentPreset.deleted_at.is_(None),
-            )
-        ):
-            return found
-    return await session.scalar(
+    """The workspace's live agent preset with this slug."""
+    return await workspace_service.session.scalar(
         select(AgentPreset.id).where(
-            AgentPreset.workspace_id == workspace_id,
-            AgentPreset.slug == source_id,
+            AgentPreset.workspace_id == workspace_service.workspace_id,
+            AgentPreset.slug == slug,
             AgentPreset.deleted_at.is_(None),
         )
     )
 
 
-async def _table_source_ids(
-    workspace_service: SyncMappingService,
-) -> dict[uuid.UUID, str]:
-    """Source id of every table, minted as the table adapter's projection does."""
+async def _table_names(workspace_service: SyncMappingService) -> dict[uuid.UUID, str]:
     rows = await workspace_service.session.execute(
-        select(Table.id, Table.name)
-        .where(Table.workspace_id == workspace_service.workspace_id)
-        .order_by(Table.name.asc(), Table.id.asc())
+        select(Table.id, Table.name).where(
+            Table.workspace_id == workspace_service.workspace_id
+        )
     )
-    assigner = await _TABLES.source_id_assigner(workspace_service)
-    return {table_id: assigner.assign(table_id, name) for table_id, name in rows}
+    return dict(rows.tuples().all())
 
 
-async def _preset_source_ids(
-    workspace_service: SyncMappingService,
-) -> dict[uuid.UUID, str]:
-    """Source id of every agent preset, minted as its adapter's projection does."""
+async def _preset_slugs(workspace_service: SyncMappingService) -> dict[uuid.UUID, str]:
     rows = await workspace_service.session.execute(
-        select(AgentPreset.id, AgentPreset.slug)
-        .where(
+        select(AgentPreset.id, AgentPreset.slug).where(
             AgentPreset.workspace_id == workspace_service.workspace_id,
             AgentPreset.deleted_at.is_(None),
         )
-        .order_by(AgentPreset.slug.asc(), AgentPreset.id.asc())
     )
-    assigner = await _PRESETS.source_id_assigner(workspace_service)
-    return {preset_id: assigner.assign(preset_id, slug) for preset_id, slug in rows}
-
-
-async def _workflow_source_ids(
-    workspace_service: SyncMappingService,
-) -> dict[uuid.UUID, str]:
-    """Mapped source id of every synced workflow, keyed by local id."""
-    return await _WORKFLOWS.source_ids_by_local_id(workspace_service)
+    return dict(rows.tuples().all())
 
 
 __all__ = ["TriggerAdapter", "TriggerReferenceCheck"]
