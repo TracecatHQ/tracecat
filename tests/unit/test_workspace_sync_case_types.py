@@ -252,3 +252,33 @@ async def test_missing_references_block_the_pull(
         assert name in diagnostic.message
     with pytest.raises(TracecatValidationError):
         await adapter.import_specs(sync, spec)
+
+
+async def test_pull_preview_shows_a_same_named_case_type_as_modified(
+    session: AsyncSession,
+    svc_role: Role,
+    workspace_resources: None,
+    response_action: ResponseAction,
+) -> None:
+    # A local case type that was never synced, so its Git id is its row id
+    await CaseTypesService(session=session, role=svc_role).create_case_type(
+        CaseTypeCreate(name="phishing", title="Phishing")
+    )
+    service = WorkspaceSyncService(session=session, role=svc_role)
+    snapshot, diagnostics = await service.parse_files(
+        {
+            MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
+            f"{CASE_TYPE_ROOT}/phishing.yml": yaml.safe_dump(
+                _file(str(response_action.id), title="Retitled")
+            ),
+        },
+        commit_sha="a" * 40,
+    )
+    assert diagnostics == []
+
+    diffs = await service._resource_diffs_for_pull(snapshot, sync_schedules=False)
+
+    (diff,) = [d for d in diffs if d.resource_type == CaseTypeAdapter.resource_type]
+    assert diff.source_id == CASE_TYPE_SOURCE_ID
+    assert diff.change_type == "modified"
+    assert "-title: Phishing" in diff.diff

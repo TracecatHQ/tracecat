@@ -2124,9 +2124,10 @@ class WorkspaceSyncService(SyncMappingService):
             # the package and must not block its preview.
             skip_unpublished=self.is_managed_rollout,
         )
+        current_spec = _rekey_adopted_resources(current_projection.spec, target_spec)
         target_presets = dict(target_spec.agent_presets)
         for source_id, preset in target_presets.items():
-            current_preset = current_projection.spec.agent_presets.get(source_id)
+            current_preset = current_spec.agent_presets.get(source_id)
             if current_preset is None:
                 continue
             target_presets[source_id] = preset.model_copy(
@@ -2154,7 +2155,7 @@ class WorkspaceSyncService(SyncMappingService):
         # on either side diffs as one changed file, not an add.
         current_files = self._files_from_spec(
             manifest=WorkspaceManifest(),
-            spec=current_projection.spec,
+            spec=current_spec,
             paths=target_paths,
         )
         index = ResourcePathIndex(target_paths)
@@ -3092,6 +3093,37 @@ def _natural_identity(
         return identity
     name = adapter.display_name(spec)
     return (name,) if name else None
+
+
+def _rekey_adopted_resources(
+    current: WorkspaceSpec, incoming: WorkspaceSpec
+) -> WorkspaceSpec:
+    """Return ``current`` with adopted resources keyed by their incoming source id.
+
+    An import adopts an unmapped local resource whose import identity equals an
+    incoming one, even under a different source id. Keying it the same way
+    makes the pull preview show that resource as modified, not added.
+    """
+    rekeyed: dict[str, dict[str, BaseModel]] = {}
+    for adapter in WORKSPACE_RESOURCE_ADAPTERS:
+        local = dict(adapter.specs(current))
+        target = adapter.specs(incoming)
+        local_ids_by_identity = {
+            identity: source_id
+            for source_id, spec in local.items()
+            if source_id not in target
+            and (identity := adapter.import_identity(spec)) is not None
+        }
+        for source_id, spec in target.items():
+            if source_id in local:
+                continue
+            if (identity := adapter.import_identity(spec)) is None:
+                continue
+            if (local_id := local_ids_by_identity.get(identity)) is None:
+                continue
+            local[source_id] = local.pop(local_id).model_copy(update={"id": source_id})
+            rekeyed[adapter.spec_attr] = local
+    return current.model_copy(update=rekeyed) if rekeyed else current
 
 
 def _has_dependency_refs(refs: ResourceDependencyRefs) -> bool:
