@@ -177,24 +177,22 @@ class TestManifestCache:
         mock_load.assert_any_await(version_b, second_org)
 
     @pytest.mark.anyio
-    async def test_version_id_lookup_has_ttl_and_manifest_cache_has_no_ttl(self):
-        platform_vid = uuid.uuid4()
-        org_vid = uuid.uuid4()
+    async def test_expired_version_id_rechecks_id_but_reuses_manifest(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        version_id = uuid.uuid4()
         entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
-        loop = asyncio.get_running_loop()
-        real_call_later = loop.call_later
-        scheduled_ttls: list[float] = []
-
-        def tracking_call_later(delay, callback, *args, **kwargs):
-            scheduled_ttls.append(delay)
-            return real_call_later(delay, callback, *args, **kwargs)
+        version_ids = registry_resolver._VersionIdCache[tuple[str, str]](
+            maxsize=4, ttl=0
+        )
+        monkeypatch.setattr(registry_resolver, "_platform_version_ids", version_ids)
 
         with (
             patch.object(
                 registry_resolver,
                 "_resolve_version_id",
                 new_callable=AsyncMock,
-                side_effect=[platform_vid, org_vid, platform_vid],
+                return_value=version_id,
             ) as mock_resolve_id,
             patch.object(
                 registry_resolver,
@@ -202,30 +200,131 @@ class TestManifestCache:
                 new_callable=AsyncMock,
                 return_value=entry,
             ) as mock_load,
-            patch.object(loop, "call_later", side_effect=tracking_call_later),
         ):
             await registry_resolver._get_manifest_entry(
                 "tracecat_registry", "1.0.0", uuid.uuid4()
             )
-            await registry_resolver._get_manifest_entry(
-                "custom_registry", "1.0.0", uuid.uuid4()
-            )
-            # Only the 2 version-ID lookups schedule the 60 s TTL timer;
-            # the 2 manifest-by-version-ID caches carry no TTL.
-            assert scheduled_ttls == [
-                registry_resolver.MANIFEST_CACHE_TTL_SECONDS,
-                registry_resolver.MANIFEST_CACHE_TTL_SECONDS,
-            ]
-            assert mock_load.await_count == 2
-
-            # Simulating 60 s expiry of the version-ID lookup with the same row ID
-            # re-checks only the version ID and hits the permanent manifest cache.
-            registry_resolver._get_platform_version_id.cache_clear()
+            # The ID is already expired (ttl=0): this read re-checks it in the
+            # background and the manifest-by-row-ID cache, which has no TTL, hits.
             await registry_resolver._get_manifest_entry(
                 "tracecat_registry", "1.0.0", uuid.uuid4()
             )
-            assert mock_resolve_id.await_count == 3
-            assert mock_load.await_count == 2
+            await asyncio.gather(*version_ids._lookups.values())
+
+        assert mock_resolve_id.await_count == 2
+        mock_load.assert_awaited_once_with(version_id, None)
+
+    @pytest.mark.anyio
+    async def test_expired_version_id_does_not_block_callers_on_refresh(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """After the TTL, callers get the cached ID while one lookup refreshes it."""
+        version_id = uuid.uuid4()
+        entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
+        version_ids = registry_resolver._VersionIdCache[tuple[str, str]](
+            maxsize=4, ttl=0
+        )
+        monkeypatch.setattr(registry_resolver, "_platform_version_ids", version_ids)
+        release_refresh = asyncio.Event()
+        lookups = 0
+
+        async def resolve_version_id(*_args: object) -> uuid.UUID:
+            nonlocal lookups
+            lookups += 1
+            if lookups > 1:
+                await release_refresh.wait()
+            return version_id
+
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                side_effect=resolve_version_id,
+            ),
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                return_value=entry,
+            ),
+        ):
+            await registry_resolver._get_manifest_entry(
+                "tracecat_registry", "1.0.0", uuid.uuid4()
+            )
+            # Without stale reads, all 20 callers would wait on the blocked lookup.
+            results = await asyncio.wait_for(
+                asyncio.gather(
+                    *(
+                        registry_resolver._get_manifest_entry(
+                            "tracecat_registry", "1.0.0", uuid.uuid4()
+                        )
+                        for _ in range(20)
+                    )
+                ),
+                timeout=1,
+            )
+            assert all(result is entry for result in results)
+            assert lookups == 2
+
+            release_refresh.set()
+            await asyncio.gather(*version_ids._lookups.values())
+
+        assert lookups == 2
+
+    @pytest.mark.anyio
+    async def test_failed_version_id_refresh_drops_entry(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A failed refresh is not cached away: the next caller sees the error."""
+        version_id = uuid.uuid4()
+        entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
+        version_ids = registry_resolver._VersionIdCache[tuple[str, str]](
+            maxsize=4, ttl=0
+        )
+        monkeypatch.setattr(registry_resolver, "_platform_version_ids", version_ids)
+        missing = RegistryError("Platform registry version not found")
+
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                side_effect=[version_id, missing, missing],
+            ),
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                return_value=entry,
+            ),
+        ):
+            await registry_resolver._get_manifest_entry(
+                "tracecat_registry", "1.0.0", uuid.uuid4()
+            )
+            # Stale read starts the refresh that fails.
+            await registry_resolver._get_manifest_entry(
+                "tracecat_registry", "1.0.0", uuid.uuid4()
+            )
+            await asyncio.gather(*version_ids._lookups.values(), return_exceptions=True)
+
+            with pytest.raises(RegistryError, match="version not found"):
+                await registry_resolver._get_manifest_entry(
+                    "tracecat_registry", "1.0.0", uuid.uuid4()
+                )
+
+    @pytest.mark.anyio
+    async def test_version_id_cache_is_bounded(self):
+        version_ids = registry_resolver._VersionIdCache[str](maxsize=2, ttl=60)
+        ids = {key: uuid.uuid4() for key in ("a", "b", "c")}
+
+        for key, version_id in ids.items():
+
+            async def lookup(value: uuid.UUID = version_id) -> uuid.UUID:
+                return value
+
+            assert await version_ids.get(key, lookup) == version_id
+
+        assert list(version_ids._entries) == ["b", "c"]
 
     @pytest.mark.anyio
     async def test_concurrent_orgs_resolve_action_same_origin_version_get_own_manifests(
