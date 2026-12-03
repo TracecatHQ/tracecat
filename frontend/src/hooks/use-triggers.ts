@@ -247,13 +247,35 @@ export function useEventSources(
   return { sources: data ?? [], isLoading, error }
 }
 
-// How often an open source is read again while Tracecat provisions it.
+// How often an open source is read again while Tracecat is still setting it up.
 const PROVISIONING_POLL_MS = 5_000
 
 /**
+ * Whether Tracecat may still change `source` on its own: provisioning that is
+ * pending or failed (the background worker retries failed sources), or a
+ * managed source whose own subscription is not confirmed yet.
+ */
+export function isEventSourceSettingUp(
+  source: EventSourceRead | undefined
+): boolean {
+  if (!source) {
+    return false
+  }
+  const provisioning = source.provisioning_status ?? "ready"
+  if (provisioning === "pending" || provisioning === "failed") {
+    return true
+  }
+  return (
+    source.kind === "aws_sns_managed" &&
+    provisioning === "ready" &&
+    source.subscription_status !== "confirmed"
+  )
+}
+
+/**
  * Reads one event source, with its endpoint URL and subscription state.
- * Reads it again every few seconds while its provisioning is pending, so a
- * managed source's topic ARN shows up once the topic exists.
+ * Reads it again every few seconds while Tracecat is still setting it up, so
+ * a managed source's topic ARN and state show up without a reload.
  */
 export function useEventSource(
   workspaceId: string,
@@ -266,9 +288,7 @@ export function useEventSource(
       await triggersGetEventSource({ workspaceId, sourceId: sourceId ?? "" }),
     enabled: enabled && Boolean(workspaceId && sourceId),
     refetchInterval: (query) =>
-      query.state.data?.provisioning_status === "pending"
-        ? PROVISIONING_POLL_MS
-        : false,
+      isEventSourceSettingUp(query.state.data) ? PROVISIONING_POLL_MS : false,
     retry: retryHandler,
   })
 }

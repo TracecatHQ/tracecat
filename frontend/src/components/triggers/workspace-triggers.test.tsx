@@ -34,6 +34,7 @@ import { describeWebhook } from "@/components/triggers/webhook/webhook-trigger-d
 import { WorkspaceTriggers } from "@/components/triggers/workspace-triggers"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
+import { isEventSourceSettingUp } from "@/hooks/use-triggers"
 import { QueryClient, QueryClientProvider } from "@/lib/query"
 import { workflowUuidToShortId } from "@/lib/workflow-ids"
 
@@ -1528,6 +1529,38 @@ describe("EventSourcePanel for a managed SNS source", () => {
 
     await waitFor(() => expect(bucket).toHaveValue("uploads-bucket"))
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled()
+  })
+
+  it("keeps reading a source while Tracecat may still change it", () => {
+    expect(
+      isEventSourceSettingUp({
+        ...MANAGED_SOURCE,
+        provisioning_status: "pending",
+      })
+    ).toBe(true)
+    // The background worker retries failed sources.
+    expect(
+      isEventSourceSettingUp({
+        ...MANAGED_SOURCE,
+        provisioning_status: "failed",
+      })
+    ).toBe(true)
+    expect(
+      isEventSourceSettingUp({
+        ...MANAGED_SOURCE,
+        subscription_status: "pending",
+      })
+    ).toBe(true)
+    expect(isEventSourceSettingUp(MANAGED_SOURCE)).toBe(false)
+    expect(
+      isEventSourceSettingUp({
+        ...MANAGED_SOURCE,
+        provisioning_status: "deleting",
+      })
+    ).toBe(false)
+    // A customer's own topic waits on the customer, not on Tracecat.
+    expect(isEventSourceSettingUp(SOURCE)).toBe(false)
+    expect(isEventSourceSettingUp(undefined)).toBe(false)
   })
 
   it("says deleting removes the topic", async () => {
