@@ -4370,6 +4370,11 @@ class ChangeSet(WorkspaceModel):
 
     __tablename__ = "change_set"
     __table_args__ = (
+        CheckConstraint(
+            "actor_type IN ('user', 'agent', 'service_account', 'system')",
+            name="actor_type",
+        ),
+        CheckConstraint("via IN ('workflow', 'mcp')", name="via"),
         Index(
             "ix_change_set_agent_session_id",
             "agent_session_id",

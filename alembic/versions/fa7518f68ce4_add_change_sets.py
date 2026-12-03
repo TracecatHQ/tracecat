@@ -69,6 +69,13 @@ def upgrade() -> None:
             name=op.f("fk_change_set_workspace_id_workspace"),
             ondelete="CASCADE",
         ),
+        sa.CheckConstraint(
+            "actor_type IN ('user', 'agent', 'service_account', 'system')",
+            name=op.f("ck_change_set_actor_type"),
+        ),
+        sa.CheckConstraint(
+            "via IN ('workflow', 'mcp')", name=op.f("ck_change_set_via")
+        ),
         sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_change_set")),
     )
     op.create_index(op.f("ix_change_set_id"), "change_set", ["id"], unique=True)

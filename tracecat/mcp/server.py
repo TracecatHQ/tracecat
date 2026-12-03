@@ -9778,8 +9778,9 @@ async def list_case_events(
     recorded without a user. ``via`` says how: ``workflow`` (a workflow action
     running as the actor), ``mcp`` (an MCP client), or null for directly. It
     also has ``actor_id``, ``actor_name`` (current name of the agent or
-    service account, when you may read it), ``on_behalf_of_user_id`` (the
-    person an agent acted for), and where known ``wf_id``, ``wf_title``,
+    service account; null without ``agent:read`` or service account read
+    access), ``on_behalf_of_user_id`` (the person an agent acted for), and
+    where known ``wf_id``, ``wf_title`` (null without ``workflow:read``),
     ``wf_exec_id`` (the run the change was made via, or for an agent the run
     that started its session), ``agent_session_id``, ``agent_preset_id``,
     ``agent_preset_version_id`` and ``tool_call_id``. Needs ``case:read``.
