@@ -1233,9 +1233,14 @@ def test_query_fingerprint_handles_bigint_jsonb_filters() -> None:
 
     stmt_a = sa.select(row_id).where(payload == {"big": huge_a, "flag": True})
     stmt_b = sa.select(row_id).where(payload == {"big": huge_b, "flag": True})
+    stmt_tag = sa.select(row_id).where(
+        payload == {"big": {"__bigint__": str(huge_a)}, "flag": True}
+    )
 
     fp_a = _query_fingerprint(fake_session, stmt_a, ordering)
     fp_b = _query_fingerprint(fake_session, stmt_b, ordering)
+    fp_tag = _query_fingerprint(fake_session, stmt_tag, ordering)
 
     assert fp_a != fp_b
+    assert fp_a != fp_tag
     assert fp_a == _query_fingerprint(fake_session, stmt_a, ordering)

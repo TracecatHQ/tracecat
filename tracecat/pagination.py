@@ -330,10 +330,13 @@ def _normalize_fingerprint_value(value: object) -> object:
         return value
     if isinstance(value, int):
         if value < _INT64_MIN or value > _INT64_MAX:
-            return {"__type__": "bigint", "value": str(value)}
+            return {"__bigint__": str(value)}
         return value
     if isinstance(value, dict):
-        return {k: _normalize_fingerprint_value(v) for k, v in value.items()}
+        normalized = {k: _normalize_fingerprint_value(v) for k, v in value.items()}
+        if "__bigint__" in normalized or "__escaped_dict__" in normalized:
+            return {"__escaped_dict__": normalized}
+        return normalized
     if isinstance(value, list):
         return [_normalize_fingerprint_value(item) for item in value]
     if isinstance(value, tuple):

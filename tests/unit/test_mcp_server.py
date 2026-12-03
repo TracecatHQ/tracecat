@@ -12703,7 +12703,9 @@ async def test_search_table_rows_clamps_limit_to_cursor_max_and_passes_cursor(
     captured: dict[str, Any] = {}
 
     async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
-        return workspace_id, SimpleNamespace(workspace_id=workspace_id)
+        return workspace_id, SimpleNamespace(
+            workspace_id=workspace_id, scopes=frozenset({"table:read"})
+        )
 
     class _TablesService:
         async def get_table(self, tid: uuid.UUID) -> SimpleNamespace:
@@ -12774,7 +12776,7 @@ async def test_lookup_table_rows_clamps_limit_and_forwards_cursor(
     workspace_id = uuid.uuid4()
     table_id = uuid.uuid4()
     row_id = uuid.uuid4()
-    role = SimpleNamespace(workspace_id=workspace_id)
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset({"table:read"}))
     captured: dict[str, Any] = {}
 
     async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
@@ -12843,3 +12845,25 @@ async def test_lookup_table_rows_clamps_limit_and_forwards_cursor(
     assert result["next_cursor"] == "cursor-2"
     assert len(result["items"]) == 1
     assert result["items"][0]["id"] == str(row_id)
+
+
+@pytest.mark.anyio
+async def test_lookup_table_rows_requires_table_read_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    table_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id, scopes=frozenset())
+
+    async def _resolve(ws_id: uuid.UUID) -> tuple[uuid.UUID, Any]:
+        return ws_id, role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match="permission"):
+        await _tool(mcp_server.lookup_table_rows)(
+            workspace_id=str(workspace_id),
+            table_id=str(table_id),
+            column="status",
+            value="open",
+        )

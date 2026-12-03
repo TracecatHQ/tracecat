@@ -11529,6 +11529,7 @@ async def search_table_rows(
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
         limit = _normalize_limit(
             limit,
             default=config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT,
@@ -11579,6 +11580,7 @@ async def lookup_table_rows(
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
         limit = _normalize_limit(
             limit,
             default=config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT,
