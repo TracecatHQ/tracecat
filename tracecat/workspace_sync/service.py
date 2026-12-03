@@ -3100,12 +3100,14 @@ def _rekey_adopted_resources(
 ) -> WorkspaceSpec:
     """Return ``current`` with adopted resources keyed by their incoming source id.
 
-    An import adopts an unmapped local resource whose import identity equals an
-    incoming one, even under a different source id. Keying it the same way
+    Some imports adopt an unmapped local resource whose import identity equals
+    an incoming one, even under a different source id. Keying it the same way
     makes the pull preview show that resource as modified, not added.
     """
     rekeyed: dict[str, dict[str, BaseModel]] = {}
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
+        if not adapter.adopts_by_import_identity:
+            continue
         local = dict(adapter.specs(current))
         target = adapter.specs(incoming)
         local_ids_by_identity = {

@@ -59,6 +59,7 @@ class CaseTypeAdapter(FlatManifestAdapter):
     root = CASE_TYPE_ROOT
     import_identity_attrs = ("name",)
     import_identity_noun = "name"
+    adopts_by_import_identity = True
 
     async def project(
         self, workspace_service: SyncMappingService
