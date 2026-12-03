@@ -15,7 +15,9 @@ from collections.abc import Iterable, Sequence
 from sqlalchemy import select
 from sqlalchemy.orm import SessionTransaction
 
+from tracecat.agent.session.types import is_session_owner
 from tracecat.auth.types import Role
+from tracecat.authz.controls import has_scope
 from tracecat.change_sets.enums import ChangeActorType
 from tracecat.contexts import (
     ExecutorProvenance,
@@ -191,11 +193,14 @@ class ChangeSetService(BaseWorkspaceService):
     async def actor_names(
         self, change_sets: Iterable[ChangeSet]
     ) -> dict[uuid.UUID, str]:
-        """Current display names of agent, workflow and API key actors.
+        """Current display names of the agent, workflow and API key actors the viewer may see.
 
         Read when events are listed, not stored: the agent's preset name (or
-        its session title), the workflow title, or the service account name.
-        A renamed actor shows its new name; a deleted one has no entry.
+        its session title, for the session's owner), the workflow title, or
+        the service account name. Each needs the scope that reads that
+        resource (``agent:read``, ``workflow:read`` or service account read),
+        so a viewer with only ``case:read`` gets no names. A renamed actor
+        shows its new name; a deleted one has no entry.
         """
         ids: dict[ChangeActorType, set[uuid.UUID]] = {}
         for change_set in change_sets:
@@ -203,19 +208,29 @@ class ChangeSetService(BaseWorkspaceService):
                 ids.setdefault(change_set.actor_type, set()).add(change_set.actor_id)
 
         names: dict[uuid.UUID, str] = {}
-        if agent_ids := ids.get(ChangeActorType.AGENT):
+        agent_ids = ids.get(ChangeActorType.AGENT)
+        if agent_ids and self._can_read("agent:read"):
             rows = await self.session.execute(
-                select(AgentSession.id, AgentPreset.name, AgentSession.title)
+                select(
+                    AgentSession.id,
+                    AgentPreset.name,
+                    AgentSession.title,
+                    AgentSession.created_by,
+                )
                 .outerjoin(AgentPreset, AgentPreset.id == AgentSession.agent_preset_id)
                 .where(
                     AgentSession.workspace_id == self.workspace_id,
                     AgentSession.id.in_(agent_ids),
                 )
             )
-            names.update(
-                {session_id: preset or title for session_id, preset, title in rows}
-            )
-        if workflow_ids := ids.get(ChangeActorType.WORKFLOW):
+            for session_id, preset, title, created_by in rows.tuples():
+                # Session titles are private to the session's owner.
+                if name := preset or (
+                    title if is_session_owner(self.role, created_by) else None
+                ):
+                    names[session_id] = name
+        workflow_ids = ids.get(ChangeActorType.WORKFLOW)
+        if workflow_ids and self._can_read("workflow:read"):
             rows = await self.session.execute(
                 select(Workflow.id, Workflow.title).where(
                     Workflow.workspace_id == self.workspace_id,
@@ -223,7 +238,10 @@ class ChangeSetService(BaseWorkspaceService):
                 )
             )
             names.update(dict(rows.tuples().all()))
-        if account_ids := ids.get(ChangeActorType.SERVICE_ACCOUNT):
+        account_ids = ids.get(ChangeActorType.SERVICE_ACCOUNT)
+        if account_ids and self._can_read(
+            "workspace:service_account:read", "org:service_account:read"
+        ):
             rows = await self.session.execute(
                 select(ServiceAccount.id, ServiceAccount.name).where(
                     ServiceAccount.organization_id == self.role.organization_id,
@@ -232,3 +250,8 @@ class ChangeSetService(BaseWorkspaceService):
             )
             names.update(dict(rows.tuples().all()))
         return names
+
+    def _can_read(self, *scopes: str) -> bool:
+        """Whether the viewer holds any of these scopes."""
+        granted = self.role.scopes
+        return granted is not None and any(has_scope(granted, s) for s in scopes)
