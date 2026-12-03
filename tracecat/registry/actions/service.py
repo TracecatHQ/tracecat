@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-import json
+import asyncio
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from typing import cast as typing_cast
 
-from cachetools import LRUCache
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, to_jsonable_python
 from sqlalchemy import (
     Boolean,
+    ColumnElement,
     String,
+    Text,
     cast,
     func,
     literal,
@@ -50,6 +50,7 @@ from tracecat.expressions.validator.validator import (
     TemplateActionExprValidator,
     TemplateActionValidationContext,
 )
+from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.registry.actions.bound import BoundRegistryAction
 from tracecat.registry.actions.enums import (
@@ -62,6 +63,7 @@ from tracecat.registry.actions.schemas import (
     RegistryActionInterface,
     RegistryActionOptions,
     RegistryActionRead,
+    RegistryActionReadMinimal,
     RegistryActionType,
     RegistryActionUpdate,
     RegistryActionValidationErrorInfo,
@@ -80,6 +82,12 @@ from tracecat.registry.loaders import (
     get_bound_action_from_manifest,
     get_bound_action_impl,
 )
+from tracecat.registry.manifest_cache import (
+    BoundedLRUCache,
+    CachedManifest,
+    manifest_cache,
+    parse_manifest_json_async,
+)
 from tracecat.registry.repository import Repository
 from tracecat.registry.sync.service import RegistrySyncService
 from tracecat.registry.versions.schemas import RegistryVersionManifest
@@ -92,42 +100,49 @@ from tracecat.tiers.service import TierService
 if TYPE_CHECKING:
     from tracecat.ssh import SshEnv
 
-# Parsed manifests by registry version, shared across requests in this process.
-# Versions are immutable, so an entry never goes stale; the bounds cap memory.
-# A parsed manifest takes about 4x its JSON size (the builtin registry's 7.5 MB
-# manifest parses to about 28 MB). Org manifests vary in size, so their bound
-# counts JSON bytes, not manifests. Callers must not mutate a cached manifest.
-PLATFORM_MANIFEST_CACHE_SIZE = 2
-ORG_MANIFEST_CACHE_MAX_JSON_BYTES = 16 * 1024 * 1024
+# Pre-serialized JSON payload cache for GET /registry/actions.
+# Strictly tenant-keyed by (organization_id, platform_versions, org_versions,
+# enabled_entitlements, include_locked) where each version entry pairs
+# (current_version_id, origin) so version promotions, repository origin renames,
+# entitlement changes, and org boundaries never serve stale or cross-tenant data.
+ACTIONS_LIST_JSON_CACHE_MAX_BYTES = 32 * 1024 * 1024
+ACTIONS_LIST_JSON_CACHE_MAX_ENTRIES = 64
 
+type VersionFingerprint = tuple[uuid.UUID, str]
+type ActiveVersionFingerprints = tuple[
+    tuple[VersionFingerprint, ...],
+    tuple[VersionFingerprint, ...],
+]
+type ActionsListCacheKey = tuple[
+    OrganizationID,
+    tuple[VersionFingerprint, ...],
+    tuple[VersionFingerprint, ...],
+    frozenset[str],
+    bool,
+]
 
-@dataclass(frozen=True, slots=True)
-class _CachedOrgManifest:
-    manifest: RegistryVersionManifest
-    json_size: int
-
-
-def _parse_manifest(manifest_json: str) -> RegistryVersionManifest:
-    """Validate a registry version manifest from its JSONB text.
-
-    Pydantic's JSON parser caps nesting depth, which JSONB does not, so text it
-    rejects is validated again from ``json.loads`` (the driver's former path).
-    Real validation errors raise from there. orjson is not used because it
-    turns integers beyond 64 bits into floats.
-    """
-    try:
-        return RegistryVersionManifest.model_validate_json(manifest_json)
-    except ValidationError:
-        return RegistryVersionManifest.model_validate(json.loads(manifest_json))
-
-
-_platform_manifests: LRUCache[uuid.UUID, RegistryVersionManifest] = LRUCache(
-    maxsize=PLATFORM_MANIFEST_CACHE_SIZE
+_actions_list_json_cache: BoundedLRUCache[ActionsListCacheKey, bytes] = BoundedLRUCache(
+    max_bytes=ACTIONS_LIST_JSON_CACHE_MAX_BYTES,
+    max_entries=ACTIONS_LIST_JSON_CACHE_MAX_ENTRIES,
+    getsizeof=len,
 )
-_org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(
-    maxsize=ORG_MANIFEST_CACHE_MAX_JSON_BYTES,
-    getsizeof=lambda entry: entry.json_size,
-)
+_MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
+
+
+def _serialize_minimal_actions_json(
+    index_entries: list[tuple[IndexEntry, str]],
+) -> bytes:
+    """Build minimal action read models and serialize them to JSON bytes."""
+    models = [
+        RegistryActionReadMinimal.from_index(entry, origin)
+        for entry, origin in index_entries
+    ]
+    return _MINIMAL_ACTIONS_ADAPTER.dump_json(models)
+
+
+def clear_actions_list_cache() -> None:
+    """Clear the cached GET /registry/actions JSON payloads."""
+    _actions_list_json_cache.clear()
 
 
 # NamedTuple types for UNION ALL query results.
@@ -164,9 +179,27 @@ class _ActionMetadataRow(NamedTuple):
     author: str | None
     deprecated: str | None
     registry_version_id: uuid.UUID
+    version: str
     origin: str
     repo_id: uuid.UUID
     source: RegistrySource
+
+
+def _row_to_index_entry(row: _ActionMetadataRow) -> IndexEntry:
+    """Convert an action metadata query row into an ``IndexEntry``."""
+    return IndexEntry(
+        id=row.id,
+        namespace=row.namespace,
+        name=row.name,
+        action_type=row.action_type,
+        description=row.description,
+        default_title=row.default_title,
+        display_group=row.display_group,
+        options=row.options or {},
+        doc_url=row.doc_url,
+        author=row.author,
+        deprecated=row.deprecated,
+    )
 
 
 class _VersionManifestRow(NamedTuple):
@@ -175,25 +208,6 @@ class _VersionManifestRow(NamedTuple):
     registry_version_id: uuid.UUID
     manifest_json: str
     source: str
-
-
-class _RepoIndexRow(NamedTuple):
-    """Repository index row: list_actions_from_index_by_repository (no source)."""
-
-    id: uuid.UUID
-    namespace: str
-    name: str
-    action_type: str
-    description: str
-    default_title: str | None
-    display_group: str | None
-    options: dict
-    doc_url: str | None
-    author: str | None
-    deprecated: str | None
-    manifest: dict
-    origin: str
-    repo_id: uuid.UUID
 
 
 class _SearchIndexRow(NamedTuple):
@@ -304,9 +318,15 @@ class RegistryActionsService(BaseOrgService):
 
     async def _is_custom_registry_enabled(self) -> bool:
         if self._custom_registry_enabled_cache is None:
-            self._custom_registry_enabled_cache = await self.has_entitlement(
-                Entitlement.CUSTOM_REGISTRY
-            )
+            if self._enabled_entitlements_cache is not None:
+                self._custom_registry_enabled_cache = (
+                    Entitlement.CUSTOM_REGISTRY.value
+                    in self._enabled_entitlements_cache
+                )
+            else:
+                self._custom_registry_enabled_cache = await self.has_entitlement(
+                    Entitlement.CUSTOM_REGISTRY
+                )
         return self._custom_registry_enabled_cache
 
     async def _allow_custom_origins_for_rows(self, origins: Iterable[str]) -> bool:
@@ -485,18 +505,78 @@ class RegistryActionsService(BaseOrgService):
             ),
         )
 
-    async def list_actions_from_index_by_repository(
+    async def _fetch_active_version_fingerprints(self) -> ActiveVersionFingerprints:
+        """Fetch sorted ``(current_version_id, origin)`` pairs for platform and org repos."""
+        org_versions = select(
+            RegistryRepository.current_version_id,
+            RegistryRepository.origin,
+            literal("org", type_=String).label("source"),
+        ).where(
+            RegistryRepository.organization_id == self.organization_id,
+            RegistryRepository.current_version_id.is_not(None),
+        )
+        platform_versions = select(
+            PlatformRegistryRepository.current_version_id,
+            PlatformRegistryRepository.origin,
+            literal("platform", type_=String).label("source"),
+        ).where(PlatformRegistryRepository.current_version_id.is_not(None))
+
+        result = await self.session.execute(union_all(org_versions, platform_versions))
+        platform_fingerprints: list[VersionFingerprint] = []
+        org_fingerprints: list[VersionFingerprint] = []
+        for version_id, origin, source in result.tuples().all():
+            if version_id is None:
+                continue
+            if source == "platform":
+                platform_fingerprints.append((version_id, origin))
+            else:
+                org_fingerprints.append((version_id, origin))
+        platform_fingerprints.sort()
+        org_fingerprints.sort()
+        return tuple(platform_fingerprints), tuple(org_fingerprints)
+
+    async def list_minimal_actions_json(
         self,
-        repository_id: uuid.UUID,
-    ) -> list[RegistryActionRead]:
-        """List full action details from registry index for a specific repository.
+        *,
+        include_locked: bool = False,
+    ) -> bytes:
+        """Return pre-serialized JSON bytes for ``GET /registry/actions``.
 
-        Queries both org-scoped and platform registry tables using UNION ALL.
-        Since repository_id is unique, only one table will have matching results.
-
-        Returns list of RegistryActionRead objects with implementation from manifest.
+        Hits return cached JSON bytes without scanning index tables or running
+        Pydantic serialization on the event loop. Misses serialize off-loop and
+        re-verify active repository versions before populating the cache.
         """
-        # Org-scoped query - filter by org_id for security
+        before_versions = await self._fetch_active_version_fingerprints()
+        enabled_entitlements = frozenset(await self._get_enabled_entitlements())
+        cache_key: ActionsListCacheKey = (
+            self.organization_id,
+            before_versions[0],
+            before_versions[1],
+            enabled_entitlements,
+            include_locked,
+        )
+        if (cached := _actions_list_json_cache.get(cache_key)) is not None:
+            return cached
+
+        index_entries = await self.list_actions_from_index(
+            include_locked=include_locked
+        )
+        payload = await asyncio.to_thread(
+            _serialize_minimal_actions_json, index_entries
+        )
+        after_versions = await self._fetch_active_version_fingerprints()
+        if after_versions == before_versions:
+            _actions_list_json_cache.put(cache_key, payload)
+        return payload
+
+    async def _select_action_metadata_rows(
+        self,
+        *,
+        org_where: Sequence[ColumnElement[bool]] = (),
+        platform_where: Sequence[ColumnElement[bool]] = (),
+        order_by_source: bool = False,
+    ) -> list[_ActionMetadataRow]:
+        """Select action metadata rows from current org and platform versions."""
         org_statement = (
             select(
                 RegistryIndex.id,
@@ -510,9 +590,11 @@ class RegistryActionsService(BaseOrgService):
                 RegistryIndex.doc_url,
                 RegistryIndex.author,
                 RegistryIndex.deprecated,
-                RegistryVersion.manifest,
+                RegistryIndex.registry_version_id,
+                RegistryVersion.version,
                 RegistryRepository.origin,
                 RegistryRepository.id.label("repo_id"),
+                literal("org", type_=String).label("source"),
             )
             .join(
                 RegistryVersion,
@@ -523,13 +605,11 @@ class RegistryActionsService(BaseOrgService):
                 RegistryVersion.repository_id == RegistryRepository.id,
             )
             .where(
-                RegistryRepository.id == repository_id,
-                RegistryRepository.current_version_id == RegistryVersion.id,
                 RegistryRepository.organization_id == self.organization_id,
+                RegistryRepository.current_version_id == RegistryVersion.id,
+                *org_where,
             )
         )
-
-        # Platform query - no org_id filter (shared across all orgs)
         platform_statement = (
             select(
                 PlatformRegistryIndex.id,
@@ -543,9 +623,11 @@ class RegistryActionsService(BaseOrgService):
                 PlatformRegistryIndex.doc_url,
                 PlatformRegistryIndex.author,
                 PlatformRegistryIndex.deprecated,
-                PlatformRegistryVersion.manifest,
+                PlatformRegistryIndex.registry_version_id,
+                PlatformRegistryVersion.version,
                 PlatformRegistryRepository.origin,
                 PlatformRegistryRepository.id.label("repo_id"),
+                literal("platform", type_=String).label("source"),
             )
             .join(
                 PlatformRegistryVersion,
@@ -556,57 +638,96 @@ class RegistryActionsService(BaseOrgService):
                 PlatformRegistryVersion.repository_id == PlatformRegistryRepository.id,
             )
             .where(
-                PlatformRegistryRepository.id == repository_id,
                 PlatformRegistryRepository.current_version_id
                 == PlatformRegistryVersion.id,
+                *platform_where,
             )
         )
-
-        # Single query combining both table sets
         combined = union_all(org_statement, platform_statement)
+        if order_by_source:
+            combined = combined.order_by(
+                text("source")  # "org" < "platform" alphabetically
+            )
         result = await self.session.execute(combined)
-        rows = typing_cast(list[_RepoIndexRow], result.all())
+        return typing_cast(list[_ActionMetadataRow], result.all())
+
+    async def list_actions_from_index_by_repository(
+        self,
+        repository_id: uuid.UUID,
+    ) -> list[RegistryActionRead]:
+        """List full action details from registry index for a specific repository.
+
+        Queries both org-scoped and platform registry tables using UNION ALL.
+        Since repository_id is unique, only one table will have matching results.
+        Fetches and parses the version manifest at most once via the shared
+        process manifest cache.
+
+        Returns list of RegistryActionRead objects with implementation from manifest.
+        """
+        actions = await self._list_actions_from_index_by_repository_once(repository_id)
+        if actions is not None:
+            return actions
+
+        actions = await self._list_actions_from_index_by_repository_once(repository_id)
+        if actions is None:
+            raise RegistryError(
+                "Manifest missing for a selected registry repository version"
+            )
+        return actions
+
+    async def _list_actions_from_index_by_repository_once(
+        self,
+        repository_id: uuid.UUID,
+    ) -> list[RegistryActionRead] | None:
+        """Run one repository action-list lookup using the shared manifest cache.
+
+        Returns ``None`` when the selected version disappears between the index
+        query and the manifest fetch so the caller can retry once.
+        """
+        rows = await self._select_action_metadata_rows(
+            org_where=(RegistryRepository.id == repository_id,),
+            platform_where=(PlatformRegistryRepository.id == repository_id,),
+        )
+        if not rows:
+            return []
+
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
+        allowed_rows = [
+            (row, self._normalize_required_entitlements(row.options or {}))
+            for row in rows
+            if allow_custom_origins or not self._is_custom_origin(row.origin)
+        ]
+        if not allowed_rows:
+            return []
 
-        required_any: set[str] = set()
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
-                continue
-            required_any |= self._normalize_required_entitlements(row.options or {})
-        enabled_entitlements: set[str] | None = None
+        required_any = set().union(*(required for _, required in allowed_rows))
         if required_any:
             enabled_entitlements = await self._get_enabled_entitlements()
+            eligible_rows = [
+                row
+                for row, required in allowed_rows
+                if required.issubset(enabled_entitlements)
+            ]
+        else:
+            eligible_rows = [row for row, _ in allowed_rows]
+
+        if not eligible_rows:
+            return []
+
+        manifests = await self._load_action_manifests(eligible_rows)
 
         actions: list[RegistryActionRead] = []
-        for row in rows:
-            if not allow_custom_origins and self._is_custom_origin(row.origin):
-                continue
-            required = self._normalize_required_entitlements(row.options or {})
-            if required and enabled_entitlements is not None:
-                if not required.issubset(enabled_entitlements):
-                    continue
-            manifest = RegistryVersionManifest.model_validate(row.manifest)
-            action_name = f"{row.namespace}.{row.name}"
-            manifest_action = manifest.actions.get(action_name)
+        for row in eligible_rows:
+            manifest = manifests.get((row.source, row.registry_version_id))
+            if manifest is None:
+                return None
+            manifest_action = manifest.actions.get(f"{row.namespace}.{row.name}")
             if manifest_action:
-                index_entry = IndexEntry(
-                    id=row.id,
-                    namespace=row.namespace,
-                    name=row.name,
-                    action_type=row.action_type,
-                    description=row.description,
-                    default_title=row.default_title,
-                    display_group=row.display_group,
-                    options=row.options or {},
-                    doc_url=row.doc_url,
-                    author=row.author,
-                    deprecated=row.deprecated,
-                )
                 actions.append(
                     RegistryActionRead.from_index_and_manifest(
-                        index_entry,
+                        _row_to_index_entry(row),
                         manifest_action,
                         row.origin,
                         row.repo_id,
@@ -644,19 +765,7 @@ class RegistryActionsService(BaseOrgService):
             if manifest is None:
                 continue
             return IndexedActionResult(
-                index_entry=IndexEntry(
-                    id=row.id,
-                    namespace=row.namespace,
-                    name=row.name,
-                    action_type=row.action_type,
-                    description=row.description,
-                    default_title=row.default_title,
-                    display_group=row.display_group,
-                    options=row.options or {},
-                    doc_url=row.doc_url,
-                    author=row.author,
-                    deprecated=row.deprecated,
-                ),
+                index_entry=_row_to_index_entry(row),
                 manifest=manifest,
                 origin=row.origin,
                 repository_id=row.repo_id,
@@ -668,82 +777,17 @@ class RegistryActionsService(BaseOrgService):
         self, namespace: str, name: str
     ) -> _ActionMetadataRow | None:
         """Select the index row that serves an action, org rows first."""
-        # Org-scoped query - select explicit columns for UNION ALL compatibility
-        org_statement = (
-            select(
-                RegistryIndex.id,
-                RegistryIndex.namespace,
-                RegistryIndex.name,
-                RegistryIndex.action_type,
-                RegistryIndex.description,
-                RegistryIndex.default_title,
-                RegistryIndex.display_group,
-                RegistryIndex.options,
-                RegistryIndex.doc_url,
-                RegistryIndex.author,
-                RegistryIndex.deprecated,
-                RegistryIndex.registry_version_id,
-                RegistryRepository.origin,
-                RegistryRepository.id.label("repo_id"),
-                literal("org", type_=String).label("source"),
-            )
-            .join(
-                RegistryVersion,
-                RegistryIndex.registry_version_id == RegistryVersion.id,
-            )
-            .join(
-                RegistryRepository,
-                RegistryVersion.repository_id == RegistryRepository.id,
-            )
-            .where(
-                RegistryRepository.organization_id == self.organization_id,
-                RegistryRepository.current_version_id == RegistryVersion.id,
+        rows = await self._select_action_metadata_rows(
+            org_where=(
                 RegistryIndex.namespace == namespace,
                 RegistryIndex.name == name,
-            )
-        )
-
-        # Platform query - select explicit columns for UNION ALL compatibility
-        platform_statement = (
-            select(
-                PlatformRegistryIndex.id,
-                PlatformRegistryIndex.namespace,
-                PlatformRegistryIndex.name,
-                PlatformRegistryIndex.action_type,
-                PlatformRegistryIndex.description,
-                PlatformRegistryIndex.default_title,
-                PlatformRegistryIndex.display_group,
-                PlatformRegistryIndex.options,
-                PlatformRegistryIndex.doc_url,
-                PlatformRegistryIndex.author,
-                PlatformRegistryIndex.deprecated,
-                PlatformRegistryIndex.registry_version_id,
-                PlatformRegistryRepository.origin,
-                PlatformRegistryRepository.id.label("repo_id"),
-                literal("platform", type_=String).label("source"),
-            )
-            .join(
-                PlatformRegistryVersion,
-                PlatformRegistryIndex.registry_version_id == PlatformRegistryVersion.id,
-            )
-            .join(
-                PlatformRegistryRepository,
-                PlatformRegistryVersion.repository_id == PlatformRegistryRepository.id,
-            )
-            .where(
-                PlatformRegistryRepository.current_version_id
-                == PlatformRegistryVersion.id,
+            ),
+            platform_where=(
                 PlatformRegistryIndex.namespace == namespace,
                 PlatformRegistryIndex.name == name,
-            )
+            ),
+            order_by_source=True,
         )
-
-        # Single query with UNION ALL, ordered so org results come first
-        combined = union_all(org_statement, platform_statement).order_by(
-            text("source")  # "org" < "platform" alphabetically
-        )
-        result = await self.session.execute(combined)
-        rows = typing_cast(list[_ActionMetadataRow], result.all())
         if not rows:
             return None
 
@@ -937,87 +981,17 @@ class RegistryActionsService(BaseOrgService):
             return {}
 
         # Build condition for matching any of the (namespace, name) pairs
-        org_conditions = tuple_(RegistryIndex.namespace, RegistryIndex.name).in_(
-            action_parts
+        rows = await self._select_action_metadata_rows(
+            org_where=(
+                tuple_(RegistryIndex.namespace, RegistryIndex.name).in_(action_parts),
+            ),
+            platform_where=(
+                tuple_(PlatformRegistryIndex.namespace, PlatformRegistryIndex.name).in_(
+                    action_parts
+                ),
+            ),
+            order_by_source=True,
         )
-        platform_conditions = tuple_(
-            PlatformRegistryIndex.namespace, PlatformRegistryIndex.name
-        ).in_(action_parts)
-
-        # Org-scoped query - select explicit columns for UNION ALL compatibility
-        org_statement = (
-            select(
-                RegistryIndex.id,
-                RegistryIndex.namespace,
-                RegistryIndex.name,
-                RegistryIndex.action_type,
-                RegistryIndex.description,
-                RegistryIndex.default_title,
-                RegistryIndex.display_group,
-                RegistryIndex.options,
-                RegistryIndex.doc_url,
-                RegistryIndex.author,
-                RegistryIndex.deprecated,
-                RegistryIndex.registry_version_id,
-                RegistryRepository.origin,
-                RegistryRepository.id.label("repo_id"),
-                literal("org", type_=String).label("source"),
-            )
-            .join(
-                RegistryVersion,
-                RegistryIndex.registry_version_id == RegistryVersion.id,
-            )
-            .join(
-                RegistryRepository,
-                RegistryVersion.repository_id == RegistryRepository.id,
-            )
-            .where(
-                RegistryRepository.organization_id == self.organization_id,
-                RegistryRepository.current_version_id == RegistryVersion.id,
-                org_conditions,
-            )
-        )
-
-        # Platform query - select explicit columns for UNION ALL compatibility
-        platform_statement = (
-            select(
-                PlatformRegistryIndex.id,
-                PlatformRegistryIndex.namespace,
-                PlatformRegistryIndex.name,
-                PlatformRegistryIndex.action_type,
-                PlatformRegistryIndex.description,
-                PlatformRegistryIndex.default_title,
-                PlatformRegistryIndex.display_group,
-                PlatformRegistryIndex.options,
-                PlatformRegistryIndex.doc_url,
-                PlatformRegistryIndex.author,
-                PlatformRegistryIndex.deprecated,
-                PlatformRegistryIndex.registry_version_id,
-                PlatformRegistryRepository.origin,
-                PlatformRegistryRepository.id.label("repo_id"),
-                literal("platform", type_=String).label("source"),
-            )
-            .join(
-                PlatformRegistryVersion,
-                PlatformRegistryIndex.registry_version_id == PlatformRegistryVersion.id,
-            )
-            .join(
-                PlatformRegistryRepository,
-                PlatformRegistryVersion.repository_id == PlatformRegistryRepository.id,
-            )
-            .where(
-                PlatformRegistryRepository.current_version_id
-                == PlatformRegistryVersion.id,
-                platform_conditions,
-            )
-        )
-
-        # Combine with UNION ALL, ordered so org results come first
-        combined = union_all(org_statement, platform_statement).order_by(
-            text("source")  # "org" < "platform" alphabetically
-        )
-        result = await self.session.execute(combined)
-        rows = typing_cast(list[_ActionMetadataRow], result.all())
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
@@ -1053,19 +1027,7 @@ class RegistryActionsService(BaseOrgService):
             if manifest is None:
                 return None
             actions[action_name] = IndexedActionResult(
-                index_entry=IndexEntry(
-                    id=row.id,
-                    namespace=row.namespace,
-                    name=row.name,
-                    action_type=row.action_type,
-                    description=row.description,
-                    default_title=row.default_title,
-                    display_group=row.display_group,
-                    options=row.options or {},
-                    doc_url=row.doc_url,
-                    author=row.author,
-                    deprecated=row.deprecated,
-                ),
+                index_entry=_row_to_index_entry(row),
                 manifest=manifest,
                 origin=row.origin,
                 repository_id=row.repo_id,
@@ -1080,8 +1042,11 @@ class RegistryActionsService(BaseOrgService):
     ) -> dict[tuple[str, uuid.UUID], RegistryVersionManifest]:
         """Load and validate each registry version manifest once per process.
 
-        Only versions missing from the process cache are read, through this
-        service's session. An organization's manifests are cached under its ID.
+        Only versions missing from the shared process cache (or whose cached
+        ``version_id`` differs from the queried version, e.g. after force-sync)
+        are read through this service's session and parsed off the event loop.
+        Organization manifests are keyed by ``(organization_id, origin, version)``
+        in a cache strictly separate from platform manifests.
         """
         if not rows:
             return {}
@@ -1089,51 +1054,73 @@ class RegistryActionsService(BaseOrgService):
         manifests: dict[tuple[str, uuid.UUID], RegistryVersionManifest] = {}
         org_version_ids: set[uuid.UUID] = set()
         platform_version_ids: set[uuid.UUID] = set()
+        meta_by_key: dict[tuple[str, uuid.UUID], tuple[str, str]] = {}
         for row in rows:
             version_id = row.registry_version_id
             if row.source == "org":
-                entry = _org_manifests.get((self.organization_id, version_id))
-                cached = entry.manifest if entry is not None else None
+                entry = manifest_cache.get_org(
+                    self.organization_id,
+                    row.origin,
+                    row.version,
+                    version_id=version_id,
+                )
                 missing = org_version_ids
             else:
-                cached = _platform_manifests.get(version_id)
+                entry = manifest_cache.get_platform(
+                    row.origin,
+                    row.version,
+                    version_id=version_id,
+                )
                 missing = platform_version_ids
-            if cached is not None:
-                manifests[(row.source, version_id)] = cached
+            if entry is not None:
+                manifests[(row.source, version_id)] = entry.manifest
             else:
                 missing.add(version_id)
+                meta_by_key[(row.source, version_id)] = (row.origin, row.version)
         if not org_version_ids and not platform_version_ids:
             return manifests
 
-        org_statement = select(
-            RegistryVersion.id.label("registry_version_id"),
-            cast(RegistryVersion.manifest, String).label("manifest_json"),
-            literal("org", type_=String).label("source"),
-        ).where(
-            RegistryVersion.organization_id == self.organization_id,
-            RegistryVersion.id.in_(org_version_ids),
-        )
-        platform_statement = select(
-            PlatformRegistryVersion.id.label("registry_version_id"),
-            cast(PlatformRegistryVersion.manifest, String).label("manifest_json"),
-            literal("platform", type_=String).label("source"),
-        ).where(PlatformRegistryVersion.id.in_(platform_version_ids))
+        statements = []
+        if org_version_ids:
+            statements.append(
+                select(
+                    RegistryVersion.id.label("registry_version_id"),
+                    cast(RegistryVersion.manifest, Text).label("manifest_json"),
+                    literal("org", type_=String).label("source"),
+                ).where(
+                    RegistryVersion.organization_id == self.organization_id,
+                    RegistryVersion.id.in_(org_version_ids),
+                )
+            )
+        if platform_version_ids:
+            statements.append(
+                select(
+                    PlatformRegistryVersion.id.label("registry_version_id"),
+                    cast(PlatformRegistryVersion.manifest, Text).label("manifest_json"),
+                    literal("platform", type_=String).label("source"),
+                ).where(PlatformRegistryVersion.id.in_(platform_version_ids))
+            )
 
-        result = await self.session.execute(
-            union_all(org_statement, platform_statement)
-        )
+        query = statements[0] if len(statements) == 1 else union_all(*statements)
+        result = await self.session.execute(query)
         manifest_rows = typing_cast(list[_VersionManifestRow], result.all())
-        for row in manifest_rows:
-            manifest = _parse_manifest(row.manifest_json)
+        parsed_manifests = await asyncio.gather(
+            *(parse_manifest_json_async(row.manifest_json) for row in manifest_rows)
+        )
+        for row, manifest in zip(manifest_rows, parsed_manifests, strict=True):
+            entry = CachedManifest(
+                manifest=manifest,
+                json_size=len(row.manifest_json),
+                version_id=row.registry_version_id,
+            )
+            origin, version = meta_by_key[(row.source, row.registry_version_id)]
             if row.source == "org":
-                json_size = len(row.manifest_json)
-                # LRUCache rejects an entry larger than its whole bound.
-                if json_size <= ORG_MANIFEST_CACHE_MAX_JSON_BYTES:
-                    key = (self.organization_id, row.registry_version_id)
-                    _org_manifests[key] = _CachedOrgManifest(manifest, json_size)
+                canonical = manifest_cache.put_org(
+                    self.organization_id, origin, version, entry
+                )
             else:
-                _platform_manifests[row.registry_version_id] = manifest
-            manifests[(row.source, row.registry_version_id)] = manifest
+                canonical = manifest_cache.put_platform(origin, version, entry)
+            manifests[(row.source, row.registry_version_id)] = canonical.manifest
         return manifests
 
     async def search_actions_from_index(

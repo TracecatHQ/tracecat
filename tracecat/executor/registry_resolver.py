@@ -6,12 +6,11 @@ Provides O(1) action resolution using registry locks with action-level bindings.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
-from dataclasses import dataclass
+import uuid
+from weakref import WeakKeyDictionary
 
 from aiocache import Cache, cached
-from async_lru import alru_cache
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tracecat_registry import RegistrySecretType
 
@@ -32,68 +31,56 @@ from tracecat.logger import logger
 from tracecat.registry.actions.schemas import RegistryActionImplValidator
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.registry.versions.schemas import (
-    RegistryVersionManifest,
-    RegistryVersionManifestAction,
+from tracecat.registry.manifest_cache import (
+    CachedManifest,
+    manifest_cache,
+    parse_manifest_json_async,
 )
+from tracecat.registry.versions.schemas import RegistryVersionManifestAction
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 
-PLATFORM_MANIFEST_CACHE_SIZE = 8
-ORG_MANIFEST_CACHE_SIZE = 32
-MANIFEST_CACHE_TTL_SECONDS = 60
+# Lazily populated per-manifest ActionImplementation cache. Weakly keyed by
+# CachedManifest so derived implementations are freed automatically when a
+# manifest is evicted from the shared LRU cache.
+_manifest_impl_cache: WeakKeyDictionary[
+    CachedManifest, dict[str, ActionImplementation]
+] = WeakKeyDictionary()
 
 
-@dataclass(frozen=True, slots=True)
-class ManifestCacheEntry:
-    """Cached registry manifest and its action implementation index."""
-
-    manifest: RegistryVersionManifest
-    impl_index: Mapping[str, ActionImplementation]
-
-
-def _build_impl_index(
-    manifest: RegistryVersionManifest,
+def _build_action_impl(
+    action_name: str,
+    manifest_action: RegistryVersionManifestAction,
     origin: str,
-) -> dict[str, ActionImplementation]:
-    """Build action name -> ActionImplementation index from manifest."""
-    index: dict[str, ActionImplementation] = {}
+) -> ActionImplementation:
+    """Build an ActionImplementation for a single manifest action."""
+    impl = RegistryActionImplValidator.validate_python(manifest_action.implementation)
 
-    for action_name, manifest_action in manifest.actions.items():
-        impl = RegistryActionImplValidator.validate_python(
-            manifest_action.implementation
+    if impl.type == "udf":
+        return ActionImplementation(
+            type="udf",
+            action_name=action_name,
+            module=impl.module,
+            name=impl.name,
+            origin=origin,
         )
-
-        if impl.type == "udf":
-            index[action_name] = ActionImplementation(
-                type="udf",
-                action_name=action_name,
-                module=impl.module,
-                name=impl.name,
-                origin=origin,
-            )
-        elif impl.type == "template":
-            index[action_name] = ActionImplementation(
-                type="template",
-                action_name=action_name,
-                template_definition=impl.template_action.definition.model_dump(
-                    mode="json"
-                ),
-                origin=origin,
-            )
-        else:
-            raise ValueError(f"Unknown implementation type: {impl}")
-
-    return index
+    if impl.type == "template":
+        return ActionImplementation(
+            type="template",
+            action_name=action_name,
+            template_definition=impl.template_action.definition.model_dump(mode="json"),
+            origin=origin,
+        )
+    raise ValueError(f"Unknown implementation type: {impl}")
 
 
-async def _fetch_manifest(
+async def _fetch_manifest_json(
     session: AsyncSession,
     origin: str,
     version: str,
     organization_id: OrganizationID | None,
-) -> RegistryVersionManifest:
-    """Fetch manifest from database for a specific origin and version.
+) -> tuple[uuid.UUID, str]:
+    """Fetch version ID and raw manifest JSON text for a specific origin and version.
 
     Routes to platform tables for the base registry (tracecat-registry),
     otherwise queries org-scoped tables.
@@ -112,7 +99,7 @@ async def _fetch_manifest(
         repo_model = RegistryRepository
 
     statement = (
-        select(version_model.manifest)
+        select(version_model.id, cast(version_model.manifest, Text))
         .join(
             repo_model,
             version_model.repository_id == repo_model.id,
@@ -133,23 +120,24 @@ async def _fetch_manifest(
         )
 
     result = await session.execute(statement)
-    manifest_dict = result.scalar_one_or_none()
+    row = result.one_or_none()
 
-    if manifest_dict is None:
+    if row is None:
         table_type = "Platform registry" if is_platform else "Registry"
         raise RegistryError(
             f"{table_type} version not found: origin={origin!r}, version={version!r}"
         )
 
-    return RegistryVersionManifest.model_validate(manifest_dict)
+    version_id, manifest_json = row
+    return version_id, manifest_json
 
 
 async def _load_manifest_entry(
     origin: str,
     version: str,
     organization_id: OrganizationID | None,
-) -> ManifestCacheEntry:
-    """Fetch one immutable manifest and build its action implementation index."""
+) -> CachedManifest:
+    """Fetch one immutable manifest and parse it off the event loop."""
     # Platform registry tables carry no RLS; org registries need the org's scope.
     session_cm = (
         get_async_session_context_manager()
@@ -157,53 +145,46 @@ async def _load_manifest_entry(
         else get_async_session_tenant_context_manager(organization_id=organization_id)
     )
     async with session_cm as session:
-        manifest = await _fetch_manifest(session, origin, version, organization_id)
-        impl_index = _build_impl_index(manifest, origin)
-
-        logger.debug(
-            "Cached manifest impl index",
-            origin=origin,
-            version=version,
-            num_actions=len(impl_index),
+        version_id, manifest_json = await _fetch_manifest_json(
+            session, origin, version, organization_id
         )
 
-        return ManifestCacheEntry(manifest=manifest, impl_index=impl_index)
+    manifest = await parse_manifest_json_async(manifest_json)
+    entry = CachedManifest(
+        manifest=manifest,
+        json_size=len(manifest_json),
+        version_id=version_id,
+    )
 
+    logger.debug(
+        "Cached manifest",
+        origin=origin,
+        version=version,
+        num_actions=len(manifest.actions),
+        json_size=entry.json_size,
+    )
 
-@alru_cache(
-    maxsize=PLATFORM_MANIFEST_CACHE_SIZE,
-    ttl=MANIFEST_CACHE_TTL_SECONDS,
-)
-async def _get_platform_manifest_entry(
-    origin: str,
-    version: str,
-) -> ManifestCacheEntry:
-    """Load a platform manifest shared by every organization in this process."""
-    return await _load_manifest_entry(origin, version, None)
-
-
-@alru_cache(
-    maxsize=ORG_MANIFEST_CACHE_SIZE,
-    ttl=MANIFEST_CACHE_TTL_SECONDS,
-)
-async def _get_org_manifest_entry(
-    origin: str,
-    version: str,
-    organization_id: OrganizationID,
-) -> ManifestCacheEntry:
-    """Load an organization-scoped manifest for this process."""
-    return await _load_manifest_entry(origin, version, organization_id)
+    return entry
 
 
 async def _get_manifest_entry(
     origin: str,
     version: str,
     organization_id: OrganizationID,
-) -> ManifestCacheEntry:
-    """Route manifest loads through the correctly scoped single-flight cache."""
+) -> CachedManifest:
+    """Route manifest loads through the shared, scoped single-flight cache."""
     if origin == DEFAULT_REGISTRY_ORIGIN:
-        return await _get_platform_manifest_entry(origin, version)
-    return await _get_org_manifest_entry(origin, version, organization_id)
+        return await manifest_cache.get_or_load_platform(
+            origin,
+            version,
+            lambda: _load_manifest_entry(origin, version, None),
+        )
+    return await manifest_cache.get_or_load_org(
+        organization_id,
+        origin,
+        version,
+        lambda: _load_manifest_entry(origin, version, organization_id),
+    )
 
 
 def _custom_registry_entitlement_key_builder(
@@ -313,14 +294,20 @@ async def resolve_action(
 
     # Get from cache (or fetch if miss)
     entry = await _get_manifest_entry(origin, version, organization_id)
+    impl_cache = _manifest_impl_cache.setdefault(entry, {})
+    if (cached_impl := impl_cache.get(action_name)) is not None:
+        return cached_impl
 
-    if action_name not in entry.impl_index:
+    manifest_action = entry.manifest.actions.get(action_name)
+    if manifest_action is None:
         raise RegistryError(
             f"Action '{action_name}' not found in manifest for "
             f"origin={origin!r}, version={version!r}"
         )
 
-    return entry.impl_index[action_name]
+    action_impl = _build_action_impl(action_name, manifest_action, origin)
+    impl_cache[action_name] = action_impl
+    return action_impl
 
 
 async def resolve_manifest_action(
@@ -441,6 +428,6 @@ async def _collect_secrets_recursive(
 
 async def clear_cache() -> None:
     """Clear the manifest cache. Useful for testing."""
-    _get_platform_manifest_entry.cache_clear()
-    _get_org_manifest_entry.cache_clear()
+    manifest_cache.clear()
+    _manifest_impl_cache.clear()
     await _has_custom_registry_entitlement.cache.clear()  # pyright: ignore[reportAttributeAccessIssue]
