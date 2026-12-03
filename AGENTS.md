@@ -121,6 +121,18 @@ production, so MCP coverage is part of the definition of done.
 - If a change genuinely has no MCP surface (UI-only polish, internal
   refactors), say so explicitly in the PR body instead of skipping silently.
 
+## Registry UDF coverage
+
+Not every feature needs a registry UDF (`core.*` action). Add UDFs only for
+operations meant to run dynamically inside a workflow or by a preset agent,
+such as creating a case, updating a row, or running a search.
+
+- Static configuration that users set up once and then reference (for
+  example case types or response actions) is configured through the UI, MCP
+  tools, and REST API only. Do not add UDFs for it unless asked.
+- If unsure whether a feature is runtime or static, say which surfaces you
+  plan to add during planning instead of adding UDFs by default.
+
 ## Pull requests
 
 - The title is the changelog line and the squash-commit subject. Format:
