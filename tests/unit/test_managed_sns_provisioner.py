@@ -533,13 +533,21 @@ async def test_edit_keeps_topic_and_subscription_and_forbids_region_change(
     )
 
     # The topic was deleted out of band before an edit: re-provisioning
-    # recreates it, and the row waits for the new subscription's confirmation.
+    # recreates it, and the row waits for the new subscription's confirmation,
+    # even if the first attempt is interrupted right after CreateTopic.
     fake.auto_confirm = False
     await _set_subscription(session, source.id, "arn:aws:sns:old-subscription")
     fake.topics.clear()
     await service.update_event_source(
         source.id, EventSourceUpdate(config=_managed(bucket="third-bucket"))
     )
+
+    async def _interrupt(_arn: str) -> None:
+        fake.on_create_topic = None
+        raise _error("CreateTopic", "InternalError", retryable=True)
+
+    fake.on_create_topic = _interrupt
+    await provisioner.provision_source(source.id)
     await provisioner.provision_source(source.id)
     assert list(fake.topics) == [topic_arn]
     row = await _row(session, source.id)
@@ -1102,23 +1110,39 @@ async def test_converge_pages_through_every_ready_source(
 
 
 async def test_converge_page_out_of_time_resumes_after_the_last_finished_source(
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
     provisioner: ManagedSnsProvisioner,
     new_source: NewSource,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A slow page returns its cursor before the activity times out, and always
-    finishes at least one source, so the pass keeps moving."""
+    repairs at least one ready source, even after failed retries used the time."""
     monkeypatch.setattr(managed_sns_service, "CONVERGE_PAGE_SECONDS", 0)
+    failed = await new_source("bucket-failed")
+    fake.fail_next["CreateTopic"] = _error(
+        "CreateTopic", "OptInRequired", retryable=False
+    )
+    await provisioner.provision_source(failed.id)
+    await _age(session, failed.id)
     ids = []
     for idx in range(2):
         source = await new_source(f"bucket-{idx}")
         await provisioner.provision_source(source.id)
         ids.append(source.id)
     first, second = sorted(ids)
+    for topic in fake.topics.values():
+        topic.subscriptions.clear()
 
+    # The failed retry fails again and uses up the time; one ready row is
+    # still repaired and the cursor moves past it.
+    fake.fail_next["CreateTopic"] = _error(
+        "CreateTopic", "OptInRequired", retryable=False
+    )
     assert await provisioner.reconcile_converge_batch() == first
     assert await provisioner.reconcile_converge_batch(ready_after_id=first) == second
     assert await provisioner.reconcile_converge_batch(ready_after_id=second) is None
+    assert all(len(topic.subscriptions) == 1 for topic in fake.topics.values())
 
 
 # ----- Batches, backoff, and throttling -----

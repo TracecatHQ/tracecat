@@ -241,8 +241,10 @@ class ManagedSnsProvisioner:
 
         for source_id in failed_ids:
             await self.provision_source(source_id)
-            if self.throttled or time.monotonic() >= deadline:
+            if self.throttled:
                 return ready_after_id
+            if time.monotonic() >= deadline:
+                break  # Still repair at least one ready row below.
         for source_id in ready_ids:
             await self.reconcile_ready_source(source_id)
             if self.throttled:
@@ -445,17 +447,19 @@ class ManagedSnsProvisioner:
         except ManagedSnsClientError as exc:
             if not exc.is_not_found:
                 raise
+        # The old subscription went with the topic, so the row must not stay
+        # confirmed while a new one waits for confirmation. Reset it before
+        # recreating the topic: a retry after that finds the topic and would
+        # not come back here.
+        await self._set_subscription_state(
+            source,
+            topic,
+            SubscriptionStatus.PENDING,
+            None,
+            only_if_unchanged=True,
+        )
         recreated = await self._create_topic(source, cfg.region)
         if recreated is not None:
-            # The old subscription went with the old topic, so the row must
-            # not stay confirmed while the new one waits for confirmation.
-            await self._set_subscription_state(
-                source,
-                recreated,
-                SubscriptionStatus.PENDING,
-                None,
-                only_if_unchanged=True,
-            )
             await self._set_policy(cfg, recreated)
         return recreated
 
