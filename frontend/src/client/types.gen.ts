@@ -2203,7 +2203,7 @@ export type AssigneeChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type AssistantMessage = {
@@ -2269,7 +2269,7 @@ export type AttachmentCreatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -2294,7 +2294,7 @@ export type AttachmentDeletedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -3519,52 +3519,6 @@ export type CaseDurationUpdate = {
   started_at?: string | null
   ended_at?: string | null
   duration?: string | null
-}
-
-/**
- * Who made a case event: what chose the value, and on whose behalf.
- */
-export type CaseEventActor = {
-  /**
-   * What chose the value: user, agent, external_agent, workflow, service_account or system. unknown for older events with no user.
-   */
-  actor_type: ChangeActorType
-  /**
-   * User, agent session, workflow or service account ID.
-   */
-  actor_id?: string | null
-  /**
-   * The person whose authority the change ran under, if any.
-   */
-  on_behalf_of_user_id?: string | null
-  /**
-   * How the change arrived. Null for events recorded before actors were tracked.
-   */
-  channel?: ChangeChannel | null
-  /**
-   * Workflow of the run that made or started the change.
-   */
-  wf_id?: string | null
-  /**
-   * Execution of the run that made or started the change.
-   */
-  wf_exec_id?: string | null
-  /**
-   * Agent session that made the change.
-   */
-  agent_session_id?: string | null
-  /**
-   * Agent preset the session used at the time.
-   */
-  agent_preset_id?: string | null
-  /**
-   * Agent preset version the session used at the time.
-   */
-  agent_preset_version_id?: string | null
-  /**
-   * The agent tool call that made the change.
-   */
-  tool_call_id?: string | null
 }
 
 /**
@@ -4938,7 +4892,7 @@ export type CaseViewedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type CatalogMappingAffectedPreset = {
@@ -5010,6 +4964,52 @@ export type ChangeChannel =
   | "workflow_action"
   | "agent_tool"
   | "internal"
+
+/**
+ * Who made a change: what chose the value, and on whose behalf.
+ */
+export type ChangeSetRead = {
+  /**
+   * What chose the value: user, agent, external_agent, workflow, service_account or system. unknown for older changes with no user.
+   */
+  actor_type: ChangeActorType
+  /**
+   * User, agent session, workflow or service account ID.
+   */
+  actor_id?: string | null
+  /**
+   * The person whose authority the change ran under, if any.
+   */
+  on_behalf_of_user_id?: string | null
+  /**
+   * How the change arrived. Null for changes recorded before actors were tracked.
+   */
+  channel?: ChangeChannel | null
+  /**
+   * Workflow of the run that made the change (workflow actors) or that started the agent session (agent actors).
+   */
+  wf_id?: string | null
+  /**
+   * Execution of the run that made the change (workflow actors) or that started the agent session (agent actors).
+   */
+  wf_exec_id?: string | null
+  /**
+   * Agent session that made the change.
+   */
+  agent_session_id?: string | null
+  /**
+   * Agent preset the session used at the time.
+   */
+  agent_preset_id?: string | null
+  /**
+   * Agent preset version the session used at the time.
+   */
+  agent_preset_version_id?: string | null
+  /**
+   * The agent tool call that made the change.
+   */
+  tool_call_id?: string | null
+}
 
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.
@@ -5474,7 +5474,7 @@ export type ClosedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type Code = {
@@ -5536,7 +5536,7 @@ export type CommentCreatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -5567,7 +5567,7 @@ export type CommentDeletedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -5593,7 +5593,7 @@ export type CommentReplyCreatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -5624,7 +5624,7 @@ export type CommentReplyDeletedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -5650,7 +5650,7 @@ export type CommentReplyUpdatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -5676,7 +5676,7 @@ export type CommentUpdatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type CommitInfo = {
@@ -5782,7 +5782,7 @@ export type CreatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type CursorPaginatedResponse_AdminOrgInvitationRead_ = {
@@ -6981,7 +6981,7 @@ export type DropdownValueChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type DynamicToolUIPartInputAvailable = {
@@ -7625,7 +7625,7 @@ export type FieldChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type FieldDiff = {
@@ -10744,7 +10744,7 @@ export type ParentChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type PasswordChange = {
@@ -10772,7 +10772,7 @@ export type PayloadChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -10992,7 +10992,7 @@ export type PriorityChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -11664,7 +11664,7 @@ export type ReopenedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -13560,7 +13560,7 @@ export type SeverityChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14128,7 +14128,7 @@ export type StatusChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14179,7 +14179,7 @@ export type SubCasesAddedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14203,7 +14203,7 @@ export type SubCasesRemovedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14604,7 +14604,7 @@ export type TableRowLinkedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14640,7 +14640,7 @@ export type TableRowUnlinkedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14826,7 +14826,7 @@ export type TagAddedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14883,7 +14883,7 @@ export type TagRemovedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14921,7 +14921,7 @@ export type TaskAssigneeChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14946,7 +14946,7 @@ export type TaskCreatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14971,7 +14971,7 @@ export type TaskDeletedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -14998,7 +14998,7 @@ export type TaskPriorityChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -15040,7 +15040,7 @@ export type TaskStatusChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**
@@ -15067,7 +15067,7 @@ export type TaskWorkflowChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type TemplateAction = {
@@ -15876,7 +15876,7 @@ export type UpdatedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 export type UserCreate = {
@@ -16210,7 +16210,7 @@ export type VerdictChangedEventRead = {
   /**
    * Who made the event and how it arrived.
    */
-  actor?: CaseEventActor | null
+  actor: ChangeSetRead
 }
 
 /**

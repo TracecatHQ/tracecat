@@ -4410,12 +4410,18 @@ class ChangeSet(WorkspaceModel):
     wf_id: Mapped[str | None] = mapped_column(
         String,
         nullable=True,
-        doc="Workflow of the run that made or started the change, if any.",
+        doc=(
+            "Workflow of the run behind the change: the run that made it for a "
+            "workflow actor, the run that started the session for an agent."
+        ),
     )
     wf_exec_id: Mapped[str | None] = mapped_column(
         String,
         nullable=True,
-        doc="Execution of the run that made or started the change, if any.",
+        doc=(
+            "Execution of the run behind the change: the run that made it for a "
+            "workflow actor, the run that started the session for an agent."
+        ),
     )
     agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,

@@ -20,7 +20,6 @@ from starlette.status import (
 from tracecat import config
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.auth.schemas import UserRead
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.service import read_case_task, read_case_tasks
 from tracecat.case_types.store import read_case_type_ref
@@ -1119,19 +1118,7 @@ async def list_events_with_users(
             status_code=HTTP_404_NOT_FOUND,
             detail=f"Case with ID {case_id} not found",
         )
-    events, user_ids = await service.events.list_event_reads(case)
-
-    # Get users
-    users = (
-        [
-            UserRead.model_validate(u, from_attributes=True)
-            for u in await search_users(session=session, user_ids=user_ids)
-        ]
-        if user_ids
-        else []
-    )
-
-    return CaseEventsWithUsers(events=events, users=users)
+    return await service.events.list_events_with_users(case)
 
 
 # Case Tasks

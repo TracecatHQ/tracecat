@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import loguru
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,12 +62,12 @@ class ExecutorProvenance:
     """Workflow of the run whose action made the request."""
     wf_exec_id: str
     """Execution of the run whose action made the request."""
-    execution_origin: Literal["agent", "workflow"] | None
-    """``agent`` for an agent's tool call, ``workflow`` for a workflow action."""
-    agent_session_id: uuid.UUID | None
-    """Agent session of the tool call; set only for ``agent`` origin."""
     tool_call_id: str | None
-    """The model's tool call ID; set only for ``agent`` origin."""
+    """The agent's tool call, for an agent's request (see ``ctx_agent_session_id``).
+
+    The sandboxed agent runtime reports this ID, so it is trusted only as a
+    label within the verified agent session, not as proof of anything.
+    """
 
 
 ctx_run: ContextVar[RunContext | None] = ContextVar("run", default=None)

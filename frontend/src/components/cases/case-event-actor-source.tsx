@@ -1,8 +1,14 @@
 "use client"
 
-import { BotIcon, ExternalLinkIcon, MousePointerClickIcon } from "lucide-react"
+import {
+  BotIcon,
+  ExternalLinkIcon,
+  type LucideIcon,
+  MousePointerClickIcon,
+} from "lucide-react"
 import Link from "next/link"
 import type { CaseEventRead } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import {
   Tooltip,
   TooltipContent,
@@ -11,7 +17,7 @@ import {
 } from "@/components/ui/tooltip"
 import { useCaseChatSession } from "@/hooks/use-case-chat-session"
 import { SYSTEM_USER, type User } from "@/lib/auth"
-import { executionId, getWorkflowExecutionUrl } from "@/lib/event-history"
+import { getWorkflowExecutionUrl, tryExecutionId } from "@/lib/event-history"
 import { useAppInfo } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -23,9 +29,7 @@ export function getCaseEventPerson(
   event: CaseEventRead,
   users: Record<string, User>
 ): User {
-  const personId = event.actor
-    ? event.actor.on_behalf_of_user_id
-    : event.user_id
+  const personId = event.actor.on_behalf_of_user_id
   if (!personId) {
     return SYSTEM_USER
   }
@@ -38,17 +42,17 @@ export function getCaseEventPerson(
  */
 export function CaseEventActorSource({ event }: { event: CaseEventRead }) {
   const actor = event.actor
-  switch (actor?.actor_type) {
+  switch (actor.actor_type) {
     case "agent":
-      if (actor.agent_session_id) {
-        return <AgentSessionLink sessionId={actor.agent_session_id} />
-      }
-      return <SourceLabel icon={MousePointerClickIcon} label="via agent" />
+      return <AgentSource sessionId={actor.agent_session_id} />
     case "workflow":
-      if (actor.wf_exec_id) {
-        return <WorkflowExecutionLink wfExecId={actor.wf_exec_id} />
-      }
-      return <span>via workflow</span>
+      // Fall back to the event's own run for changes recorded during a
+      // rolling deploy, when the receipt may hold a run UUID instead.
+      return (
+        <WorkflowExecutionLink
+          wfExecIds={[actor.wf_exec_id, event.wf_exec_id]}
+        />
+      )
     case "external_agent":
       return (
         <SourceLabel
@@ -62,7 +66,7 @@ export function CaseEventActorSource({ event }: { event: CaseEventRead }) {
     default:
       // Events recorded before actors were tracked may still name a run.
       if (event.wf_exec_id) {
-        return <WorkflowExecutionLink wfExecId={event.wf_exec_id} />
+        return <WorkflowExecutionLink wfExecIds={[event.wf_exec_id]} />
       }
       return null
   }
@@ -73,7 +77,7 @@ function SourceLabel({
   label,
   tooltip,
 }: {
-  icon: typeof BotIcon
+  icon: LucideIcon
   label: string
   tooltip?: string
 }) {
@@ -96,8 +100,12 @@ function SourceLabel({
   )
 }
 
-function AgentSessionLink({ sessionId }: { sessionId: string }) {
+function AgentSource({ sessionId }: { sessionId?: string | null }) {
+  const canViewSessions = useScopeCheck("agent:read")
   const { openChatSession } = useCaseChatSession()
+  if (!sessionId || !canViewSessions) {
+    return <SourceLabel icon={MousePointerClickIcon} label="via agent" />
+  }
   return (
     <TooltipProvider>
       <Tooltip>
@@ -117,16 +125,22 @@ function AgentSessionLink({ sessionId }: { sessionId: string }) {
   )
 }
 
-function WorkflowExecutionLink({ wfExecId }: { wfExecId: string }) {
+/** Links "via workflow" to the first of `wfExecIds` that is a full execution ID. */
+function WorkflowExecutionLink({
+  wfExecIds,
+}: {
+  wfExecIds: Array<string | null | undefined>
+}) {
   const workspaceId = useWorkspaceId()
   const { appInfo } = useAppInfo()
   const baseUrl = appInfo?.public_app_url
-  // Only full execution IDs ("<workflow>/<execution>") can be linked.
-  const isFullExecutionId = wfExecId.includes("/") || wfExecId.includes(":")
   let url: string | null = null
-  if (baseUrl && isFullExecutionId) {
-    const { wf, exec } = executionId(wfExecId)
-    url = getWorkflowExecutionUrl(baseUrl, workspaceId, wf, exec)
+  for (const wfExecId of wfExecIds) {
+    const parts = wfExecId ? tryExecutionId(wfExecId) : null
+    if (baseUrl && parts) {
+      url = getWorkflowExecutionUrl(baseUrl, workspaceId, parts.wf, parts.exec)
+      break
+    }
   }
   if (!url) {
     return <span>via workflow</span>

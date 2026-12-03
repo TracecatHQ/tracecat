@@ -265,7 +265,7 @@ def build_run_input(
         run_context=run_context,
         exec_context=ExecutionContext(ACTIONS={}, TRIGGER=None),
         agent_session_id=agent_session_id,
-        tool_call_id=tool_call_id if agent_session_id is not None else None,
+        tool_call_id=tool_call_id,
         registry_lock=registry_lock,
     )
 

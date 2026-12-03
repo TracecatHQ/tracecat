@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.durations import CaseDurationAnchorSelection
@@ -28,9 +29,21 @@ from tracecat.cases.schemas import (
 )
 from tracecat.cases.service import CaseEventsService, CasesService
 from tracecat.change_sets.enums import ChangeActorType, ChangeChannel
-from tracecat.contexts import ExecutorProvenance, ctx_executor_provenance
-from tracecat.db.models import CaseDurationDefinition, CaseEvent, ChangeSet
+from tracecat.contexts import (
+    ExecutorProvenance,
+    ctx_agent_session_id,
+    ctx_executor_provenance,
+)
+from tracecat.db.models import (
+    AgentPreset,
+    AgentSession,
+    CaseDurationDefinition,
+    CaseEvent,
+    ChangeSet,
+    Workspace,
+)
 from tracecat.exceptions import TracecatAuthorizationError
+from tracecat.identifiers.workflow import WorkflowUUID
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -495,14 +508,19 @@ class TestCaseEventsService:
 class TestCaseEventChangeSets:
     """Every case event points at a change set that says who made it."""
 
-    async def _change_set(self, session: AsyncSession, change_set_id: uuid.UUID):
+    async def _change_set(
+        self, session: AsyncSession, change_set_id: uuid.UUID | None
+    ) -> ChangeSet:
+        assert change_set_id is not None
         return (
             await session.execute(
                 sa.select(ChangeSet).where(ChangeSet.id == change_set_id)
             )
         ).scalar_one()
 
-    async def _events(self, session: AsyncSession, case_id: uuid.UUID):
+    async def _events(
+        self, session: AsyncSession, case_id: uuid.UUID
+    ) -> Sequence[CaseEvent]:
         return (
             (
                 await session.execute(
@@ -513,6 +531,17 @@ class TestCaseEventChangeSets:
             )
             .scalars()
             .all()
+        )
+
+    @staticmethod
+    def _agent_role(svc_workspace: Workspace, user_id: uuid.UUID) -> Role:
+        return Role(
+            type="service",
+            user_id=user_id,
+            workspace_id=svc_workspace.id,
+            organization_id=svc_workspace.organization_id,
+            service_id="tracecat-mcp",
+            scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-mcp"],
         )
 
     async def test_one_update_shares_one_user_change_set(
@@ -534,57 +563,133 @@ class TestCaseEventChangeSets:
         # Creating the case committed, so the update gets its own change set.
         assert created.change_set_id not in update_ids
 
-        update_change_set_id = updates[0].change_set_id
-        assert update_change_set_id is not None
-        change_set = await self._change_set(session, update_change_set_id)
+        change_set = await self._change_set(session, updates[0].change_set_id)
         assert change_set.actor_type == ChangeActorType.USER
         assert change_set.actor_id == svc_role.user_id
         assert change_set.on_behalf_of_user_id == svc_role.user_id
         assert change_set.channel == ChangeChannel.UI
 
-    async def test_agent_tool_call_is_credited_to_the_agent(
+    async def test_batch_events_share_one_change_set(
         self,
         session: AsyncSession,
-        svc_workspace,
+        case_events_service: CaseEventsService,
+        test_case,
+    ) -> None:
+        db_events = await case_events_service.create_events(
+            [
+                (
+                    test_case,
+                    PriorityChangedEvent(
+                        old=CasePriority.MEDIUM, new=CasePriority.HIGH
+                    ),
+                ),
+                (
+                    test_case,
+                    StatusChangedEvent(old=CaseStatus.NEW, new=CaseStatus.IN_PROGRESS),
+                ),
+            ]
+        )
+
+        assert len({event.change_set_id for event in db_events}) == 1
+        change_set = await self._change_set(session, db_events[0].change_set_id)
+        assert change_set.actor_type == ChangeActorType.USER
+
+    async def test_agent_tool_call_copies_the_agent_session(
+        self,
+        session: AsyncSession,
+        svc_workspace: Workspace,
+        test_case,
+    ) -> None:
+        user_id = uuid.uuid4()
+        trigger_id = uuid.uuid4()
+        preset = AgentPreset(
+            workspace_id=svc_workspace.id,
+            name="Triage",
+            slug=f"triage-{uuid.uuid4().hex[:8]}",
+            instructions="Triage cases.",
+            model_name="claude-sonnet-4-5",
+            model_provider="anthropic",
+        )
+        session.add(preset)
+        await session.flush()
+        source_wf_exec_id = f"{WorkflowUUID.new(uuid.uuid4()).short()}/exec_1"
+        agent_session = AgentSession(
+            id=uuid.uuid4(),
+            workspace_id=svc_workspace.id,
+            title="Triage session",
+            entity_type="workflow",
+            entity_id=uuid.uuid4(),
+            agent_preset_id=preset.id,
+            source_wf_exec_id=source_wf_exec_id,
+            trigger_chain=[trigger_id],
+        )
+        session.add(agent_session)
+        await session.flush()
+
+        service = CaseEventsService(
+            session=session, role=self._agent_role(svc_workspace, user_id)
+        )
+        session_token = ctx_agent_session_id.set(agent_session.id)
+        provenance_token = ctx_executor_provenance.set(
+            ExecutorProvenance(
+                wf_id=str(uuid.uuid4()),
+                wf_exec_id="wf_synthetic/exec_synthetic",
+                tool_call_id="toolu_1",
+            )
+        )
+        try:
+            db_event = await service.create_event(
+                test_case,
+                PriorityChangedEvent(old=CasePriority.MEDIUM, new=CasePriority.HIGH),
+            )
+        finally:
+            ctx_executor_provenance.reset(provenance_token)
+            ctx_agent_session_id.reset(session_token)
+
+        change_set = await self._change_set(session, db_event.change_set_id)
+        assert change_set.actor_type == ChangeActorType.AGENT
+        assert change_set.actor_id == agent_session.id
+        assert change_set.channel == ChangeChannel.AGENT_TOOL
+        assert change_set.agent_preset_id == preset.id
+        assert change_set.wf_exec_id == source_wf_exec_id
+        assert change_set.tool_call_id == "toolu_1"
+        # The session was started by a trigger, so no person stands behind it.
+        assert change_set.trigger_chain == [trigger_id]
+        assert change_set.on_behalf_of_user_id is None
+
+    async def test_events_read_back_with_actor_and_on_behalf_of_user(
+        self,
+        session: AsyncSession,
+        svc_workspace: Workspace,
         test_case,
     ) -> None:
         user_id = uuid.uuid4()
         session_id = uuid.uuid4()
-        executor_role = Role(
-            type="service",
-            user_id=user_id,
-            workspace_id=svc_workspace.id,
-            organization_id=svc_workspace.organization_id,
-            service_id="tracecat-mcp",
-            scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-mcp"],
+        service = CaseEventsService(
+            session=session, role=self._agent_role(svc_workspace, user_id)
         )
-        service = CaseEventsService(session=session, role=executor_role)
-        token = ctx_executor_provenance.set(
-            ExecutorProvenance(
-                wf_id="wf_synthetic",
-                wf_exec_id="wf_synthetic/exec_synthetic",
-                execution_origin="agent",
-                agent_session_id=session_id,
-                tool_call_id="toolu_1",
-            )
-        )
+        session_token = ctx_agent_session_id.set(session_id)
         try:
             await service.create_event(
                 test_case,
                 PriorityChangedEvent(old=CasePriority.MEDIUM, new=CasePriority.HIGH),
             )
         finally:
-            ctx_executor_provenance.reset(token)
+            ctx_agent_session_id.reset(session_token)
 
-        events, user_ids = await service.list_event_reads(test_case)
-        actor = events[0].root.actor
-        assert actor is not None
+        searched: list[set[uuid.UUID]] = []
+
+        async def fake_read_users(user_ids: set[uuid.UUID]) -> list[UserRead]:
+            searched.append(set(user_ids))
+            return []
+
+        with patch.object(service, "_read_users", fake_read_users):
+            result = await service.list_events_with_users(test_case)
+
+        actor = result.events[0].root.actor
         assert actor.actor_type == ChangeActorType.AGENT
-        assert actor.actor_id == session_id
         assert actor.on_behalf_of_user_id == user_id
-        assert actor.agent_session_id == session_id
-        assert actor.tool_call_id == "toolu_1"
-        assert user_id in user_ids
+        assert user_id in searched[0]
 
     async def test_system_generated_event_gets_a_system_change_set(
         self,
@@ -603,23 +708,70 @@ class TestCaseEventChangeSets:
         )
 
         assert user_event.change_set_id != system_event.change_set_id
-        assert system_event.change_set_id is not None
         change_set = await self._change_set(session, system_event.change_set_id)
         assert change_set.actor_type == ChangeActorType.SYSTEM
         assert change_set.on_behalf_of_user_id is None
 
-    async def test_rolled_back_change_set_is_not_reused(
+    async def test_savepoint_rollback_keeps_the_outer_change_set(
         self,
         session: AsyncSession,
         case_events_service: CaseEventsService,
         test_case,
     ) -> None:
+        outer = await case_events_service.create_event(
+            test_case,
+            PriorityChangedEvent(old=CasePriority.MEDIUM, new=CasePriority.HIGH),
+        )
+        savepoint = await session.begin_nested()
+        await case_events_service.create_event(
+            test_case,
+            PriorityChangedEvent(old=CasePriority.HIGH, new=CasePriority.LOW),
+        )
+        await savepoint.rollback()
+
+        later = await case_events_service.create_event(
+            test_case,
+            PriorityChangedEvent(old=CasePriority.HIGH, new=CasePriority.CRITICAL),
+        )
+
+        assert later.change_set_id == outer.change_set_id
+
+    async def test_released_savepoint_keeps_the_outer_change_set(
+        self,
+        session: AsyncSession,
+        case_events_service: CaseEventsService,
+        test_case,
+    ) -> None:
+        """Batch updates release a savepoint per case; one change set covers all."""
+        outer = await case_events_service.create_event(
+            test_case,
+            PriorityChangedEvent(old=CasePriority.MEDIUM, new=CasePriority.HIGH),
+        )
+        async with session.begin_nested():
+            inner = await case_events_service.create_event(
+                test_case,
+                PriorityChangedEvent(old=CasePriority.HIGH, new=CasePriority.LOW),
+            )
+        later = await case_events_service.create_event(
+            test_case,
+            PriorityChangedEvent(old=CasePriority.LOW, new=CasePriority.CRITICAL),
+        )
+
+        assert inner.change_set_id == outer.change_set_id
+        assert later.change_set_id == outer.change_set_id
+
+    async def test_change_set_written_in_rolled_back_savepoint_is_not_reused(
+        self,
+        session: AsyncSession,
+        case_events_service: CaseEventsService,
+        test_case,
+    ) -> None:
+        await session.commit()
         savepoint = await session.begin_nested()
         discarded = await case_events_service.create_event(
             test_case,
             PriorityChangedEvent(old=CasePriority.MEDIUM, new=CasePriority.HIGH),
         )
-        discarded_id = discarded.change_set_id
         await savepoint.rollback()
 
         kept = await case_events_service.create_event(
@@ -627,9 +779,9 @@ class TestCaseEventChangeSets:
             PriorityChangedEvent(old=CasePriority.MEDIUM, new=CasePriority.LOW),
         )
 
-        assert kept.change_set_id is not None
-        assert kept.change_set_id != discarded_id
-        assert (await self._change_set(session, kept.change_set_id)) is not None
+        assert kept.change_set_id != discarded.change_set_id
+        change_set = await self._change_set(session, kept.change_set_id)
+        assert change_set.actor_type == ChangeActorType.USER
 
     async def test_events_without_a_change_set_read_as_user_or_unknown(
         self,
@@ -661,9 +813,9 @@ class TestCaseEventChangeSets:
         )
         await session.flush()
 
-        events, _ = await case_events_service.list_event_reads(test_case)
+        result = await case_events_service.list_events_with_users(test_case)
 
         actor_types = sorted(
-            str(event.root.actor.actor_type) for event in events if event.root.actor
+            str(event.root.actor.actor_type) for event in result.events
         )
         assert actor_types == [ChangeActorType.UNKNOWN, ChangeActorType.USER]
