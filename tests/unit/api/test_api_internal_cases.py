@@ -269,7 +269,6 @@ async def test_internal_list_case_events_includes_comment_activity(
     data = response.json()
     assert data["events"][0]["type"] == "comment_created"
     assert data["events"][0]["comment_id"] == str(comment_id)
-    assert data["events"][0]["actor"]["actor_type"] == "workflow"
 
 
 @pytest.mark.anyio

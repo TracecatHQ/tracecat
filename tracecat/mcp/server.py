@@ -9777,10 +9777,10 @@ async def list_case_events(
     MCP client acting as a user), ``workflow``, ``service_account``,
     ``system``, or ``unknown`` for older events recorded without a user. It
     also has ``actor_id``, ``on_behalf_of_user_id`` (the person whose
-    authority it ran under, if any), ``channel``, and where known ``wf_id``
-    and ``wf_exec_id`` (the run that made the change, or for an agent the run
-    that started its session), ``agent_session_id``, ``agent_preset_id``,
-    ``agent_preset_version_id`` and ``tool_call_id``. Needs ``case:read``.
+    authority it ran under, if any), and where known ``wf_exec_id`` (the run
+    that made the change, or for an agent the run that started its session),
+    ``agent_session_id``, ``agent_preset_id``, ``agent_preset_version_id`` and
+    ``tool_call_id``. Needs ``case:read``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including on-behalf-of users).

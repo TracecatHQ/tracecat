@@ -6,7 +6,7 @@ import uuid
 
 from pydantic import Field
 
-from tracecat.change_sets.enums import ChangeActorType, ChangeChannel
+from tracecat.change_sets.enums import ChangeActorType
 from tracecat.core.schemas import Schema
 
 
@@ -18,8 +18,8 @@ class ChangeSetRead(Schema):
         description=(
             "What chose the value: user, agent, external_agent, workflow, "
             "service_account or system. Changes recorded before actors were "
-            "tracked have no channel and read as user when they had a user_id "
-            "(even if a workflow or agent made them), otherwise unknown."
+            "tracked read as user when they had a user_id (even if a workflow "
+            "or agent made them), otherwise unknown."
         ),
     )
     actor_id: uuid.UUID | None = Field(
@@ -29,17 +29,6 @@ class ChangeSetRead(Schema):
     on_behalf_of_user_id: uuid.UUID | None = Field(
         default=None,
         description="The person whose authority the change ran under, if any.",
-    )
-    channel: ChangeChannel | None = Field(
-        default=None,
-        description="How the change arrived. Null for changes recorded before actors were tracked.",
-    )
-    wf_id: str | None = Field(
-        default=None,
-        description=(
-            "Workflow of the run that made the change (workflow actors) or that "
-            "started the agent session (agent actors)."
-        ),
     )
     wf_exec_id: str | None = Field(
         default=None,

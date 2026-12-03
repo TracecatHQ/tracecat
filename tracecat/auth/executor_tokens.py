@@ -49,9 +49,7 @@ class ExecutorTokenPayload(BaseModel):
     execution_origin: ExecutionOrigin | None = None
     root_action: str | None = None
     agent_session_id: SessionID | None = None
-    tool_call_id: str | None = Field(
-        default=None, min_length=1, max_length=TOOL_CALL_ID_MAX_LENGTH
-    )
+    tool_call_id: str | None = Field(default=None, max_length=TOOL_CALL_ID_MAX_LENGTH)
     """The model's tool call ID for an agent tool call; None otherwise."""
     wf_id: str
     wf_exec_id: str
@@ -68,8 +66,6 @@ class ExecutorTokenPayload(BaseModel):
             raise ValueError(
                 "agent_session_id requires the tracecat-mcp agent execution origin"
             )
-        if self.tool_call_id is not None and self.agent_session_id is None:
-            raise ValueError("tool_call_id requires agent_session_id")
         return self
 
 
@@ -100,9 +96,6 @@ def mint_executor_token(
         raise ValueError(
             "agent_session_id requires the tracecat-mcp agent execution origin"
         )
-    tool_call_id = tool_call_id[:TOOL_CALL_ID_MAX_LENGTH] if tool_call_id else None
-    if tool_call_id is not None and agent_session_id is None:
-        raise ValueError("tool_call_id requires agent_session_id")
     if len(trigger_chain) > TRIGGER_CHAIN_MAX_LENGTH:
         raise TriggerChainTooLongError(
             f"A trigger chain holds at most {TRIGGER_CHAIN_MAX_LENGTH} triggers"
@@ -128,8 +121,8 @@ def mint_executor_token(
         payload["root_action"] = root_action
     if agent_session_id is not None:
         payload["agent_session_id"] = str(agent_session_id)
-    if tool_call_id is not None:
-        payload["tool_call_id"] = tool_call_id
+    if tool_call_id:
+        payload["tool_call_id"] = tool_call_id[:TOOL_CALL_ID_MAX_LENGTH]
     if trigger_chain:
         payload["trigger_chain"] = [str(trigger_id) for trigger_id in trigger_chain]
 

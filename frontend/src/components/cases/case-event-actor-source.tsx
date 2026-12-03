@@ -1,20 +1,9 @@
 "use client"
 
-import {
-  BotIcon,
-  ExternalLinkIcon,
-  type LucideIcon,
-  MousePointerClickIcon,
-} from "lucide-react"
+import { BotIcon, type LucideIcon, MousePointerClickIcon } from "lucide-react"
 import Link from "next/link"
 import type { CaseEventRead } from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { useCaseChatSession } from "@/hooks/use-case-chat-session"
 import { SYSTEM_USER, type User } from "@/lib/auth"
 import { getWorkflowExecutionUrl, tryExecutionId } from "@/lib/event-history"
@@ -30,10 +19,7 @@ export function getCaseEventPerson(
   users: Record<string, User>
 ): User {
   const personId = event.actor.on_behalf_of_user_id
-  if (!personId) {
-    return SYSTEM_USER
-  }
-  return users[personId] ?? SYSTEM_USER
+  return (personId && users[personId]) || SYSTEM_USER
 }
 
 /**
@@ -46,51 +32,31 @@ export function CaseEventActorSource({ event }: { event: CaseEventRead }) {
     case "agent":
       return <AgentSource sessionId={actor.agent_session_id} />
     case "workflow":
-      return <WorkflowExecutionLink wfExecId={actor.wf_exec_id} />
+      return <WorkflowSource wfExecId={actor.wf_exec_id} />
     case "external_agent":
-      return (
-        <SourceLabel
-          icon={MousePointerClickIcon}
-          label="via MCP client"
-          tooltip="Made through Tracecat's MCP server by an external AI client"
-        />
-      )
+      return <SourceLabel icon={MousePointerClickIcon} label="via MCP client" />
     case "service_account":
       return <SourceLabel icon={BotIcon} label="via API key" />
     default:
       // Older events and Tracecat's own changes inside a run may still name it.
-      if (event.wf_exec_id) {
-        return <WorkflowExecutionLink wfExecId={event.wf_exec_id} />
-      }
-      return null
+      return event.wf_exec_id ? (
+        <WorkflowSource wfExecId={event.wf_exec_id} />
+      ) : null
   }
 }
 
 function SourceLabel({
   icon: Icon,
   label,
-  tooltip,
 }: {
   icon: LucideIcon
   label: string
-  tooltip?: string
 }) {
-  const content = (
+  return (
     <span className="inline-flex items-center gap-1">
       <Icon className="size-3" />
       {label}
     </span>
-  )
-  if (!tooltip) {
-    return content
-  }
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>{content}</TooltipTrigger>
-        <TooltipContent>{tooltip}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   )
 }
 
@@ -101,61 +67,34 @@ function AgentSource({ sessionId }: { sessionId: string | null | undefined }) {
     return <SourceLabel icon={MousePointerClickIcon} label="via agent" />
   }
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
-            onClick={() => openChatSession(sessionId)}
-          >
-            <MousePointerClickIcon className="size-3" />
-            via agent
-          </button>
-        </TooltipTrigger>
-        <TooltipContent>Open agent session</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <button
+      type="button"
+      title="Open agent session"
+      className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
+      onClick={() => openChatSession(sessionId)}
+    >
+      <MousePointerClickIcon className="size-3" />
+      via agent
+    </button>
   )
 }
 
-/**
- * Links "via workflow" to the run for viewers with `workflow:read`, when
- * `wfExecId` is a full execution ID; otherwise shows a plain label.
- */
-function WorkflowExecutionLink({
-  wfExecId,
-}: {
-  wfExecId: string | null | undefined
-}) {
+function WorkflowSource({ wfExecId }: { wfExecId: string | null | undefined }) {
   const canViewRuns = useScopeCheck("workflow:read")
   const workspaceId = useWorkspaceId()
-  const { appInfo } = useAppInfo()
-  const baseUrl = appInfo?.public_app_url
+  const baseUrl = useAppInfo().appInfo?.public_app_url
   const parts = wfExecId ? tryExecutionId(wfExecId) : null
-  const url =
-    canViewRuns && baseUrl && parts
-      ? getWorkflowExecutionUrl(baseUrl, workspaceId, parts.wf, parts.exec)
-      : null
-  if (!url) {
+  if (!canViewRuns || !baseUrl || !parts) {
     return <span>via workflow</span>
   }
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Link
-            href={url}
-            className="hover:text-foreground hover:underline"
-            target="_blank"
-          >
-            via workflow
-          </Link>
-        </TooltipTrigger>
-        <TooltipContent className="flex items-center gap-2">
-          Open workflow execution <ExternalLinkIcon className="size-3" />
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Link
+      href={getWorkflowExecutionUrl(baseUrl, workspaceId, parts.wf, parts.exec)}
+      title="Open workflow execution"
+      className="hover:text-foreground hover:underline"
+      target="_blank"
+    >
+      via workflow
+    </Link>
   )
 }

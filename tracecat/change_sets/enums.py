@@ -1,4 +1,4 @@
-"""Enums for change sets: who made a change, and how it arrived."""
+"""Enums for change sets."""
 
 from enum import StrEnum
 
@@ -20,20 +20,3 @@ class ChangeActorType(StrEnum):
     """Tracecat itself, for example an internal service."""
     UNKNOWN = "unknown"
     """Read-only: a change recorded before change sets existed, with no user."""
-
-
-class ChangeChannel(StrEnum):
-    """How a change reached Tracecat."""
-
-    UI = "ui"
-    """A signed-in user session."""
-    API = "api"
-    """A service account API key."""
-    MCP = "mcp"
-    """Tracecat's MCP server, from an external MCP client."""
-    WORKFLOW_ACTION = "workflow_action"
-    """An action in a workflow run, through the executor."""
-    AGENT_TOOL = "agent_tool"
-    """An agent's tool call, through the executor."""
-    INTERNAL = "internal"
-    """Tracecat's own services."""

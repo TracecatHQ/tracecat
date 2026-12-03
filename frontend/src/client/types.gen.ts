@@ -4955,22 +4955,11 @@ export type ChangeActorType =
   | "unknown"
 
 /**
- * How a change reached Tracecat.
- */
-export type ChangeChannel =
-  | "ui"
-  | "api"
-  | "mcp"
-  | "workflow_action"
-  | "agent_tool"
-  | "internal"
-
-/**
  * Who made a change: what chose the value, and on whose behalf.
  */
 export type ChangeSetRead = {
   /**
-   * What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked have no channel and read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.
+   * What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.
    */
   actor_type: ChangeActorType
   /**
@@ -4981,14 +4970,6 @@ export type ChangeSetRead = {
    * The person whose authority the change ran under, if any.
    */
   on_behalf_of_user_id?: string | null
-  /**
-   * How the change arrived. Null for changes recorded before actors were tracked.
-   */
-  channel?: ChangeChannel | null
-  /**
-   * Workflow of the run that made the change (workflow actors) or that started the agent session (agent actors).
-   */
-  wf_id?: string | null
   /**
    * Execution of the run that made the change (workflow actors) or that started the agent session (agent actors).
    */

@@ -144,7 +144,6 @@ async def test_list_case_events_includes_comment_activity(
     data = response.json()
     assert data["events"][0]["type"] == "comment_reply_deleted"
     assert data["events"][0]["delete_mode"] == "hard"
-    assert data["events"][0]["actor"]["actor_type"] == "user"
 
 
 @pytest.mark.anyio

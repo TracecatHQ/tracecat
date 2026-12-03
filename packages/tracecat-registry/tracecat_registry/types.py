@@ -397,8 +397,6 @@ class ChangeSetActor(TypedDict, total=False):
     actor_type: str
     actor_id: UUID | None
     on_behalf_of_user_id: UUID | None
-    channel: str | None
-    wf_id: str | None
     wf_exec_id: str | None
     agent_session_id: UUID | None
     agent_preset_id: UUID | None
