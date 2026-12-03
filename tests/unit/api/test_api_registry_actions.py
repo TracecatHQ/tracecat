@@ -240,10 +240,29 @@ async def test_list_larger_than_the_cache_is_served_uncached(
 
 
 @pytest.mark.anyio
-async def test_slow_state_read_never_replaces_a_newer_one(
+@pytest.mark.parametrize(
+    "old_read_ends_at",
+    [
+        pytest.param(2.0, id="newer-state-still-cached"),
+        pytest.param(6.1, id="newer-state-expired"),
+    ],
+)
+async def test_slow_state_read_never_outlives_the_ttl(
     test_admin_role: Role,
+    monkeypatch: pytest.MonkeyPatch,
+    old_read_ends_at: float,
 ) -> None:
-    """A read that began before a sync and ends after it is not published."""
+    """A read that began before a sync and ends after it is never served."""
+    now = 0.0
+    monkeypatch.setattr(
+        registry_actions_service,
+        "_registry_states",
+        TTLCache(
+            maxsize=registry_actions_service.REGISTRY_STATE_CACHE_MAX_ORGS,
+            ttl=registry_actions_service.REGISTRY_STATE_CACHE_TTL_SECONDS,
+            timer=lambda: now,
+        ),
+    )
     repo_id = uuid4()
     old_repos = ((repo_id, "tracecat_registry", uuid4()),)
     new_repos = ((repo_id, "tracecat_registry", uuid4()),)
@@ -287,12 +306,17 @@ async def test_slow_state_read_never_replaces_a_newer_one(
             new=AsyncMock(return_value=[]),
         ),
     ):
+        # The old read starts at t=0 and stalls.
         slow = _list_task(test_admin_role)
         await old_read_started.wait()
-        # A sync lands; a later request reads and publishes the new state.
+        # A sync lands; at t=1 a later request reads and publishes it.
+        now = 1.0
         await _list_task(test_admin_role)
+        now = old_read_ends_at
         release_old_read.set()
         await slow
+        # The next request must not be served the old read's state.
+        await _list_task(test_admin_role)
 
     org_id = test_admin_role.organization_id
     assert org_id is not None
