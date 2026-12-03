@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -88,19 +89,21 @@ class WorkflowActivityService(WorkflowEventsService):
     ) -> WorkflowActivity:
         """Return a workflow's stored events and runs within ``window``."""
         since = datetime.now(UTC) - window
-        events: list[WorkflowActivityRead] = []
-        for db_event in await self.list_events(workflow_id, since=since):
-            events.append(
-                _StoredActivityAdapter.validate_python(
-                    {
-                        **db_event.data,
-                        "type": db_event.type,
-                        "user_id": db_event.user_id,
-                        "created_at": db_event.created_at,
-                    }
-                )
+        db_events, (runs, runs_truncated) = await asyncio.gather(
+            self.list_events(workflow_id, since=since),
+            self._list_recent_runs(workflow_id, since=since),
+        )
+        events: list[WorkflowActivityRead] = [
+            _StoredActivityAdapter.validate_python(
+                {
+                    **db_event.data,
+                    "type": db_event.type,
+                    "user_id": db_event.user_id,
+                    "created_at": db_event.created_at,
+                }
             )
-        runs, runs_truncated = await self._list_recent_runs(workflow_id, since=since)
+            for db_event in db_events
+        ]
         events.extend(runs)
         events.sort(key=lambda event: event.created_at, reverse=True)
 

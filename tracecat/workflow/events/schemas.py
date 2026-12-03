@@ -10,7 +10,7 @@ from pydantic import Field
 
 from tracecat.auth.schemas import UserRead
 from tracecat.core.schemas import Schema
-from tracecat.workflow.events.enums import WorkflowActivityType, WorkflowEventType
+from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workflow.executions.enums import (
     TriggerType,
     WorkflowExecutionStatusLiteral,
@@ -53,7 +53,7 @@ class RunViewedActivity(WorkflowActivityBase):
 
 
 class RunStartedActivity(WorkflowActivityBase):
-    type: Literal[WorkflowActivityType.RUN_STARTED] = WorkflowActivityType.RUN_STARTED
+    type: Literal["run_started"] = "run_started"
     wf_exec_id: str = Field(..., description="The workflow execution ID.")
     status: WorkflowExecutionStatusLiteral | None = Field(
         default=None, description="The current status of the run."
@@ -64,20 +64,20 @@ class RunStartedActivity(WorkflowActivityBase):
     )
 
 
-StoredWorkflowActivity = Annotated[
-    WorkflowCreatedActivity
-    | WorkflowUpdatedActivity
-    | WorkflowPublishedActivity
-    | RunViewedActivity,
-    Field(discriminator="type"),
-]
-
-WorkflowActivityRead = Annotated[
+_StoredWorkflowActivityTypes = (
     WorkflowCreatedActivity
     | WorkflowUpdatedActivity
     | WorkflowPublishedActivity
     | RunViewedActivity
-    | RunStartedActivity,
+)
+
+StoredWorkflowActivity = Annotated[
+    _StoredWorkflowActivityTypes,
+    Field(discriminator="type"),
+]
+
+WorkflowActivityRead = Annotated[
+    _StoredWorkflowActivityTypes | RunStartedActivity,
     Field(discriminator="type"),
 ]
 

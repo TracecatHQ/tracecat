@@ -629,6 +629,17 @@ class WorkflowsManagementService(BaseWorkspaceService):
             has_previous=params.cursor is not None,
         )
 
+    async def workflow_exists(self, workflow_id: WorkflowID) -> bool:
+        """Return whether a workflow exists in the current workspace."""
+        workflow_uuid = WorkflowUUID.new(workflow_id)
+        result = await self.session.execute(
+            select(Workflow.id).where(
+                Workflow.workspace_id == self.workspace_id,
+                Workflow.id == workflow_uuid,
+            )
+        )
+        return result.scalar_one_or_none() is not None
+
     async def get_workflow(
         self,
         workflow_id: WorkflowID,
