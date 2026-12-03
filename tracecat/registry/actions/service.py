@@ -142,8 +142,20 @@ _action_lists: LRUCache[_ActionListCacheKey, bytes] = LRUCache(
     maxsize=ACTION_LIST_CACHE_MAX_BYTES,
     getsizeof=len,
 )
+
+
+class _ActionListFill:
+    """Serializes the fills for one key; dropped once no caller uses it."""
+
+    __slots__ = ("lock", "users")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.users = 0
+
+
 # Concurrent misses for one key wait for the first to fill it.
-_action_list_fill_locks: dict[_ActionListCacheKey, asyncio.Lock] = {}
+_action_list_fills: dict[_ActionListCacheKey, _ActionListFill] = {}
 
 
 def _serialize_minimal_actions_json(
@@ -359,9 +371,10 @@ class RegistryActionsService(BaseOrgService):
         if (payload := _action_lists.get(key)) is not None:
             return payload
 
-        lock = _action_list_fill_locks.setdefault(key, asyncio.Lock())
+        fill = _action_list_fills.setdefault(key, _ActionListFill())
+        fill.users += 1
         try:
-            async with lock:
+            async with fill.lock:
                 if (payload := _action_lists.get(key)) is not None:
                     return payload
                 entries = await self.list_actions_from_index(
@@ -370,11 +383,14 @@ class RegistryActionsService(BaseOrgService):
                 payload = await asyncio.to_thread(
                     _serialize_minimal_actions_json, entries
                 )
-                _action_lists[key] = payload
+                # LRUCache rejects an entry larger than its whole bound.
+                if len(payload) <= _action_lists.maxsize:
+                    _action_lists[key] = payload
                 return payload
         finally:
-            if not lock.locked() and _action_list_fill_locks.get(key) is lock:
-                del _action_list_fill_locks[key]
+            fill.users -= 1
+            if fill.users == 0:
+                del _action_list_fills[key]
 
     async def _current_repository_states(
         self,
