@@ -6,8 +6,12 @@ Provides O(1) action resolution using registry locks with action-level bindings.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
+from collections import OrderedDict
+from collections.abc import Callable, Coroutine, Hashable
 from dataclasses import dataclass, field
+from typing import Any
 
 from aiocache import Cache, cached
 from async_lru import alru_cache
@@ -51,6 +55,83 @@ class ManifestCacheEntry:
 
     manifest: RegistryVersionManifest
     impl_index: dict[str, ActionImplementation] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedVersionId:
+    version_id: uuid.UUID
+    refresh_at: float
+    """Monotonic time after which the next read starts a background refresh."""
+
+
+class _VersionIdCache[K: Hashable]:
+    """Bounded version-ID cache that refreshes expired IDs in the background.
+
+    A miss waits for one shared lookup. Once an entry is older than ``ttl``,
+    reads still return it at once and start a single background lookup, so no
+    caller queues behind the periodic re-check. A failed lookup drops the
+    entry, so the next caller looks the ID up again and sees the error.
+    """
+
+    def __init__(self, *, maxsize: int, ttl: float) -> None:
+        self._maxsize = maxsize
+        self._ttl = ttl
+        self._entries: OrderedDict[K, _CachedVersionId] = OrderedDict()
+        self._lookups: dict[K, asyncio.Task[uuid.UUID]] = {}
+
+    async def get(
+        self,
+        key: K,
+        lookup: Callable[[], Coroutine[Any, Any, uuid.UUID]],
+    ) -> uuid.UUID:
+        """Return the cached ID for ``key``, looking it up on a miss."""
+        if (entry := self._entries.get(key)) is not None:
+            self._entries.move_to_end(key)
+            if time.monotonic() >= entry.refresh_at and key not in self._lookups:
+                self._start_lookup(key, lookup)
+            return entry.version_id
+        task = self._lookups.get(key) or self._start_lookup(key, lookup)
+        return await asyncio.shield(task)
+
+    def clear(self) -> None:
+        """Forget every entry and in-flight lookup."""
+        self._entries.clear()
+        self._lookups.clear()
+
+    def _start_lookup(
+        self,
+        key: K,
+        lookup: Callable[[], Coroutine[Any, Any, uuid.UUID]],
+    ) -> asyncio.Task[uuid.UUID]:
+        task = asyncio.create_task(lookup())
+        self._lookups[key] = task
+        task.add_done_callback(lambda done: self._finish_lookup(key, done))
+        return task
+
+    def _finish_lookup(self, key: K, task: asyncio.Task[uuid.UUID]) -> None:
+        # Reading the exception marks it retrieved for background refreshes.
+        failed = task.cancelled() or task.exception() is not None
+        if self._lookups.get(key) is not task:
+            # Cleared while in flight; a newer lookup owns the key.
+            return
+        del self._lookups[key]
+        if failed:
+            if self._entries.pop(key, None) is not None:
+                # A background refresh: its caller already got the stale ID,
+                # so nothing else reports the failure.
+                logger.warning(
+                    "Registry version ID refresh failed; the next read retries",
+                    key=key,
+                    error=None if task.cancelled() else repr(task.exception()),
+                )
+            return
+        self._entries[key] = _CachedVersionId(
+            version_id=task.result(),
+            refresh_at=time.monotonic() + self._ttl,
+        )
+        self._entries.move_to_end(key)
+        while len(self._entries) > self._maxsize:
+            self._entries.popitem(last=False)
 
 
 def _build_action_impl(
@@ -193,29 +274,37 @@ async def _load_manifest_entry(
     return ManifestCacheEntry(manifest=manifest)
 
 
-@alru_cache(
+_platform_version_ids: _VersionIdCache[tuple[str, str]] = _VersionIdCache(
     maxsize=PLATFORM_MANIFEST_CACHE_SIZE,
     ttl=MANIFEST_CACHE_TTL_SECONDS,
 )
+_org_version_ids: _VersionIdCache[tuple[str, str, OrganizationID]] = _VersionIdCache(
+    maxsize=ORG_MANIFEST_CACHE_SIZE,
+    ttl=MANIFEST_CACHE_TTL_SECONDS,
+)
+
+
 async def _get_platform_version_id(
     origin: str,
     version: str,
 ) -> uuid.UUID:
-    """Resolve platform `(origin, version)` to its row ID (60 s TTL)."""
-    return await _resolve_version_id(origin, version, None)
+    """Resolve platform `(origin, version)` to its row ID (re-checked every 60 s)."""
+    return await _platform_version_ids.get(
+        (origin, version),
+        lambda: _resolve_version_id(origin, version, None),
+    )
 
 
-@alru_cache(
-    maxsize=ORG_MANIFEST_CACHE_SIZE,
-    ttl=MANIFEST_CACHE_TTL_SECONDS,
-)
 async def _get_org_version_id(
     origin: str,
     version: str,
     organization_id: OrganizationID,
 ) -> uuid.UUID:
-    """Resolve org `(origin, version, organization_id)` to its row ID (60 s TTL)."""
-    return await _resolve_version_id(origin, version, organization_id)
+    """Resolve org `(origin, version, organization_id)` to its row ID (re-checked every 60 s)."""
+    return await _org_version_ids.get(
+        (origin, version, organization_id),
+        lambda: _resolve_version_id(origin, version, organization_id),
+    )
 
 
 @alru_cache(maxsize=PLATFORM_MANIFEST_CACHE_SIZE)
@@ -240,7 +329,7 @@ async def _get_manifest_entry(
     version: str,
     organization_id: OrganizationID,
 ) -> ManifestCacheEntry:
-    """Route manifest loads through the 60 s version-ID lookup and permanent manifest cache."""
+    """Route manifest loads through the version-ID cache and permanent manifest cache."""
     if origin == DEFAULT_REGISTRY_ORIGIN:
         version_id = await _get_platform_version_id(origin, version)
         return await _get_platform_manifest_entry(version_id)
@@ -489,8 +578,8 @@ async def _collect_secrets_recursive(
 
 async def clear_cache() -> None:
     """Clear the version-ID and manifest caches. Useful for testing."""
-    _get_platform_version_id.cache_clear()
-    _get_org_version_id.cache_clear()
+    _platform_version_ids.clear()
+    _org_version_ids.clear()
     _get_platform_manifest_entry.cache_clear()
     _get_org_manifest_entry.cache_clear()
     await _has_custom_registry_entitlement.cache.clear()  # pyright: ignore[reportAttributeAccessIssue]
