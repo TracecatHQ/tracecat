@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from cachetools import LRUCache
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -27,9 +28,9 @@ from tracecat.db.models import (
 from tracecat.registry.actions.service import (
     RegistryActionsService,
     _ActionMetadataRow,
+    _CachedOrgManifest,
 )
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
-from tracecat.registry.manifest_cache import RegistryManifestCache
 from tracecat.registry.versions.schemas import RegistryVersionManifest
 
 pytestmark = pytest.mark.usefixtures("db")
@@ -330,25 +331,28 @@ async def test_org_manifest_larger_than_cache_bound_is_served_uncached(
     session: AsyncSession,
 ) -> None:
     action_names = ["acme.large.first", "acme.large.second"]
-    origin = "git+ssh://git@github.com/acme/large-registry.git"
     await _seed_org_registry(
         session,
         role=svc_role,
-        origin=origin,
+        origin="git+ssh://git@github.com/acme/large-registry.git",
         version="large-1.0",
         action_names=action_names,
     )
-    small_cache = RegistryManifestCache(org_max_json_bytes=64)
+    org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(
+        maxsize=64, getsizeof=lambda entry: entry.json_size
+    )
     service = RegistryActionsService(session, role=svc_role)
     with (
-        patch("tracecat.registry.actions.service.manifest_cache", small_cache),
+        patch(
+            "tracecat.registry.actions.service.ORG_MANIFEST_CACHE_MAX_JSON_BYTES", 64
+        ),
+        patch("tracecat.registry.actions.service._org_manifests", org_manifests),
         patch.object(service, "has_entitlement", new=AsyncMock(return_value=True)),
     ):
         found = await service.get_actions_from_index(action_names)
 
-    assert svc_role.organization_id is not None
     assert set(found) == set(action_names)
-    assert small_cache.get_org(svc_role.organization_id, origin, "large-1.0") is None
+    assert len(org_manifests) == 0
 
 
 @pytest.mark.anyio
@@ -377,21 +381,19 @@ async def test_org_manifest_with_big_integer_is_served_and_cached(
         .values(manifest=manifest)
     )
     await session.commit()
-    bounded_cache = RegistryManifestCache(org_max_json_bytes=4096)
+    org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUCache(
+        maxsize=4096, getsizeof=lambda entry: entry.json_size
+    )
     service = RegistryActionsService(session, role=svc_role)
     with (
-        patch("tracecat.registry.actions.service.manifest_cache", bounded_cache),
+        patch("tracecat.registry.actions.service._org_manifests", org_manifests),
         patch.object(service, "has_entitlement", new=AsyncMock(return_value=True)),
     ):
         found = await service.get_actions_from_index([action_name])
 
-    assert svc_role.organization_id is not None
     interface = found[action_name].manifest.actions[action_name].interface
     assert interface["expects"]["properties"]["limit"]["default"] == 2**128 - 1
-    assert (
-        bounded_cache.get_org(svc_role.organization_id, origin, "bigint-1.0")
-        is not None
-    )
+    assert len(org_manifests) == 1
 
 
 @pytest.mark.anyio
@@ -469,7 +471,6 @@ async def test_cached_org_manifest_is_never_served_to_another_org(
         author=None,
         deprecated=None,
         registry_version_id=version_id,
-        version="private-1.0",
         origin="git+ssh://git@github.com/acme/private-registry.git",
         repo_id=uuid.uuid4(),
         source="org",

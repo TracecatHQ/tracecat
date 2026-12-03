@@ -1,11 +1,11 @@
-"""Unit and isolation tests for shared registry manifest and action-list caches."""
+"""DB-backed caching, force-sync, and multi-tenant isolation tests for registry manifests."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import uuid
-from unittest.mock import AsyncMock, patch
+from contextlib import asynccontextmanager
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import delete, select
@@ -27,21 +27,31 @@ from tracecat.db.models import (
     RegistryRepository,
     RegistryVersion,
 )
-from tracecat.exceptions import RegistryError
 from tracecat.executor import registry_resolver
-from tracecat.registry.actions.service import RegistryActionsService
+from tracecat.registry.actions.service import RegistryActionsService, _parse_manifest
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.registry.manifest_cache import (
-    CachedManifest,
-    RegistryManifestCache,
-    parse_manifest_json,
+from tracecat.registry.versions.schemas import (
+    RegistryVersionManifest,
+    registry_manifest_fingerprint,
 )
-from tracecat.registry.versions.schemas import RegistryVersionManifest
+from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import EffectiveEntitlements
 
+pytestmark = pytest.mark.usefixtures("db")
 
-def _make_manifest_dict(action_names: list[str], *, origin: str) -> dict:
+
+@pytest.fixture(autouse=True)
+async def clear_resolver_cache() -> None:
+    await registry_resolver.clear_cache()
+
+
+def _make_manifest_dict(
+    action_names: list[str],
+    *,
+    origin: str,
+    module: str = "test.module",
+) -> dict:
     actions: dict[str, dict] = {}
     for action_name in action_names:
         namespace, name = action_name.rsplit(".", 1)
@@ -54,29 +64,11 @@ def _make_manifest_dict(action_names: list[str], *, origin: str) -> dict:
             "implementation": {
                 "type": "udf",
                 "url": origin,
-                "module": "test.module",
+                "module": module,
                 "name": name,
             },
         }
     return {"schema_version": "1.0", "actions": actions}
-
-
-def _make_cached(
-    action_names: list[str] | None = None,
-    *,
-    origin: str = DEFAULT_REGISTRY_ORIGIN,
-    json_size: int | None = None,
-    version_id: uuid.UUID | None = None,
-) -> CachedManifest:
-    manifest = RegistryVersionManifest.model_validate(
-        _make_manifest_dict(action_names or [], origin=origin)
-    )
-    raw = manifest.model_dump_json()
-    return CachedManifest(
-        manifest=manifest,
-        json_size=len(raw) if json_size is None else json_size,
-        version_id=version_id,
-    )
 
 
 async def _seed_platform_registry(
@@ -85,6 +77,7 @@ async def _seed_platform_registry(
     origin: str,
     version: str,
     action_names: list[str],
+    module: str = "test.module",
 ) -> PlatformRegistryRepository:
     repo = await session.scalar(
         select(PlatformRegistryRepository).where(
@@ -99,7 +92,7 @@ async def _seed_platform_registry(
     registry_version = PlatformRegistryVersion(
         repository_id=repo.id,
         version=version,
-        manifest=_make_manifest_dict(action_names, origin=origin),
+        manifest=_make_manifest_dict(action_names, origin=origin, module=module),
         tarball_uri=f"s3://platform/{version}.tar.gz",
     )
     session.add(registry_version)
@@ -131,6 +124,7 @@ async def _seed_org_registry(
     origin: str,
     version: str,
     action_names: list[str],
+    module: str = "test.module",
 ) -> RegistryRepository:
     repo = RegistryRepository(
         organization_id=role.organization_id,
@@ -143,7 +137,7 @@ async def _seed_org_registry(
         organization_id=role.organization_id,
         repository_id=repo.id,
         version=version,
-        manifest=_make_manifest_dict(action_names, origin=origin),
+        manifest=_make_manifest_dict(action_names, origin=origin, module=module),
         tarball_uri=f"s3://org/{version}.tar.gz",
     )
     session.add(registry_version)
@@ -169,139 +163,7 @@ async def _seed_org_registry(
     return repo
 
 
-class TestRegistryManifestCacheUnit:
-    """Pure unit tests for RegistryManifestCache invariants and edge cases."""
-
-    def test_platform_and_org_caches_are_strictly_separate(self) -> None:
-        cache = RegistryManifestCache(
-            platform_max_entries=2, org_max_json_bytes=4096, org_max_entries=4
-        )
-        org_id = uuid.uuid4()
-        platform_entry = _make_cached(version_id=uuid.uuid4())
-        org_entry = _make_cached(version_id=uuid.uuid4())
-
-        cache.put_platform(DEFAULT_REGISTRY_ORIGIN, "v1", platform_entry)
-        cache.put_org(org_id, DEFAULT_REGISTRY_ORIGIN, "v1", org_entry)
-
-        assert cache.get_platform(DEFAULT_REGISTRY_ORIGIN, "v1") is platform_entry
-        assert cache.get_org(org_id, DEFAULT_REGISTRY_ORIGIN, "v1") is org_entry
-        assert cache.get_org(uuid.uuid4(), DEFAULT_REGISTRY_ORIGIN, "v1") is None
-
-    def test_org_cache_enforces_byte_entry_and_zero_bounds(self) -> None:
-        zero_cache = RegistryManifestCache(
-            platform_max_entries=0, org_max_json_bytes=0, org_max_entries=0
-        )
-        org_id = uuid.uuid4()
-        sample = _make_cached(json_size=10, version_id=uuid.uuid4())
-        zero_cache.put_platform(DEFAULT_REGISTRY_ORIGIN, "v1", sample)
-        zero_cache.put_org(org_id, "custom", "v1", sample)
-        assert zero_cache.get_platform(DEFAULT_REGISTRY_ORIGIN, "v1") is None
-        assert zero_cache.get_org(org_id, "custom", "v1") is None
-
-        cache = RegistryManifestCache(
-            platform_max_entries=2, org_max_json_bytes=100, org_max_entries=2
-        )
-        org_a, org_b, org_c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-        oversized = _make_cached(json_size=101, version_id=uuid.uuid4())
-        cache.put_org(org_a, "custom", "oversized", oversized)
-        assert cache.get_org(org_a, "custom", "oversized") is None
-
-        e1 = _make_cached(json_size=10, version_id=uuid.uuid4())
-        e2 = _make_cached(json_size=10, version_id=uuid.uuid4())
-        e3 = _make_cached(json_size=10, version_id=uuid.uuid4())
-        cache.put_org(org_a, "custom", "v1", e1)
-        cache.put_org(org_b, "custom", "v1", e2)
-        cache.put_org(org_c, "custom", "v1", e3)
-        assert cache.get_org(org_a, "custom", "v1") is None
-        assert cache.get_org(org_b, "custom", "v1") is e2
-        assert cache.get_org(org_c, "custom", "v1") is e3
-
-    def test_put_preserves_identity_for_same_version_id_and_replaces_on_change(
-        self,
-    ) -> None:
-        cache = RegistryManifestCache()
-        v1_id = uuid.uuid4()
-        v2_id = uuid.uuid4()
-        first = _make_cached(version_id=v1_id)
-        duplicate = _make_cached(version_id=v1_id)
-        replacement = _make_cached(version_id=v2_id)
-
-        assert cache.put_platform(DEFAULT_REGISTRY_ORIGIN, "v1", first) is first
-        # Same version_id keeps the existing object so weak-keyed impl caches survive.
-        assert cache.put_platform(DEFAULT_REGISTRY_ORIGIN, "v1", duplicate) is first
-        assert (
-            cache.get_platform(DEFAULT_REGISTRY_ORIGIN, "v1", version_id=v1_id) is first
-        )
-        # Mismatched version_id (e.g. force-sync) misses and replaces cleanly.
-        assert (
-            cache.get_platform(DEFAULT_REGISTRY_ORIGIN, "v1", version_id=v2_id) is None
-        )
-        assert (
-            cache.put_platform(DEFAULT_REGISTRY_ORIGIN, "v1", replacement)
-            is replacement
-        )
-        assert (
-            cache.get_platform(DEFAULT_REGISTRY_ORIGIN, "v1", version_id=v2_id)
-            is replacement
-        )
-
-    @pytest.mark.anyio
-    async def test_coalesced_load_is_safe_under_eager_task_factory(self) -> None:
-        """Temporal workers enable asyncio.eager_task_factory; sync returns/errors must not fail."""
-        loop = asyncio.get_running_loop()
-        previous_factory = loop.get_task_factory()
-        loop.set_task_factory(asyncio.eager_task_factory)
-        cache = RegistryManifestCache()
-        entry = _make_cached(version_id=uuid.uuid4())
-
-        async def eager_success() -> CachedManifest:
-            return entry
-
-        async def eager_failure() -> CachedManifest:
-            raise RegistryError("immediate failure")
-
-        try:
-            with pytest.raises(RegistryError, match="immediate failure"):
-                await cache.get_or_load_platform(
-                    DEFAULT_REGISTRY_ORIGIN, "fail-v1", eager_failure
-                )
-            assert cache._inflight_platform == {}
-
-            loaded = await cache.get_or_load_platform(
-                DEFAULT_REGISTRY_ORIGIN, "ok-v1", eager_success
-            )
-            assert loaded is entry
-            assert cache._inflight_platform == {}
-            assert cache.get_platform(DEFAULT_REGISTRY_ORIGIN, "ok-v1") is entry
-        finally:
-            loop.set_task_factory(previous_factory)
-
-    @pytest.mark.anyio
-    async def test_clear_prevents_inflight_load_from_repopulating_cache(self) -> None:
-        cache = RegistryManifestCache()
-        started = asyncio.Event()
-        release = asyncio.Event()
-        stale_entry = _make_cached(version_id=uuid.uuid4())
-
-        async def slow_load() -> CachedManifest:
-            started.set()
-            await release.wait()
-            return stale_entry
-
-        task = asyncio.create_task(
-            cache.get_or_load_platform(DEFAULT_REGISTRY_ORIGIN, "v1", slow_load)
-        )
-        await started.wait()
-        cache.clear()
-        release.set()
-        result = await task
-
-        assert result is stale_entry
-        assert cache.get_platform(DEFAULT_REGISTRY_ORIGIN, "v1") is None
-
-
 @pytest.mark.anyio
-@pytest.mark.usefixtures("db")
 async def test_list_actions_from_index_by_repository_parses_manifest_once_and_reuses_cache(
     svc_role: Role,
     session: AsyncSession,
@@ -316,250 +178,103 @@ async def test_list_actions_from_index_by_repository_parses_manifest_once_and_re
 
     service = RegistryActionsService(session, role=svc_role)
     with patch(
-        "tracecat.registry.manifest_cache.parse_manifest_json",
-        wraps=parse_manifest_json,
+        "tracecat.registry.actions.service._parse_manifest",
+        wraps=_parse_manifest,
     ) as mock_parse:
         first = await service.list_actions_from_index_by_repository(repo.id)
         second = await service.list_actions_from_index_by_repository(repo.id)
 
     assert {action.action for action in first} == set(action_names)
     assert {action.action for action in second} == set(action_names)
-    # 5 actions in the repository, 2 calls total -> manifest parsed exactly once.
+    # 5 actions in the repository across 2 calls -> manifest parsed exactly once.
     mock_parse.assert_called_once()
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-async def test_force_sync_reusing_same_version_string_supersedes_cached_manifest(
+async def test_executor_force_sync_with_same_version_string_resolves_new_implementation(
     svc_role: Role,
     session: AsyncSession,
 ) -> None:
-    """Deleting and recreating the same (origin, version) must not serve stale manifests."""
-    origin = "git+ssh://git@github.com/acme/force-sync.git"
+    """Resolve, force-sync same version string with different content, resolve again -> new impl."""
+    assert svc_role.organization_id is not None
+    origin = f"git+ssh://git@github.com/acme/force-sync-{uuid.uuid4().hex[:8]}.git"
     version = "same-commit-sha"
-    old_action = "acme.force.old_action"
-    new_action = "acme.force.new_action"
+    action_name = "acme.force.run"
 
     repo = await _seed_org_registry(
         session,
         role=svc_role,
         origin=origin,
         version=version,
-        action_names=[old_action],
+        action_names=[action_name],
+        module="acme.force.v1",
     )
     old_version_id = repo.current_version_id
     assert old_version_id is not None
 
-    service = RegistryActionsService(session, role=svc_role)
-    with patch.object(service, "has_entitlement", new=AsyncMock(return_value=True)):
-        before = await service.list_actions_from_index_by_repository(repo.id)
-    assert [action.action for action in before] == [old_action]
-
-    # Simulate force-sync: delete old RegistryVersion and create a new row with
-    # the exact same (origin, version) string and a new UUID id.
-    repo.current_version_id = None
-    await session.flush()
-    await session.execute(
-        delete(RegistryVersion).where(RegistryVersion.id == old_version_id)
+    manifest_v1 = RegistryVersionManifest.model_validate(
+        _make_manifest_dict([action_name], origin=origin, module="acme.force.v1")
     )
-    replacement = RegistryVersion(
-        organization_id=svc_role.organization_id,
-        repository_id=repo.id,
-        version=version,
-        manifest=_make_manifest_dict([new_action], origin=origin),
-        tarball_uri="s3://org/force-sync-v2.tar.gz",
+    manifest_v2_dict = _make_manifest_dict(
+        [action_name], origin=origin, module="acme.force.v2"
     )
-    session.add(replacement)
-    await session.flush()
-    repo.current_version_id = replacement.id
-    session.add(
-        RegistryIndex(
-            organization_id=svc_role.organization_id,
-            registry_version_id=replacement.id,
-            namespace="acme.force",
-            name="new_action",
-            action_type="udf",
-            description="New action after force sync",
-            options={"include_in_schema": True},
-        )
+    manifest_v2 = RegistryVersionManifest.model_validate(manifest_v2_dict)
+
+    lock_v1 = RegistryLock(
+        origins={origin: version},
+        actions={action_name: origin},
+        origin_fingerprints={origin: registry_manifest_fingerprint(manifest_v1)},
     )
-    await session.commit()
-
-    with patch.object(service, "has_entitlement", new=AsyncMock(return_value=True)):
-        after = await service.list_actions_from_index_by_repository(repo.id)
-    assert [action.action for action in after] == [new_action]
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-async def test_shared_manifest_cache_reuses_entry_between_service_and_resolver(
-    svc_role: Role,
-    session: AsyncSession,
-) -> None:
-    action_name = "acme.shared.cross_layer"
-    version = "platform-cross-layer-1.0"
-    await _seed_platform_registry(
-        session,
-        origin=DEFAULT_REGISTRY_ORIGIN,
-        version=version,
-        action_names=[action_name],
+    lock_v2 = RegistryLock(
+        origins={origin: version},
+        actions={action_name: origin},
+        origin_fingerprints={origin: registry_manifest_fingerprint(manifest_v2)},
     )
 
-    service = RegistryActionsService(session, role=svc_role)
-    service_result = await service.get_action_from_index(action_name)
-    assert service_result is not None
+    @asynccontextmanager
+    async def _session_cm(**_kwargs: object):
+        yield session
 
-    lock = RegistryLock(
-        origins={DEFAULT_REGISTRY_ORIGIN: version},
-        actions={action_name: DEFAULT_REGISTRY_ORIGIN},
-    )
-    assert svc_role.organization_id is not None
     with patch.object(
         registry_resolver,
-        "_load_manifest_entry",
-        side_effect=AssertionError("resolver should hit shared manifest cache"),
+        "get_async_session_tenant_context_manager",
+        _session_cm,
     ):
-        resolved = await registry_resolver.resolve_action(
-            action_name, lock, organization_id=svc_role.organization_id
+        first_impl = await registry_resolver.resolve_action(
+            action_name, lock_v1, organization_id=svc_role.organization_id
         )
+        assert first_impl.module == "acme.force.v1"
 
-    assert resolved.type == "udf"
-    assert resolved.action_name == action_name
-    assert resolved.origin == DEFAULT_REGISTRY_ORIGIN
-
-
-@pytest.mark.anyio
-@pytest.mark.usefixtures("db")
-async def test_list_minimal_actions_json_caches_and_invalidates_on_version_origin_entitlement_and_locked(
-    svc_role: Role,
-    session: AsyncSession,
-) -> None:
-    base_action = "acme.cache.base"
-    gated_action = "acme.cache.gated"
-    custom_action = "acme.cache.custom"
-    await _seed_platform_registry(
-        session,
-        origin=DEFAULT_REGISTRY_ORIGIN,
-        version="platform-json-v1",
-        action_names=[base_action],
-    )
-    platform_repo = await session.scalar(
-        select(PlatformRegistryRepository).where(
-            PlatformRegistryRepository.origin == DEFAULT_REGISTRY_ORIGIN
+        # Simulate force-sync: delete current version and recreate with same version string.
+        repo.current_version_id = None
+        await session.flush()
+        await session.execute(
+            delete(RegistryVersion).where(RegistryVersion.id == old_version_id)
         )
-    )
-    assert platform_repo is not None and platform_repo.current_version_id is not None
-    session.add(
-        PlatformRegistryIndex(
-            registry_version_id=platform_repo.current_version_id,
-            namespace="acme.cache",
-            name="gated",
-            action_type="udf",
-            description="Gated action",
-            options={
-                "include_in_schema": True,
-                "required_entitlements": ["case_addons"],
-            },
+        replacement = RegistryVersion(
+            organization_id=svc_role.organization_id,
+            repository_id=repo.id,
+            version=version,
+            manifest=manifest_v2_dict,
+            tarball_uri="s3://org/force-sync-v2.tar.gz",
         )
-    )
-    await session.commit()
-
-    custom_repo = await _seed_org_registry(
-        session,
-        role=svc_role,
-        origin="git+ssh://git@github.com/acme/original-origin.git",
-        version="custom-v1",
-        action_names=[custom_action],
-    )
-
-    unlocked_entitlements = EffectiveEntitlements(
-        custom_registry=True, case_addons=False
-    )
-    entitled_entitlements = EffectiveEntitlements(
-        custom_registry=True, case_addons=True
-    )
-
-    with patch(
-        "tracecat.registry.actions.service.TierService.get_effective_entitlements",
-        new=AsyncMock(return_value=unlocked_entitlements),
-    ):
-        svc1 = RegistryActionsService(session, role=svc_role)
-        with patch.object(
-            svc1,
-            "list_actions_from_index",
-            wraps=svc1.list_actions_from_index,
-        ) as mock_list_first:
-            first_bytes = await svc1.list_minimal_actions_json(include_locked=False)
-        mock_list_first.assert_awaited_once()
-
-        # Second call with same versions/origins/entitlements/include_locked hits cache.
-        svc2 = RegistryActionsService(session, role=svc_role)
-        with patch.object(
-            svc2,
-            "list_actions_from_index",
-            side_effect=AssertionError("should hit actions list JSON cache"),
-        ):
-            second_bytes = await svc2.list_minimal_actions_json(include_locked=False)
-        assert second_bytes == first_bytes
-        items_unlocked = {item["action"]: item for item in json.loads(second_bytes)}
-        assert base_action in items_unlocked
-        assert gated_action not in items_unlocked
-        assert (
-            items_unlocked[custom_action]["origin"]
-            == "git+ssh://git@github.com/acme/original-origin.git"
-        )
-
-        # Mutating repository origin without changing current_version_id invalidates cache.
-        custom_repo.origin = "git+ssh://git@github.com/acme/renamed-origin.git"
+        session.add(replacement)
+        await session.flush()
+        repo.current_version_id = replacement.id
         await session.commit()
-        renamed_bytes = await RegistryActionsService(
-            session, role=svc_role
-        ).list_minimal_actions_json(include_locked=False)
-        renamed_items = {item["action"]: item for item in json.loads(renamed_bytes)}
-        assert (
-            renamed_items[custom_action]["origin"]
-            == "git+ssh://git@github.com/acme/renamed-origin.git"
+
+        second_impl = await registry_resolver.resolve_action(
+            action_name, lock_v2, organization_id=svc_role.organization_id
         )
 
-        # include_locked=True uses a separate cache key and exposes locked action.
-        locked_bytes = await RegistryActionsService(
-            session, role=svc_role
-        ).list_minimal_actions_json(include_locked=True)
-        locked_by_name = {item["action"]: item for item in json.loads(locked_bytes)}
-        assert locked_by_name[gated_action]["availability"]["locked"] is True
-
-    # Entitlement change produces a new cache key and unlocks the gated action.
-    with patch(
-        "tracecat.registry.actions.service.TierService.get_effective_entitlements",
-        new=AsyncMock(return_value=entitled_entitlements),
-    ):
-        entitled_bytes = await RegistryActionsService(
-            session, role=svc_role
-        ).list_minimal_actions_json(include_locked=False)
-        entitled_names = {item["action"] for item in json.loads(entitled_bytes)}
-        assert gated_action in entitled_names
-
-        # Upgrading platform version invalidates automatically.
-        v2_action = "acme.cache.v2_only"
-        await _seed_platform_registry(
-            session,
-            origin=DEFAULT_REGISTRY_ORIGIN,
-            version="platform-json-v2",
-            action_names=[base_action, v2_action],
-        )
-        v2_bytes = await RegistryActionsService(
-            session, role=svc_role
-        ).list_minimal_actions_json(include_locked=False)
-        v2_names = {item["action"] for item in json.loads(v2_bytes)}
-        assert v2_action in v2_names
+    assert second_impl.module == "acme.force.v2"
 
 
 @pytest.mark.anyio
-@pytest.mark.usefixtures("db")
 async def test_concurrent_orgs_with_distinct_custom_registries_and_entitlements_have_zero_leakage(
     svc_role: Role,
 ) -> None:
-    """Gate B1 negative test: concurrent orgs never share manifest or actions-list caches."""
+    """Gate B1 negative test: concurrent orgs with same origin+version never leak across tenants."""
     assert svc_role.organization_id is not None
     org_a_id = svc_role.organization_id
     org_b_id = uuid.uuid4()
@@ -636,6 +351,7 @@ async def test_concurrent_orgs_with_distinct_custom_registries_and_entitlements_
                 origin=shared_custom_origin,
                 version="v1",
                 action_names=[org_a_action],
+                module="tenant_a.module",
             )
             repo_b = await _seed_org_registry(
                 seed_session,
@@ -643,6 +359,7 @@ async def test_concurrent_orgs_with_distinct_custom_registries_and_entitlements_
                 origin=shared_custom_origin,
                 version="v1",
                 action_names=[org_b_action],
+                module="tenant_b.module",
             )
             repo_a_id = repo_a.id
             repo_b_id = repo_b.id
@@ -657,42 +374,84 @@ async def test_concurrent_orgs_with_distinct_custom_registries_and_entitlements_
         ) -> EffectiveEntitlements:
             return entitlements_by_org[org_id]
 
+        async def fake_is_org_entitled(
+            _session: object, org_id: uuid.UUID, entitlement: Entitlement
+        ) -> bool:
+            return bool(getattr(entitlements_by_org[org_id], entitlement.value, False))
+
+        @asynccontextmanager
+        async def _tenant_cm(**_kwargs: object):
+            async with session_factory() as s:
+                yield s
+
+        lock_a = RegistryLock(
+            origins={shared_custom_origin: "v1"},
+            actions={org_a_action: shared_custom_origin},
+            origin_fingerprints={shared_custom_origin: "fp-org-a"},
+        )
+        lock_b = RegistryLock(
+            origins={shared_custom_origin: "v1"},
+            actions={org_b_action: shared_custom_origin},
+            origin_fingerprints={shared_custom_origin: "fp-org-b"},
+        )
+
         async def fetch_org_views(
-            role: Role, repo_id: uuid.UUID
-        ) -> tuple[set[str], set[str]]:
+            role: Role,
+            repo_id: uuid.UUID,
+            action_name: str,
+            lock: RegistryLock,
+        ) -> tuple[set[str], set[str], str | None]:
+            assert role.organization_id is not None
             async with session_factory() as org_session:
                 svc = RegistryActionsService(org_session, role=role)
-                list_bytes = await svc.list_minimal_actions_json(include_locked=False)
+                index_entries = await svc.list_actions_from_index(include_locked=False)
                 repo_actions = await svc.list_actions_from_index_by_repository(repo_id)
-            list_names = {item["action"] for item in json.loads(list_bytes)}
+            resolved = await registry_resolver.resolve_action(
+                action_name, lock, organization_id=role.organization_id
+            )
+            list_names = {
+                f"{entry.namespace}.{entry.name}" for entry, _origin in index_entries
+            }
             repo_names = {item.action for item in repo_actions}
-            return list_names, repo_names
+            return list_names, repo_names, resolved.module
 
-        with patch(
-            "tracecat.registry.actions.service.TierService.get_effective_entitlements",
-            new=fake_effective_entitlements,
+        with (
+            patch(
+                "tracecat.registry.actions.service.TierService.get_effective_entitlements",
+                new=fake_effective_entitlements,
+            ),
+            patch(
+                "tracecat.service.is_org_entitled",
+                new=fake_is_org_entitled,
+            ),
+            patch.object(
+                registry_resolver,
+                "get_async_session_tenant_context_manager",
+                _tenant_cm,
+            ),
         ):
-            # Fire interleaved concurrent calls from both orgs on the same process.
             results = await asyncio.gather(
-                fetch_org_views(role_a, repo_a_id),
-                fetch_org_views(role_b, repo_b_id),
-                fetch_org_views(role_a, repo_a_id),
-                fetch_org_views(role_b, repo_b_id),
+                fetch_org_views(role_a, repo_a_id, org_a_action, lock_a),
+                fetch_org_views(role_b, repo_b_id, org_b_action, lock_b),
+                fetch_org_views(role_a, repo_a_id, org_a_action, lock_a),
+                fetch_org_views(role_b, repo_b_id, org_b_action, lock_b),
             )
 
-        for list_a, repo_a_names in (results[0], results[2]):
+        for list_a, repo_a_names, module_a in (results[0], results[2]):
             assert org_a_action in list_a
             assert gated_action in list_a
             assert platform_action in list_a
             assert org_b_action not in list_a
             assert repo_a_names == {org_a_action}
+            assert module_a == "tenant_a.module"
 
-        for list_b, repo_b_names in (results[1], results[3]):
+        for list_b, repo_b_names, module_b in (results[1], results[3]):
             assert org_b_action in list_b
             assert platform_action in list_b
             assert org_a_action not in list_b
             assert gated_action not in list_b
             assert repo_b_names == {org_b_action}
+            assert module_b == "tenant_b.module"
     finally:
         async with session_factory() as cleanup_session:
             for repo_id in (repo_a_id, repo_b_id):

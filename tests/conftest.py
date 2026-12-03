@@ -74,8 +74,6 @@ from tracecat.executor import backends as executor_backends
 from tracecat.executor.backends import ExecutorBackend
 from tracecat.executor.enums import ExecutorBackendType
 from tracecat.logger import logger
-from tracecat.registry.actions.service import clear_actions_list_cache
-from tracecat.registry.manifest_cache import manifest_cache
 from tracecat.registry.repositories.schemas import RegistryRepositoryCreate
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.secrets import secrets_manager
@@ -433,16 +431,6 @@ def clear_ctx_role_context() -> Iterator[None]:
     ctx_role.set(None)
     yield
     ctx_role.set(None)
-
-
-@pytest.fixture(autouse=True, scope="function")
-def clear_registry_process_caches() -> Iterator[None]:
-    """Ensure shared registry manifest and action-list caches do not leak across tests."""
-    manifest_cache.clear()
-    clear_actions_list_cache()
-    yield
-    manifest_cache.clear()
-    clear_actions_list_cache()
 
 
 @pytest.fixture(autouse=True, scope="function")

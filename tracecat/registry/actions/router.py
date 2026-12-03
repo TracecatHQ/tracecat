@@ -1,4 +1,7 @@
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Query, Response, status
+from pydantic import TypeAdapter
 from tracecat_registry import RegistrySecret
 
 from tracecat.auth.credentials import RoleACL
@@ -10,9 +13,23 @@ from tracecat.registry.actions.schemas import (
     RegistryActionReadMinimal,
 )
 from tracecat.registry.actions.service import RegistryActionsService
+from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.constants import REGISTRY_ACTIONS_PATH
 
 router = APIRouter(prefix=REGISTRY_ACTIONS_PATH, tags=["registry-actions"])
+
+_MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
+
+
+def _serialize_minimal_actions_json(
+    index_entries: list[tuple[IndexEntry, str]],
+) -> bytes:
+    """Build minimal action read models and serialize them to JSON bytes."""
+    models = [
+        RegistryActionReadMinimal.from_index(entry, origin)
+        for entry, origin in index_entries
+    ]
+    return _MINIMAL_ACTIONS_ADAPTER.dump_json(models)
 
 
 @router.get("", response_model=list[RegistryActionReadMinimal])
@@ -32,7 +49,8 @@ async def list_registry_actions(
 ) -> Response:
     """List all actions from registry index."""
     service = RegistryActionsService(session, role)
-    payload = await service.list_minimal_actions_json(include_locked=include_locked)
+    index_entries = await service.list_actions_from_index(include_locked=include_locked)
+    payload = await asyncio.to_thread(_serialize_minimal_actions_json, index_entries)
     return Response(content=payload, media_type="application/json")
 
 
