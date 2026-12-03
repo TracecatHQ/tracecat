@@ -20877,11 +20877,13 @@ export const workflowsMoveWorkflowToFolder = (
 
 /**
  * Get Workflow Activity
- * Get a workflow's activity and runs from the last 7 days, newest first.
+ * Get a page of a workflow's activity and runs from the last 7 days, newest first.
  * @param data The data for the request.
  * @param data.workspaceId
  * @param data.workflowId
- * @returns WorkflowActivity Successful Response
+ * @param data.limit
+ * @param data.cursor
+ * @returns WorkflowActivityPage Successful Response
  * @throws ApiError
  */
 export const workflowsGetWorkflowActivity = (
@@ -20893,6 +20895,10 @@ export const workflowsGetWorkflowActivity = (
     path: {
       workspace_id: data.workspaceId,
       workflow_id: data.workflowId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
     },
     errors: {
       422: "Validation Error",

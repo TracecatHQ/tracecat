@@ -12,11 +12,12 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { useMemo } from "react"
-import type { WorkflowActivity } from "@/client"
+import type { WorkflowActivityPage } from "@/client"
 import { EventActor, EventIcon } from "@/components/cases/cases-feed-event"
 import { getExecutionStatusIcon } from "@/components/executions/nav"
 import { InlineDotSeparator } from "@/components/separator"
 import { RUN_STATUS_OPTIONS } from "@/components/triggers/trigger-runs"
+import { Button } from "@/components/ui/button"
 import {
   Empty,
   EmptyDescription,
@@ -33,7 +34,7 @@ import {
 } from "@/lib/event-history"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-type WorkflowActivityEvent = WorkflowActivity["events"][number]
+type WorkflowActivityEvent = WorkflowActivityPage["items"][number]
 
 const RUN_STATUS_LABELS = new Map(
   RUN_STATUS_OPTIONS.map(({ value, label }) => [value, label])
@@ -192,19 +193,26 @@ function groupEventsByDate(events: WorkflowActivityEvent[]) {
  * feed: grouped by day with one line per event, newest first.
  */
 export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
-  const { activity, activityIsLoading, activityError } =
-    useWorkflowActivity(workflowId)
+  const {
+    activityItems,
+    activityUsers,
+    activityIsLoading,
+    activityError,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useWorkflowActivity(workflowId)
   const users = useMemo(() => {
     const byId: Record<string, User> = {}
-    for (const userRead of activity?.users ?? []) {
+    for (const userRead of activityUsers ?? []) {
       byId[userRead.id] = new User(userRead)
     }
     return byId
-  }, [activity])
+  }, [activityUsers])
 
   const groupedEvents = useMemo(
-    () => groupEventsByDate(activity?.events ?? []),
-    [activity?.events]
+    () => groupEventsByDate(activityItems ?? []),
+    [activityItems]
   )
 
   if (activityIsLoading) {
@@ -273,10 +281,16 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
           </div>
         </div>
       ))}
-      {(activity?.events_truncated || activity?.runs_truncated) && (
-        <p className="text-xs text-muted-foreground">
-          Showing the most recent activity only.
-        </p>
+      {hasNextPage && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7"
+          disabled={isFetchingNextPage}
+          onClick={fetchNextPage}
+        >
+          {isFetchingNextPage ? "Loading..." : "Load more"}
+        </Button>
       )}
     </div>
   )

@@ -451,7 +451,7 @@ from tracecat.workflow.case_triggers.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
-from tracecat.workflow.events.schemas import WorkflowActivity
+from tracecat.workflow.events.schemas import WorkflowActivityPage
 from tracecat.workflow.events.service import workflow_update_sections
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
@@ -6400,7 +6400,9 @@ async def list_workflow_executions(
 async def list_workflow_activity(
     workspace_id: uuid.UUID,
     workflow_id: MCPWorkflowUUID,
-) -> WorkflowActivity:
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> WorkflowActivityPage:
     """List who did what to a workflow in the last 7 days, newest first.
 
     Covers who created, updated, or published the workflow, who started each
@@ -6409,18 +6411,27 @@ async def list_workflow_activity(
     Args:
         workspace_id: The workspace ID.
         workflow_id: The workflow ID (short or full format).
+        limit: Maximum number of activity items to return.
+        cursor: `next_cursor` from a previous page.
 
-    Returns JSON with `events` (each has `type`, `user_id`, `created_at`, and
-    type-specific fields), `users` (resolving each `user_id`), `since`,
-    `events_truncated`, and `runs_truncated` (true when older events or runs
-    in the window were left out).
+    Returns JSON with `items` (each has `type`, `user_id`, `created_at`, and
+    type-specific fields), `users` (resolving this page's `user_id`s), `since`,
+    and the cursor fields.
     """
 
     try:
         workflow_id = WorkflowUUID.new(workflow_id)
         _, role = await _resolve_workspace_role(workspace_id)
+        page = PageParams(
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
         async with WorkflowActivityService.with_session(role=role) as svc:
-            return await svc.get_activity(workflow_id)
+            return await svc.list_activity(workflow_id, page)
     except ToolError:
         raise
     except (ValueError, TracecatNotFoundError) as e:

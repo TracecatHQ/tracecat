@@ -10,6 +10,7 @@ from pydantic import Field
 
 from tracecat.auth.schemas import UserRead
 from tracecat.core.schemas import Schema
+from tracecat.pagination import CursorPaginatedResponse
 from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 from tracecat.workflow.executions.enums import (
     TriggerType,
@@ -107,19 +108,10 @@ WorkflowActivityRead = Annotated[
 ]
 
 
-class WorkflowActivity(Schema):
-    """Workflow activity in a time window, newest first, with the users involved."""
+class WorkflowActivityPage(CursorPaginatedResponse[WorkflowActivityRead]):
+    """A page of workflow activity in the window, newest first, with its users."""
 
-    events: list[WorkflowActivityRead] = Field(
-        ..., description="Workflow activity, newest first."
+    users: list[UserRead] = Field(
+        ..., description="Users referenced by this page's activity."
     )
-    users: list[UserRead] = Field(..., description="Users referenced by the activity.")
     since: datetime = Field(..., description="Start of the activity window.")
-    events_truncated: bool = Field(
-        default=False,
-        description="Whether more stored events happened in the window than were returned.",
-    )
-    runs_truncated: bool = Field(
-        default=False,
-        description="Whether more runs started in the window than were returned.",
-    )

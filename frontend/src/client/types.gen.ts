@@ -17679,13 +17679,10 @@ export type WebhookWaitFailureDetail = {
 }
 
 /**
- * Workflow activity in a time window, newest first, with the users involved.
+ * A page of workflow activity in the window, newest first, with its users.
  */
-export type WorkflowActivity = {
-  /**
-   * Workflow activity, newest first.
-   */
-  events: Array<
+export type WorkflowActivityPage = {
+  items: Array<
     | WorkflowCreatedActivity
     | WorkflowUpdatedActivity
     | WorkflowPublishedActivity
@@ -17693,21 +17690,33 @@ export type WorkflowActivity = {
     | RunStartedActivity
   >
   /**
-   * Users referenced by the activity.
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * Users referenced by this page's activity.
    */
   users: Array<UserRead>
   /**
    * Start of the activity window.
    */
   since: string
-  /**
-   * Whether more stored events happened in the window than were returned.
-   */
-  events_truncated?: boolean
-  /**
-   * Whether more runs started in the window than were returned.
-   */
-  runs_truncated?: boolean
 }
 
 export type WorkflowAlias = {
@@ -25433,11 +25442,13 @@ export type WorkflowsMoveWorkflowToFolderData = {
 export type WorkflowsMoveWorkflowToFolderResponse = void
 
 export type WorkflowsGetWorkflowActivityData = {
+  cursor?: string | null
+  limit?: number
   workflowId: string
   workspaceId: string
 }
 
-export type WorkflowsGetWorkflowActivityResponse = WorkflowActivity
+export type WorkflowsGetWorkflowActivityResponse = WorkflowActivityPage
 
 export type WorkflowsListTagsData = {
   workflowId: string
@@ -36583,7 +36594,7 @@ export type $OpenApiTs = {
         /**
          * Successful Response
          */
-        200: WorkflowActivity
+        200: WorkflowActivityPage
         /**
          * Validation Error
          */
