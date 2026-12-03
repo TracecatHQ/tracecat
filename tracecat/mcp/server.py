@@ -399,7 +399,6 @@ from tracecat.workflow.events.activity import WorkflowActivityService
 from tracecat.workflow.events.schemas import WorkflowActivity
 from tracecat.workflow.events.service import (
     WorkflowEventsService,
-    changed_workflow_fields,
     workflow_update_sections,
 )
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
@@ -2343,9 +2342,7 @@ def _workflow_yaml_update_audit_details(
             for field in ("definition", "layout", "schedules", "case_trigger")
             if getattr(yaml_payload, field) is not None
         )
-    return AuditEventDetails(
-        data={"changed_fields": workflow_update_sections(changed_fields)}
-    )
+    return AuditEventDetails(data={"changed_fields": sorted(changed_fields)})
 
 
 def _layout_inputs_from_statements(
@@ -2526,7 +2523,6 @@ async def _apply_workflow_yaml_update(
         )
 
     update_data = update_params.model_dump(exclude_unset=True)
-    changed_fields = set(changed_workflow_fields(workflow, update_data))
     if update_data:
         for key, value in update_data.items():
             setattr(workflow, key, value)
@@ -2541,7 +2537,7 @@ async def _apply_workflow_yaml_update(
         before_document, build_workflow_edit_document(workflow)
     )
     await WorkflowEventsService(service.session, role=role).record_workflow_updated(
-        workflow_id, changed_sections | changed_fields
+        workflow_id, workflow_update_sections(changed_sections)
     )
     await service.session.commit()
     await service.session.refresh(workflow)
@@ -6308,21 +6304,19 @@ async def list_workflow_activity(
         workflow_id: The workflow ID (short or full format).
 
     Returns JSON with `events` (each has `type`, `user_id`, `created_at`, and
-    type-specific fields), `users` (resolving each `user_id`), `since`, and
-    `runs_truncated` (true when more runs started than were returned).
+    type-specific fields), `users` (resolving each `user_id`), `since`,
+    `events_truncated`, and `runs_truncated` (true when older events or runs
+    in the window were left out).
     """
 
     try:
         workflow_id = WorkflowUUID.new(workflow_id)
         _, role = await _resolve_workspace_role(workspace_id)
-        async with WorkflowsManagementService.with_session(role=role) as mgmt_svc:
-            if not await mgmt_svc.workflow_exists(workflow_id):
-                raise ToolError(f"Workflow {workflow_id} not found")
-            activity_svc = WorkflowActivityService(mgmt_svc.session, role=role)
-            return await activity_svc.get_activity(workflow_id)
+        async with WorkflowActivityService.with_session(role=role) as svc:
+            return await svc.get_activity(workflow_id)
     except ToolError:
         raise
-    except ValueError as e:
+    except (ValueError, TracecatNotFoundError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to list workflow activity", error=str(e))

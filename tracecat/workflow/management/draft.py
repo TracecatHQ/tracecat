@@ -884,7 +884,7 @@ def _workflow_edit_audit_details(
         )
     return AuditEventDetails(
         resource_id=WorkflowUUID.new(workflow.id),
-        data={"changed_fields": workflow_update_sections(changed_sections)},
+        data={"changed_fields": sorted(changed_sections)},
         emit=bool(changed_sections),
     )
 
@@ -1019,7 +1019,7 @@ async def persist_workflow_edit_document(
 
     try:
         await WorkflowEventsService(service.session, role=role).record_workflow_updated(
-            workflow_id, changed_sections
+            workflow_id, workflow_update_sections(changed_sections)
         )
         await service.session.commit()
     except IntegrityError as exc:

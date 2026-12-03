@@ -11741,6 +11741,11 @@ export type RunUsage = {
 }
 
 export type RunViewedActivity = {
+  type?: "run_viewed"
+  /**
+   * The workflow execution that was viewed.
+   */
+  wf_exec_id: string
   /**
    * The user who caused the activity. Null when system generated.
    */
@@ -11749,11 +11754,6 @@ export type RunViewedActivity = {
    * When the activity happened.
    */
   created_at: string
-  type?: "run_viewed"
-  /**
-   * The workflow execution that was viewed.
-   */
-  wf_exec_id: string
 }
 
 /**
@@ -15916,6 +15916,10 @@ export type WorkflowActivity = {
    */
   since: string
   /**
+   * Whether more stored events happened in the window than were returned.
+   */
+  events_truncated?: boolean
+  /**
    * Whether more runs started in the window than were returned.
    */
   runs_truncated?: boolean
@@ -15958,6 +15962,7 @@ export type WorkflowCommitResponse = {
 export type status12 = "success" | "failure"
 
 export type WorkflowCreatedActivity = {
+  type?: "workflow_created"
   /**
    * The user who caused the activity. Null when system generated.
    */
@@ -15966,7 +15971,6 @@ export type WorkflowCreatedActivity = {
    * When the activity happened.
    */
   created_at: string
-  type?: "workflow_created"
 }
 
 /**
@@ -16634,6 +16638,11 @@ export type WorkflowMoveToFolder = {
 }
 
 export type WorkflowPublishedActivity = {
+  type?: "workflow_published"
+  /**
+   * The published version.
+   */
+  version?: number | null
   /**
    * The user who caused the activity. Null when system generated.
    */
@@ -16642,11 +16651,6 @@ export type WorkflowPublishedActivity = {
    * When the activity happened.
    */
   created_at: string
-  type?: "workflow_published"
-  /**
-   * The published version.
-   */
-  version?: number | null
 }
 
 export type WorkflowRead = {
@@ -16957,7 +16961,22 @@ export type WorkflowUpdate = {
   error_handler?: string | null
 }
 
+/**
+ * Canonical workflow sections reported in audit logs and activity events.
+ */
+export type WorkflowUpdateSection =
+  | "metadata"
+  | "definition"
+  | "layout"
+  | "schedules"
+  | "case_trigger"
+
 export type WorkflowUpdatedActivity = {
+  type?: "workflow_updated"
+  /**
+   * Workflow sections that changed.
+   */
+  changed_sections?: Array<WorkflowUpdateSection>
   /**
    * The user who caused the activity. Null when system generated.
    */
@@ -16966,11 +16985,6 @@ export type WorkflowUpdatedActivity = {
    * When the activity happened.
    */
   created_at: string
-  type?: "workflow_updated"
-  /**
-   * Workflow settings that changed.
-   */
-  changed_fields?: Array<string>
 }
 
 /**
@@ -23084,18 +23098,15 @@ export type WorkflowExecutionsGetWorkflowExecutionResponse =
 
 export type WorkflowExecutionsGetWorkflowExecutionCompactData = {
   executionId: string
+  /**
+   * Record that the current user viewed this run.
+   */
+  trackView?: boolean
   workspaceId: string
 }
 
 export type WorkflowExecutionsGetWorkflowExecutionCompactResponse =
   WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_
-
-export type WorkflowExecutionsCreateWorkflowExecutionViewData = {
-  executionId: string
-  workspaceId: string
-}
-
-export type WorkflowExecutionsCreateWorkflowExecutionViewResponse = void
 
 export type WorkflowExecutionsGetWorkflowExecutionObjectDownloadData = {
   executionId: string
@@ -33870,21 +33881,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/workflow-executions/{execution_id}/views": {
-    post: {
-      req: WorkflowExecutionsCreateWorkflowExecutionViewData
-      res: {
-        /**
-         * Successful Response
-         */
-        204: void
         /**
          * Validation Error
          */

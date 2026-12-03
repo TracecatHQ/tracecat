@@ -10,11 +10,47 @@ from pydantic import Field
 
 from tracecat.auth.schemas import UserRead
 from tracecat.core.schemas import Schema
-from tracecat.workflow.events.enums import WorkflowEventType
+from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 from tracecat.workflow.executions.enums import (
     TriggerType,
     WorkflowExecutionStatusLiteral,
 )
+
+
+class WorkflowCreatedEvent(Schema):
+    type: Literal[WorkflowEventType.WORKFLOW_CREATED] = (
+        WorkflowEventType.WORKFLOW_CREATED
+    )
+
+
+class WorkflowUpdatedEvent(Schema):
+    type: Literal[WorkflowEventType.WORKFLOW_UPDATED] = (
+        WorkflowEventType.WORKFLOW_UPDATED
+    )
+    changed_sections: list[WorkflowUpdateSection] = Field(
+        default_factory=list, description="Workflow sections that changed."
+    )
+
+
+class WorkflowPublishedEvent(Schema):
+    type: Literal[WorkflowEventType.WORKFLOW_PUBLISHED] = (
+        WorkflowEventType.WORKFLOW_PUBLISHED
+    )
+    version: int | None = Field(default=None, description="The published version.")
+
+
+class RunViewedEvent(Schema):
+    type: Literal[WorkflowEventType.RUN_VIEWED] = WorkflowEventType.RUN_VIEWED
+    wf_exec_id: str = Field(..., description="The workflow execution that was viewed.")
+
+
+type WorkflowEventVariant = Annotated[
+    WorkflowCreatedEvent
+    | WorkflowUpdatedEvent
+    | WorkflowPublishedEvent
+    | RunViewedEvent,
+    Field(discriminator="type"),
+]
 
 
 class WorkflowActivityBase(Schema):
@@ -25,31 +61,20 @@ class WorkflowActivityBase(Schema):
     created_at: datetime = Field(..., description="When the activity happened.")
 
 
-class WorkflowCreatedActivity(WorkflowActivityBase):
-    type: Literal[WorkflowEventType.WORKFLOW_CREATED] = (
-        WorkflowEventType.WORKFLOW_CREATED
-    )
+class WorkflowCreatedActivity(WorkflowActivityBase, WorkflowCreatedEvent):
+    pass
 
 
-class WorkflowUpdatedActivity(WorkflowActivityBase):
-    type: Literal[WorkflowEventType.WORKFLOW_UPDATED] = (
-        WorkflowEventType.WORKFLOW_UPDATED
-    )
-    changed_fields: list[str] = Field(
-        default_factory=list, description="Workflow settings that changed."
-    )
+class WorkflowUpdatedActivity(WorkflowActivityBase, WorkflowUpdatedEvent):
+    pass
 
 
-class WorkflowPublishedActivity(WorkflowActivityBase):
-    type: Literal[WorkflowEventType.WORKFLOW_PUBLISHED] = (
-        WorkflowEventType.WORKFLOW_PUBLISHED
-    )
-    version: int | None = Field(default=None, description="The published version.")
+class WorkflowPublishedActivity(WorkflowActivityBase, WorkflowPublishedEvent):
+    pass
 
 
-class RunViewedActivity(WorkflowActivityBase):
-    type: Literal[WorkflowEventType.RUN_VIEWED] = WorkflowEventType.RUN_VIEWED
-    wf_exec_id: str = Field(..., description="The workflow execution that was viewed.")
+class RunViewedActivity(WorkflowActivityBase, RunViewedEvent):
+    pass
 
 
 class RunStartedActivity(WorkflowActivityBase):
@@ -90,6 +115,10 @@ class WorkflowActivity(Schema):
     )
     users: list[UserRead] = Field(..., description="Users referenced by the activity.")
     since: datetime = Field(..., description="Start of the activity window.")
+    events_truncated: bool = Field(
+        default=False,
+        description="Whether more stored events happened in the window than were returned.",
+    )
     runs_truncated: bool = Field(
         default=False,
         description="Whether more runs started in the window than were returned.",
