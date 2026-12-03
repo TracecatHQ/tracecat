@@ -47,7 +47,7 @@ Use [AWS Boto3 → Call method](/tools/aws_boto3#call-method) for the API calls 
     Use the management audit role. Start with `organizations.list_roots`. Call `list_organizational_units_for_parent` and `list_accounts_for_parent` with each root or OU as `ParentId`. To include inherited SCPs, call `list_policies_for_target` with `Filter: SERVICE_CONTROL_POLICY` and pass each account, ancestor OU, and root ID as `TargetId`. Read each policy with `describe_policy` and its `PolicyId`. Use [Call paginator](/tools/aws_boto3#call-paginator) for the list calls.
   </Accordion>
   <Accordion title="Query S3 logs with DuckDB">
-    Configure the `amazon_s3` credential in [Connect and verify in Tracecat](#connect-and-verify-in-tracecat). Add [`core.duckdb.execute_sql`](/automations/core-actions/request-actions/sql#coreduckdbexecute_sql) to your workflow. The inputs below count events in one Parquet partition. Replace the bucket, path, Region, and audit role ARN. Omit `role_arn` if the entry role has direct bucket access.
+    Configure the `amazon_s3` credential in [Connect and verify in Tracecat](#connect-and-verify-in-tracecat). Add [`core.duckdb.execute_sql`](/automations/core-actions/request-actions/sql#core-duckdb-execute_sql) to your workflow. The inputs below count events in one Parquet partition. Replace the bucket, path, Region, and audit role ARN. Omit `role_arn` if the entry role has direct bucket access.
 
 ```yaml
 role_arn: arn:aws:iam::<LOG_ACCOUNT_ID>:role/TracecatSecOpsAuditRole
