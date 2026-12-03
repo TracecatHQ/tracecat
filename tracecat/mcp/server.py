@@ -11516,12 +11516,24 @@ async def search_table_rows(
     limit: int = 100,
     cursor: str | None = None,
 ) -> CursorPaginatedResponse[TableRowResponse]:
-    """Search rows in a table."""
+    """Search rows in a table with cursor-based pagination.
+
+    Args:
+        workspace_id: The workspace ID.
+        table_id: The table ID.
+        search_term: Optional text to match across text and JSON columns.
+        limit: Maximum rows per page (1-200, default 100).
+        cursor: Pass ``next_cursor`` from the previous page while ``has_more`` is true.
+    """
 
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _, role = await _resolve_workspace_role(workspace_id)
-        limit = _normalize_limit(limit, default=100, max_limit=1000)
+        limit = _normalize_limit(
+            limit,
+            default=config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT,
+            max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+        )
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
             page = await svc.search_rows(
