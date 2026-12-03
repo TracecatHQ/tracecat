@@ -65,6 +65,38 @@ export const CASE_PANELS: readonly CasePanelDefinition[] = [
 ]
 
 /**
+ * Panels that can also show the case comments below their content, per the
+ * workspace `case_comment_tabs` setting. Comments always shows them; Agent
+ * sessions owns its full-height transcript, so it has no room below.
+ */
+export const CASE_COMMENT_TAB_KEYS = [
+  "description",
+  "tasks",
+  "attachments",
+  "sub-cases",
+  "rows",
+  "payload",
+  "activity",
+] as const satisfies readonly CasePanelKey[]
+
+/** One key from {@link CASE_COMMENT_TAB_KEYS}. */
+export type CaseCommentTabKey = (typeof CASE_COMMENT_TAB_KEYS)[number]
+
+/**
+ * Whether `panel` shows the case comments, given the workspace's
+ * `case_comment_tabs` setting (unset means the Comments tab only).
+ */
+export function panelShowsComments(
+  panel: CasePanelKey,
+  commentTabs: readonly string[] | null | undefined
+): boolean {
+  if (panel === "comments") {
+    return true
+  }
+  return commentTabs?.includes(panel) ?? false
+}
+
+/**
  * Parses a raw `?tab=` value into a panel key. Returns `null` when the value
  * is missing or unrecognized.
  */
