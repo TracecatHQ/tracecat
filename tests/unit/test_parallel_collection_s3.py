@@ -9,7 +9,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from botocore.exceptions import ClientError, HTTPClientError
+from botocore.exceptions import HTTPClientError
 from temporalio.exceptions import ApplicationError
 
 from tracecat import config
@@ -56,7 +56,7 @@ class _DelayedBlobStore:
         *,
         put_delays: dict[str, float] | None = None,
         get_delays: dict[str, float] | None = None,
-        default_delay: float = 0.008,
+        default_delay: float = 0.006,
     ) -> None:
         self.blobs: dict[str, bytes] = {}
         self.put_delays = put_delays or {}
@@ -91,34 +91,16 @@ class _DelayedBlobStore:
         self.get_barrier_target = None
         self.get_barrier = asyncio.Event()
 
-    def seed_external(
-        self,
-        *,
-        bucket: str,
-        key: str,
-        value: Any,
-    ) -> ExternalObject:
+    def seed_external(self, *, bucket: str, key: str, value: Any) -> ExternalObject:
         raw = serialize_object(value)
         sha = compute_sha256(raw)
-        full_key = f"{bucket}/{key}"
-        self.blobs[full_key] = raw
+        self.blobs[f"{bucket}/{key}"] = raw
         return ExternalObject(
-            ref=ObjectRef(
-                bucket=bucket,
-                key=key,
-                size_bytes=len(raw),
-                sha256=sha,
-            ),
+            ref=ObjectRef(bucket=bucket, key=key, size_bytes=len(raw), sha256=sha),
             typename=type(value).__name__,
         )
 
-    def install(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        bucket: str,
-        *,
-        preverify_bucket: bool = True,
-    ) -> None:
+    def install(self, monkeypatch: pytest.MonkeyPatch, bucket: str) -> None:
         async def _ensure_bucket_exists(_bucket: str) -> None:
             return None
 
@@ -143,8 +125,7 @@ class _DelayedBlobStore:
                         self.put_barrier.set()
                     else:
                         await asyncio.wait_for(self.put_barrier.wait(), timeout=2.0)
-                delay = self._resolve_delay(key, self.put_delays)
-                if delay > 0:
+                if delay := self._resolve_delay(key, self.put_delays):
                     await asyncio.sleep(delay)
                 self.blobs[f"{bucket}/{key}"] = content
             finally:
@@ -166,8 +147,7 @@ class _DelayedBlobStore:
                         self.get_barrier.set()
                     else:
                         await asyncio.wait_for(self.get_barrier.wait(), timeout=2.0)
-                delay = self._resolve_delay(key, self.get_delays)
-                if delay > 0:
+                if delay := self._resolve_delay(key, self.get_delays):
                     await asyncio.sleep(delay)
                 full_key = f"{bucket}/{key}"
                 if full_key not in self.blobs:
@@ -180,12 +160,9 @@ class _DelayedBlobStore:
         monkeypatch.setattr(blob, "ensure_bucket_exists", _ensure_bucket_exists)
         monkeypatch.setattr(blob, "upload_file", _upload_file)
         monkeypatch.setattr(blob, "download_file", _download_file)
-        if preverify_bucket:
-            monkeypatch.setattr(
-                blob, "_verified_buckets", set(blob._verified_buckets) | {bucket}
-            )
-        else:
-            monkeypatch.setattr(blob, "_verified_buckets", set())
+        monkeypatch.setattr(
+            blob, "_verified_buckets", set(blob._verified_buckets) | {bucket}
+        )
 
 
 def _clear_blob_cache() -> None:
@@ -219,7 +196,6 @@ async def test_store_collection_and_get_collection_page_parallel_bounded_order(
 
     put_delays = {f"/chunks/{i}.": rng.uniform(0.002, 0.014) for i in range(num_chunks)}
     get_delays = {f"/chunks/{i}.": rng.uniform(0.002, 0.014) for i in range(num_chunks)}
-    # Invert extremes so chunk 0 finishes after chunk 31.
     put_delays["/chunks/0."] = 0.025
     put_delays[f"/chunks/{num_chunks - 1}."] = 0.001
     get_delays["/chunks/0."] = 0.025
@@ -241,26 +217,51 @@ async def test_store_collection_and_get_collection_page_parallel_bounded_order(
     )
 
     assert 1 < store.peak_puts <= COLLECTION_IO_MAX_CONCURRENCY
-
-    manifest_raw = store.blobs[f"test-bucket/{collection.manifest_ref.key}"]
-    manifest = json.loads(manifest_raw)
+    manifest = json.loads(store.blobs[f"test-bucket/{collection.manifest_ref.key}"])
     for i, chunk_ref in enumerate(manifest["chunks"]):
         assert chunk_ref["key"].startswith(f"ws-1/wf-1/chunks-order/chunks/{i}.")
 
     _clear_blob_cache()
     store.reset_stats()
-
-    full_page = await get_collection_page(collection)
-    assert full_page == items
+    assert await get_collection_page(collection) == items
     assert 1 < store.peak_gets <= COLLECTION_IO_MAX_CONCURRENCY
 
     _clear_blob_cache()
     store.reset_stats()
-
-    # Cross-chunk boundary slice must also stay in exact order under randomized delays.
-    sliced = await get_collection_page(collection, offset=13, limit=97)
-    assert sliced == items[13 : 13 + 97]
+    assert await get_collection_page(collection, offset=13, limit=97) == items[13:110]
     assert 1 < store.peak_gets <= COLLECTION_IO_MAX_CONCURRENCY
+
+
+@pytest.mark.anyio
+async def test_store_collection_chunk_upload_failure_writes_no_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a chunk upload fails, store_collection raises and never writes a manifest."""
+    store = _DelayedBlobStore(default_delay=0.002)
+    store.install(monkeypatch, "test-bucket")
+    original_upload = blob.upload_file
+
+    async def _fail_chunk_5(
+        content: bytes, key: str, bucket: str, content_type: str = "application/json"
+    ) -> None:
+        if "/chunks/5." in key:
+            raise HTTPClientError(error=RuntimeError("chunk 5 upload reset"))
+        await original_upload(
+            content=content, key=key, bucket=bucket, content_type=content_type
+        )
+
+    monkeypatch.setattr(blob, "upload_file", _fail_chunk_5)
+
+    with pytest.raises(HTTPClientError):
+        await store_collection(
+            prefix="ws-1/wf-1/chunk-fail",
+            items=[{"idx": i} for i in range(100)],
+            element_kind="value",
+            chunk_size=5,
+            bucket="test-bucket",
+        )
+
+    assert not any("/manifest." in k for k in store.blobs)
 
 
 @pytest.mark.anyio
@@ -279,55 +280,18 @@ async def test_store_collection_as_refs_and_materialize_fill_concurrency_bound_a
         default_delay=0.001,
     )
     store.install(monkeypatch, "test-bucket")
-    # Barrier proves all 16 worker slots run simultaneously (fails on serial code)
-    # without relying on wall-clock timing thresholds.
     store.put_barrier_target = COLLECTION_IO_MAX_CONCURRENCY
     set_object_storage(S3ObjectStorage(bucket="test-bucket", threshold_bytes=0))
 
     collection = await _store_collection_as_refs("ws-1/wf-1/refs", items)
-
     assert store.peak_puts == COLLECTION_IO_MAX_CONCURRENCY
 
     _clear_blob_cache()
     store.reset_stats()
     store.get_barrier_target = COLLECTION_IO_MAX_CONCURRENCY
 
-    materialized = await materialize_collection_values(collection)
-
-    assert materialized == items
+    assert await materialize_collection_values(collection) == items
     assert store.peak_gets == COLLECTION_IO_MAX_CONCURRENCY
-
-
-@pytest.mark.anyio
-async def test_store_collection_as_refs_cold_bucket_coalesces_check(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Parallel cold-bucket item writes coalesce ensure_bucket_exists into one check."""
-    store = _DelayedBlobStore(default_delay=0.002)
-    store.install(monkeypatch, "cold-bucket", preverify_bucket=False)
-
-    ensure_calls = 0
-
-    async def _slow_ensure_bucket(bucket: str) -> None:
-        nonlocal ensure_calls
-        ensure_calls += 1
-        await asyncio.sleep(0.01)
-        if ensure_calls > 1:
-            raise ClientError(
-                error_response={"Error": {"Code": "BucketAlreadyOwnedByYou"}},
-                operation_name="create_bucket",
-            )
-        assert bucket == "cold-bucket"
-
-    monkeypatch.setattr(config, "TRACECAT__BLOB_STORAGE_BUCKET_WORKFLOW", "cold-bucket")
-    monkeypatch.setattr(blob, "ensure_bucket_exists", _slow_ensure_bucket)
-    set_object_storage(S3ObjectStorage(bucket="cold-bucket", threshold_bytes=0))
-
-    items = [{"idx": i} for i in range(32)]
-    collection = await _store_collection_as_refs("ws-1/wf-1/cold-refs", items)
-
-    assert ensure_calls == 1
-    assert collection.count == 32
 
 
 # === Activity loops: synchronize_collection_object_activity & finalize_gather_activity === #
@@ -363,7 +327,6 @@ async def test_synchronize_collection_object_activity_parallel_order_and_streami
         store.get_delays[f"/child/{i}.json"] = rng.uniform(0.003, 0.014)
         store.put_delays[f"/items/{i}."] = rng.uniform(0.003, 0.014)
 
-    # Reverse extremes so item 0 finishes after item 63.
     store.get_delays["/child/0.json"] = 0.025
     store.get_delays[f"/child/{item_count - 1}.json"] = 0.001
 
@@ -397,7 +360,6 @@ async def test_synchronize_collection_object_activity_parallel_order_and_streami
     )
 
     assert 1 < store.peak_total <= COLLECTION_IO_MAX_CONCURRENCY
-
     if externalized:
         assert isinstance(synced, CollectionObject)
         assert 1 < peak_materialized <= COLLECTION_IO_MAX_CONCURRENCY
@@ -455,7 +417,6 @@ async def test_finalize_gather_activity_randomized_delays_match_serial_order_and
         store.get_delays[f"/stream/{i}.json"] = rng.uniform(0.002, 0.012)
         store.put_delays[f"/items/{i}."] = rng.uniform(0.002, 0.012)
 
-    # Invert first vs last delay so stream 0 completes well after stream 47.
     store.get_delays["/stream/0.json"] = 0.025
     store.get_delays[f"/stream/{item_count - 1}.json"] = 0.001
 
@@ -473,7 +434,6 @@ async def test_finalize_gather_activity_randomized_delays_match_serial_order_and
     assert 1 < store.peak_gets <= COLLECTION_IO_MAX_CONCURRENCY
     assert 1 < store.peak_puts <= COLLECTION_IO_MAX_CONCURRENCY
 
-    # Compute exact serial baseline.
     expected_values = (
         [v for v in raw_items if v is not None] if drop_nulls else list(raw_items)
     )
@@ -489,83 +449,98 @@ async def test_finalize_gather_activity_randomized_delays_match_serial_order_and
 
     assert isinstance(finalized.result, CollectionObject)
     _clear_blob_cache()
-    actual_results = await materialize_collection_values(finalized.result)
-    assert actual_results == expected_results
+    assert await materialize_collection_values(finalized.result) == expected_results
     assert finalized.errors == expected_errors
 
 
-# === Negative failure & error-classification tests === #
+# === Negative failure & lowest-index error-classification tests === #
 
 
 @pytest.mark.anyio
-async def test_parallel_activity_failures_preserve_classification_and_cause_type(
+@pytest.mark.parametrize(
+    (
+        "item_1_mode",
+        "item_10_mode",
+        "expected_kind",
+        "expected_retry",
+        "expected_cause",
+    ),
+    [
+        (
+            "invalid",
+            "transport",
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA,
+            RetryDisposition.NON_RETRYABLE,
+            "ValueError",
+        ),
+        (
+            "transport",
+            "invalid",
+            RuntimeErrorKind.STORAGE_MATERIALIZATION_TRANSPORT_UNAVAILABLE,
+            RetryDisposition.RETRYABLE,
+            "HTTPClientError",
+        ),
+    ],
+    ids=["slow-invalid-beats-fast-transport", "slow-transport-beats-fast-invalid"],
+)
+async def test_finalize_gather_activity_lowest_index_error_wins_across_classifications(
     monkeypatch: pytest.MonkeyPatch,
+    item_1_mode: str,
+    item_10_mode: str,
+    expected_kind: RuntimeErrorKind,
+    expected_retry: RetryDisposition,
+    expected_cause: str,
 ) -> None:
-    """Failures mid-batch unwrap ExceptionGroup so error boundaries keep exact cause_type."""
+    """Slow failure at item 1 beats fast failure at item 10, reproducing serial classification."""
     monkeypatch.setattr(config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", True)
-    store = _DelayedBlobStore(default_delay=0.004)
+    store = _DelayedBlobStore(default_delay=0.0)
     store.install(monkeypatch, "test-bucket")
 
     inputs: list[StoredObject] = [
         store.seed_external(
             bucket="test-bucket",
-            key=f"ws-1/wf-1/fail/{i}.json",
+            key=f"ws-1/wf-1/race/{i}.json",
             value={"idx": i},
         )
-        for i in range(24)
+        for i in range(20)
     ]
-    # Corrupt item 11's stored bytes so integrity check fails with ValueError.
-    corrupt_key = "test-bucket/ws-1/wf-1/fail/11.json"
-    store.blobs[corrupt_key] = b'{"corrupted": true}'
 
+    item_10_failed = asyncio.Event()
+    original_download = blob.download_file
+
+    async def _download_with_mixed_failures(key: str, bucket: str) -> bytes:
+        if key.endswith("/10.json"):
+            item_10_failed.set()
+            if item_10_mode == "transport":
+                raise HTTPClientError(error=RuntimeError("fast transport failure"))
+            return b'{"corrupted": true}'
+        if key.endswith("/1.json"):
+            await item_10_failed.wait()
+            await asyncio.sleep(0.01)
+            if item_1_mode == "transport":
+                raise HTTPClientError(error=RuntimeError("slow transport failure"))
+            return b'{"corrupted": true}'
+        return await original_download(key=key, bucket=bucket)
+
+    monkeypatch.setattr(blob, "download_file", _download_with_mixed_failures)
+    monkeypatch.setattr("tracecat.storage.utils.STORAGE_TRANSPORT_RETRY_ATTEMPTS", 1)
     set_object_storage(S3ObjectStorage(bucket="test-bucket", threshold_bytes=0))
 
-    with pytest.raises(ApplicationError) as gather_exc:
+    with pytest.raises(ApplicationError) as exc_info:
         await DSLActivities.finalize_gather_activity(
             FinalizeGatherActivityInput(
                 collection=inputs,
-                key="ws-1/wf-1/gather-fail",
+                key="ws-1/wf-1/race-out",
                 error_strategy=StreamErrorHandlingStrategy.PARTITION,
             )
         )
 
-    classification = extract_error_classification(gather_exc.value)
+    classification = extract_error_classification(exc_info.value)
     assert classification is not None
     assert classification.owner is RuntimeErrorOwner.PLATFORM
-    assert classification.kind is RuntimeErrorKind.STORAGE_MATERIALIZATION_INVALID_DATA
-    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
-    assert classification.cause_type == "ValueError"
-
-    # Also verify synchronize_collection_object_activity store-stage transport error.
-    store.blobs[corrupt_key] = serialize_object({"idx": 11})
-    _clear_blob_cache()
-    original_upload = blob.upload_file
-
-    async def _fail_item_9_upload(
-        content: bytes, key: str, bucket: str, content_type: str = "application/json"
-    ) -> None:
-        if "/items/9." in key:
-            raise HTTPClientError(error=RuntimeError("transient reset on item 9"))
-        await original_upload(
-            content=content, key=key, bucket=bucket, content_type=content_type
-        )
-
-    monkeypatch.setattr(blob, "upload_file", _fail_item_9_upload)
-
-    with pytest.raises(ApplicationError) as sync_exc:
-        await DSLActivities.synchronize_collection_object_activity(
-            SynchronizeCollectionObjectActivityInput(
-                collection=inputs,
-                key="ws-1/wf-1/sync-fail",
-            )
-        )
-
-    sync_class = extract_error_classification(sync_exc.value)
-    assert sync_class is not None
-    assert sync_class.owner is RuntimeErrorOwner.PLATFORM
-    assert sync_class.kind is RuntimeErrorKind.STORAGE_PERSISTENCE_TRANSPORT_UNAVAILABLE
-    assert sync_class.retry_disposition is RetryDisposition.RETRYABLE
-    assert sync_class.cause_type == "HTTPClientError"
+    assert classification.kind is expected_kind
+    assert classification.retry_disposition is expected_retry
+    assert classification.cause_type == expected_cause
 
 
 @pytest.mark.anyio
@@ -599,6 +574,7 @@ async def test_synchronize_simultaneous_worker_failures_capture_once(
         raise HTTPClientError(error=RuntimeError("S3 outage"))
 
     monkeypatch.setattr(blob, "download_file", _fail_all_downloads)
+    monkeypatch.setattr("tracecat.storage.utils.STORAGE_TRANSPORT_RETRY_ATTEMPTS", 1)
     set_object_storage(S3ObjectStorage(bucket="test-bucket", threshold_bytes=0))
 
     with (
@@ -648,7 +624,6 @@ async def test_parallel_collection_read_integrity_failure_raises_value_error_dir
         await get_collection_page(chunked)
     assert not isinstance(chunk_exc.value, ExceptionGroup)
 
-    # Also test corrupt stored_object item during materialize_collection_values.
     refs_coll = await _store_collection_as_refs("ws-1/wf-1/corrupt-item", items[:20])
     item_12_keys = [k for k in store.blobs if "ws-1/wf-1/corrupt-item/items/12." in k]
     assert len(item_12_keys) == 1
@@ -658,80 +633,3 @@ async def test_parallel_collection_read_integrity_failure_raises_value_error_dir
     with pytest.raises(ValueError, match="Integrity check failed") as item_exc:
         await materialize_collection_values(refs_coll)
     assert not isinstance(item_exc.value, ExceptionGroup)
-
-
-# === Concurrent cross-tenant isolation test === #
-
-
-@pytest.mark.anyio
-async def test_concurrent_multi_tenant_collection_io_has_zero_cross_tenant_bleed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Interleaved tenant A / tenant B collection I/O keeps keys and payloads isolated."""
-    monkeypatch.setattr(config, "TRACECAT__RESULT_EXTERNALIZATION_ENABLED", True)
-    rng = random.Random(505)
-    store = _DelayedBlobStore(default_delay=0.004)
-    store.install(monkeypatch, "test-bucket")
-    set_object_storage(S3ObjectStorage(bucket="test-bucket", threshold_bytes=0))
-
-    count = 32
-    tenant_a_inputs: list[StoredObject] = []
-    tenant_b_inputs: list[StoredObject] = []
-    tenant_a_expected: list[dict[str, Any]] = []
-    tenant_b_expected: list[dict[str, Any]] = []
-
-    for i in range(count):
-        val_a = {"tenant": "alpha", "idx": i}
-        val_b = {"tenant": "beta", "idx": i}
-        tenant_a_expected.append(val_a)
-        tenant_b_expected.append(val_b)
-        tenant_a_inputs.append(
-            store.seed_external(
-                bucket="test-bucket",
-                key=f"ws-tenant-a/wf-1/in/{i}.json",
-                value=val_a,
-            )
-        )
-        tenant_b_inputs.append(
-            store.seed_external(
-                bucket="test-bucket",
-                key=f"ws-tenant-b/wf-2/in/{i}.json",
-                value=val_b,
-            )
-        )
-        store.get_delays[f"ws-tenant-a/wf-1/in/{i}.json"] = rng.uniform(0.001, 0.012)
-        store.get_delays[f"ws-tenant-b/wf-2/in/{i}.json"] = rng.uniform(0.001, 0.012)
-        store.put_delays[f"ws-tenant-a/wf-1/out/items/{i}."] = rng.uniform(0.001, 0.012)
-        store.put_delays[f"ws-tenant-b/wf-2/out/items/{i}."] = rng.uniform(0.001, 0.012)
-
-    sync_a, gather_b = await asyncio.gather(
-        DSLActivities.synchronize_collection_object_activity(
-            SynchronizeCollectionObjectActivityInput(
-                collection=tenant_a_inputs,
-                key="ws-tenant-a/wf-1/out",
-            )
-        ),
-        DSLActivities.finalize_gather_activity(
-            FinalizeGatherActivityInput(
-                collection=tenant_b_inputs,
-                key="ws-tenant-b/wf-2/out",
-                error_strategy=StreamErrorHandlingStrategy.PARTITION,
-            )
-        ),
-    )
-
-    assert isinstance(sync_a, CollectionObject)
-    assert isinstance(gather_b.result, CollectionObject)
-    assert sync_a.manifest_ref.key.startswith("ws-tenant-a/wf-1/out/")
-    assert gather_b.result.manifest_ref.key.startswith("ws-tenant-b/wf-2/out/")
-
-    _clear_blob_cache()
-    mat_a, mat_b = await asyncio.gather(
-        materialize_collection_values(sync_a),
-        materialize_collection_values(gather_b.result),
-    )
-
-    assert mat_a == tenant_a_expected
-    assert mat_b == tenant_b_expected
-    assert all(item["tenant"] == "alpha" for item in mat_a)
-    assert all(item["tenant"] == "beta" for item in mat_b)

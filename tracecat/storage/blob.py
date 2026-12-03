@@ -181,7 +181,6 @@ def _reset_storage_client_cache_after_fork() -> None:
     )
     _STORAGE_CLIENTS.clear()
     _STORAGE_CLIENT_CLOSE_HOOK_LOOPS.clear()
-    _verified_bucket_locks.clear()
 
 
 if hasattr(os, "register_at_fork"):
@@ -376,41 +375,22 @@ async def ensure_bucket_exists(bucket: str) -> None:
 
 
 _verified_buckets: set[str] = set()
-_verified_bucket_locks: weakref.WeakKeyDictionary[
-    asyncio.AbstractEventLoop, dict[str, asyncio.Lock]
-] = weakref.WeakKeyDictionary()
-
-
-def _get_bucket_verification_lock(bucket: str) -> asyncio.Lock:
-    """Return a per-(event loop, bucket) lock to coalesce cold bucket checks."""
-    loop = asyncio.get_running_loop()
-    with _STORAGE_CLIENTS_LOCK:
-        loop_locks = _verified_bucket_locks.setdefault(loop, {})
-        lock = loop_locks.get(bucket)
-        if lock is None:
-            lock = asyncio.Lock()
-            loop_locks[bucket] = lock
-        return lock
 
 
 async def ensure_bucket_exists_once(bucket: str) -> None:
     """Ensure the bucket exists, skipping the S3 check once it has passed.
 
     For hot paths that would otherwise send a HEAD request before every upload.
-    Concurrent first calls on the same event loop coalesce behind a per-bucket
-    lock so a parallel burst sends only one HEAD/create check. A bucket deleted
-    after a passing check is not recreated until restart.
+    Concurrent first calls may each check. A bucket deleted after a passing
+    check is not recreated until restart.
 
     Args:
         bucket: Bucket name (required)
     """
     if bucket in _verified_buckets:
         return
-    async with _get_bucket_verification_lock(bucket):
-        if bucket in _verified_buckets:
-            return
-        await ensure_bucket_exists(bucket)
-        _verified_buckets.add(bucket)
+    await ensure_bucket_exists(bucket)
+    _verified_buckets.add(bucket)
 
 
 async def get_bucket_lifecycle(

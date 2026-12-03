@@ -190,9 +190,9 @@ async def map_bounded[T, R](
     Runs a fixed pool of at most ``min(max_concurrency, len(items))`` worker
     tasks inside an ``asyncio.TaskGroup`` and writes each result directly to
     its fixed index so output order always matches ``items`` regardless of
-    completion order. Unwraps the outer ``TaskGroup`` ``ExceptionGroup`` back
-    to its primary child exception so callers observe the original exception
-    type consistently across single-item and multi-item inputs.
+    completion order. On an ``Exception``, workers stop claiming new indices,
+    let in-flight items drain, and raise the failure from the lowest failing
+    index so error selection matches serial execution.
 
     Args:
         items: Sequence of input elements to transform.
@@ -218,8 +218,6 @@ async def map_bounded[T, R](
     total = len(items)
     if total == 0:
         return []
-    if total == 1:
-        return [await fn(items[0])]
 
     worker_count = min(max_concurrency, total)
     per_worker_yield = (
@@ -227,30 +225,34 @@ async def map_bounded[T, R](
     )
     results: list[R | _Unset] = [_UNSET] * total
     next_idx = 0
+    stopped = False
+    first_error: tuple[int, Exception] | None = None
 
     async def _worker() -> None:
-        nonlocal next_idx
+        nonlocal next_idx, stopped, first_error
         processed = 0
-        while True:
+        while not stopped:
             idx = next_idx
             if idx >= total:
                 return
             next_idx += 1
-            results[idx] = await fn(items[idx])
+            try:
+                results[idx] = await fn(items[idx])
+            except Exception as exc:
+                stopped = True
+                if first_error is None or idx < first_error[0]:
+                    first_error = (idx, exc)
+                return
             processed += 1
             if per_worker_yield is not None and processed % per_worker_yield == 0:
                 await asyncio.sleep(0)
 
-    first_error: Exception | None = None
-    try:
-        async with asyncio.TaskGroup() as tg:
-            for _ in range(worker_count):
-                tg.create_task(_worker())
-    except ExceptionGroup as exc_group:
-        first_error = exc_group.exceptions[0]
+    async with asyncio.TaskGroup() as tg:
+        for _ in range(worker_count):
+            tg.create_task(_worker())
 
     if first_error is not None:
-        raise first_error
+        raise first_error[1]
 
     output: list[R] = []
     for value in results:

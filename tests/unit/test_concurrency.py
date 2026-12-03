@@ -335,39 +335,46 @@ async def test_map_bounded_rejects_non_positive_bounds(
 
 
 @pytest.mark.anyio
-async def test_map_bounded_unwraps_taskgroup_exception_and_cancels_siblings() -> None:
-    """A worker failure raises the underlying exception directly and cancels peers."""
-    started = asyncio.Event()
-    cancelled_siblings = 0
+async def test_map_bounded_raises_lowest_index_error_and_drains_in_flight() -> None:
+    """Slow error at item 1 wins over fast error at item 10; in-flight items drain."""
+    item_10_failed = asyncio.Event()
+    started: set[int] = set()
+    finished: set[int] = set()
+    cancelled: set[int] = set()
 
     async def _work(item: int) -> int:
-        nonlocal cancelled_siblings
-        if item == 3:
-            await started.wait()
-            raise ValueError("corrupt item 3")
-        started.set()
+        started.add(item)
         try:
-            await asyncio.Event().wait()
+            if item == 10:
+                item_10_failed.set()
+                raise RuntimeError("fast error B")
+            if item == 1:
+                await item_10_failed.wait()
+                await asyncio.sleep(0.01)
+                raise ValueError("slow error A")
+            await item_10_failed.wait()
+            finished.add(item)
+            return item
         except asyncio.CancelledError:
-            cancelled_siblings += 1
+            cancelled.add(item)
             raise
-        return item
 
-    with pytest.raises(ValueError, match="corrupt item 3") as exc_info:
-        await map_bounded(list(range(12)), _work, max_concurrency=6)
+    with pytest.raises(ValueError, match="slow error A"):
+        await map_bounded(list(range(24)), _work, max_concurrency=12)
 
-    assert not isinstance(exc_info.value, ExceptionGroup)
-    assert cancelled_siblings >= 1
+    assert not cancelled
+    assert started == set(range(11))
+    assert finished == set(range(11)) - {1, 10}
 
 
 @pytest.mark.anyio
 async def test_map_bounded_preserves_inner_exception_group_consistently() -> None:
-    """Only the outer TaskGroup wrapper is stripped; a callback ExceptionGroup survives."""
+    """A callback ExceptionGroup is raised directly for both single and multi-item inputs."""
 
     async def _raise_group(item: int) -> int:
         if item == 0:
             raise ExceptionGroup("inner", [ValueError("leaf")])
-        await asyncio.Event().wait()
+        await asyncio.sleep(0)
         return item
 
     with pytest.raises(ExceptionGroup) as single_exc:

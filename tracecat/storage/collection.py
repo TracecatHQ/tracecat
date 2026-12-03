@@ -53,8 +53,8 @@ if TYPE_CHECKING:
 # worker (`blob._STORAGE_CLIENT_MAX_POOL_CONNECTIONS`), so 16 lets a single
 # large scatter/gather or subflow sync achieve ~12-16x speedup while leaving
 # headroom for concurrent activities and bounding peak in-flight memory.
-# Nested CollectionObject materialization queues cleanly on the 100-conn pool
-# because outer chunk downloads complete before inner item retrievals start.
+# Nested CollectionObject materialization can issue up to 16x16 concurrent
+# requests, which queue on the 100-connection pool.
 COLLECTION_IO_MAX_CONCURRENCY = 16
 COLLECTION_IO_YIELD_EVERY = 64
 

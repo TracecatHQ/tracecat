@@ -439,7 +439,7 @@ class TestS3Operations:
     async def test_ensure_bucket_exists_treats_already_owned_as_success(
         self, mock_s3: AsyncMock
     ):
-        """Concurrent cross-pod bucket creation returning BucketAlreadyOwnedByYou succeeds."""
+        """BucketAlreadyOwnedByYou succeeds; BucketAlreadyExists still raises."""
         mock_s3.head_bucket.side_effect = ClientError(
             error_response={"Error": {"Code": "404"}},
             operation_name="head_bucket",
@@ -451,37 +451,12 @@ class TestS3Operations:
 
         await ensure_bucket_exists("results")
 
-        mock_s3.head_bucket.assert_called_once_with(Bucket="results")
-        mock_s3.create_bucket.assert_called_once_with(Bucket="results")
-
-    @pytest.mark.anyio
-    async def test_ensure_bucket_exists_once_coalesces_concurrent_cold_checks(
-        self, mock_s3: AsyncMock, monkeypatch: pytest.MonkeyPatch
-    ):
-        """Parallel cold-bucket uploads coalesce into a single HEAD/create check."""
-        monkeypatch.setattr(blob_module, "_verified_buckets", set())
-        gate = asyncio.Event()
-
-        async def _slow_head_bucket(*, Bucket: str) -> None:
-            del Bucket
-            await gate.wait()
-            raise ClientError(
-                error_response={"Error": {"Code": "404"}},
-                operation_name="head_bucket",
-            )
-
-        mock_s3.head_bucket.side_effect = _slow_head_bucket
-
-        tasks = [
-            asyncio.create_task(blob_module.ensure_bucket_exists_once("cold-results"))
-            for _ in range(16)
-        ]
-        await asyncio.sleep(0)
-        gate.set()
-        await asyncio.gather(*tasks)
-
-        assert mock_s3.head_bucket.call_count == 1
-        assert mock_s3.create_bucket.call_count == 1
+        mock_s3.create_bucket.side_effect = ClientError(
+            error_response={"Error": {"Code": "BucketAlreadyExists"}},
+            operation_name="create_bucket",
+        )
+        with pytest.raises(ClientError):
+            await ensure_bucket_exists("other-account-bucket")
 
     @pytest.mark.anyio
     async def test_get_storage_client_minio_uses_endpoint_and_env(self, monkeypatch):
