@@ -565,9 +565,9 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     }),
     "tools.servicenow": createIconRenderer(ServiceNowIcon),
     "tools.workday": createIconRenderer(WorkdayIcon),
-    "tools.hubspot": createIconRenderer(HubSpotIcon),
     "tools.slack": createIconRenderer(SlackIcon),
     "tools.slack_blocks": createIconRenderer(SlackIcon),
+    "tools.hubspot": createIconRenderer(HubSpotIcon),
     "tools.jira": createIconRenderer(JiraIcon),
     "tools.jira_service_management": createIconRenderer(AtlassianIcon),
     "tools.github": createIconRenderer(GitHubIcon),
@@ -1001,14 +1001,14 @@ export const providerIcons: Record<
       <WorkdayIcon {...rest} />
     </div>
   ),
-  hubspot: ({ className, ...rest }) => (
-    <div className={className}>
-      <HubSpotIcon {...rest} />
-    </div>
-  ),
   databricks: ({ className, ...rest }) => (
     <div className={className}>
       <DatabricksIcon {...rest} />
+    </div>
+  ),
+  hubspot: ({ className, ...rest }) => (
+    <div className={className}>
+      <HubSpotIcon {...rest} />
     </div>
   ),
   typesafe: ({ className, iconClassName, ...rest }) => (
@@ -1179,14 +1179,14 @@ export const secretIcons: Record<
       <WorkdayIcon {...rest} />
     </div>
   ),
-  hubspot: ({ className, ...rest }) => (
-    <div className={className}>
-      <HubSpotIcon {...rest} />
-    </div>
-  ),
   github: ({ className, ...rest }) => (
     <div className={className}>
       <GitHubIcon {...rest} />
+    </div>
+  ),
+  hubspot: ({ className, ...rest }) => (
+    <div className={className}>
+      <HubSpotIcon {...rest} />
     </div>
   ),
   openai: ({ className, ...rest }) => (
