@@ -25,7 +25,7 @@ flowchart TB
     tracecat["Tracecat on Kubernetes<br/>API · UI · workers · executors"]
     dependencies["Internal dependencies<br/>state · identity · integrations · telemetry"]
     litellm["Bundled LiteLLM"]
-    inference["vLLM or Ollama<br/>in-cluster, DGX Spark, or Blackwell GPUs"]
+    inference["vLLM or Ollama<br/>in-cluster or on Blackwell GPU nodes"]
 
     registry --> tracecat
     tracecat <--> dependencies
@@ -57,46 +57,80 @@ Use [vLLM](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/) as the d
 
 ## Open model reference
 
-Reviewed December 2026. This reference lists open-weight models with native tool calling whose weights fit on one [DGX Spark](https://docs.nvidia.com/dgx/dgx-spark/hardware.html) (128 GB unified memory) or one to two [B200](https://docs.nvidia.com/dgx/dgxb200-user-guide/introduction-to-dgxb200.html) GPUs (180 GB each). Model names give total and active parameters. Weight figures are checkpoint sizes on Hugging Face and exclude KV cache, serving overhead, and concurrency. Context is the total window for input, reasoning, and response. Muse Glimmer also needs `--reasoning-parser muse_glimmer`.
+Reviewed December 2026. This reference lists open-weight models with native tool calling that fit on one or two NVIDIA Blackwell data center GPUs:
 
-### One DGX Spark
+| GPU | HBM3e per GPU | Source |
+| --- | --- | --- |
+| B200 | 180 GB | [DGX B200](https://docs.nvidia.com/dgx/dgxb200-user-guide/introduction-to-dgxb200.html): 1,440 GB across 8 GPUs |
+| B300 (Blackwell Ultra) | 288 GB | [DGX B300](https://docs.nvidia.com/dgx/dgxb300-user-guide/introduction-to-dgxb300.html): 2.3 TB across 8 GPUs |
+
+Each tier lists a model when its checkpoint uses at most 85% of the tier's HBM, leaving the rest for KV cache, activations, and CUDA graphs. Model names give total and active parameters. Weight figures are Hugging Face checkpoint sizes. Context is the total window for input, reasoning, and response. Muse Glimmer also needs `--reasoning-parser muse_glimmer`.
+
+### 1× B200 (180 GB)
 
 | Model | Weights | vLLM tool parser | Context |
 | --- | --- | --- | --- |
-| [Muse Glimmer 30B](https://huggingface.co/meta-models/Muse-Glimmer-30B) | 59.6 GB BF16; [one-Spark recipe](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B) | `muse_glimmer` | 131K |
-| [Nemotron 3.5 Lightning 30B A3B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4) | 21.6 GB NVFP4, 65.8 GB BF16; one-Spark recipe | `qwen3_coder` | 1M |
-| [Nemotron 3.5 Super VL 120B A12B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4) | 75 GB NVFP4; one-Spark recipe | `qwen3_coder` | 1M |
+| [Muse Glimmer 30B](https://huggingface.co/meta-models/Muse-Glimmer-30B) | 59.6 GB BF16 | `muse_glimmer` | 131K |
+| [Nemotron 3.5 Lightning 30B A3B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4) | 21.6 GB NVFP4, 65.8 GB BF16 | `qwen3_coder` | 1M |
+| [Nemotron 3.5 Super VL 120B A12B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4) | 75 GB NVFP4 | `qwen3_coder` | 1M |
 | [Mistral Small 4 119B A6B](https://huggingface.co/mistralai/Mistral-Small-4-119B-2603-NVFP4) | 70.8 GB NVFP4 | `mistral` | 256K |
+| [Mistral Medium 3.5 128B](https://huggingface.co/nvidia/Mistral-Medium-3.5-128B-NVFP4) | 95.2 GB NVFP4 | `mistral` | 256K |
 | [Qwen3.8 27B](https://huggingface.co/Qwen/Qwen3.8-27B) | 55.6 GB BF16, 30.9 GB FP8 | `qwen3_coder` | 262K, 1M YaRN |
 | [Gemma 4 31B](https://ai.google.dev/gemma/docs/core) | 69.9 GB BF16, 34.9 GB SFP8 | [`gemma4`](https://docs.vllm.ai/en/stable/api/vllm/tool_parsers/gemma4_engine_tool_parser/) | 256K |
 
-### One or two Blackwell GPUs
+### 1× B300 (288 GB) or 2× B200 (360 GB)
 
 | Model | Weights | vLLM tool parser | Context |
 | --- | --- | --- | --- |
-| [Mistral Medium 3.5 128B](https://huggingface.co/nvidia/Mistral-Medium-3.5-128B-NVFP4) | 95.2 GB NVFP4 on one B200; [≈134 GB FP8 leaves little KV cache room](https://recipes.vllm.ai/mistralai/Mistral-Medium-3.5-128B) | `mistral` | 256K |
-| [Qwen3.8-Flash-Next 125B A6B](https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8) | 185.5 GB FP8 on two B200s; [113 GB Ollama NVFP4](https://ollama.com/library/qwen3.8-flash-next:125b-a6b-nvfp4) leaves little headroom on one Spark | `qwen3_coder` | 262K, 1M YaRN |
-| [GLM-5.3-Flash 320B A18B](https://huggingface.co/nvidia/GLM-5.3-Flash-NVFP4) | 204 GB NVFP4 or 328 GB FP8 on two B200s; [two-Spark NVFP4 reference](https://docs.nvidia.com/nim/vision-language-models/latest/deploy-on-dgx-spark.html) | [`glm47`](https://recipes.vllm.ai/zai-org/GLM-5.3-Flash) | 1M |
-| [DeepSeek-V4.1-Flash-1017 552B](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017) | 510 GB FP8 checkpoint; [vLLM TP2 recipe](https://recipes.vllm.ai/deepseek-ai/DeepSeek-V4.1-Flash) offloads 183 GiB of Engram tables to host memory | `deepseek_v41` | 1M |
+| [Mistral Medium 3.5 128B](https://recipes.vllm.ai/mistralai/Mistral-Medium-3.5-128B) | ≈134 GB FP8 | `mistral` | 256K |
+| [Qwen3.8-Flash-Next 125B A6B](https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8) | 185.5 GB FP8 | `qwen3_coder` | 262K, 1M YaRN |
+| [GLM-5.3-Flash 320B A18B](https://huggingface.co/nvidia/GLM-5.3-Flash-NVFP4) | 204 GB NVFP4 | [`glm47`](https://recipes.vllm.ai/zai-org/GLM-5.3-Flash) | 1M |
 
-### Too large for this hardware
+### 2× B300 (576 GB)
 
-These models exceed or leave no KV cache room on two B200 GPUs, and their smallest published layouts use four or more GPUs. Serve them on a larger inference cluster or choose a model above.
+| Model | Weights | vLLM tool parser | Context |
+| --- | --- | --- | --- |
+| [GLM-5.3-Flash 320B A18B](https://huggingface.co/zai-org/GLM-5.3-Flash) | 328 GB FP8 | `glm47` | 1M |
+| [DeepSeek-V4.1-Flash-1017 552B](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017) | 510 GB FP8; the [vLLM TP2 recipe](https://recipes.vllm.ai/deepseek-ai/DeepSeek-V4.1-Flash) offloads 183 GiB of Engram tables to host memory, which also fits 2× B200 | `deepseek_v41` | 1M |
+| [Nemotron 3 Ultra 550B A55B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4) | 352 GB NVFP4; the model card's minimum is 4× B200 or 4× B300 | `qwen3_coder` | 262K |
+| [GLM-5.3 743B A39B](https://huggingface.co/nvidia/GLM-5.3-NVFP4) | 464 GB NVFP4; published vLLM recipes use 8× B300 | `glm47` | 1M |
+
+### Larger than 2× B300
+
+These checkpoints exceed 85% of 576 GB. Serve them on a full 8-GPU DGX or HGX node, or choose a model above.
 
 | Model | Smallest checkpoint | Smallest published vLLM layout |
 | --- | --- | --- |
 | [Muse Spark Open 816B A42B](https://recipes.vllm.ai/meta-models/Muse-Spark-Open-816B-A42B) | ≈533 GB NVFP4 | 8× B200 |
-| [Amazon Ergo 1.1T A55B](https://huggingface.co/Amazon-FMR/Ergo) | 626 GB MXFP4 | 4× GB300 |
-| [Kimi K3.1 Pro 2.8T](https://huggingface.co/moonshotai/Kimi-K3.1-Pro) | 1.56 TB MXFP4 | 8× B300 or two 4-GPU GB300 trays |
-| [GLM-5.3 743B A39B](https://huggingface.co/zai-org/GLM-5.3) | 464 GB NVFP4, 756 GB FP8 | 8× B300 |
 | [Mistral Large 4 1T A49B](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B-NVFP4) | ≈610 GB NVFP4 | 4× GB300 |
-| [Nemotron 3 Ultra 550B A55B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4) | 352 GB NVFP4 | 4× B200 |
+| [Amazon Ergo 1.1T A55B](https://huggingface.co/Amazon-FMR/Ergo) | 626 GB MXFP4 | 4× GB300 |
+| [Kimi K3.1 Pro 2.8T](https://huggingface.co/moonshotai/Kimi-K3.1-Pro) | 1.56 TB MXFP4 | 8× B300 |
 
 ### Defensive cyber evidence
 
 None of the models that fit this hardware publish a checkpoint-specific result for defensive alert triage, investigation, structured tool use, or workflow generation. GLM-5.3 reports CyberGym, a vulnerability discovery benchmark, and offensive-security scores are not substitutes for defensive results. Evaluate candidates on your own alerts and track defensive benchmarks such as [SIABench](https://arxiv.org/abs/2603.06422) and [CyberSOCEval](https://arxiv.org/abs/2509.20166).
 
 Treat static weight fit as a starting point, not a capacity guarantee. Validate target context length, KV cache, concurrency, latency, and serving overhead with your own workload.
+
+## Chain Blackwell GPUs
+
+GPUs in a DGX or HGX B200 or B300 node share fifth-generation NVLink with 14.4 TB/s of aggregate bandwidth. Shard a model across GPUs with vLLM [parallelism flags](https://docs.vllm.ai/en/stable/serving/parallelism_scaling/):
+
+| Layout | vLLM flags |
+| --- | --- |
+| 2–8 GPUs in one node | `--tensor-parallel-size <gpus>` |
+| Mixture-of-experts model | Add `--enable-expert-parallel` |
+| Multiple nodes | `--tensor-parallel-size <gpus per node> --pipeline-parallel-size <nodes>` on a Ray cluster |
+
+```bash
+vllm serve /models/GLM-5.3-Flash-NVFP4 \
+  --tensor-parallel-size 2 \
+  --enable-expert-parallel \
+  --tool-call-parser glm47 \
+  --enable-auto-tool-choice
+```
+
+For multiple nodes, connect them over InfiniBand or RoCE and pass the NCCL flags from the vLLM multi-node guide. Stage the same weights on every node or on shared storage, since no node can download them at runtime.
 
 ## Related pages
 
