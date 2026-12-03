@@ -529,8 +529,23 @@ async def test_list_activity_bounds_open_run_scan(
 
     assert [_label(item) for item in page.items] == ["1", "2"]
     assert page.has_more is True
-    # Open runs 1-3 fill the limit of 3, then one empty closed-runs page.
-    assert fake_executions.pages_read == 4
+    # Open runs 1-3 fill the limit of 3 and run 4 started before run 3, so
+    # scanning stops there, then one empty closed-runs page.
+    assert fake_executions.pages_read == 5
+
+
+@pytest.mark.anyio
+async def test_list_activity_reads_past_open_run_start_time_tie(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    wf_id = await _new_workflow(session, svc_role)
+    start = datetime.now(UTC) - timedelta(hours=1)
+    # SQL visibility lists start-time ties by ascending run ID.
+    fake_executions.set_runs([_run(start, None, run_id) for run_id in "abc"])
+
+    service = WorkflowActivityService(session, role=svc_role)
+    for limit in (1, 2, 3):
+        assert await _read_all(service, wf_id, limit) == ["c", "b", "a"]
 
 
 @pytest.mark.anyio

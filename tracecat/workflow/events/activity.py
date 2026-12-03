@@ -244,10 +244,14 @@ class WorkflowActivityService(BaseWorkspaceService):
         before: _ActivityPosition | None,
         limit: int,
     ) -> list[_ActivityEntry]:
-        """The ``limit`` newest open runs. Temporal lists open runs newest start first."""
+        """The ``limit`` newest open runs.
+
+        Temporal lists open runs newest start first, but its order within a
+        start-time tie can differ from the feed's, so read past the tie.
+        """
         newest: list[_ActivityEntry] = []
         cursor: str | None = None
-        while len(newest) < limit:
+        while True:
             page = await executions.list_executions_paginated(
                 pagination=CursorPaginationParams(
                     limit=min(limit, config.TRACECAT__LIMIT_CURSOR_MAX), cursor=cursor
@@ -258,10 +262,18 @@ class WorkflowActivityService(BaseWorkspaceService):
                 start_time_to=start_time_to,
             )
             newest.extend(_runs_before(page.items, since=since, before=before))
+            newest.sort(key=lambda entry: entry.position, reverse=True)
+            del newest[limit:]
             if not page.has_more or page.next_cursor is None:
-                break
+                return newest
+            last_start_time = page.items[-1].start_time if page.items else None
+            if (
+                len(newest) == limit
+                and last_start_time is not None
+                and last_start_time < newest[-1].position.created_at
+            ):
+                return newest
             cursor = page.next_cursor
-        return newest[:limit]
 
     async def _list_closed_runs(
         self,
