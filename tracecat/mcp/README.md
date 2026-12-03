@@ -333,7 +333,7 @@ once the chain reaches the maximum length (10).
 
 ## Case activity
 
-- `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`: `actor_type` (`user`, `agent`, `external_agent`, `workflow`, `service_account`, `system`, or `unknown` for older events with no user), `actor_id`, `on_behalf_of_user_id`, the `channel` it arrived through, and, where known, `wf_id` and `wf_exec_id` (the run that made the change, or for agents the run that started the session), `agent_session_id`, `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes the on-behalf-of users. Events recorded before actors were tracked have no `channel`; they read as `user` when they had a `user_id`, even if a workflow or agent made them.
+- `list_case_events(workspace_id, case_id)` needs `case:read` and returns each event's `actor`: `actor_type` (`user`, `agent`, `external_agent`, `workflow`, `service_account`, `system`, or `unknown`), `actor_id`, `on_behalf_of_user_id`, and, where known, `wf_exec_id` (the run that made the change, or for agents the run that started the session), `agent_session_id`, `agent_preset_id`, `agent_preset_version_id` and `tool_call_id`. `users` includes the on-behalf-of users. Events recorded before actors were tracked read as `user` when they had a `user_id` (even if a workflow or agent made them), otherwise `unknown`.
 - Changes made through this MCP server are recorded as `external_agent` on behalf of the signed-in user, because an AI client usually chose the values.
 
 ## Sub-case tools

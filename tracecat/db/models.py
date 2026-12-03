@@ -87,7 +87,7 @@ from tracecat.cases.enums import (
     CaseVersionField,
     CaseViewVisibility,
 )
-from tracecat.change_sets.enums import ChangeActorType, ChangeChannel
+from tracecat.change_sets.enums import ChangeActorType
 from tracecat.forms.enums import FormStatus
 from tracecat.identifiers import (
     OrganizationID,
@@ -4388,19 +4388,6 @@ class ChangeSet(WorkspaceModel):
         UUID,
         nullable=True,
         doc="The person whose authority the change ran under, if any.",
-    )
-    channel: Mapped[ChangeChannel] = mapped_column(
-        String,
-        nullable=False,
-        doc="How the change reached Tracecat: ui, api, mcp, workflow_action, ...",
-    )
-    wf_id: Mapped[str | None] = mapped_column(
-        String,
-        nullable=True,
-        doc=(
-            "Workflow of the run behind the change: the run that made it for a "
-            "workflow actor, the run that started the session for an agent."
-        ),
     )
     wf_exec_id: Mapped[str | None] = mapped_column(
         String,

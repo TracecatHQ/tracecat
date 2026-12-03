@@ -16310,19 +16310,12 @@ export const $ChangeActorType = {
     "What made a change: the nearest thing that chose the new value.",
 } as const
 
-export const $ChangeChannel = {
-  type: "string",
-  enum: ["ui", "api", "mcp", "workflow_action", "agent_tool", "internal"],
-  title: "ChangeChannel",
-  description: "How a change reached Tracecat.",
-} as const
-
 export const $ChangeSetRead = {
   properties: {
     actor_type: {
       $ref: "#/components/schemas/ChangeActorType",
       description:
-        "What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked have no channel and read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.",
+        "What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.",
     },
     actor_id: {
       anyOf: [
@@ -16349,31 +16342,6 @@ export const $ChangeSetRead = {
       ],
       title: "On Behalf Of User Id",
       description: "The person whose authority the change ran under, if any.",
-    },
-    channel: {
-      anyOf: [
-        {
-          $ref: "#/components/schemas/ChangeChannel",
-        },
-        {
-          type: "null",
-        },
-      ],
-      description:
-        "How the change arrived. Null for changes recorded before actors were tracked.",
-    },
-    wf_id: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Wf Id",
-      description:
-        "Workflow of the run that made the change (workflow actors) or that started the agent session (agent actors).",
     },
     wf_exec_id: {
       anyOf: [

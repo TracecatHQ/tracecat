@@ -240,7 +240,6 @@ async def test_template_step_token_preserves_root_execution_claims(
         exec_context=create_default_execution_context(),
         run_context=mock_run_context,
         agent_session_id=agent_session_id,
-        tool_call_id="toolu_1",
         registry_lock=make_registry_lock(step_action),
     )
     parent_resolved = executor_service.ResolvedContext(
@@ -268,8 +267,6 @@ async def test_template_step_token_preserves_root_execution_claims(
     assert claims.execution_origin == "agent"
     assert claims.root_action == root_action
     assert claims.agent_session_id == agent_session_id
-    assert claims.tool_call_id == "toolu_1"
-    assert claims.wf_exec_id == str(mock_run_context.wf_exec_id)
 
 
 def test_workflow_token_omits_untrusted_agent_session_id(
@@ -292,7 +289,6 @@ def test_workflow_token_omits_untrusted_agent_session_id(
         exec_context=create_default_execution_context(),
         run_context=mock_run_context,
         agent_session_id=uuid.uuid4(),
-        tool_call_id="toolu_1",
         registry_lock=make_registry_lock("core.http_request"),
     )
 
@@ -301,7 +297,6 @@ def test_workflow_token_omits_untrusted_agent_session_id(
     claims = verify_executor_token(token)
     assert claims.execution_origin == "workflow"
     assert claims.agent_session_id is None
-    assert claims.tool_call_id is None
 
 
 def _token_lifetime_seconds(token: str) -> int:

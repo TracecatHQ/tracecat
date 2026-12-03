@@ -122,26 +122,23 @@ class CaseEventsService(BaseWorkspaceService):
             if actor.on_behalf_of_user_id is not None:
                 user_ids.add(actor.on_behalf_of_user_id)
             events.append(evt)
+        # Same query as auth.users.search_users, which can't be imported here
+        # without a cycle (auth.users -> organization -> cases.service).
+        users = (
+            (
+                await self.session.execute(
+                    select(User).where(User.__table__.c.id.in_(user_ids))
+                )
+            )
+            .scalars()
+            .all()
+            if user_ids
+            else []
+        )
         return CaseEventsWithUsers(
-            events=events, users=await self._read_users(user_ids)
+            events=events,
+            users=[UserRead.model_validate(u, from_attributes=True) for u in users],
         )
-
-    async def _read_users(self, user_ids: set[uuid.UUID]) -> list[UserRead]:
-        """Read the users events mention, in one query.
-
-        This repeats ``tracecat.auth.users.search_users`` on purpose: importing
-        that module here creates a cycle (auth.users -> organization ->
-        cases.service -> cases.events).
-        """
-        if not user_ids:
-            return []
-        result = await self.session.execute(
-            select(User).where(User.__table__.c.id.in_(user_ids))
-        )
-        return [
-            UserRead.model_validate(user, from_attributes=True)
-            for user in result.scalars().all()
-        ]
 
     async def create_event(
         self,

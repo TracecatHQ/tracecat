@@ -36,8 +36,6 @@ def upgrade() -> None:
         sa.Column("actor_type", sa.String(), nullable=False),
         sa.Column("actor_id", sa.UUID(), nullable=True),
         sa.Column("on_behalf_of_user_id", sa.UUID(), nullable=True),
-        sa.Column("channel", sa.String(), nullable=False),
-        sa.Column("wf_id", sa.String(), nullable=True),
         sa.Column("wf_exec_id", sa.String(), nullable=True),
         sa.Column("agent_session_id", sa.UUID(), nullable=True),
         sa.Column("agent_preset_id", sa.UUID(), nullable=True),

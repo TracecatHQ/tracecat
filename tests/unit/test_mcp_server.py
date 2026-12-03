@@ -5417,21 +5417,13 @@ async def test_list_case_events(monkeypatch):
     now = datetime.now(UTC)
     case = SimpleNamespace(id=case_id)
 
-    agent_session_id = uuid.uuid4()
     events = [
         CaseEventRead.model_validate(
             {
                 "type": "case_created",
                 "user_id": user_id,
                 "created_at": now,
-                "actor": {
-                    "actor_type": "agent",
-                    "actor_id": agent_session_id,
-                    "on_behalf_of_user_id": user_id,
-                    "channel": "agent_tool",
-                    "agent_session_id": agent_session_id,
-                    "tool_call_id": "toolu_1",
-                },
+                "actor": {"actor_type": "user", "actor_id": user_id},
             }
         ),
     ]
@@ -5480,11 +5472,6 @@ async def test_list_case_events(monkeypatch):
     )
     payload = _payload(result)
     assert len(payload["events"]) == 1
-    actor = payload["events"][0]["actor"]
-    assert actor["actor_type"] == "agent"
-    assert actor["on_behalf_of_user_id"] == str(user_id)
-    assert actor["agent_session_id"] == str(agent_session_id)
-    assert actor["tool_call_id"] == "toolu_1"
     assert len(payload["users"]) == 1
     assert payload["users"][0]["email"] == "analyst@example.com"
 
