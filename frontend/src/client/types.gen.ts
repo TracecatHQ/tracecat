@@ -3033,7 +3033,7 @@ export type CaseCreate = {
    */
   parent_id?: string | null
   /**
-   * Name of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.
+   * Ref of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.
    */
   case_type?: string | null
 }
@@ -4278,8 +4278,11 @@ export type CaseTypeCreate = {
   /**
    * Immutable slug used to create cases of this type.
    */
+  ref: string
+  /**
+   * Display name.
+   */
   name: string
-  title: string
   description?: string | null
   definition?: CaseTypeDefinition_Input
 }
@@ -4325,13 +4328,13 @@ export type CaseTypeDefinition_Output = {
 /**
  * Render a saved case type or an unsaved definition.
  *
- * Give exactly one of ``name`` or ``definition``.
+ * Give exactly one of ``ref`` or ``definition``.
  */
 export type CaseTypePreviewCreate = {
   /**
    * A saved case type to render.
    */
-  name?: string | null
+  ref?: string | null
   /**
    * Version of the saved type. Defaults to the latest.
    */
@@ -4366,8 +4369,8 @@ export type CaseTypeRead = {
    * Null for the default type.
    */
   id: string | null
+  ref: string
   name: string
-  title: string
   description?: string | null
   /**
    * The version this definition belongs to.
@@ -4392,8 +4395,8 @@ export type CaseTypeReadMinimal = {
    * Null for the default type.
    */
   id: string | null
+  ref: string
   name: string
-  title: string
   description?: string | null
   /**
    * Latest version; new cases are created with it.
@@ -4414,8 +4417,8 @@ export type CaseTypeRef = {
   /**
    * `default` for a case with no case type.
    */
+  ref: string
   name: string
-  title: string
   version: number
 }
 
@@ -4480,7 +4483,7 @@ export type CaseTypeTaskPreview = {
 }
 
 export type CaseTypeUpdate = {
-  title?: string | null
+  name?: string | null
   description?: string | null
   /**
    * A definition that differs from the latest version creates a new version. Existing cases keep the version they were created with.
@@ -19849,7 +19852,7 @@ export type CaseTypesCreateCaseTypePreviewData = {
 export type CaseTypesCreateCaseTypePreviewResponse = CaseTypePreviewRead
 
 export type CaseTypesGetCaseTypeData = {
-  name: string
+  ref: string
   version?: number | null
   workspaceId: string
 }
@@ -19857,7 +19860,7 @@ export type CaseTypesGetCaseTypeData = {
 export type CaseTypesGetCaseTypeResponse = CaseTypeRead
 
 export type CaseTypesUpdateCaseTypeData = {
-  name: string
+  ref: string
   requestBody: CaseTypeUpdate
   workspaceId: string
 }
@@ -19865,7 +19868,7 @@ export type CaseTypesUpdateCaseTypeData = {
 export type CaseTypesUpdateCaseTypeResponse = CaseTypeRead
 
 export type CaseTypesDeleteCaseTypeData = {
-  name: string
+  ref: string
   workspaceId: string
 }
 
@@ -27874,7 +27877,7 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/case-types/{name}": {
+  "/workspaces/{workspace_id}/case-types/{ref}": {
     get: {
       req: CaseTypesGetCaseTypeData
       res: {

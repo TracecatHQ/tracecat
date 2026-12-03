@@ -602,7 +602,7 @@ async def test_case_type_calls_use_client_internal_prefix_once(
     )
 
     case_id = str(uuid4())
-    await cases_client.preview_case_type(name="phishing", case_id=case_id)
+    await cases_client.preview_case_type(ref="phishing", case_id=case_id)
     mock_tracecat_client.post.assert_awaited_with(
-        "/case-types/previews", json={"name": "phishing", "case_id": case_id}
+        "/case-types/previews", json={"ref": "phishing", "case_id": case_id}
     )

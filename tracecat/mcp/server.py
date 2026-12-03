@@ -8753,7 +8753,7 @@ async def get_case(
         case_id: Case UUID.
 
     Returns JSON with full case details, including ``parent`` (set on
-    sub-cases), ``num_sub_cases`` and ``case_type`` (name, title and the
+    sub-cases), ``num_sub_cases`` and ``case_type`` (ref, name and the
     version the case was created with). A case with a case type only has the
     type's fields.
     """
@@ -8846,7 +8846,7 @@ async def create_case(
             case add-ons entitlement.
         parent_id: Optional UUID of a top-level case to create this case
             under as a sub-case.
-        case_type: Optional case type name from ``list_case_types``. The case
+        case_type: Optional case type ref from ``list_case_types``. The case
             gets the type's latest version and keeps it: only the type's
             fields can be set, and its tasks come from the type. Omit for the
             default type. Requires the case add-ons entitlement.
@@ -9824,7 +9824,7 @@ async def list_case_types(
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> Page[CaseTypeReadMinimal]:
-    """List the workspace's case types by name.
+    """List the workspace's case types by ref.
 
     A case type sets which custom fields a case has, the tables it always
     shows, and the tasks it is created with. The built-in ``default`` type
@@ -9832,11 +9832,11 @@ async def list_case_types(
 
     Args:
         workspace_id: The workspace ID.
-        search: Optional text matched against the type name and title.
+        search: Optional text matched against the type ref and name.
         limit: Page size.
         cursor: Cursor from a previous page.
 
-    Returns a page of case types with ``name``, ``title``, latest ``version``
+    Returns a page of case types with ``ref``, ``name``, latest ``version``
     and ``case_count``.
     """
 
@@ -9863,14 +9863,14 @@ async def list_case_types(
 @mcp.tool()
 async def get_case_type(
     workspace_id: uuid.UUID,
-    name: str,
+    ref: str,
     version: int | None = None,
 ) -> CaseTypeRead:
     """Get a case type version with the custom fields its cases can set.
 
     Args:
         workspace_id: The workspace ID.
-        name: Case type name from ``list_case_types``, or ``default`` for the
+        ref: Case type ref from ``list_case_types``, or ``default`` for the
             built-in type that allows every field.
         version: Optional version. Defaults to the latest.
 
@@ -9883,7 +9883,7 @@ async def get_case_type(
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.get_case_type(name, version)
+            return await svc.get_case_type(ref, version)
     except ToolError:
         raise
     except Exception as e:
@@ -9893,8 +9893,8 @@ async def get_case_type(
 @mcp.tool()
 async def create_case_type(
     workspace_id: uuid.UUID,
+    ref: str,
     name: str,
-    title: str,
     definition: CaseTypeDefinition,
     description: str | None = None,
 ) -> CaseTypeRead:
@@ -9909,9 +9909,9 @@ async def create_case_type(
 
     Args:
         workspace_id: The workspace ID.
-        name: Immutable slug, such as ``phishing``. Lowercase letters, digits
+        ref: Immutable slug, such as ``phishing``. Lowercase letters, digits
             and underscores.
-        title: Display title.
+        name: Display name.
         definition: ``fields`` (custom field IDs from ``list_case_fields``),
             ``tables`` (table names always shown on the case), ``task_groups``
             (each with ``title`` and ``tasks``) and ungrouped ``tasks``. A task
@@ -9926,7 +9926,7 @@ async def create_case_type(
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         params = CaseTypeCreate(
-            name=name, title=title, description=description, definition=definition
+            ref=ref, name=name, description=description, definition=definition
         )
         async with CaseTypesService.with_session(role=role) as svc:
             return await svc.create_case_type(params)
@@ -9939,8 +9939,8 @@ async def create_case_type(
 @mcp.tool()
 async def update_case_type(
     workspace_id: uuid.UUID,
-    name: str,
-    title: str | None = None,
+    ref: str,
+    name: str | None = None,
     description: str | None = None,
     definition: CaseTypeDefinition | None = None,
 ) -> CaseTypeRead:
@@ -9953,8 +9953,8 @@ async def update_case_type(
 
     Args:
         workspace_id: The workspace ID.
-        name: Case type name.
-        title: Optional new title.
+        ref: Case type ref.
+        name: Optional new display name.
         description: Optional new description.
         definition: Optional new definition, in the shape ``create_case_type``
             takes.
@@ -9965,14 +9965,14 @@ async def update_case_type(
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         update_kwargs: dict[str, Any] = {}
-        if title is not None:
-            update_kwargs["title"] = title
+        if name is not None:
+            update_kwargs["name"] = name
         if description is not None:
             update_kwargs["description"] = description
         if definition is not None:
             update_kwargs["definition"] = definition
         async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.update_case_type(name, CaseTypeUpdate(**update_kwargs))
+            return await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs))
     except ToolError:
         raise
     except Exception as e:
@@ -9982,20 +9982,20 @@ async def update_case_type(
 @mcp.tool()
 async def preview_case_type(
     workspace_id: uuid.UUID,
-    name: str | None = None,
+    ref: str | None = None,
     version: int | None = None,
     definition: CaseTypeDefinition | None = None,
     case_id: uuid.UUID | None = None,
 ) -> CaseTypePreviewRead:
     """Render a case type's task groups and tasks without saving anything.
 
-    Give exactly one of ``name`` (a saved type) or ``definition`` (an unsaved
+    Give exactly one of ``ref`` (a saved type) or ``definition`` (an unsaved
     one). Use it to test a definition before ``create_case_type`` or
     ``update_case_type``.
 
     Args:
         workspace_id: The workspace ID.
-        name: A saved case type to render.
+        ref: A saved case type to render.
         version: Optional version of the saved type. Defaults to the latest.
         definition: An unsaved definition to render.
         case_id: Optional case whose field and linked table values fill the
@@ -10013,7 +10013,7 @@ async def preview_case_type(
             case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
         params = CaseTypePreviewCreate(
-            name=name, version=version, definition=definition, case_id=case_id
+            ref=ref, version=version, definition=definition, case_id=case_id
         )
         async with CaseTypesService.with_session(role=role) as svc:
             return await svc.preview(params)

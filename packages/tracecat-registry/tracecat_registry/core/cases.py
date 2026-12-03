@@ -317,7 +317,7 @@ async def create_case(
     case_type: Annotated[
         str | None,
         Doc(
-            "Name of the case type to create the case with. The case gets the "
+            "Ref of the case type to create the case with. The case gets the "
             "type's latest version and keeps it: only the type's fields can be "
             "set and its tasks come from the type. Leave unset for the default "
             "type."
@@ -1651,13 +1651,13 @@ async def insert_row(
 @registry.register(
     default_title="List case types",
     display_group="Cases",
-    description="List the workspace's case types by name.",
+    description="List the workspace's case types by ref.",
     namespace="core.cases",
     required_entitlements=["case_addons"],
 )
 async def list_case_types(
     search: Annotated[
-        str | None, Doc("Text matched against the type name and title.")
+        str | None, Doc("Text matched against the type ref and name.")
     ] = None,
     limit: Annotated[int, Doc("Maximum number of case types to return.")] = 20,
     cursor: Annotated[str | None, Doc("`next_cursor` from a previous page.")] = None,
@@ -1678,15 +1678,15 @@ async def list_case_types(
     required_entitlements=["case_addons"],
 )
 async def get_case_type(
-    name: Annotated[
+    ref: Annotated[
         str,
-        Doc("The case type name, or `default` for the built-in default type."),
+        Doc("The case type ref, or `default` for the built-in default type."),
     ],
     version: Annotated[
         int | None, Doc("The version to read. Defaults to the latest.")
     ] = None,
 ) -> dict[str, Any]:
-    return await ctx.cases.aio.get_case_type(name, version=version)
+    return await ctx.cases.aio.get_case_type(ref, version=version)
 
 
 @registry.register(
@@ -1701,7 +1701,7 @@ async def get_case_type(
     required_entitlements=["case_addons"],
 )
 async def preview_case_type(
-    name: Annotated[
+    ref: Annotated[
         str | None, Doc("A saved case type to render. Give this or `definition`.")
     ] = None,
     version: Annotated[
@@ -1709,7 +1709,7 @@ async def preview_case_type(
     ] = None,
     definition: Annotated[
         dict[str, Any] | None,
-        Doc("An unsaved definition to render. Give this or `name`."),
+        Doc("An unsaved definition to render. Give this or `ref`."),
     ] = None,
     case_id: Annotated[
         str | None,
@@ -1721,5 +1721,5 @@ async def preview_case_type(
     ] = None,
 ) -> dict[str, Any]:
     return await ctx.cases.aio.preview_case_type(
-        name=name, version=version, definition=definition, case_id=case_id
+        ref=ref, version=version, definition=definition, case_id=case_id
     )

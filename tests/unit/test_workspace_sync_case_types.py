@@ -67,13 +67,13 @@ async def workspace_resources(session: AsyncSession, svc_role: Role) -> None:
 CASE_TYPE_SOURCE_ID = "3c1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a44"
 
 
-def _file(response_action_id: str, title: str = "Phishing") -> dict:
+def _file(response_action_id: str, name: str = "Phishing") -> dict:
     return {
         "version": 1,
         "type": "case_type",
         "id": CASE_TYPE_SOURCE_ID,
-        "name": "phishing",
-        "title": title,
+        "ref": "phishing",
+        "name": name,
         "fields": ["sender_domain"],
         "tables": ["iocs"],
         "task_groups": [
@@ -94,7 +94,7 @@ def _file(response_action_id: str, title: str = "Phishing") -> dict:
 
 
 def test_spec_rejects_unsafe_expressions_and_unknown_keys() -> None:
-    base = {"id": CASE_TYPE_SOURCE_ID, "name": "phishing", "title": "Phishing"}
+    base = {"id": CASE_TYPE_SOURCE_ID, "ref": "phishing", "name": "Phishing"}
     assert CaseTypeResourceSpec.model_validate(base).definition() == (
         CaseTypeDefinition()
     )
@@ -102,7 +102,7 @@ def test_spec_rejects_unsafe_expressions_and_unknown_keys() -> None:
         {"tasks": [{"title": "${{ FN.now() }}"}]},
         {"tasks": [{"title": "${{ case.fields.not_listed }}"}]},
         {"tasks": [{"title": "Run", "workflow_alias": "isolate"}]},
-        {"name": "Not A Slug"},
+        {"ref": "Not A Slug"},
         {"id": "phishing"},
     ):
         with pytest.raises(ValidationError):
@@ -125,8 +125,8 @@ async def test_projection_writes_the_latest_version(
     expected = _file(str(response_action.id))
     await CaseTypesService(session=session, role=svc_role).create_case_type(
         CaseTypeCreate(
-            name="phishing",
-            title="Phishing",
+            ref="phishing",
+            name="Phishing",
             definition=CaseTypeDefinition.model_validate(
                 {
                     key: expected[key]
@@ -150,10 +150,10 @@ async def test_projection_writes_the_latest_version(
     }
     assert set(files) == {f"{CASE_TYPE_ROOT}/phishing.yml"}
     written = files[f"{CASE_TYPE_ROOT}/phishing.yml"]
-    assert written["name"] == "phishing"
+    assert written["ref"] == "phishing"
     # The Git id of a case type that was never synced is its row id
     case_type_id = await session.scalar(
-        select(CaseType.id).where(CaseType.name == "phishing")
+        select(CaseType.id).where(CaseType.ref == "phishing")
     )
     assert written["id"] == str(case_type_id)
     assert written["fields"] == ["sender_domain"]
@@ -203,9 +203,9 @@ async def test_import_creates_then_versions_only_on_a_changed_definition(
     assert imported.source_id == CASE_TYPE_SOURCE_ID
     assert await versions() == [1]
 
-    # The same definition with a new title is not a new version
+    # The same definition with a new name is not a new version
     retitled = CaseTypeResourceSpec.model_validate(
-        _file(str(response_action.id), title="Phishing email")
+        _file(str(response_action.id), name="Phishing email")
     )
     await adapter.import_specs(
         sync, WorkspaceSpec(case_types={CASE_TYPE_SOURCE_ID: retitled})
@@ -214,7 +214,7 @@ async def test_import_creates_then_versions_only_on_a_changed_definition(
     case_type = await session.scalar(
         select(CaseType).where(CaseType.id == imported.local_id)
     )
-    assert case_type is not None and case_type.title == "Phishing email"
+    assert case_type is not None and case_type.name == "Phishing email"
 
     changed = _file(str(response_action.id))
     changed["tasks"] = []
@@ -262,14 +262,14 @@ async def test_pull_preview_shows_a_same_named_case_type_as_modified(
 ) -> None:
     # A local case type that was never synced, so its Git id is its row id
     await CaseTypesService(session=session, role=svc_role).create_case_type(
-        CaseTypeCreate(name="phishing", title="Phishing")
+        CaseTypeCreate(ref="phishing", name="Phishing")
     )
     service = WorkspaceSyncService(session=session, role=svc_role)
     snapshot, diagnostics = await service.parse_files(
         {
             MANIFEST_FILENAME: canonical_json_text(WorkspaceManifest()),
             f"{CASE_TYPE_ROOT}/phishing.yml": yaml.safe_dump(
-                _file(str(response_action.id), title="Retitled")
+                _file(str(response_action.id), name="Retitled")
             ),
         },
         commit_sha="a" * 40,
@@ -281,4 +281,4 @@ async def test_pull_preview_shows_a_same_named_case_type_as_modified(
     (diff,) = [d for d in diffs if d.resource_type == CaseTypeAdapter.resource_type]
     assert diff.source_id == CASE_TYPE_SOURCE_ID
     assert diff.change_type == "modified"
-    assert "-title: Phishing" in diff.diff
+    assert "-name: Phishing" in diff.diff

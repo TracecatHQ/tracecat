@@ -24,7 +24,7 @@ from tracecat.case_types.expressions import (
 )
 from tracecat.case_types.references import MAX_REFERENCED_BY, CaseTypeErrorCode
 from tracecat.case_types.schemas import (
-    DEFAULT_CASE_TYPE_NAME,
+    DEFAULT_CASE_TYPE_REF,
     CaseTypeCreate,
     CaseTypeDefinition,
     CaseTypePreviewCreate,
@@ -379,8 +379,8 @@ class CaseTypesService(BaseWorkspaceService):
         case_type = pinned.case_type
         return CaseTypeRead(
             id=case_type.id,
+            ref=case_type.ref,
             name=case_type.name,
-            title=case_type.title,
             description=case_type.description,
             version=pinned.version.version,
             latest_version=case_type.latest_version,
@@ -394,8 +394,8 @@ class CaseTypesService(BaseWorkspaceService):
         fields = await self._field_definitions()
         return CaseTypeRead(
             id=None,
+            ref=DEFAULT_CASE_TYPE.ref,
             name=DEFAULT_CASE_TYPE.name,
-            title=DEFAULT_CASE_TYPE.title,
             description="Every custom field, no predefined tasks.",
             version=DEFAULT_CASE_TYPE.version,
             latest_version=DEFAULT_CASE_TYPE.version,
@@ -410,21 +410,21 @@ class CaseTypesService(BaseWorkspaceService):
     async def list_case_types(
         self, *, page: PageParams, search: str | None = None
     ) -> Page[CaseTypeReadMinimal]:
-        """List the workspace's case types by name. The default type is not listed."""
+        """List the workspace's case types by ref. The default type is not listed."""
         statement = select(CaseType).where(CaseType.workspace_id == self.workspace_id)
         if search and (term := search.strip()):
             pattern = f"%{term}%"
             statement = statement.where(
                 sa.or_(
+                    CaseType.ref.ilike(pattern, escape="\\"),
                     CaseType.name.ilike(pattern, escape="\\"),
-                    CaseType.title.ilike(pattern, escape="\\"),
                 )
             )
         rows = await paginate(
             self.session,
             statement,
             page=page,
-            order_by=(CaseType.name.asc(), CaseType.id.asc()),
+            order_by=(CaseType.ref.asc(), CaseType.id.asc()),
         )
         counts: dict[uuid.UUID, int] = {}
         if rows.items:
@@ -448,8 +448,8 @@ class CaseTypesService(BaseWorkspaceService):
             items=[
                 CaseTypeReadMinimal(
                     id=case_type.id,
+                    ref=case_type.ref,
                     name=case_type.name,
-                    title=case_type.title,
                     description=case_type.description,
                     version=case_type.latest_version,
                     case_count=counts.get(case_type.id, 0),
@@ -463,9 +463,7 @@ class CaseTypesService(BaseWorkspaceService):
         )
 
     @require_scope("case:read")
-    async def get_case_type(
-        self, name: str, version: int | None = None
-    ) -> CaseTypeRead:
+    async def get_case_type(self, ref: str, version: int | None = None) -> CaseTypeRead:
         """Read a case type version with the field definitions it allows.
 
         ``default`` reads the built-in default type, which allows every field.
@@ -473,11 +471,11 @@ class CaseTypesService(BaseWorkspaceService):
         Raises:
             TracecatNotFoundError: If the type or version does not exist.
         """
-        if name == DEFAULT_CASE_TYPE_NAME:
+        if ref == DEFAULT_CASE_TYPE_REF:
             return await self._read_default()
         await self.require_entitlement(Entitlement.CASE_ADDONS)
         return await self._to_read(
-            await get_case_type_version(self.session, self.workspace_id, name, version)
+            await get_case_type_version(self.session, self.workspace_id, ref, version)
         )
 
     async def add_case_type(self, params: CaseTypeCreate) -> PinnedCaseType:
@@ -485,21 +483,21 @@ class CaseTypesService(BaseWorkspaceService):
 
         Raises:
             TracecatValidationError: If the definition names something missing.
-            TracecatConflictError: If the name is taken.
+            TracecatConflictError: If the ref is taken.
         """
         await self._validate(params.definition)
         taken = await self.session.scalar(
             select(CaseType.id).where(
                 CaseType.workspace_id == self.workspace_id,
-                CaseType.name == params.name,
+                CaseType.ref == params.ref,
             )
         )
         if taken is not None:
-            raise TracecatConflictError(f"Case type '{params.name}' already exists")
+            raise TracecatConflictError(f"Case type '{params.ref}' already exists")
         case_type = CaseType(
             workspace_id=self.workspace_id,
+            ref=params.ref,
             name=params.name,
-            title=params.title,
             description=params.description,
             latest_version=1,
         )
@@ -518,7 +516,7 @@ class CaseTypesService(BaseWorkspaceService):
         )
 
     async def change_case_type(
-        self, name: str, params: CaseTypeUpdate
+        self, ref: str, params: CaseTypeUpdate
     ) -> PinnedCaseType:
         """Change a case type without committing.
 
@@ -530,17 +528,17 @@ class CaseTypesService(BaseWorkspaceService):
         """
         case_type = await self.session.scalar(
             select(CaseType)
-            .where(CaseType.workspace_id == self.workspace_id, CaseType.name == name)
+            .where(CaseType.workspace_id == self.workspace_id, CaseType.ref == ref)
             .with_for_update()
         )
         if case_type is None:
-            raise TracecatNotFoundError(f"Case type '{name}' not found")
-        if "title" in params.model_fields_set and params.title is not None:
-            case_type.title = params.title
+            raise TracecatNotFoundError(f"Case type '{ref}' not found")
+        if "name" in params.model_fields_set and params.name is not None:
+            case_type.name = params.name
         if "description" in params.model_fields_set:
             case_type.description = params.description
         if params.definition is not None:
-            latest = await get_case_type_version(self.session, self.workspace_id, name)
+            latest = await get_case_type_version(self.session, self.workspace_id, ref)
             if params.definition != latest.definition:
                 await self._validate(params.definition)
                 case_type.latest_version += 1
@@ -553,7 +551,7 @@ class CaseTypesService(BaseWorkspaceService):
                     )
                 )
         await self.session.flush()
-        return await get_case_type_version(self.session, self.workspace_id, name)
+        return await get_case_type_version(self.session, self.workspace_id, ref)
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:create")
@@ -562,36 +560,36 @@ class CaseTypesService(BaseWorkspaceService):
 
         Raises:
             TracecatValidationError: If the definition names something missing.
-            TracecatConflictError: If the name is taken.
+            TracecatConflictError: If the ref is taken.
         """
         try:
             pinned = await self.add_case_type(params)
             await self.session.commit()
         except IntegrityError as e:
-            # A concurrent create took the name
+            # A concurrent create took the ref
             await self.session.rollback()
             raise TracecatConflictError(
-                f"Case type '{params.name}' already exists"
+                f"Case type '{params.ref}' already exists"
             ) from e
         await self.session.refresh(pinned.case_type)
         return await self._to_read(pinned)
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:update")
-    async def update_case_type(self, name: str, params: CaseTypeUpdate) -> CaseTypeRead:
+    async def update_case_type(self, ref: str, params: CaseTypeUpdate) -> CaseTypeRead:
         """Update a case type; a changed definition becomes a new version.
 
         Existing cases keep the version they were created with.
         """
-        await self.change_case_type(name, params)
+        await self.change_case_type(ref, params)
         await self.session.commit()
         return await self._to_read(
-            await get_case_type_version(self.session, self.workspace_id, name)
+            await get_case_type_version(self.session, self.workspace_id, ref)
         )
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:delete")
-    async def delete_case_type(self, name: str) -> None:
+    async def delete_case_type(self, ref: str) -> None:
         """Delete a case type that no case uses.
 
         Raises:
@@ -599,11 +597,11 @@ class CaseTypesService(BaseWorkspaceService):
         """
         case_type = await self.session.scalar(
             select(CaseType)
-            .where(CaseType.workspace_id == self.workspace_id, CaseType.name == name)
+            .where(CaseType.workspace_id == self.workspace_id, CaseType.ref == ref)
             .with_for_update()
         )
         if case_type is None:
-            raise TracecatNotFoundError(f"Case type '{name}' not found")
+            raise TracecatNotFoundError(f"Case type '{ref}' not found")
         case_ids = (
             await self.session.scalars(
                 select(Case.id)
@@ -614,7 +612,7 @@ class CaseTypesService(BaseWorkspaceService):
         ).all()
         if case_ids:
             raise TracecatConflictError(
-                f"Case type '{name}' is used by cases",
+                f"Case type '{ref}' is used by cases",
                 detail={
                     "code": CaseTypeErrorCode.IN_USE.value,
                     "referenced_by": [str(case_id) for case_id in case_ids],
@@ -637,10 +635,10 @@ class CaseTypesService(BaseWorkspaceService):
         if params.definition is not None:
             definition = params.definition
         else:
-            assert params.name is not None  # enforced by CaseTypePreviewCreate
+            assert params.ref is not None  # enforced by CaseTypePreviewCreate
             definition = (
                 await get_case_type_version(
-                    self.session, self.workspace_id, params.name, params.version
+                    self.session, self.workspace_id, params.ref, params.version
                 )
             ).definition
 

@@ -59,14 +59,14 @@ async def create_case_type_preview(
     return await run_service_call(CaseTypesService(session, role).preview(params))
 
 
-@router.get("/{name}")
+@router.get("/{ref}")
 async def get_case_type(
     *,
     role: ExecutorWorkspaceRole,
     session: AsyncDBSession,
-    name: str,
+    ref: str,
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> CaseTypeRead:
     return await run_service_call(
-        CaseTypesService(session, role).get_case_type(name, version)
+        CaseTypesService(session, role).get_case_type(ref, version)
     )

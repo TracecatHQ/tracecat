@@ -509,12 +509,12 @@ class _CasesAsync:
         cursor: str | None = ...,
     ) -> dict[str, Any]: ...
     async def get_case_type(
-        self, name: str, *, version: int | None = ...
+        self, ref: str, *, version: int | None = ...
     ) -> dict[str, Any]: ...
     async def preview_case_type(
         self,
         *,
-        name: str | None = ...,
+        ref: str | None = ...,
         version: int | None = ...,
         definition: dict[str, Any] | None = ...,
         case_id: str | None = ...,
@@ -908,12 +908,12 @@ class _Cases:
         cursor: str | None = ...,
     ) -> dict[str, Any]: ...
     def get_case_type(
-        self, name: str, *, version: int | None = ...
+        self, ref: str, *, version: int | None = ...
     ) -> dict[str, Any]: ...
     def preview_case_type(
         self,
         *,
-        name: str | None = ...,
+        ref: str | None = ...,
         version: int | None = ...,
         definition: dict[str, Any] | None = ...,
         case_id: str | None = ...,

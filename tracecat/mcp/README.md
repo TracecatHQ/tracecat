@@ -379,10 +379,10 @@ Notes:
 A case type sets which custom fields a case has, the tables it always shows, and the tasks and task groups it is created with. Requires the `case_addons` entitlement. A case with no type is the built-in `default` type: every custom field, no tasks.
 
 - `list_case_types(workspace_id, search=None, limit=20, cursor=None)`
-- `get_case_type(workspace_id, name, version=None)` returns the `definition` and `eligible_fields`, the definitions of the custom fields a case of this type accepts; `name="default"` returns every field
-- `create_case_type(workspace_id, name, title, definition, description=None)` creates version 1; `definition` holds `fields`, `tables`, `task_groups` and `tasks`, and a task holds `title`, `description`, `priority`, `response_action` (a response action ID) and static `args`
-- `update_case_type(workspace_id, name, title=None, description=None, definition=None)` saves a new version when `definition` differs; existing cases keep the version they were created with
-- `preview_case_type(workspace_id, name=None, version=None, definition=None, case_id=None)` renders a saved type or an unsaved definition without saving; with `case_id` it uses that case's values, otherwise each expression renders as a `{name}` placeholder; `problems` lists fields, tables and response actions that do not exist
+- `get_case_type(workspace_id, ref, version=None)` returns the `definition` and `eligible_fields`, the definitions of the custom fields a case of this type accepts; `ref="default"` returns every field
+- `create_case_type(workspace_id, ref, name, definition, description=None)` creates version 1; `definition` holds `fields`, `tables`, `task_groups` and `tasks`, and a task holds `title`, `description`, `priority`, `response_action` (a response action ID) and static `args`
+- `update_case_type(workspace_id, ref, name=None, description=None, definition=None)` saves a new version when `definition` differs; existing cases keep the version they were created with
+- `preview_case_type(workspace_id, ref=None, version=None, definition=None, case_id=None)` renders a saved type or an unsaved definition without saving; with `case_id` it uses that case's values, otherwise each expression renders as a `{name}` placeholder; `problems` lists fields, tables and response actions that do not exist
 - `create_case(..., case_type=None)` creates a case of a type; the type cannot be changed afterwards
 
 Task and task group titles accept `${{ case.fields.<field> }}`. Task descriptions also accept `${{ case.tables.<table> }}`, rendered as a Markdown table of the case's linked rows. Nothing else is allowed inside `${{ }}`. Task text is rendered from the case's current values on every read.

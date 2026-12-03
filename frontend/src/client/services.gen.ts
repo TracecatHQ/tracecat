@@ -8610,7 +8610,7 @@ export const caseTypesCreateCaseTypePreview = (
  *
  * `default` returns the built-in default type, which allows every field.
  * @param data The data for the request.
- * @param data.name
+ * @param data.ref
  * @param data.workspaceId
  * @param data.version
  * @returns CaseTypeRead Successful Response
@@ -8621,9 +8621,9 @@ export const caseTypesGetCaseType = (
 ): CancelablePromise<CaseTypesGetCaseTypeResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/case-types/{name}",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
     path: {
-      name: data.name,
+      ref: data.ref,
       workspace_id: data.workspaceId,
     },
     query: {
@@ -8641,7 +8641,7 @@ export const caseTypesGetCaseType = (
  *
  * Cases keep the version they were created with.
  * @param data The data for the request.
- * @param data.name
+ * @param data.ref
  * @param data.workspaceId
  * @param data.requestBody
  * @returns CaseTypeRead Successful Response
@@ -8652,9 +8652,9 @@ export const caseTypesUpdateCaseType = (
 ): CancelablePromise<CaseTypesUpdateCaseTypeResponse> => {
   return __request(OpenAPI, {
     method: "PATCH",
-    url: "/workspaces/{workspace_id}/case-types/{name}",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
     path: {
-      name: data.name,
+      ref: data.ref,
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,
@@ -8669,7 +8669,7 @@ export const caseTypesUpdateCaseType = (
  * Delete Case Type
  * Delete a case type. Fails with 409 while any case has the type.
  * @param data The data for the request.
- * @param data.name
+ * @param data.ref
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
@@ -8679,9 +8679,9 @@ export const caseTypesDeleteCaseType = (
 ): CancelablePromise<CaseTypesDeleteCaseTypeResponse> => {
   return __request(OpenAPI, {
     method: "DELETE",
-    url: "/workspaces/{workspace_id}/case-types/{name}",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
     path: {
-      name: data.name,
+      ref: data.ref,
       workspace_id: data.workspaceId,
     },
     errors: {

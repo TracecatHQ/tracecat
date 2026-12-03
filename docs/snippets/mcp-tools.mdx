@@ -510,7 +510,7 @@
 </ResponseField>
 
 <ResponseField name="list_case_types" type="tool">
-  List the workspace's case types by name.
+  List the workspace's case types by ref.
 
   A case type sets which custom fields a case has, the tables it always shows, and the tasks it is created with. The built-in ``default`` type (every field, no tasks) is not listed.
 </ResponseField>
@@ -534,7 +534,7 @@
 <ResponseField name="preview_case_type" type="tool">
   Render a case type's task groups and tasks without saving anything.
 
-  Give exactly one of ``name`` (a saved type) or ``definition`` (an unsaved one). Use it to test a definition before ``create_case_type`` or ``update_case_type``.
+  Give exactly one of ``ref`` (a saved type) or ``definition`` (an unsaved one). Use it to test a definition before ``create_case_type`` or ``update_case_type``.
 </ResponseField>
 
 <ResponseField name="list_response_actions" type="tool">

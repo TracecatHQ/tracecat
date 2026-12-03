@@ -853,7 +853,7 @@ class CasesClient:
         limit: int = 20,
         cursor: str | None = None,
     ) -> dict[str, Any]:
-        """List the workspace's case types by name, as a cursor page."""
+        """List the workspace's case types by ref, as a cursor page."""
         params: dict[str, Any] = {"limit": limit}
         if search is not None:
             params["search"] = search
@@ -862,24 +862,24 @@ class CasesClient:
         return await self._client.get("/case-types", params=params)
 
     async def get_case_type(
-        self, name: str, *, version: int | None = None
+        self, ref: str, *, version: int | None = None
     ) -> dict[str, Any]:
         """Get a case type version with the fields its cases can set."""
         params = {"version": version} if version is not None else {}
-        return await self._client.get(f"/case-types/{name}", params=params)
+        return await self._client.get(f"/case-types/{ref}", params=params)
 
     async def preview_case_type(
         self,
         *,
-        name: str | None = None,
+        ref: str | None = None,
         version: int | None = None,
         definition: dict[str, Any] | None = None,
         case_id: str | None = None,
     ) -> dict[str, Any]:
         """Render a saved case type or an unsaved definition without saving."""
         data: dict[str, Any] = {}
-        if name is not None:
-            data["name"] = name
+        if ref is not None:
+            data["ref"] = ref
         if version is not None:
             data["version"] = version
         if definition is not None:

@@ -10662,7 +10662,7 @@ export const $CaseCreate = {
       ],
       title: "Case Type",
       description:
-        "Name of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.",
+        "Ref of the case type to create the case with. The case gets the type's latest version and keeps it. Omit or `default` for the default type.",
     },
   },
   type: "object",
@@ -13676,8 +13676,8 @@ export const $CaseRead = {
       description:
         "The case's type, pinned to the version it was created with.",
       default: {
-        name: "default",
-        title: "Default",
+        ref: "default",
+        name: "Default",
         version: 1,
       },
     },
@@ -15255,17 +15255,18 @@ export const $CaseTriggerUpdate = {
 
 export const $CaseTypeCreate = {
   properties: {
-    name: {
+    ref: {
       type: "string",
       pattern: "^[a-z][a-z0-9_]{0,63}$",
-      title: "Name",
+      title: "Ref",
       description: "Immutable slug used to create cases of this type.",
     },
-    title: {
+    name: {
       type: "string",
       maxLength: 255,
       minLength: 1,
-      title: "Title",
+      title: "Name",
+      description: "Display name.",
     },
     description: {
       anyOf: [
@@ -15284,7 +15285,7 @@ export const $CaseTypeCreate = {
     },
   },
   type: "object",
-  required: ["name", "title"],
+  required: ["ref", "name"],
   title: "CaseTypeCreate",
 } as const
 
@@ -15378,7 +15379,7 @@ export const $CaseTypeDefinition_Output = {
 
 export const $CaseTypePreviewCreate = {
   properties: {
-    name: {
+    ref: {
       anyOf: [
         {
           type: "string",
@@ -15387,7 +15388,7 @@ export const $CaseTypePreviewCreate = {
           type: "null",
         },
       ],
-      title: "Name",
+      title: "Ref",
       description: "A saved case type to render.",
     },
     version: {
@@ -15432,7 +15433,7 @@ export const $CaseTypePreviewCreate = {
   title: "CaseTypePreviewCreate",
   description: `Render a saved case type or an unsaved definition.
 
-Give exactly one of \`\`name\`\` or \`\`definition\`\`.`,
+Give exactly one of \`\`ref\`\` or \`\`definition\`\`.`,
 } as const
 
 export const $CaseTypePreviewRead = {
@@ -15507,13 +15508,13 @@ export const $CaseTypeRead = {
       title: "Id",
       description: "Null for the default type.",
     },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
     name: {
       type: "string",
       title: "Name",
-    },
-    title: {
-      type: "string",
-      title: "Title",
     },
     description: {
       anyOf: [
@@ -15587,8 +15588,8 @@ export const $CaseTypeRead = {
   type: "object",
   required: [
     "id",
+    "ref",
     "name",
-    "title",
     "version",
     "latest_version",
     "definition",
@@ -15614,13 +15615,13 @@ export const $CaseTypeReadMinimal = {
       title: "Id",
       description: "Null for the default type.",
     },
+    ref: {
+      type: "string",
+      title: "Ref",
+    },
     name: {
       type: "string",
       title: "Name",
-    },
-    title: {
-      type: "string",
-      title: "Title",
     },
     description: {
       anyOf: [
@@ -15676,20 +15677,20 @@ export const $CaseTypeReadMinimal = {
     },
   },
   type: "object",
-  required: ["id", "name", "title", "version"],
+  required: ["id", "ref", "name", "version"],
   title: "CaseTypeReadMinimal",
 } as const
 
 export const $CaseTypeRef = {
   properties: {
+    ref: {
+      type: "string",
+      title: "Ref",
+      description: `\`default\` for a case with no case type.`,
+    },
     name: {
       type: "string",
       title: "Name",
-      description: `\`default\` for a case with no case type.`,
-    },
-    title: {
-      type: "string",
-      title: "Title",
     },
     version: {
       type: "integer",
@@ -15697,7 +15698,7 @@ export const $CaseTypeRef = {
     },
   },
   type: "object",
-  required: ["name", "title", "version"],
+  required: ["ref", "name", "version"],
   title: "CaseTypeRef",
   description: "The type of a case.",
 } as const
@@ -15872,7 +15873,7 @@ export const $CaseTypeTaskPreview = {
 
 export const $CaseTypeUpdate = {
   properties: {
-    title: {
+    name: {
       anyOf: [
         {
           type: "string",
@@ -15883,7 +15884,7 @@ export const $CaseTypeUpdate = {
           type: "null",
         },
       ],
-      title: "Title",
+      title: "Name",
     },
     description: {
       anyOf: [

@@ -45,11 +45,11 @@ async def ensure_not_referenced(
     gone.
 
     Raises:
-        TracecatConflictError: With the names of the case types in ``detail``.
+        TracecatConflictError: With the refs of the case types in ``detail``.
     """
     names = (
         await session.scalars(
-            select(CaseType.name)
+            select(CaseType.ref)
             .join(
                 CaseTypeVersion,
                 sa.and_(
@@ -61,7 +61,7 @@ async def ensure_not_referenced(
                 CaseType.workspace_id == workspace_id,
                 CaseTypeVersion.definition.contains({kind.value: [name]}),
             )
-            .order_by(CaseType.name)
+            .order_by(CaseType.ref)
             .limit(MAX_REFERENCED_BY)
         )
     ).all()
@@ -79,13 +79,13 @@ async def ensure_not_referenced(
 async def response_action_case_types(
     session: AsyncSession, workspace_id: uuid.UUID, response_action_id: uuid.UUID
 ) -> list[str]:
-    """Names of the case types whose latest version runs a response action."""
+    """Refs of the case types whose latest version runs a response action."""
     target = str(response_action_id)
     task = {"response_action": target}
     return list(
         (
             await session.scalars(
-                select(CaseType.name)
+                select(CaseType.ref)
                 .join(
                     CaseTypeVersion,
                     sa.and_(
@@ -102,7 +102,7 @@ async def response_action_case_types(
                         ),
                     ),
                 )
-                .order_by(CaseType.name)
+                .order_by(CaseType.ref)
                 .limit(MAX_REFERENCED_BY)
             )
         ).all()

@@ -61,7 +61,7 @@ async def read_case_type_ref(session: AsyncSession, case: Case) -> CaseTypeRef:
         return DEFAULT_CASE_TYPE
     row = (
         await session.execute(
-            select(CaseType.name, CaseType.title, CaseTypeVersion.version)
+            select(CaseType.ref, CaseType.name, CaseTypeVersion.version)
             .join(CaseTypeVersion, CaseTypeVersion.case_type_id == CaseType.id)
             .where(
                 CaseTypeVersion.workspace_id == case.workspace_id,
@@ -69,16 +69,16 @@ async def read_case_type_ref(session: AsyncSession, case: Case) -> CaseTypeRef:
             )
         )
     ).one()
-    return CaseTypeRef(name=row[0], title=row[1], version=row[2])
+    return CaseTypeRef(ref=row[0], name=row[1], version=row[2])
 
 
 async def get_case_type_version(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    name: str,
+    ref: str,
     version: int | None = None,
 ) -> PinnedCaseType:
-    """Load a case type by name at ``version``, or at its latest version."""
+    """Load a case type by ref at ``version``, or at its latest version."""
     wanted = CaseType.latest_version if version is None else sa.literal(version)
     row = (
         await session.execute(
@@ -86,12 +86,12 @@ async def get_case_type_version(
             .join(CaseTypeVersion, CaseTypeVersion.case_type_id == CaseType.id)
             .where(
                 CaseType.workspace_id == workspace_id,
-                CaseType.name == name,
+                CaseType.ref == ref,
                 CaseTypeVersion.version == wanted,
             )
         )
     ).first()
     if row is None:
         suffix = "" if version is None else f" version {version}"
-        raise TracecatNotFoundError(f"Case type '{name}'{suffix} not found")
+        raise TracecatNotFoundError(f"Case type '{ref}'{suffix} not found")
     return _pinned(row[0], row[1])

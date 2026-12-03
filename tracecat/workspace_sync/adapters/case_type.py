@@ -57,8 +57,9 @@ class CaseTypeAdapter(FlatManifestAdapter):
     update_scope = "case:update"
     required_entitlements = frozenset({Entitlement.CASE_ADDONS})
     root = CASE_TYPE_ROOT
-    import_identity_attrs = ("name",)
-    import_identity_noun = "name"
+    path_name_attr = "ref"
+    import_identity_attrs = ("ref",)
+    import_identity_noun = "ref"
     adopts_by_import_identity = True
 
     async def project(
@@ -74,7 +75,7 @@ class CaseTypeAdapter(FlatManifestAdapter):
                     & (CaseTypeVersion.version == CaseType.latest_version),
                 )
                 .where(CaseType.workspace_id == workspace_service.workspace_id)
-                .order_by(CaseType.name.asc(), CaseType.id.asc())
+                .order_by(CaseType.ref.asc(), CaseType.id.asc())
             )
         ).tuples()
         mapped = await self.source_ids_by_local_id(workspace_service)
@@ -96,8 +97,8 @@ class CaseTypeAdapter(FlatManifestAdapter):
             source_id = mapped.get(case_type.id) or str(case_type.id)
             specs[source_id] = CaseTypeResourceSpec(
                 id=source_id,
+                ref=case_type.ref,
                 name=case_type.name,
-                title=case_type.title,
                 description=case_type.description,
                 fields=definition.fields,
                 tables=definition.tables,
@@ -163,7 +164,7 @@ class CaseTypeAdapter(FlatManifestAdapter):
             diagnostics.append(
                 PullDiagnostic(
                     workflow_path=self.path_in(paths, source_id),
-                    workflow_title=case_type.name,
+                    workflow_title=case_type.ref,
                     error_type="dependency",
                     message=(
                         f"Case type references {', '.join(missing)} found in "
@@ -191,7 +192,7 @@ class CaseTypeAdapter(FlatManifestAdapter):
                 local_id = await _local_response_action_id(workspace_service, action_id)
                 if local_id is None:
                     raise TracecatValidationError(
-                        f"Case type {spec.name!r} references response action "
+                        f"Case type {spec.ref!r} references response action "
                         f"{str(action_id)!r}, which does not exist in this workspace"
                     )
                 local_actions[action_id] = local_id
@@ -207,31 +208,31 @@ class CaseTypeAdapter(FlatManifestAdapter):
                     CaseType.id == uuid.UUID(source_id),
                 )
             )
-            if mapped is not None and mapped.name != spec.name:
+            if mapped is not None and mapped.ref != spec.ref:
                 raise TracecatValidationError(
-                    f"Case type {mapped.name!r} cannot be renamed to {spec.name!r}: "
-                    "a case type's name does not change"
+                    f"Case type {mapped.ref!r} cannot change its ref to {spec.ref!r}: "
+                    "a case type's ref does not change"
                 )
             existing_id = await session.scalar(
                 select(CaseType.id).where(
                     CaseType.workspace_id == workspace_service.workspace_id,
-                    CaseType.name == spec.name,
+                    CaseType.ref == spec.ref,
                 )
             )
             if existing_id is None:
                 pinned = await service.add_case_type(
                     CaseTypeCreate(
+                        ref=spec.ref,
                         name=spec.name,
-                        title=spec.title,
                         description=spec.description,
                         definition=definition,
                     )
                 )
             else:
                 pinned = await service.change_case_type(
-                    spec.name,
+                    spec.ref,
                     CaseTypeUpdate(
-                        title=spec.title,
+                        name=spec.name,
                         description=spec.description,
                         definition=definition,
                     ),

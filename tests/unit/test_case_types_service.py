@@ -165,8 +165,8 @@ async def phishing(
 ) -> None:
     await service.create_case_type(
         CaseTypeCreate(
-            name="phishing",
-            title="Phishing",
+            ref="phishing",
+            name="Phishing",
             definition=_definition(response_action.id),
         )
     )
@@ -202,8 +202,8 @@ async def test_create_rejects_references_missing_from_the_workspace(
     with pytest.raises(TracecatValidationError) as exc_info:
         await service.create_case_type(
             CaseTypeCreate(
-                name="broken",
-                title="Broken",
+                ref="broken",
+                name="Broken",
                 definition=CaseTypeDefinition(
                     fields=["nope"],
                     tables=["missing"],
@@ -230,13 +230,13 @@ async def test_versions_are_immutable_and_cases_keep_theirs(
         "reporter_email",
     ]
     with pytest.raises(TracecatConflictError):
-        await service.create_case_type(CaseTypeCreate(name="phishing", title="Again"))
+        await service.create_case_type(CaseTypeCreate(ref="phishing", name="Again"))
 
     case = await cases.create_case(_case_create("phishing"))
 
-    # A title change alone is not a new version.
+    # A name change alone is not a new version.
     retitled = await service.update_case_type(
-        "phishing", CaseTypeUpdate(title="Phishing email")
+        "phishing", CaseTypeUpdate(name="Phishing email")
     )
     assert retitled.version == 1
     unchanged = await service.update_case_type(
@@ -254,12 +254,12 @@ async def test_versions_are_immutable_and_cases_keep_theirs(
         await service.get_case_type("phishing", 3)
 
     ref = await read_case_type_ref(session, case)
-    assert (ref.name, ref.title, ref.version) == ("phishing", "Phishing email", 1)
+    assert (ref.ref, ref.name, ref.version) == ("phishing", "Phishing email", 1)
     newer = await cases.create_case(_case_create("phishing"))
     assert (await read_case_type_ref(session, newer)).version == 2
 
     listed = await service.list_case_types(page=PageParams(limit=10))
-    assert [(item.name, item.version, item.case_count) for item in listed.items] == [
+    assert [(item.ref, item.version, item.case_count) for item in listed.items] == [
         ("phishing", 2, 2)
     ]
     with pytest.raises(TracecatConflictError):
@@ -281,7 +281,7 @@ async def test_default_type_is_every_field_and_no_row(
     }
     case = await cases.create_case(_case_create(unrelated="x"))
     assert case.case_type_version_id is None
-    assert (await read_case_type_ref(session, case)).name == "default"
+    assert (await read_case_type_ref(session, case)).ref == "default"
     with pytest.raises(TracecatNotFoundError):
         await cases.create_case(_case_create("missing"))
 
@@ -498,7 +498,7 @@ async def test_referenced_resources_cannot_be_deleted_or_renamed(
 async def test_preview_with_and_without_a_case(
     service: CaseTypesService, cases: CasesService, phishing: None
 ) -> None:
-    placeholder = await service.preview(CaseTypePreviewCreate(name="phishing"))
+    placeholder = await service.preview(CaseTypePreviewCreate(ref="phishing"))
     group = placeholder.task_groups[0]
     assert group.title.raw == "Triage ${{ case.fields.sender_domain }}"
     assert group.title.rendered == "Triage {sender_domain}"
@@ -557,7 +557,7 @@ async def test_task_run_keeps_the_text_it_started_with(
 async def test_case_type_delete_needs_no_cases(
     service: CaseTypesService, session: AsyncSession, workspace_resources: None
 ) -> None:
-    await service.create_case_type(CaseTypeCreate(name="unused", title="Unused"))
+    await service.create_case_type(CaseTypeCreate(ref="unused", name="Unused"))
     await service.delete_case_type("unused")
     with pytest.raises(TracecatNotFoundError):
         await service.get_case_type("unused")
@@ -597,8 +597,8 @@ async def test_closing_typed_parent_keeps_sub_case_requirements(
     # The parent's type has no root_cause, so the parent may close without it
     await service.create_case_type(
         CaseTypeCreate(
-            name="plain",
-            title="Plain",
+            ref="plain",
+            name="Plain",
             definition=CaseTypeDefinition(fields=["sender_domain"]),
         )
     )
@@ -674,7 +674,7 @@ async def test_workflow_delete_is_refused_while_a_case_type_runs_it(
     )
     await service.create_case_type(
         CaseTypeCreate(
-            name="phishing", title="Phishing", definition=_definition(action.id)
+            ref="phishing", name="Phishing", definition=_definition(action.id)
         )
     )
 
@@ -714,7 +714,7 @@ async def test_folder_delete_keeps_every_workflow_when_a_case_type_runs_one(
     )
     await service.create_case_type(
         CaseTypeCreate(
-            name="phishing", title="Phishing", definition=_definition(action.id)
+            ref="phishing", name="Phishing", definition=_definition(action.id)
         )
     )
 

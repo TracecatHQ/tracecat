@@ -57,8 +57,8 @@ def upgrade() -> None:
         op.create_table(
             "case_type",
             *_record_columns(),
-            sa.Column("name", sa.String(length=64), nullable=False),
-            sa.Column("title", sa.String(length=255), nullable=False),
+            sa.Column("ref", sa.String(length=64), nullable=False),
+            sa.Column("name", sa.String(length=255), nullable=False),
             sa.Column("description", sa.Text(), nullable=True),
             sa.Column("latest_version", sa.Integer(), nullable=False),
             sa.ForeignKeyConstraint(
@@ -69,7 +69,7 @@ def upgrade() -> None:
             ),
             sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_case_type")),
             sa.UniqueConstraint(
-                "workspace_id", "name", name=op.f("uq_case_type_workspace_id_name")
+                "workspace_id", "ref", name=op.f("uq_case_type_workspace_id_ref")
             ),
         )
         op.create_index(op.f("ix_case_type_id"), "case_type", ["id"], unique=True)

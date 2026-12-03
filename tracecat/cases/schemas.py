@@ -207,12 +207,12 @@ class CaseSearchAggregateRead(Schema):
 class CaseTypeRef(Schema):
     """The type of a case."""
 
-    name: str = Field(description="`default` for a case with no case type.")
-    title: str
+    ref: str = Field(description="`default` for a case with no case type.")
+    name: str
     version: int
 
 
-DEFAULT_CASE_TYPE = CaseTypeRef(name="default", title="Default", version=1)
+DEFAULT_CASE_TYPE = CaseTypeRef(ref="default", name="Default", version=1)
 
 
 class CaseTaskGroupRead(Schema):
@@ -267,7 +267,7 @@ class CaseCreate(Schema):
     case_type: str | None = Field(
         default=None,
         description=(
-            "Name of the case type to create the case with. The case gets the "
+            "Ref of the case type to create the case with. The case gets the "
             "type's latest version and keeps it. Omit or `default` for the "
             "default type."
         ),

@@ -709,14 +709,14 @@ class CaseTypeResourceSpec(BaseModel):
     )
     id: str = Field(
         description=(
-            "Stable UUID. It identifies the case type; its title and path do not."
+            "Stable UUID. It identifies the case type; its name and path do not."
         ),
     )
-    name: str = Field(
+    ref: str = Field(
         pattern=r"^[a-z][a-z0-9_]{0,63}$",
-        description="Name cases are created with. It cannot change.",
+        description="Slug cases are created with. It cannot change.",
     )
-    title: str = Field(min_length=1, max_length=255, description="Display title.")
+    name: str = Field(min_length=1, max_length=255, description="Display name.")
     description: str | None = Field(
         default=None, max_length=5000, description="Optional description."
     )

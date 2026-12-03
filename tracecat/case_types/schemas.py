@@ -16,8 +16,8 @@ from tracecat.cases.enums import CasePriority
 from tracecat.cases.schemas import DEFAULT_CASE_TYPE, CaseFieldReadMinimal
 from tracecat.core.schemas import Schema
 
-DEFAULT_CASE_TYPE_NAME = DEFAULT_CASE_TYPE.name
-"""Name reported for a case with no case type. No row is stored for it."""
+DEFAULT_CASE_TYPE_REF = DEFAULT_CASE_TYPE.ref
+"""Ref reported for a case with no case type. No row is stored for it."""
 
 MAX_FIELDS = 200
 MAX_TABLES = 20
@@ -25,7 +25,7 @@ MAX_TASK_GROUPS = 50
 MAX_TASKS = 100
 """Tasks in one case type, counted across its groups."""
 
-_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+_REF_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
 _IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
 
 
@@ -179,25 +179,25 @@ class CaseTypeDefinition(Schema):
 
 
 class CaseTypeCreate(Schema):
-    name: str = Field(
+    ref: str = Field(
         ...,
-        pattern=_NAME_PATTERN,
+        pattern=_REF_PATTERN,
         description="Immutable slug used to create cases of this type.",
     )
-    title: str = Field(..., min_length=1, max_length=255)
+    name: str = Field(..., min_length=1, max_length=255, description="Display name.")
     description: str | None = Field(default=None, max_length=5000)
     definition: CaseTypeDefinition = Field(default_factory=CaseTypeDefinition)
 
-    @field_validator("name")
+    @field_validator("ref")
     @classmethod
     def not_reserved(cls, value: str) -> str:
-        if value == DEFAULT_CASE_TYPE_NAME:
-            raise ValueError(f"{DEFAULT_CASE_TYPE_NAME!r} is reserved")
+        if value == DEFAULT_CASE_TYPE_REF:
+            raise ValueError(f"{DEFAULT_CASE_TYPE_REF!r} is reserved")
         return value
 
 
 class CaseTypeUpdate(Schema):
-    title: str | None = Field(default=None, min_length=1, max_length=255)
+    name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = Field(default=None, max_length=5000)
     definition: CaseTypeDefinition | None = Field(
         default=None,
@@ -210,8 +210,8 @@ class CaseTypeUpdate(Schema):
 
 class CaseTypeReadMinimal(Schema):
     id: uuid.UUID | None = Field(description="Null for the default type.")
+    ref: str
     name: str
-    title: str
     description: str | None = None
     version: int = Field(description="Latest version; new cases are created with it.")
     case_count: int | None = Field(
@@ -238,10 +238,10 @@ class CaseTypeRead(CaseTypeReadMinimal):
 class CaseTypePreviewCreate(Schema):
     """Render a saved case type or an unsaved definition.
 
-    Give exactly one of ``name`` or ``definition``.
+    Give exactly one of ``ref`` or ``definition``.
     """
 
-    name: str | None = Field(default=None, description="A saved case type to render.")
+    ref: str | None = Field(default=None, description="A saved case type to render.")
     version: int | None = Field(
         default=None, description="Version of the saved type. Defaults to the latest."
     )
@@ -258,10 +258,10 @@ class CaseTypePreviewCreate(Schema):
 
     @model_validator(mode="after")
     def one_source(self) -> Self:
-        if (self.name is None) == (self.definition is None):
-            raise ValueError("Give exactly one of name or definition")
-        if self.version is not None and self.name is None:
-            raise ValueError("version requires name")
+        if (self.ref is None) == (self.definition is None):
+            raise ValueError("Give exactly one of ref or definition")
+        if self.version is not None and self.ref is None:
+            raise ValueError("version requires ref")
         return self
 
 

@@ -12710,8 +12710,8 @@ async def test_case_type_tools_call_service(monkeypatch):
     read = mcp_server.CaseTypeRead.model_validate(
         {
             "id": str(uuid.uuid4()),
-            "name": "phishing",
-            "title": "Phishing",
+            "ref": "phishing",
+            "name": "Phishing",
             "version": 1,
             "latest_version": 1,
             "definition": definition,
@@ -12735,16 +12735,16 @@ async def test_case_type_tools_call_service(monkeypatch):
             calls["list"] = kwargs
             return mcp_server.Page(items=[read], next_cursor=None, prev_cursor=None)
 
-        async def get_case_type(self, name, version):
-            calls["get"] = (name, version)
+        async def get_case_type(self, ref, version):
+            calls["get"] = (ref, version)
             return read
 
         async def create_case_type(self, params):
             calls["create"] = params
             return read
 
-        async def update_case_type(self, name, params):
-            calls["update"] = (name, params)
+        async def update_case_type(self, ref, params):
+            calls["update"] = (ref, params)
             return read
 
         async def preview(self, params):
@@ -12767,12 +12767,12 @@ async def test_case_type_tools_call_service(monkeypatch):
     listed = _payload(
         await _tool(mcp_server.list_case_types)(workspace_id=workspace_id, search="ph")
     )
-    assert listed["items"][0]["name"] == "phishing"
+    assert listed["items"][0]["ref"] == "phishing"
     assert calls["list"]["search"] == "ph"
 
     got = _payload(
         await _tool(mcp_server.get_case_type)(
-            workspace_id=workspace_id, name="phishing", version=1
+            workspace_id=workspace_id, ref="phishing", version=1
         )
     )
     assert calls["get"] == ("phishing", 1)
@@ -12783,20 +12783,20 @@ async def test_case_type_tools_call_service(monkeypatch):
 
     await _tool(mcp_server.create_case_type)(
         workspace_id=workspace_id,
-        name="phishing",
-        title="Phishing",
+        ref="phishing",
+        name="Phishing",
         definition=definition.model_dump(mode="json"),
     )
-    assert calls["create"].name == "phishing"
+    assert calls["create"].ref == "phishing"
     assert calls["create"].definition == definition
 
-    # Fields left out are not sent, so a retitle is not a new version
+    # Fields left out are not sent, so a rename is not a new version
     await _tool(mcp_server.update_case_type)(
-        workspace_id=workspace_id, name="phishing", title="Phishing email"
+        workspace_id=workspace_id, ref="phishing", name="Phishing email"
     )
-    name, update = calls["update"]
-    assert name == "phishing"
-    assert update.model_fields_set == {"title"}
+    ref, update = calls["update"]
+    assert ref == "phishing"
+    assert update.model_fields_set == {"name"}
 
     preview = _payload(
         await _tool(mcp_server.preview_case_type)(
@@ -12812,8 +12812,8 @@ async def test_case_type_tools_call_service(monkeypatch):
     with pytest.raises(Exception):  # noqa: B017
         await _tool(mcp_server.create_case_type)(
             workspace_id=workspace_id,
-            name="bad",
-            title="Bad",
+            ref="bad",
+            name="Bad",
             definition={"tasks": [{"title": "${{ FN.now() }}"}]},
         )
     assert "create" not in calls

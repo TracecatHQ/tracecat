@@ -4407,7 +4407,7 @@ class CaseType(WorkspaceModel):
     """
 
     __tablename__ = "case_type"
-    __table_args__ = (UniqueConstraint("workspace_id", "name"),)
+    __table_args__ = (UniqueConstraint("workspace_id", "ref"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID,
@@ -4416,10 +4416,10 @@ class CaseType(WorkspaceModel):
         unique=True,
         index=True,
     )
-    name: Mapped[str] = mapped_column(
+    ref: Mapped[str] = mapped_column(
         String(64), nullable=False, doc="Immutable slug that cases are created with."
     )
-    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False, doc="Display name.")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     latest_version: Mapped[int] = mapped_column(
         Integer, nullable=False, doc="Number of the version new cases are created with."

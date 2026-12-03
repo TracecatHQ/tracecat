@@ -108,12 +108,12 @@ async def create_case_type_preview(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
 
 
-@router.get("/{name}")
+@router.get("/{ref}")
 @require_scope("case:read")
 async def get_case_type(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    name: str,
+    ref: str,
     version: Annotated[int | None, Query(ge=1)] = None,
 ) -> CaseTypeRead:
     """Get a case type version, latest by default, with its eligible fields.
@@ -121,17 +121,17 @@ async def get_case_type(
     `default` returns the built-in default type, which allows every field.
     """
     try:
-        return await CaseTypesService(session, role=role).get_case_type(name, version)
+        return await CaseTypesService(session, role=role).get_case_type(ref, version)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
 
 
-@router.patch("/{name}")
+@router.patch("/{ref}")
 @require_scope("case:update")
 async def update_case_type(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    name: str,
+    ref: str,
     params: CaseTypeUpdate,
 ) -> CaseTypeRead:
     """Update a case type. A changed definition is saved as a new version.
@@ -139,7 +139,7 @@ async def update_case_type(
     Cases keep the version they were created with.
     """
     try:
-        return await CaseTypesService(session, role=role).update_case_type(name, params)
+        return await CaseTypesService(session, role=role).update_case_type(ref, params)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatValidationError as e:
@@ -148,16 +148,16 @@ async def update_case_type(
         ) from e
 
 
-@router.delete("/{name}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{ref}", status_code=status.HTTP_204_NO_CONTENT)
 @require_scope("case:delete")
 async def delete_case_type(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    name: str,
+    ref: str,
 ) -> None:
     """Delete a case type. Fails with 409 while any case has the type."""
     try:
-        await CaseTypesService(session, role=role).delete_case_type(name)
+        await CaseTypesService(session, role=role).delete_case_type(ref)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatConflictError as e:

@@ -6,6 +6,7 @@ icon: lock
 
 A case type sets what every case of that kind has: which custom fields, which tables, and which tasks.
 Use one per kind of work, such as `phishing` or `account_takeover`.
+Each type has a `ref`, the slug you create cases with, which cannot change, and a `name` shown to people.
 
 Case types are an Enterprise feature. Create and edit them through the API, the MCP server, or [Git sync](/gitops/workspace-git-sync#case-types). Workflows can read them with the `core.cases` actions.
 
@@ -23,8 +24,8 @@ The response action is the ID of a [response action](/automations/cases/response
 
 ```json
 {
-  "name": "phishing",
-  "title": "Phishing",
+  "ref": "phishing",
+  "name": "Phishing",
   "definition": {
     "fields": ["sender_domain", "reporter_email"],
     "tables": ["iocs"],
@@ -62,7 +63,7 @@ Task and group text can show values from the case.
 
 ## Cases of a type
 
-Set `case_type` when you create a case. The type cannot be changed afterwards.
+Set `case_type` to the type's `ref` when you create a case. The type cannot be changed afterwards.
 
 On a case of a type:
 
@@ -77,7 +78,7 @@ A case created without a type is of the `default` type: every custom field, and 
 
 Each change to a type's fields, tables, or tasks saves a new version.
 A case keeps the version of its type it was created with; new cases use the latest.
-Changing the title or description does not create a version.
+Changing the name or description does not create a version.
 
 You cannot delete or rename a custom field, table, or response action while the latest version of a case type uses it.
 

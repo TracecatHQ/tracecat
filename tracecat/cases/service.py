@@ -31,7 +31,7 @@ from tracecat.case_types.references import (
     CaseTypeReferenceKind,
     ensure_not_referenced,
 )
-from tracecat.case_types.schemas import DEFAULT_CASE_TYPE_NAME
+from tracecat.case_types.schemas import DEFAULT_CASE_TYPE_REF
 from tracecat.case_types.store import (
     PinnedCaseType,
     get_case_type_version,
@@ -748,7 +748,7 @@ class CasesService(BaseWorkspaceService):
             )
 
             pinned: PinnedCaseType | None = None
-            if params.case_type not in (None, DEFAULT_CASE_TYPE_NAME):
+            if params.case_type not in (None, DEFAULT_CASE_TYPE_REF):
                 await self.require_entitlement(Entitlement.CASE_ADDONS)
                 pinned = await get_case_type_version(
                     self.session, self.workspace_id, params.case_type
@@ -866,7 +866,7 @@ class CasesService(BaseWorkspaceService):
             # Deleting a response action a type uses is refused, so this is a
             # version saved before the action was removed some other way.
             raise TracecatValidationError(
-                f"Case type '{pinned.case_type.name}' uses response actions "
+                f"Case type '{pinned.case_type.ref}' uses response actions "
                 f"that no longer exist: {', '.join(sorted(map(str, missing)))}"
             )
         tasks: list[CaseTask] = []
