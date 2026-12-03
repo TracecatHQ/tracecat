@@ -16322,7 +16322,7 @@ export const $ChangeSetRead = {
     actor_type: {
       $ref: "#/components/schemas/ChangeActorType",
       description:
-        "What chose the value: user, agent, external_agent, workflow, service_account or system. unknown for older changes with no user.",
+        "What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked have no channel and read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.",
     },
     actor_id: {
       anyOf: [
