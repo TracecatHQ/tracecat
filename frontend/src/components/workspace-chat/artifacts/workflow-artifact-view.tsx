@@ -146,8 +146,6 @@ function CompactWorkflowEventsList({ executionId }: { executionId: string }) {
     ref.current = {
       setActiveTab,
       getActiveTab: () => activeTab,
-      setOpen: () => {},
-      isOpen: () => true,
       collapse: () => {},
       expand: () => {},
       getId: () => "embedded-events",

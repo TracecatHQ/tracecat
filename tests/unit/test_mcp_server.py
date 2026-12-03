@@ -119,6 +119,7 @@ from tracecat.change_sets.schemas import (
 )
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
 from tracecat.db.models import (
+    Action,
     CaseTrigger,
     Schedule,
     Workflow,
@@ -178,7 +179,6 @@ from tracecat.validation.schemas import (
     ValidationResultType,
 )
 from tracecat.views.schemas import ViewVisibility
-from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
     TriggerType,
@@ -452,6 +452,15 @@ def _edit_role() -> Role:
         user_id=uuid.uuid4(),
         service_id="tracecat-api",
         scopes=frozenset({"*"}),
+    )
+
+
+def _events_stub(
+    record_workflow_updated: AsyncMock | None = None,
+) -> SimpleNamespace:
+    """Stand-in for ``WorkflowsManagementService.events`` on fake services."""
+    return SimpleNamespace(
+        record_workflow_updated=record_workflow_updated or AsyncMock(return_value=None)
     )
 
 
@@ -1961,6 +1970,7 @@ async def test_edit_workflow_refreshes_related_state_before_response_revision(
     class _WorkflowService:
         def __init__(self) -> None:
             self.session = _FakeSession()
+            self.events = _events_stub()
 
         async def get_workflow(self, _wf_id, *, for_update: bool = False):
             _ = for_update
@@ -2223,6 +2233,7 @@ async def test_edit_workflow_updates_metadata_with_disconnected_layout_actions(
     class _WorkflowService:
         def __init__(self) -> None:
             self.session = _FakeSession()
+            self.events = _events_stub()
 
         async def get_workflow(self, _wf_id, *, for_update: bool = False):
             _ = for_update
@@ -2262,9 +2273,6 @@ async def test_edit_workflow_updates_metadata_with_disconnected_layout_actions(
 async def test_persist_workflow_edit_document_ignores_stale_layout_refs_after_definition_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
-    )
     workflow_id = uuid.uuid4()
     trigger_id = f"trigger-{workflow_id}"
     connected_action = _action_stub(
@@ -2311,7 +2319,11 @@ async def test_persist_workflow_edit_document_ignores_stale_layout_refs_after_de
         _replace_definition_from_dsl,
     )
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    service = SimpleNamespace(
+        session=_FakeSession(),
+        workspace_id=uuid.uuid4(),
+        events=_events_stub(),
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),
@@ -2628,6 +2640,7 @@ async def test_edit_workflow_apply_returns_post_save_action_map(monkeypatch):
     class _WorkflowService:
         def __init__(self) -> None:
             self.session = _FakeSession()
+            self.events = _events_stub()
 
         async def get_workflow(self, _wf_id, *, for_update: bool = False):
             _ = for_update
@@ -2965,9 +2978,6 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     record_updated = AsyncMock(return_value=None)
-    monkeypatch.setattr(
-        WorkflowEventsService, "record_workflow_updated", record_updated
-    )
     workflow = _workflow_stub(status="offline", alias=None)
     original_document = draft.build_workflow_edit_document(
         cast(draft._WorkflowEditDocumentSource, workflow)
@@ -3013,7 +3023,11 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
         _replace_definition_from_dsl,
     )
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    service = SimpleNamespace(
+        session=_FakeSession(),
+        workspace_id=uuid.uuid4(),
+        events=_events_stub(record_updated),
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),
@@ -3032,9 +3046,6 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
 async def test_persist_workflow_edit_document_preserves_offline_schedule_status_inline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
-    )
     workflow = _workflow_stub()
     original_document = draft.build_workflow_edit_document(
         cast(draft._WorkflowEditDocumentSource, workflow)
@@ -3085,7 +3096,11 @@ async def test_persist_workflow_edit_document_preserves_offline_schedule_status_
         _FakeWorkflowSchedulesService,
     )
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    service = SimpleNamespace(
+        session=_FakeSession(),
+        workspace_id=uuid.uuid4(),
+        events=_events_stub(),
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),
@@ -3377,6 +3392,53 @@ async def test_apply_workflow_yaml_update_records_declared_sections_for_short_st
 
 
 @pytest.mark.anyio
+async def test_apply_workflow_yaml_update_records_declared_sections_for_non_mapping_inputs(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = Workflow(
+        title="Scalar inputs workflow",
+        description="Stored action inputs are not a mapping",
+        status="offline",
+        workspace_id=svc_role.workspace_id,
+    )
+    session.add(workflow)
+    await session.flush()
+    session.add(
+        Action(
+            workspace_id=svc_role.workspace_id,
+            workflow_id=workflow.id,
+            type="core.transform.reshape",
+            title="Scalar inputs",
+            description="",
+            inputs="just a string",
+        )
+    )
+    await session.commit()
+
+    service = mcp_server.WorkflowsManagementService(session, role=svc_role)
+    workflow_id = mcp_server.WorkflowUUID.new(workflow.id)
+    loaded = await service.get_workflow(workflow_id, for_update=True)
+    assert loaded is not None
+
+    await mcp_server._apply_workflow_yaml_update(
+        role=svc_role,
+        service=service,
+        workflow=loaded,
+        workflow_id=workflow_id,
+        update_params=mcp_server.WorkflowUpdate(title="Renamed scalar workflow"),
+        yaml_payload=None,
+        definition_yaml=None,
+        update_mode="patch",
+    )
+
+    refreshed = (
+        await session.execute(select(Workflow).where(Workflow.id == workflow.id))
+    ).scalar_one()
+    assert refreshed.title == "Renamed scalar workflow"
+    assert await _workflow_event_sections(session, workflow.id) == [["metadata"]]
+
+
+@pytest.mark.anyio
 async def test_persist_workflow_edit_document_bumps_graph_version_on_definition(
     session: AsyncSession, svc_role: Role
 ) -> None:
@@ -3527,7 +3589,11 @@ async def test_persist_workflow_edit_document_resets_removed_layout(
         async def commit(self) -> None:
             return None
 
-    service = SimpleNamespace(session=_FakeSession(), workspace_id=uuid.uuid4())
+    service = SimpleNamespace(
+        session=_FakeSession(),
+        workspace_id=uuid.uuid4(),
+        events=_events_stub(),
+    )
     await draft.persist_workflow_edit_document(
         role=_edit_role(),
         service=cast(Any, service),

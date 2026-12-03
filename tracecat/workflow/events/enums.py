@@ -11,10 +11,9 @@ class WorkflowEventType(StrEnum):
 
 
 class WorkflowUpdateSection(StrEnum):
-    """Canonical workflow sections reported in audit logs and activity events."""
+    """Workflow sections recorded in ``workflow_updated`` activity events."""
 
     METADATA = "metadata"
     DEFINITION = "definition"
-    LAYOUT = "layout"
     SCHEDULES = "schedules"
     CASE_TRIGGER = "case_trigger"

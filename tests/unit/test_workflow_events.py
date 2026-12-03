@@ -170,16 +170,13 @@ async def test_record_workflow_updated_coalesces_and_skips_layout(
     wf_id = WorkflowUUID.new(workflow.id)
     service = WorkflowEventsService(session, role=svc_role)
 
-    assert (
-        await service.record_workflow_updated(wf_id, [WorkflowUpdateSection.LAYOUT])
-        is None
-    )
+    assert await service.record_workflow_updated(wf_id, []) is None
     first = await service.record_workflow_updated(
         wf_id, [WorkflowUpdateSection.DEFINITION]
     )
     await session.flush()
     merged = await service.record_workflow_updated(
-        wf_id, [WorkflowUpdateSection.METADATA, WorkflowUpdateSection.LAYOUT]
+        wf_id, workflow_update_sections(["title", "layout"])
     )
     await session.commit()
 
@@ -241,7 +238,7 @@ def test_workflow_update_sections_maps_fields_and_sections() -> None:
         WorkflowUpdateSection.DEFINITION,
         WorkflowUpdateSection.METADATA,
     }
-    assert workflow_update_sections(["layout"]) == {WorkflowUpdateSection.LAYOUT}
+    assert workflow_update_sections(["layout"]) == set()
     with pytest.raises(KeyError):
         workflow_update_sections(["not_a_field"])
 
@@ -251,7 +248,11 @@ def test_workflow_update_sections_maps_fields_and_sections() -> None:
     [*WorkflowUpdate.model_fields, *WorkflowEditDocument.model_fields],
 )
 def test_every_workflow_field_maps_to_a_section(field: str) -> None:
-    assert workflow_update_sections([field])
+    sections = workflow_update_sections([field])
+    if field == "layout":
+        assert sections == set()
+    else:
+        assert sections
 
 
 @pytest.mark.anyio

@@ -18808,12 +18808,11 @@ export type WorkflowUpdate = {
 }
 
 /**
- * Canonical workflow sections reported in audit logs and activity events.
+ * Workflow sections recorded in ``workflow_updated`` activity events.
  */
 export type WorkflowUpdateSection =
   | "metadata"
   | "definition"
-  | "layout"
   | "schedules"
   | "case_trigger"
 

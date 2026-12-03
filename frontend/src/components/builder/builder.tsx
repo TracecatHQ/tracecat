@@ -34,6 +34,7 @@ export function Builder({ defaultLayout = [0, 68, 24] }: BuilderProps) {
   const {
     canvasRef,
     sidebarRef,
+    setIsSidebarCollapsed,
     toggleSidebar,
     actionPanelRef,
     toggleActionPanel,
@@ -88,6 +89,8 @@ export function Builder({ defaultLayout = [0, 68, 24] }: BuilderProps) {
             minSize={24}
             maxSize={38}
             className="relative h-full"
+            onCollapse={() => setIsSidebarCollapsed(true)}
+            onExpand={() => setIsSidebarCollapsed(false)}
           >
             <BuilderSidebarEvents />
             <EventsSidebarToolbar />
