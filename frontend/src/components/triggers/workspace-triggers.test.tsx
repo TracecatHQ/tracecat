@@ -1509,6 +1509,27 @@ describe("EventSourcePanel for a managed SNS source", () => {
     )
   })
 
+  it("clears the change once a bucket ARN saves as the same bucket name", async () => {
+    const user = userEvent.setup()
+    jest.mocked(triggersGetEventSource).mockResolvedValue(MANAGED_SOURCE)
+    jest.mocked(triggersUpdateEventSource).mockResolvedValue(MANAGED_SOURCE)
+
+    renderWithClient(
+      <EventSourcePanel
+        workspaceId="workspace-1"
+        sourceId={MANAGED_SOURCE.id}
+      />
+    )
+
+    const bucket = await screen.findByLabelText("S3 bucket")
+    await user.clear(bucket)
+    await user.type(bucket, "arn:aws:s3:::uploads-bucket")
+    await user.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => expect(bucket).toHaveValue("uploads-bucket"))
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled()
+  })
+
   it("says deleting removes the topic", async () => {
     const user = userEvent.setup()
     jest.mocked(triggersGetEventSource).mockResolvedValue(MANAGED_SOURCE)

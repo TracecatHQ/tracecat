@@ -425,7 +425,7 @@ function ManagedSnsSettingsForm({ workspaceId, source }: ProviderSetupProps) {
       return
     }
     try {
-      await updateEventSource.mutateAsync({
+      const updated = await updateEventSource.mutateAsync({
         sourceId: source.id,
         requestBody: {
           config: {
@@ -436,6 +436,11 @@ function ManagedSnsSettingsForm({ workspaceId, source }: ProviderSetupProps) {
           },
         },
       })
+      // The API saves an ARN as the bucket name, which may equal the old one.
+      if (updated.config.kind === "aws_sns_managed") {
+        setBucket(updated.config.bucket)
+        setAwsAccountId(updated.config.aws_account_id)
+      }
     } catch (err) {
       toast({
         title: changed ? "Couldn't save the source" : "Couldn't retry",
