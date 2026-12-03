@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
+from enum import Enum
 from typing import Any, TypeVar, override
 
 import cloudpickle
@@ -171,11 +172,11 @@ async def cooperative_every[T](
             await asyncio.sleep(delay)
 
 
-class _Unset:
-    pass
+class _Unset(Enum):
+    TOKEN = "unset"
 
 
-_UNSET = _Unset()
+_UNSET = _Unset.TOKEN
 
 
 async def map_bounded[T, R](
@@ -199,7 +200,7 @@ async def map_bounded[T, R](
         fn: Async callable invoked once per item.
         max_concurrency: Maximum number of concurrent in-flight ``fn`` calls.
         yield_every: Optional cadence (in total processed items across the
-            pool) at which workers yield via ``asyncio.sleep(0)`` so large
+            pool) at which the pool yields via ``asyncio.sleep(0)`` so large
             non-suspending batches cannot starve sibling coroutines.
 
     Returns:
@@ -220,18 +221,20 @@ async def map_bounded[T, R](
         return []
 
     worker_count = min(max_concurrency, total)
-    per_worker_yield = (
-        max(1, yield_every // worker_count) if yield_every is not None else None
-    )
     results: list[R | _Unset] = [_UNSET] * total
     next_idx = 0
+    processed = 0
     stopped = False
     first_error: tuple[int, Exception] | None = None
+    yield_gate: asyncio.Event | None = None
 
     async def _worker() -> None:
-        nonlocal next_idx, stopped, first_error
-        processed = 0
+        nonlocal next_idx, processed, stopped, first_error, yield_gate
         while not stopped:
+            while yield_gate is not None:
+                await yield_gate.wait()
+            if stopped:
+                return
             idx = next_idx
             if idx >= total:
                 return
@@ -244,8 +247,19 @@ async def map_bounded[T, R](
                     first_error = (idx, exc)
                 return
             processed += 1
-            if per_worker_yield is not None and processed % per_worker_yield == 0:
-                await asyncio.sleep(0)
+            if (
+                yield_every is not None
+                and processed % yield_every == 0
+                and yield_gate is None
+            ):
+                gate = asyncio.Event()
+                yield_gate = gate
+                try:
+                    await asyncio.sleep(0)
+                finally:
+                    gate.set()
+                    if yield_gate is gate:
+                        yield_gate = None
 
     async with asyncio.TaskGroup() as tg:
         for _ in range(worker_count):
@@ -256,7 +270,7 @@ async def map_bounded[T, R](
 
     output: list[R] = []
     for value in results:
-        if isinstance(value, _Unset):
+        if value is _UNSET:
             raise RuntimeError("map_bounded completed with an unset result slot")
         output.append(value)
     return output
