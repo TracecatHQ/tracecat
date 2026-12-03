@@ -39,6 +39,7 @@ from tracecat.workflow.case_triggers.schemas import (
     CaseTriggerUpdate,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.graph.service import WorkflowGraphService
 from tracecat.workflow.management import draft as workflow_management_draft
@@ -219,6 +220,9 @@ def _assert_wire_event(
 
 
 async def _workflow_update(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(
+        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
+    )
     workflow_id = WorkflowUUID.new_uuid4()
     session = _session()
     session.execute.return_value = SimpleNamespace(
@@ -258,6 +262,9 @@ def _edit_source() -> SimpleNamespace:
 
 
 async def _workflow_edit(mp: pytest.MonkeyPatch, role: Role):
+    mp.setattr(
+        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
+    )
     source = _edit_source()
     original = build_workflow_edit_document(cast(Any, source))
     updated = original.model_copy(

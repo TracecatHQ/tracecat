@@ -64,6 +64,7 @@ from tracecat.workflow.case_triggers.schemas import (
     is_case_trigger_configured,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.management.schemas import WorkflowUpdate
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleRead
@@ -1013,6 +1014,9 @@ async def persist_workflow_edit_document(
         except (TracecatValidationError, TracecatNotFoundError) as exc:
             raise WorkflowEditError(f"Invalid case trigger: {exc}") from exc
 
+    await WorkflowEventsService(service.session, role=role).record_workflow_updated(
+        workflow_id, changed_sections
+    )
     try:
         await service.session.commit()
     except IntegrityError as exc:

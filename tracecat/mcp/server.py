@@ -451,7 +451,6 @@ from tracecat.workflow.case_triggers.schemas import (
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
 from tracecat.workflow.events.activity import WorkflowActivityService
-from tracecat.workflow.events.enums import WorkflowEventType
 from tracecat.workflow.events.schemas import WorkflowActivity
 from tracecat.workflow.events.service import (
     WorkflowEventsService,
@@ -2586,12 +2585,16 @@ async def _apply_workflow_yaml_update(
         )
 
     update_data = update_params.model_dump(exclude_unset=True)
-    if changed := changed_workflow_fields(workflow, update_data):
-        WorkflowEventsService(service.session, role=role).add_event(
-            workflow_id,
-            WorkflowEventType.WORKFLOW_UPDATED,
-            {"changed_fields": changed},
+    changed = set(changed_workflow_fields(workflow, update_data))
+    if yaml_payload is not None:
+        changed.update(
+            section
+            for section in ("definition", "layout", "schedules", "case_trigger")
+            if getattr(yaml_payload, section) is not None
         )
+    await WorkflowEventsService(service.session, role=role).record_workflow_updated(
+        workflow_id, changed
+    )
     if update_data:
         for key, value in update_data.items():
             setattr(workflow, key, value)

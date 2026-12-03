@@ -172,6 +172,7 @@ from tracecat.validation.schemas import (
     ValidationResultType,
 )
 from tracecat.views.schemas import ViewVisibility
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.constants import WF_COMPLETED_REF, WF_TRIGGER_REF
 from tracecat.workflow.executions.enums import (
     TriggerType,
@@ -2265,6 +2266,9 @@ async def test_edit_workflow_updates_metadata_with_disconnected_layout_actions(
 async def test_persist_workflow_edit_document_ignores_stale_layout_refs_after_definition_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
+    )
     workflow_id = uuid.uuid4()
     trigger_id = f"trigger-{workflow_id}"
     connected_action = _action_stub(
@@ -2964,6 +2968,10 @@ async def test_edit_workflow_rejects_excluded_nested_fields_in_parent_replace(
 async def test_persist_workflow_edit_document_applies_metadata_with_definition_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    record_updated = AsyncMock(return_value=None)
+    monkeypatch.setattr(
+        WorkflowEventsService, "record_workflow_updated", record_updated
+    )
     workflow = _workflow_stub(status="offline", alias=None)
     original_document = draft.build_workflow_edit_document(
         cast(draft._WorkflowEditDocumentSource, workflow)
@@ -3021,12 +3029,16 @@ async def test_persist_workflow_edit_document_applies_metadata_with_definition_c
     assert captured["workflow"] is workflow
     assert workflow.status == "online"
     assert workflow.alias == "new-alias"
+    record_updated.assert_awaited_once_with(workflow.id, {"definition", "metadata"})
 
 
 @pytest.mark.anyio
 async def test_persist_workflow_edit_document_preserves_offline_schedule_status_inline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        WorkflowEventsService, "record_workflow_updated", AsyncMock(return_value=None)
+    )
     workflow = _workflow_stub()
     original_document = draft.build_workflow_edit_document(
         cast(draft._WorkflowEditDocumentSource, workflow)
