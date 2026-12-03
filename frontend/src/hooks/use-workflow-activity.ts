@@ -52,6 +52,7 @@ export function useWorkflowActivity(workflowId: string) {
     activityError: query.error,
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
+    isFetchNextPageError: query.isFetchNextPageError,
     fetchNextPage: () => void query.fetchNextPage(),
   }
 }

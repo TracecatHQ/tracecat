@@ -4,25 +4,29 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.api.workflow.v1 import WorkflowExecutionInfo
+from temporalio.client import WorkflowExecution, WorkflowExecutionStatus
 from temporalio.common import TypedSearchAttributes
+from temporalio.converter import DataConverter
 
 from tracecat.auth.types import Role
-from tracecat.db.models import WorkflowDefinition, WorkflowEvent
+from tracecat.db.models import User, WorkflowDefinition, WorkflowEvent
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
-from tracecat.pagination import PageParams, PaginationError
+from tracecat.pagination import CursorPaginationParams, PageParams, PaginationError
 from tracecat.workflow.actions.schemas import ActionCreate, ActionUpdate
 from tracecat.workflow.actions.service import WorkflowActionService
 from tracecat.workflow.events import activity as activity_module
 from tracecat.workflow.events import service as events_service
 from tracecat.workflow.events.activity import (
     WorkflowActivityService,
+    _ActivityPosition,
+    _encode_cursor,
     _run_started_activity,
 )
 from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
@@ -30,12 +34,18 @@ from tracecat.workflow.events.schemas import (
     RunStartedActivity,
     WorkflowActivityRead,
     WorkflowPublishedActivity,
+    WorkflowUpdatedActivity,
 )
 from tracecat.workflow.events.service import (
     WorkflowEventsService,
     workflow_update_sections,
 )
-from tracecat.workflow.executions.enums import TemporalSearchAttr, TriggerType
+from tracecat.workflow.executions.enums import (
+    TemporalSearchAttr,
+    TriggerType,
+    WorkflowExecutionStatusLiteral,
+)
+from tracecat.workflow.executions.schemas import WorkflowExecutionStatusFilterMode
 from tracecat.workflow.executions.service import WorkflowExecutionsPage
 from tracecat.workflow.graph.service import WorkflowGraphService
 from tracecat.workflow.management.management import WorkflowsManagementService
@@ -111,19 +121,18 @@ async def test_record_run_viewed_skips_deleted_workflow(
 
 def test_run_started_activity_reads_trigger_user() -> None:
     user_id = uuid.uuid4()
-    execution = SimpleNamespace(
-        id="wf-x:exec-y",
-        start_time=datetime.now(UTC),
-        close_time=None,
-        status=None,
-        typed_search_attributes=TypedSearchAttributes(
+    execution = _run(
+        datetime.now(UTC),
+        None,
+        "y",
+        search_attributes=TypedSearchAttributes(
             [
                 TemporalSearchAttr.TRIGGERED_BY_USER_ID.create_pair(str(user_id)),
                 TriggerType.MANUAL.to_temporal_search_attr_pair(),
             ]
         ),
     )
-    activity = _run_started_activity(execution)  # pyright: ignore[reportArgumentType]
+    activity = _run_started_activity(execution)
     assert activity.user_id == user_id
     assert activity.trigger_type == TriggerType.MANUAL
 
@@ -290,28 +299,51 @@ async def test_action_edits_and_restore_record_definition_update(
 
 
 def _run(
-    start_time: datetime, close_time: datetime | None, run_id: str
-) -> SimpleNamespace:
-    return SimpleNamespace(
-        id=f"wf-x:exec-{run_id}",
-        run_id=run_id,
-        start_time=start_time,
+    start_time: datetime,
+    close_time: datetime | None,
+    run_id: str,
+    *,
+    search_attributes: TypedSearchAttributes | None = None,
+) -> WorkflowExecution:
+    """A run, open when ``close_time`` is None."""
+    return WorkflowExecution(
         close_time=close_time,
-        status=None,
-        typed_search_attributes=TypedSearchAttributes(
-            [TriggerType.WEBHOOK.to_temporal_search_attr_pair()]
+        execution_time=None,
+        history_length=0,
+        id=f"wf-x:exec-{run_id}",
+        namespace="default",
+        parent_id=None,
+        parent_run_id=None,
+        root_id=None,
+        root_run_id=None,
+        raw_info=WorkflowExecutionInfo(),
+        run_id=run_id,
+        search_attributes={},
+        start_time=start_time,
+        status=(
+            WorkflowExecutionStatus.RUNNING
+            if close_time is None
+            else WorkflowExecutionStatus.COMPLETED
         ),
+        task_queue="test",
+        typed_search_attributes=search_attributes
+        or TypedSearchAttributes([TriggerType.WEBHOOK.to_temporal_search_attr_pair()]),
+        workflow_type="DSLWorkflow",
+        _context_free_data_converter=DataConverter.default,
     )
 
 
 class _FakeExecutions:
-    """Temporal visibility: open runs first, then close time descending."""
+    """Temporal visibility: open runs first, then close time descending.
+
+    Pages hold one run, so ``pages_read`` counts runs scanned.
+    """
 
     def __init__(self) -> None:
-        self.runs: list[SimpleNamespace] = []
+        self.runs: list[WorkflowExecution] = []
         self.pages_read = 0
 
-    def set_runs(self, runs: list[SimpleNamespace]) -> None:
+    def set_runs(self, runs: list[WorkflowExecution]) -> None:
         self.runs = sorted(
             runs,
             key=lambda run: (
@@ -325,8 +357,12 @@ class _FakeExecutions:
     async def list_executions_paginated(
         self,
         *,
-        pagination,
-        workflow_id,
+        pagination: CursorPaginationParams,
+        workflow_id: WorkflowUUID,
+        statuses: set[WorkflowExecutionStatusLiteral] | None = None,
+        status_mode: WorkflowExecutionStatusFilterMode = (
+            WorkflowExecutionStatusFilterMode.INCLUDE
+        ),
         start_time_from: datetime | None = None,
         start_time_to: datetime | None = None,
     ) -> WorkflowExecutionsPage:
@@ -335,6 +371,11 @@ class _FakeExecutions:
             run
             for run in self.runs
             if (
+                statuses is None
+                or (run.status is not None and run.status.name in statuses)
+                == (status_mode == WorkflowExecutionStatusFilterMode.INCLUDE)
+            )
+            and (
                 start_time_from is None
                 or run.start_time >= start_time_from.replace(microsecond=0)
             )
@@ -348,7 +389,7 @@ class _FakeExecutions:
         self.pages_read += 1
         has_more = offset + 1 < len(matching)
         return WorkflowExecutionsPage(
-            items=page,  # pyright: ignore[reportArgumentType]
+            items=page,
             next_cursor=str(offset + 1) if has_more else None,
             prev_cursor=None,
             has_more=has_more,
@@ -467,6 +508,27 @@ async def test_list_activity_stops_scanning_older_runs(
 
     assert [_label(item) for item in page.items] == ["1", "2"]
     assert page.has_more is True
+    # One empty open-runs page, then closed runs 1-3 fill the limit of 3 and
+    # run 4 closed before run 3 started, so scanning stops there.
+    assert fake_executions.pages_read == 5
+
+
+@pytest.mark.anyio
+async def test_list_activity_bounds_open_run_scan(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    wf_id = await _new_workflow(session, svc_role)
+    now = datetime.now(UTC)
+    fake_executions.set_runs(
+        [_run(now - timedelta(hours=hour), None, str(hour)) for hour in range(1, 21)]
+    )
+
+    service = WorkflowActivityService(session, role=svc_role)
+    page = await service.list_activity(wf_id, PageParams(limit=2))
+
+    assert [_label(item) for item in page.items] == ["1", "2"]
+    assert page.has_more is True
+    # Open runs 1-3 fill the limit of 3, then one empty closed-runs page.
     assert fake_executions.pages_read == 4
 
 
@@ -506,6 +568,38 @@ async def test_list_activity_empty(
 
 
 @pytest.mark.anyio
+async def test_list_activity_decodes_updates_and_resolves_users(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    assert svc_role.user_id is not None
+    session.add(
+        User(
+            id=svc_role.user_id,
+            email=f"test-{uuid.uuid4()}@example.com",
+            hashed_password="test_password",
+            is_active=True,
+            is_verified=True,
+            is_superuser=False,
+            last_login_at=None,
+        )
+    )
+    await session.commit()
+    mgmt = WorkflowsManagementService(session, role=svc_role)
+    workflow = await mgmt.create_workflow(WorkflowCreate(title="Users test"))
+    wf_id = WorkflowUUID.new(workflow.id)
+    await mgmt.update_workflow(wf_id, WorkflowUpdate(description="New"))
+
+    service = WorkflowActivityService(session, role=svc_role)
+    page = await service.list_activity(wf_id, PageParams(limit=1))
+
+    [updated] = page.items
+    assert isinstance(updated, WorkflowUpdatedActivity)
+    assert updated.changed_sections == [WorkflowUpdateSection.METADATA]
+    assert updated.user_id == svc_role.user_id
+    assert [user.id for user in page.users] == [svc_role.user_id]
+
+
+@pytest.mark.anyio
 async def test_list_activity_rejects_bad_cursors(
     session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
 ) -> None:
@@ -519,9 +613,24 @@ async def test_list_activity_rejects_bad_cursors(
     other_page = await service.list_activity(other_id, PageParams(limit=1))
     assert other_page.next_cursor is not None
 
-    for cursor in ("not-a-cursor", other_page.next_cursor):
+    # Past either end of the window: rounding or UTC conversion would overflow.
+    out_of_window = [
+        _encode_cursor(
+            wf_id,
+            _ActivityPosition(
+                created_at=created_at, is_event=False, event_id=0, run_id="x"
+            ),
+        )
+        for created_at in (
+            datetime.fromisoformat("9999-12-31T23:59:59.5+00:00"),
+            datetime.fromisoformat("0001-01-01T00:00:00.5+05:00"),
+        )
+    ]
+    pages_read = fake_executions.pages_read
+    for cursor in ("not-a-cursor", other_page.next_cursor, *out_of_window):
         with pytest.raises(PaginationError):
             await service.list_activity(wf_id, PageParams(cursor=cursor))
+    assert fake_executions.pages_read == pages_read
 
 
 @pytest.mark.anyio

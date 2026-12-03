@@ -167,26 +167,29 @@ class WorkflowEventsService(BaseWorkspaceService):
         workflow_id: WorkflowID,
         *,
         since: datetime,
-        before: tuple[datetime, int] | None,
         limit: int,
+        before_created_at: datetime | None = None,
+        before_event_id: int = 0,
     ) -> Sequence[WorkflowEvent]:
         """List a workflow's stored events since ``since``, newest first.
 
         Args:
             workflow_id: The workflow.
             since: Oldest ``created_at`` to include.
-            before: Only events strictly older than this
-                ``(created_at, surrogate_id)`` position.
             limit: Maximum events to return.
+            before_created_at: Only events strictly older than the
+                ``(before_created_at, before_event_id)`` position.
+            before_event_id: Surrogate ID tiebreak at ``before_created_at``.
         """
         statement = select(WorkflowEvent).where(
             WorkflowEvent.workspace_id == self.workspace_id,
             WorkflowEvent.workflow_id == workflow_id,
             WorkflowEvent.created_at >= since,
         )
-        if before is not None:
+        if before_created_at is not None:
             statement = statement.where(
-                tuple_(WorkflowEvent.created_at, WorkflowEvent.surrogate_id) < before
+                tuple_(WorkflowEvent.created_at, WorkflowEvent.surrogate_id)
+                < (before_created_at, before_event_id)
             )
         statement = statement.order_by(
             WorkflowEvent.created_at.desc(), WorkflowEvent.surrogate_id.desc()
