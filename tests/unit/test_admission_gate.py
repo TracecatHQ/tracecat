@@ -711,8 +711,8 @@ async def test_cold_cache_hung_session_exit_defers_within_caller_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A shielded session close that hangs past READ_TIMEOUT_SECONDS still defers."""
-    monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(limits, "LOOKUP_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(limits, "LOOKUP_TIMEOUT_SECONDS", 0.1)
     query_hang = asyncio.Event()
     exit_hang = asyncio.Event()
     close_task: asyncio.Task[bool] | None = None
@@ -733,7 +733,9 @@ async def test_cold_cache_hung_session_exit_defers_within_caller_cap(
         patch.object(gate.LeaseStore, "create", new=create),
     ):
         session_cm.__aexit__ = AsyncMock(side_effect=shielded_hung_exit)
-        async with asyncio.timeout(1.0):
+        # Caller cap is READ_TIMEOUT_SECONDS + LOOKUP_TIMEOUT_SECONDS (0.2 s);
+        # 0.5 s leaves CI scheduling headroom while catching unbounded/inflated waits.
+        async with asyncio.timeout(0.5):
             with pytest.raises(NotAdmittedError) as exc_info:
                 await _admit()
         in_flight = limits._in_flight.get(ORG_ID)
