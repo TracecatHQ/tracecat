@@ -1228,7 +1228,7 @@ export function useWorkflowExecution(
  * Fetch a compact workflow execution, polling while it runs.
  *
  * With `trackView`, the first successful fetch per run while tracking records a
- * run view; polls do not. Turning tracking off and on again records a new view.
+ * run view; polls and later reopens of the same run do not.
  */
 export function useCompactWorkflowExecution(
   workflowExecutionId?: string,
@@ -1294,11 +1294,8 @@ export function useCompactWorkflowExecution(
   // Wait for an in-flight fetch: refetch would join it and it may not track.
   // Skip after a failed fetch so exhausted retries do not loop.
   useEffect(() => {
-    if (!trackView) {
-      trackedExecutionIdRef.current = null
-      return
-    }
     if (
+      trackView &&
       workflowExecutionId &&
       !executionIsFetching &&
       !executionError &&

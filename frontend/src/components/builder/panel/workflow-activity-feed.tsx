@@ -12,8 +12,9 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { useMemo } from "react"
-import type { RunStartedActivity, WorkflowActivity } from "@/client"
+import type { WorkflowActivity } from "@/client"
 import { EventActor, EventIcon } from "@/components/cases/cases-feed-event"
+import { getExecutionStatusIcon } from "@/components/executions/nav"
 import { InlineDotSeparator } from "@/components/separator"
 import { RUN_STATUS_OPTIONS } from "@/components/triggers/trigger-runs"
 import {
@@ -30,7 +31,6 @@ import {
   getWorkflowExecutionUrl,
   executionId as parseExecutionId,
 } from "@/lib/event-history"
-import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type WorkflowActivityEvent = WorkflowActivity["events"][number]
@@ -38,8 +38,6 @@ type WorkflowActivityEvent = WorkflowActivity["events"][number]
 const RUN_STATUS_LABELS = new Map(
   RUN_STATUS_OPTIONS.map(({ value, label }) => [value, label])
 )
-
-const FAILED_RUN_STATUSES = new Set(["FAILED", "TERMINATED", "TIMED_OUT"])
 
 const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -57,13 +55,7 @@ function formatFieldName(field: string): string {
   return field.replace(/_/g, " ")
 }
 
-function RunLink({
-  wfExecId,
-  label = "run",
-}: {
-  wfExecId: string
-  label?: string
-}) {
+function RunLink({ wfExecId }: { wfExecId: string }) {
   const workspaceId = useWorkspaceId()
   const { wf, exec } = parseExecutionId(wfExecId)
   return (
@@ -71,7 +63,7 @@ function RunLink({
       href={getWorkflowExecutionUrl("", workspaceId, wf, exec)}
       className="font-medium hover:underline"
     >
-      {label}
+      run
     </Link>
   )
 }
@@ -91,36 +83,6 @@ function ActivityActor({
     return <span className="font-medium">Unknown user</span>
   }
   return <EventActor user={user} />
-}
-
-function RunStartedContent({
-  event,
-  actor,
-}: {
-  event: RunStartedActivity
-  actor: React.ReactNode
-}) {
-  const status = event.status ?? undefined
-  const trigger = formatFieldName(event.trigger_type)
-  return (
-    <>
-      {actor ? <>{actor} started a </> : "A "}
-      <RunLink wfExecId={event.wf_exec_id} />{" "}
-      <span className="text-muted-foreground">via {trigger}</span>
-      {status && (
-        <span
-          className={cn(
-            "ml-1",
-            FAILED_RUN_STATUSES.has(status)
-              ? "text-destructive"
-              : "text-muted-foreground"
-          )}
-        >
-          ({RUN_STATUS_LABELS.get(status) ?? status.toLowerCase()})
-        </span>
-      )}
-    </>
-  )
 }
 
 function WorkflowActivityItem({
@@ -165,12 +127,26 @@ function WorkflowActivityItem({
         </>
       )
       break
-    case "run_started":
+    case "run_started": {
+      const status = event.status
       icon = PlayIcon
       content = (
-        <RunStartedContent event={event} actor={event.user_id ? actor : null} />
+        <>
+          {event.user_id ? <>{actor} started a </> : "A "}
+          <RunLink wfExecId={event.wf_exec_id} />{" "}
+          <span className="text-muted-foreground">
+            via {formatFieldName(event.trigger_type)}
+          </span>
+          {status && (
+            <span className="ml-1 inline-flex items-center gap-1 align-middle text-muted-foreground">
+              {getExecutionStatusIcon(status, "size-3.5")}
+              {RUN_STATUS_LABELS.get(status) ?? status.toLowerCase()}
+            </span>
+          )}
+        </>
       )
       break
+    }
     default: {
       // Generated discriminants are optional, so only `undefined` may remain.
       const _exhaustive: undefined = event.type

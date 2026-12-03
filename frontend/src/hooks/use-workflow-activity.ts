@@ -21,6 +21,8 @@ export function useWorkflowActivity(workflowId: string) {
         workspaceId,
         workflowId,
       }),
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
   })
   return {
     activity: data,
