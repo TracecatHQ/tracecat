@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 import warnings
-from collections.abc import Callable, Coroutine, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -279,32 +279,6 @@ def _install_process_action_gateway_sdk_import_hook() -> None:
         sys.meta_path.insert(0, _ActionGatewaySdkImportHook())
 
 
-@contextlib.contextmanager
-def _action_gateway_sdk_import_hook() -> Iterator[None]:
-    """Patch legacy SDK clients immediately if loaded, or lazily when imported."""
-    if _ACTION_GATEWAY_SOCKET is None:
-        yield
-        return
-
-    loaded = sys.modules.get(_SDK_CLIENT_MODULE)
-    if loaded is not None:
-        _patch_action_gateway_sdk_client(loaded)
-        yield
-        return
-
-    if any(isinstance(finder, _ActionGatewaySdkImportHook) for finder in sys.meta_path):
-        yield
-        return
-
-    hook = _ActionGatewaySdkImportHook()
-    sys.meta_path.insert(0, hook)
-    try:
-        yield
-    finally:
-        with contextlib.suppress(ValueError):
-            sys.meta_path.remove(hook)
-
-
 class ActionTimeoutError(TimeoutError):
     """The action function call exceeded the action's timeout."""
 
@@ -515,20 +489,19 @@ def _run_udf(
     _set_env_secrets(secret_env)
 
     try:
-        with _action_gateway_sdk_import_hook():
-            # Import the module from tracecat_registry
-            mod = importlib.import_module(module_path)
-            fn = getattr(mod, function_name)
-            _phase_ns["imported"] = time.time_ns()
+        # Import the module from tracecat_registry
+        mod = importlib.import_module(module_path)
+        fn = getattr(mod, function_name)
+        _phase_ns["imported"] = time.time_ns()
 
-            # Check if async without importing asyncio for sync UDFs; inspect is
-            # already loaded by orjson/dataclasses.
-            if inspect.iscoroutinefunction(fn):
-                import asyncio
+        # Check if async without importing asyncio for sync UDFs; inspect is
+        # already loaded by orjson/dataclasses.
+        if inspect.iscoroutinefunction(fn):
+            import asyncio
 
-                return asyncio.run(_await_with_timeout(fn(**args), timeout_seconds))
-            else:
-                return _call_sync_with_timeout(fn, args, timeout_seconds)
+            return asyncio.run(_await_with_timeout(fn(**args), timeout_seconds))
+        else:
+            return _call_sync_with_timeout(fn, args, timeout_seconds)
     finally:
         _phase_ns["called"] = time.time_ns()
         # Reset secrets context
