@@ -401,6 +401,14 @@ describe("icon source identities", () => {
     )
   })
 
+  it("reuses the OpenCTI catalog mark for actions and secrets", () => {
+    const catalogIcon = getIconSource("tools.opencti")
+    expect(catalogIcon).toBe(getIconSource("tools.opencti.list_indicators"))
+    expect(catalogIcon).not.toBe(getIconSource("tools"))
+    expect(providerIcons.opencti_mcp).toBeDefined()
+    expect(secretIcons.opencti).toBeDefined()
+  })
+
   it("reuses the incident.io catalog mark for actions and secrets", () => {
     const catalogIcon = getIconSource("tools.incident_io")
     expect(catalogIcon).toBe(getIconSource("tools.incident_io.list_incidents"))

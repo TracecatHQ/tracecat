@@ -292,6 +292,7 @@
               "tools/okta",
               "tools/okta_oar",
               "tools/okta_sdk",
+              "tools/opencti",
               "tools/openphish",
               "tools/opensearch",
               "tools/osv",
