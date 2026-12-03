@@ -237,3 +237,63 @@ async def test_list_larger_than_the_cache_is_served_uncached(
     assert first == second
     assert len(first) > 16
     assert mock_list.await_count == 2
+
+
+@pytest.mark.anyio
+async def test_slow_state_read_never_replaces_a_newer_one(
+    test_admin_role: Role,
+) -> None:
+    """A read that began before a sync and ends after it is not published."""
+    repo_id = uuid4()
+    old_repos = ((repo_id, "tracecat_registry", uuid4()),)
+    new_repos = ((repo_id, "tracecat_registry", uuid4()),)
+    old_read_started = asyncio.Event()
+    release_old_read = asyncio.Event()
+    calls = 0
+
+    async def repository_states() -> tuple:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            old_read_started.set()
+            await release_old_read.wait()
+            return old_repos
+        return new_repos
+
+    with (
+        patch.object(
+            registry_actions_service,
+            "_action_lists",
+            LRUCache(maxsize=1024 * 1024, getsizeof=len),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_current_repository_states",
+            new=AsyncMock(side_effect=repository_states),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_get_enabled_entitlements",
+            new=AsyncMock(return_value=set()),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_is_custom_registry_enabled",
+            new=AsyncMock(return_value=False),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "list_actions_from_index",
+            new=AsyncMock(return_value=[]),
+        ),
+    ):
+        slow = _list_task(test_admin_role)
+        await old_read_started.wait()
+        # A sync lands; a later request reads and publishes the new state.
+        await _list_task(test_admin_role)
+        release_old_read.set()
+        await slow
+
+    org_id = test_admin_role.organization_id
+    assert org_id is not None
+    assert registry_actions_service._registry_states[org_id].repositories == (new_repos)

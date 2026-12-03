@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -153,6 +154,8 @@ REGISTRY_STATE_CACHE_MAX_ORGS = 4096
 
 @dataclass(frozen=True, slots=True)
 class _RegistryState:
+    read_started_at: float
+    """`time.monotonic()` when the reads began; a later read wins."""
     repositories: tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]
     entitlements: frozenset[str]
     custom_registry_enabled: bool
@@ -390,11 +393,16 @@ class RegistryActionsService(BaseOrgService):
         # Read the state fresh, so a list is only cached under the state it is
         # built from: the reads below also set the entitlements the fill uses.
         state = _RegistryState(
+            read_started_at=time.monotonic(),
             repositories=await self._current_repository_states(),
             entitlements=frozenset(await self._get_enabled_entitlements()),
             custom_registry_enabled=await self._is_custom_registry_enabled(),
         )
-        _registry_states[self.organization_id] = state
+        # A slow read that began before a newer one finished must not replace
+        # it, or an old state would be served for another full TTL.
+        cached = _registry_states.get(self.organization_id)
+        if cached is None or cached.read_started_at <= state.read_started_at:
+            _registry_states[self.organization_id] = state
         key = self._action_list_key(state, include_locked)
         if (payload := _action_lists.get(key)) is not None:
             return payload
