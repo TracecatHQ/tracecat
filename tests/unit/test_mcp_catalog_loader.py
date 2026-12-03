@@ -756,6 +756,31 @@ def test_cribl_row_uses_embedded_server_bearer_header() -> None:
     }
 
 
+def test_sysdig_row_offers_regional_oauth_and_api_token() -> None:
+    """Sysdig's hosted Monitor MCP takes a regional URL with OAuth or a token."""
+    _clear_catalog_cache()
+    entry = loader.get_platform_mcp_catalog_entry_by_slug(
+        "sysdig-mcp", include_private=True
+    )
+    assert entry is not None
+    assert entry.name == "Sysdig"
+    options = {option.id: option for option in resolver.connect_options(entry)}
+    assert set(options) == {"remote-oauth", "api-token"}
+    oauth_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["remote-oauth"].connection_spec.credentials
+    }
+    assert oauth_targets == {"SYSDIG_MCP_ENDPOINT": ("server_uri", False)}
+    token_targets = {
+        credential.key: (credential.target, credential.secret)
+        for credential in options["api-token"].connection_spec.credentials
+    }
+    assert token_targets == {
+        "SYSDIG_MCP_ENDPOINT": ("server_uri", False),
+        "Authorization": ("http_header", True),
+    }
+
+
 def test_google_workspace_rows_pin_offline_consent_authorize_params() -> None:
     """Gmail, Drive and Calendar share the SecOps missing-refresh-token bug."""
     _clear_catalog_cache()

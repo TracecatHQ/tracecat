@@ -1,0 +1,57 @@
+type: action
+definition:
+  title: List action executions
+  description: Returns the list of Response Actions executions. You can filter them with the available query parameters. Calls GET /secure/response-actions/v1alpha1/action-executions.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: list_action_executions
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    callerId:
+      type: str | None
+      description: The ID of the user that executed the Response action.
+      default: null
+    filter:
+      type: str | None
+      description: 'Query language expression for filtering results. The filter is the result of logical concatenations, using "and" and "or" binary operators and the "not" unary prefix operator, of attribute comparisons (scalar `=`, `!=`, `>`, `>=`, `<`, `<=`; string `starts with`, `contains`; vector `in`). Values containing double-quotes need escaping using backslash. `freeText` supports `=` and `!=`. Example: container.id=''abc123'''
+      default: null
+    limit:
+      type: int | None
+      description: The number of items to return
+      default: null
+    offset:
+      type: int | None
+      description: The offset number of items to start with
+      default: null
+    from:
+      type: int | None
+      description: From, expressed in Unix nanoseconds timestamp. The difference between `from` and `to` cannot be greater than 2 weeks. If defined, `cursor` cannot be used.
+      default: null
+    to:
+      type: int | None
+      description: To, expressed in Unix nanoseconds timestamp. The difference between `from` and `to` cannot be greater than 2 weeks. If defined, `cursor` cannot be used.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/secure/response-actions/v1alpha1/action-executions
+      method: GET
+      params:
+        callerId: ${{ inputs.callerId }}
+        filter: ${{ inputs.filter }}
+        limit: ${{ inputs.limit }}
+        offset: ${{ inputs.offset }}
+        from: ${{ inputs.from }}
+        to: ${{ inputs.to }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

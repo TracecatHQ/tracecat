@@ -632,6 +632,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     // New brand marks
     "tools.confluence": createIconRenderer(ConfluenceIcon),
     "tools.cribl": createIconRenderer(CriblIcon),
+    "tools.sysdig": createIconRenderer(SysdigIcon),
     "tools.databricks": createIconRenderer(DatabricksIcon),
     "tools.databricks_sdk": createIconRenderer(DatabricksIcon),
     "tools.google_maps": createIconRenderer(GoogleMapsIcon),
@@ -1033,6 +1034,11 @@ export const providerIcons: Record<
   cribl: ({ className, ...rest }) => (
     <div className={className}>
       <CriblIcon {...rest} />
+    </div>
+  ),
+  sysdig: ({ className, ...rest }) => (
+    <div className={className}>
+      <SysdigIcon {...rest} />
     </div>
   ),
   proofpoint_threat_protection: ({ className, ...rest }) => (
@@ -3095,6 +3101,25 @@ export function CriblIcon({ className, ...rest }: IconProps) {
       <path
         fill="#00CCCC"
         d="M2.85573 8.43826C2.7495 8.43826 2.6665 8.52522 2.6665 8.6289V9.03692C2.67314 9.15064 2.74286 9.25097 2.84577 9.29445L9.6511 11.8363C9.76397 11.873 9.8868 11.8597 9.99635 11.8062L15.6265 8.52856C15.7162 8.47505 15.7062 8.43492 15.6 8.43492H2.85573V8.43826Z"
+      />
+    </svg>
+  )
+}
+
+export function SysdigIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      role="img"
+      viewBox="0 0 64 64"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      {...rest}
+    >
+      <title>Sysdig</title>
+      <image
+        width="64"
+        height="64"
+        href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAABYlBMVEW994u89oq++Iy++Yyj1Xi17YW++Iu48Yej1XeLtWYfKRdZdEG374a69IlpiU0dJhWAqF6LtmYaIhMAAAAFBgNadkJqi04JDAcTGQ6BqF+KtGVpik29+Iuw5oEyQSS/+YyTwWwSFw2HsGMYHxFdekQGBwSIsmS48Idee0W27oW79Im/+oyDrGFzllS89YrA+o13m1cNEQpxlFN3nFgMEAlylVMBAQAFBwSDq2ANEgpVbz4AAQC79YpKYDa27oam2noLDwh1mVbA+40EBQNffEU/Ui4SGA2HsWNwklIJCwZrjE+684k9TywZIRKOumgPFAt0mFW58ohCVzGk1ngbIxN5n1l1mla064RMZDgQFQx6n1lSazwDBAIRFwx9o1x2m1d+pV279Yl4nViy6INSajyw54I0RCaQvGqXxW8lMBttj1ELDgi99ouYxm9ukFGXxm8tOyFtjlCKtWat4n+o3Hz////msphxAAAAAWJLR0R1qGqY+wAAAAlwSFlzAAALEwAACxMBAJqcGAAAAAd0SU1FB+oMAxMoGhIRmlIAAAGkSURBVFjD7ZbnU8IwGIffgICrIESpA60TJ6LiFrfiFlFRceNGcPv/nyktmH6wNOZO/ND32g+/XJ4nTS6XBsAss/5hIbCQl85WTS7MQ4nNjqjsKEUMBjJeWXlFZd6AQHC6quyGDYR3e3B1Tc5AeK+Ia+uMG6DegzFlcDSIJBs3+BqbMKYMUnNLNhs3oNY2jcHW3sFkIGvgpw3I19llGv7agNTn94buHj5Db1+gn8sQHBgcQjyGYAgPj/AYgqFRPcNYQYMsoAzjE1rD5FQhQ1ZADGHFEJ7GqmGGJGSddWHVoDcFUnPzyq5YCCgAXlwS5AZhWc2RFasxwaoKrK2H5YaNTTVvbVv0BNEddQqxXaW/6BXkKUh7+0r2uH/4AEUQjef29IFI8/bDo29eZxETxzk+HtXyJ6eFeHkjnZ1z8BC8iHDxIPkvuXjyI0F8POIcP28x+SLyAMkrmge4vmHjfbd3Gl66TzDxxPCQoniA2GOaic+A9JSieATJ5zQDnzW8vDqFfH9ieEu9s1w1M+D7iFH9ybn2CUxX1QxoD30EDJdEs8wqYn0B9kR0moJsKkIAAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTItMDNUMTk6MzY6MDArMDA6MDDIEEjvAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTEyLTAzVDE5OjM2OjAwKzAwOjAwuU3wUwAAAABJRU5ErkJggg=="
       />
     </svg>
   )

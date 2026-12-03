@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Get activity audit entry
+  description: Retrieves an Activity Audit entry given its id. Calls GET /secure/activity-audit/v1/entries/{entryId}.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: get_activity_audit_entry
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    entryId:
+      type: str
+      description: The event id.
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/secure/activity-audit/v1/entries/${{ FN.url_encode(inputs.entryId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}
