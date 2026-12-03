@@ -10528,6 +10528,23 @@ export const $CaseCommentRead = {
   title: "CaseCommentRead",
 } as const
 
+export const $CaseCommentTab = {
+  type: "string",
+  enum: [
+    "description",
+    "tasks",
+    "attachments",
+    "sub-cases",
+    "rows",
+    "payload",
+    "activity",
+  ],
+  title: "CaseCommentTab",
+  description: `Case detail tab that also shows the case comments below its content.
+
+The Comments tab always shows them, so it is not listed.`,
+} as const
+
 export const $CaseCommentThreadRead = {
   properties: {
     comment: {
@@ -55840,6 +55857,20 @@ export const $WorkspaceSettingsRead = {
         },
       ],
     },
+    case_comment_tabs: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/CaseCommentTab",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Comment Tabs",
+    },
     effective_allowed_attachment_extensions: {
       items: {
         type: "string",
@@ -55988,6 +56019,22 @@ export const $WorkspaceSettingsUpdate = {
       ],
       description:
         "Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
+    },
+    case_comment_tabs: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/CaseCommentTab",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Comment Tabs",
+      description:
+        "Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.",
     },
   },
   type: "object",

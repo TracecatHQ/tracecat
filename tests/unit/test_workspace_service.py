@@ -14,6 +14,7 @@ from tracecat.agent.preset.service import AgentPresetService
 from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.cases.enums import CaseCommentTab
 from tracecat.db.models import (
     AgentPreset,
     Membership,
@@ -631,6 +632,21 @@ def test_workspace_settings_update_validates_git_url() -> None:
 
     with pytest.raises(ValueError, match="Must be a valid Git SSH URL"):
         WorkspaceSettingsUpdate(git_repo_url="https://github.com/org/repo.git")
+
+
+def test_workspace_settings_update_limits_case_comment_tabs() -> None:
+    """Only non-Comments tabs that render inline content can show comments."""
+    settings = WorkspaceSettingsUpdate.model_validate(
+        {"case_comment_tabs": ["description", "activity"]}
+    )
+    assert settings.case_comment_tabs == [
+        CaseCommentTab.DESCRIPTION,
+        CaseCommentTab.ACTIVITY,
+    ]
+
+    for tab in ("comments", "agent-sessions"):
+        with pytest.raises(ValueError):
+            WorkspaceSettingsUpdate.model_validate({"case_comment_tabs": [tab]})
 
 
 def test_workspace_settings_update_accepts_bitbucket() -> None:

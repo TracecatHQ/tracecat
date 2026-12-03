@@ -3034,6 +3034,20 @@ export type CaseCommentRead = {
   mentions?: Array<CaseCommentMentionRead>
 }
 
+/**
+ * Case detail tab that also shows the case comments below its content.
+ *
+ * The Comments tab always shows them, so it is not listed.
+ */
+export type CaseCommentTab =
+  | "description"
+  | "tasks"
+  | "attachments"
+  | "sub-cases"
+  | "rows"
+  | "payload"
+  | "activity"
+
 export type CaseCommentThreadRead = {
   comment: CaseCommentRead
   replies?: Array<CaseCommentRead>
@@ -17142,6 +17156,7 @@ export type WorkspaceSettingsRead = {
   validate_attachment_magic_number?: boolean | null
   close_sub_cases_with_parent?: boolean | null
   default_case_layout?: CaseListLayout | null
+  case_comment_tabs?: Array<CaseCommentTab> | null
   /**
    * Returns workspace-specific extensions if set, otherwise system defaults.
    */
@@ -17183,6 +17198,10 @@ export type WorkspaceSettingsUpdate = {
    * Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.
    */
   default_case_layout?: CaseListLayout | null
+  /**
+   * Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.
+   */
+  case_comment_tabs?: Array<CaseCommentTab> | null
 }
 
 /**
