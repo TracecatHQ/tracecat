@@ -283,6 +283,45 @@ async def test_minimal_action_list_cache_is_keyed_by_entitlements_and_locked_fla
 
 
 @pytest.mark.anyio
+async def test_minimal_action_list_cache_misses_when_repository_origin_changes(
+    svc_role: Role,
+    session: AsyncSession,
+    action_lists: LRUCache[object, bytes],
+) -> None:
+    action_name = "acme.moved.action"
+    old_origin = "git+ssh://git@github.com/acme/old-registry.git"
+    new_origin = "git+ssh://git@github.com/acme/new-registry.git"
+    repo = await _seed_org_registry(
+        session,
+        role=svc_role,
+        origin=old_origin,
+        version="moved-1.0",
+        action_names=[action_name],
+    )
+
+    async def list_actions() -> dict[str, dict]:
+        return _listed_actions(
+            await RegistryActionsService(
+                session, role=svc_role
+            ).list_minimal_actions_json()
+        )
+
+    with patch.object(
+        RegistryActionsService, "has_entitlement", new=AsyncMock(return_value=True)
+    ):
+        assert (await list_actions())[action_name]["origin"] == old_origin
+        # An origin update keeps the repository ID and current version.
+        await session.execute(
+            update(RegistryRepository)
+            .where(RegistryRepository.id == repo.id)
+            .values(origin=new_origin)
+        )
+        await session.commit()
+        assert (await list_actions())[action_name]["origin"] == new_origin
+    assert len(action_lists) == 2
+
+
+@pytest.mark.anyio
 async def test_minimal_action_list_cache_never_crosses_organizations(
     svc_role: Role,
     session: AsyncSession,

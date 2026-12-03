@@ -120,9 +120,10 @@ _org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUC
 )
 
 # Serialized minimal action lists, shared across requests in this process. The
-# key holds everything the list depends on: the organization, the current
-# version of every repository it reads, the enabled entitlements (custom
-# registry access included) and the locked flag, so a sync or entitlement change misses instead of reading stale data.
+# key holds everything the list depends on: the organization, the origin and
+# current version of every repository it reads, the enabled entitlements
+# (custom registry access included) and the locked flag. A sync, origin change
+# or entitlement change therefore misses instead of reading stale data.
 # The builtin registry's list is about 1 MB.
 ACTION_LIST_CACHE_MAX_BYTES = 32 * 1024 * 1024
 _MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
@@ -131,7 +132,7 @@ _MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
 @dataclass(frozen=True, slots=True)
 class _ActionListCacheKey:
     organization_id: uuid.UUID
-    repository_versions: tuple[tuple[uuid.UUID, uuid.UUID | None], ...]
+    repositories: tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]
     entitlements: frozenset[str]
     custom_registry_enabled: bool
     include_locked: bool
@@ -350,7 +351,7 @@ class RegistryActionsService(BaseOrgService):
         """
         key = _ActionListCacheKey(
             organization_id=self.organization_id,
-            repository_versions=await self._current_repository_versions(),
+            repositories=await self._current_repository_states(),
             entitlements=frozenset(await self._get_enabled_entitlements()),
             custom_registry_enabled=await self._is_custom_registry_enabled(),
             include_locked=include_locked,
@@ -375,15 +376,18 @@ class RegistryActionsService(BaseOrgService):
             if not lock.locked() and _action_list_fill_locks.get(key) is lock:
                 del _action_list_fill_locks[key]
 
-    async def _current_repository_versions(
+    async def _current_repository_states(
         self,
-    ) -> tuple[tuple[uuid.UUID, uuid.UUID | None], ...]:
-        """Return (repository ID, current version ID) for every listed repository."""
+    ) -> tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]:
+        """Return (ID, origin, current version ID) for every listed repository."""
         org_statement = select(
-            RegistryRepository.id, RegistryRepository.current_version_id
+            RegistryRepository.id,
+            RegistryRepository.origin,
+            RegistryRepository.current_version_id,
         ).where(RegistryRepository.organization_id == self.organization_id)
         platform_statement = select(
             PlatformRegistryRepository.id,
+            PlatformRegistryRepository.origin,
             PlatformRegistryRepository.current_version_id,
         )
         result = await self.session.execute(

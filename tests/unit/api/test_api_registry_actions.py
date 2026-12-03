@@ -61,8 +61,8 @@ async def test_list_registry_actions_include_locked_returns_availability_metadat
         ),
         patch.object(
             RegistryActionsService,
-            "_current_repository_versions",
-            new=AsyncMock(return_value=((uuid4(), uuid4()),)),
+            "_current_repository_states",
+            new=AsyncMock(return_value=((uuid4(), "tracecat_registry", uuid4()),)),
         ),
         patch.object(
             RegistryActionsService,
@@ -110,8 +110,8 @@ async def test_concurrent_list_misses_build_the_list_once(
         ),
         patch.object(
             RegistryActionsService,
-            "_current_repository_versions",
-            new=AsyncMock(return_value=((uuid4(), uuid4()),)),
+            "_current_repository_states",
+            new=AsyncMock(return_value=((uuid4(), "tracecat_registry", uuid4()),)),
         ),
         patch.object(
             RegistryActionsService,
