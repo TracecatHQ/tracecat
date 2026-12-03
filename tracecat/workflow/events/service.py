@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from sqlalchemy import select
 
@@ -20,7 +19,8 @@ from tracecat.workflow.events.schemas import (
 
 RUN_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
 WORKFLOW_UPDATE_COALESCE_WINDOW = timedelta(minutes=5)
-MAX_ACTIVITY_EVENTS = 500
+MAX_ACTIVITY_ITEMS = 500
+"""Cap on stored events, and separately on runs, in one activity read."""
 
 # Keys are WorkflowUpdate fields and WorkflowEditDocument sections.
 _WORKFLOW_FIELD_TO_SECTION: dict[str, WorkflowUpdateSection] = {
@@ -51,16 +51,6 @@ def workflow_update_sections(fields: Iterable[str]) -> set[WorkflowUpdateSection
         KeyError: If a name has no section, so new fields cannot go unrecorded.
     """
     return {_WORKFLOW_FIELD_TO_SECTION[field] for field in fields}
-
-
-def changed_workflow_fields(
-    workflow: Workflow, updates: Mapping[str, Any]
-) -> list[str]:
-    """Return the sorted names of ``updates`` whose values differ on ``workflow``."""
-    # getattr: update payloads name Workflow columns dynamically.
-    return sorted(
-        key for key, value in updates.items() if getattr(workflow, key) != value
-    )
 
 
 class WorkflowEventsService(BaseWorkspaceService):
@@ -175,7 +165,7 @@ class WorkflowEventsService(BaseWorkspaceService):
         """List a workflow's newest stored events since ``since``.
 
         Returns:
-            Up to ``MAX_ACTIVITY_EVENTS`` events, newest first, and whether
+            Up to ``MAX_ACTIVITY_ITEMS`` events, newest first, and whether
             older events in the window were left out.
         """
         statement = (
@@ -188,7 +178,7 @@ class WorkflowEventsService(BaseWorkspaceService):
             .order_by(
                 WorkflowEvent.created_at.desc(), WorkflowEvent.surrogate_id.desc()
             )
-            .limit(MAX_ACTIVITY_EVENTS + 1)
+            .limit(MAX_ACTIVITY_ITEMS + 1)
         )
         events = (await self.session.execute(statement)).scalars().all()
-        return events[:MAX_ACTIVITY_EVENTS], len(events) > MAX_ACTIVITY_EVENTS
+        return events[:MAX_ACTIVITY_ITEMS], len(events) > MAX_ACTIVITY_ITEMS

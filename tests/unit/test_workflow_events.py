@@ -262,7 +262,7 @@ async def test_get_activity_bounds_stored_events(
     workflow = await mgmt.create_workflow(WorkflowCreate(title="Bound test"))
     wf_id = WorkflowUUID.new(workflow.id)
     await mgmt.update_workflow(wf_id, WorkflowUpdate(description="New"))
-    monkeypatch.setattr(events_service, "MAX_ACTIVITY_EVENTS", 1)
+    monkeypatch.setattr(events_service, "MAX_ACTIVITY_ITEMS", 1)
 
     service = WorkflowActivityService(session, role=svc_role)
     with patch.object(

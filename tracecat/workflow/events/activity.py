@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecution
 
+from tracecat import config
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
@@ -25,14 +26,12 @@ from tracecat.workflow.events.schemas import (
     WorkflowActivity,
     WorkflowActivityRead,
 )
-from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.service import MAX_ACTIVITY_ITEMS, WorkflowEventsService
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 
 WORKFLOW_ACTIVITY_WINDOW = timedelta(days=7)
-MAX_ACTIVITY_RUNS = 500
-_RUNS_PAGE_SIZE = 100
 
 _StoredActivityAdapter: TypeAdapter[StoredWorkflowActivity] = TypeAdapter(
     StoredWorkflowActivity
@@ -73,17 +72,19 @@ class WorkflowActivityService(BaseWorkspaceService):
         exec_service = await WorkflowExecutionsService.connect(role=self.role)
         runs: list[RunStartedActivity] = []
         cursor: str | None = None
-        while len(runs) < MAX_ACTIVITY_RUNS:
+        while len(runs) < MAX_ACTIVITY_ITEMS:
             page = await exec_service.list_executions_paginated(
-                pagination=CursorPaginationParams(limit=_RUNS_PAGE_SIZE, cursor=cursor),
+                pagination=CursorPaginationParams(
+                    limit=config.TRACECAT__LIMIT_CURSOR_MAX, cursor=cursor
+                ),
                 workflow_id=workflow_id,
                 start_time_from=since,
             )
             runs.extend(_run_started_activity(item) for item in page.items)
             if not page.has_more or page.next_cursor is None:
-                return runs[:MAX_ACTIVITY_RUNS], False
+                return runs[:MAX_ACTIVITY_ITEMS], False
             cursor = page.next_cursor
-        return runs[:MAX_ACTIVITY_RUNS], True
+        return runs[:MAX_ACTIVITY_ITEMS], True
 
     @require_scope("workflow:read")
     async def get_activity(self, workflow_id: WorkflowID) -> WorkflowActivity:
