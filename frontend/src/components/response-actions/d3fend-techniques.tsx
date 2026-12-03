@@ -188,7 +188,15 @@ export function D3fendTechniquePicker({
             Add technique
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-[360px] p-0" align="start" portal>
+        <PopoverContent
+          className="w-[360px] p-0"
+          align="start"
+          portal
+          // The portal sits outside the dialog's scroll lock, which cancels
+          // wheel and touch scrolling that reaches the document
+          onWheel={(event) => event.stopPropagation()}
+          onTouchMove={(event) => event.stopPropagation()}
+        >
           <Command>
             <CommandInput
               placeholder="Search D3FEND techniques..."
