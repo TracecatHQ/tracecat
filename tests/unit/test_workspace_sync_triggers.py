@@ -62,6 +62,7 @@ from tracecat.workspace_sync.adapters import (
 )
 from tracecat.workspace_sync.adapters.base import SyncMappingService
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspace_sync.operations.domain import durable_pull_preview
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
     TRIGGER_ROOT,
@@ -868,10 +869,11 @@ async def test_pull_removes_a_binding_whose_target_left_the_commit(
     assert await _bindings(session, pulled.id) == []
 
 
-async def test_preview_lists_skipped_bindings_only_for_triggers_it_writes(
+async def test_durable_preview_lists_skipped_bindings_only_for_triggers_it_writes(
     session: AsyncSession, svc_role: Role, dest_role: Role
 ) -> None:
-    """An unchanged trigger file is not applied, so nothing is skipped on it."""
+    """The durable apply leaves an unchanged trigger file alone, so nothing is
+    skipped on it. The synchronous pull applies every trigger and lists all."""
     table = await _table(session, svc_role)
     workflow = await _workflow(session, svc_role, "Enrich alert")
     trigger = _trigger_spec(
@@ -889,18 +891,23 @@ async def test_preview_lists_skipped_bindings_only_for_triggers_it_writes(
 
     sync = WorkspaceSyncService(session, dest_role)
 
-    async def preview_warnings(spec: TriggerResourceSpec) -> list[str]:
+    async def preview(spec: TriggerResourceSpec) -> PullResult:
         files = await _commit_files(session, svc_role, workflows=[], triggers=[spec])
         snapshot, diagnostics = await sync.parse_files(files, commit_sha="e" * 40)
         assert diagnostics == []
         prepared = await sync.prepare_pull_preview(snapshot, sync_schedules=False)
         assert isinstance(prepared.preview, PullResult)
         assert prepared.preview.success, prepared.preview.diagnostics
-        return [w.details["trigger"] for w in prepared.preview.warnings]
+        return prepared.preview
 
-    assert await preview_warnings(trigger) == []
-    renamed = trigger.model_copy(update={"name": "Renamed alerts"})
-    assert await preview_warnings(renamed) == [trigger.id]
+    def triggers(result: PullResult) -> list[str]:
+        return [w.details["trigger"] for w in result.warnings]
+
+    unchanged = await preview(trigger)
+    assert triggers(unchanged) == [trigger.id]
+    assert triggers(durable_pull_preview(unchanged)) == []
+    renamed = await preview(trigger.model_copy(update={"name": "Renamed alerts"}))
+    assert triggers(durable_pull_preview(renamed)) == [trigger.id]
 
 
 async def test_push_without_table_read_is_refused(
@@ -923,8 +930,17 @@ async def test_push_without_table_read_is_refused(
     scopes = frozenset(s for s in ADMIN_SCOPES if not s.startswith("table:"))
     role = svc_role.model_copy(update={"scopes": scopes})
 
+    # Reads (pull diffs, fingerprints) still project, without the triggers.
+    projection = await TRIGGER_RESOURCE_ADAPTER.project(
+        _SyncService(session=session, role=role)
+    )
+    assert projection.specs == {}
     with pytest.raises(ScopeDeniedError):
-        await TRIGGER_RESOURCE_ADAPTER.project(_SyncService(session=session, role=role))
+        await WorkspaceSyncService(session, role).project_workspace(
+            resource_ids={SyncResourceType.TRIGGER: set()},
+            create_missing_mappings=False,
+            validate_export=True,
+        )
 
 
 async def test_push_refuses_a_filter_that_no_longer_fits_its_table(
@@ -950,9 +966,16 @@ async def test_push_refuses_a_filter_that_no_longer_fits_its_table(
     )
     await session.commit()
 
+    # A pull can still diff the broken trigger, and replace its filter.
+    projection = await TRIGGER_RESOURCE_ADAPTER.project(
+        _SyncService(session=session, role=svc_role)
+    )
+    assert len(projection.specs) == 1
     with pytest.raises(TracecatValidationError, match="no longer fits"):
-        await TRIGGER_RESOURCE_ADAPTER.project(
-            _SyncService(session=session, role=svc_role)
+        await WorkspaceSyncService(session, svc_role).project_workspace(
+            resource_ids={SyncResourceType.TRIGGER: set()},
+            create_missing_mappings=False,
+            validate_export=True,
         )
 
 

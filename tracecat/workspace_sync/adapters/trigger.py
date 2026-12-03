@@ -103,20 +103,9 @@ class TriggerAdapter(FlatManifestAdapter):
     async def project(
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
-        """Project every table trigger into specs.
-
-        Raises:
-            ScopeDeniedError: Without each synced kind's read scope. The
-                service leaves out triggers the caller cannot read, and a
-                push would delete their files.
-            TracecatValidationError: If a trigger's filter no longer fits its
-                table, which a pull would refuse.
-        """
+        """Project every table trigger the caller can read into specs."""
         if workspace_service.is_managed_rollout:
             return ResourceProjection(specs={}, resources=[])
-        for kind in _SYNCED_KINDS:
-            if (scope := get_handler(kind).read_scope) is not None:
-                check_scopes(workspace_service.role, scope)
         triggers = await _list_triggers(_service(workspace_service))
         if not triggers:
             return ResourceProjection(specs={}, resources=[])
@@ -127,12 +116,6 @@ class TriggerAdapter(FlatManifestAdapter):
         resources: list[ProjectedResource] = []
         for trigger in triggers:
             config = cast(TableTriggerConfigRead, trigger.config)
-            if config.filter_error is not None:
-                raise TracecatValidationError(
-                    f"Trigger {trigger.name!r} has a filter that no longer fits "
-                    f"table {config.table_name!r} ({config.filter_error}). "
-                    "Fix its filter before pushing."
-                )
             source_id = mapped.get(trigger.id) or str(trigger.id)
             specs[source_id] = TriggerResourceSpec(
                 id=source_id,
@@ -154,6 +137,38 @@ class TriggerAdapter(FlatManifestAdapter):
             )
             resources.append(self.projected_resource(source_id, trigger.id))
         return ResourceProjection(specs=specs, resources=resources)
+
+    async def validate_export(self, workspace_service: SyncMappingService) -> None:
+        """Refuse a push whose trigger files would be wrong. Push only.
+
+        Raises:
+            ScopeDeniedError: If the workspace has synced triggers and the
+                caller lacks a synced kind's read scope. The service leaves
+                those triggers out, and the push would delete their files.
+            TracecatValidationError: If a trigger's filter no longer fits its
+                table, which a pull would refuse.
+        """
+        has_triggers = await workspace_service.session.scalar(
+            select(Trigger.id)
+            .where(
+                Trigger.workspace_id == workspace_service.workspace_id,
+                Trigger.kind.in_([kind.value for kind in _SYNCED_KINDS]),
+            )
+            .limit(1)
+        )
+        if has_triggers is None:
+            return
+        for kind in _SYNCED_KINDS:
+            if (scope := get_handler(kind).read_scope) is not None:
+                check_scopes(workspace_service.role, scope)
+        for trigger in await _list_triggers(_service(workspace_service)):
+            config = cast(TableTriggerConfigRead, trigger.config)
+            if config.filter_error is not None:
+                raise TracecatValidationError(
+                    f"Trigger {trigger.name!r} has a filter that no longer fits "
+                    f"table {config.table_name!r} ({config.filter_error}). "
+                    "Fix its filter before pushing."
+                )
 
     async def referenced_local_ids(
         self, workspace_service: SyncMappingService, local_ids: set[uuid.UUID]
