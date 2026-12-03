@@ -2249,8 +2249,7 @@ class CaseFieldsService(CustomFieldsService):
         if fields and (allowed := await self.allowed_field_names(case)) is not None:
             if outside := sorted(name for name in fields if name not in allowed):
                 raise TracecatValidationError(
-                    f"Case {case.short_id} has a case type that does not include "
-                    f"these fields: {', '.join(outside)}"
+                    f"The case type does not include these fields: {', '.join(outside)}"
                 )
         normalized_fields = await self.normalize_field_values(fields)
         row_id = await self.ensure_workspace_row(case.id)
