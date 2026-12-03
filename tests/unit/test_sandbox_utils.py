@@ -173,21 +173,27 @@ def test_communicate_process_group_timeout_and_cancellation_kill_group(
     """Timeout and cancellation both tear down the leader and its grandchildren."""
 
     async def scenario() -> None:
-        async with _spawn_leader_with_grandchild(tmp_path, leader_sleep=30.0) as (
+        timeout_dir = tmp_path / "timeout"
+        timeout_dir.mkdir()
+        async with _spawn_leader_with_grandchild(timeout_dir, leader_sleep=30.0) as (
             proc,
             pid_file,
         ):
             grandchild_pid = await _read_pid_file(pid_file)
+            assert _process_is_running(grandchild_pid)
             with pytest.raises(TimeoutError):
                 await communicate_process_group(proc, timeout=0.05)
             assert proc.returncode is not None
             assert await _wait_until_dead(grandchild_pid)
 
-        async with _spawn_leader_with_grandchild(tmp_path, leader_sleep=30.0) as (
+        cancel_dir = tmp_path / "cancel"
+        cancel_dir.mkdir()
+        async with _spawn_leader_with_grandchild(cancel_dir, leader_sleep=30.0) as (
             proc,
             pid_file,
         ):
             grandchild_pid = await _read_pid_file(pid_file)
+            assert _process_is_running(grandchild_pid)
             task = asyncio.create_task(communicate_process_group(proc, timeout=30.0))
             await asyncio.sleep(0.02)
             task.cancel()
