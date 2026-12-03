@@ -232,6 +232,7 @@
               "tools/databricks",
               "tools/databricks_sdk",
               "tools/datadog",
+              "tools/deel",
               "tools/dehashed",
               "tools/domscan",
               "tools/elastic_security",

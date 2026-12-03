@@ -2909,6 +2909,42 @@
           ]
         }
       }
+    },
+    {
+      "slug": "deel-mcp",
+      "docs": "https://developer.deel.com/mcp",
+      "connection_spec": {
+        "server_type": "http",
+        "auth_type": "OAUTH2",
+        "server_uri": "https://api.letsdeel.com/mcp",
+        "scopes": [
+          "people:read",
+          "profile:read",
+          "worker:read",
+          "organizations:read",
+          "groups:read",
+          "time-off:read",
+          "hr-suite:read",
+          "job-architecture:read",
+          "legal-entity:read",
+          "contracts:read"
+        ],
+        "oauth_authorization_endpoint": null,
+        "oauth_token_endpoint": null,
+        "credentials": [],
+        "_research": {
+          "confidence": "high",
+          "docker_only": false,
+          "notes": "Deel hosts a first-party remote MCP server over streamable HTTP at https://api.letsdeel.com/mcp (initialize returns serverInfo deel-mcp 1.0.0). Its protected resource metadata at /.well-known/oauth-protected-resource/mcp names https://api.letsdeel.com as the authorization server, whose metadata advertises /oauth/authorize, /oauth/tokens, /oauth/register (dynamic client registration), PKCE S256, the authorization_code and refresh_token grants, and token_endpoint_auth_method none. The server and authorization server share the api.letsdeel.com host, so endpoints are discovered and left null. Scopes are pinned to read-only HRIS, organization, time-off, and contract scopes from scopes_supported so the connection cannot invoke Deel's write tools; Deel recommends requesting only the scopes an application needs. Deel also accepts a personal access token as a bearer token, which this row does not use.",
+          "sources": [
+            "https://developer.deel.com/mcp",
+            "https://developer.deel.com/mcp/authorization",
+            "https://developer.deel.com/mcp/reference/tools-reference",
+            "https://api.letsdeel.com/.well-known/oauth-protected-resource/mcp",
+            "https://api.letsdeel.com/.well-known/oauth-authorization-server"
+          ]
+        }
+      }
     }
   ]
 }
