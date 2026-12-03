@@ -1240,6 +1240,7 @@ export function useCompactWorkflowExecution(
   const {
     data: execution,
     isLoading: executionIsLoading,
+    isFetching: executionIsFetching,
     error: executionError,
     refetch,
   } = useQuery<WorkflowExecutionReadCompact | null, ApiError>({
@@ -1290,6 +1291,7 @@ export function useCompactWorkflowExecution(
   })
 
   // Cached data skips the fetch when tracking turns on, so fetch once to record it.
+  // Wait for an in-flight fetch: refetch would join it and it may not track.
   useEffect(() => {
     if (!trackView) {
       trackedExecutionIdRef.current = null
@@ -1297,11 +1299,12 @@ export function useCompactWorkflowExecution(
     }
     if (
       workflowExecutionId &&
+      !executionIsFetching &&
       trackedExecutionIdRef.current !== workflowExecutionId
     ) {
       void refetch()
     }
-  }, [trackView, workflowExecutionId, refetch])
+  }, [trackView, workflowExecutionId, executionIsFetching, refetch])
 
   return {
     execution,
