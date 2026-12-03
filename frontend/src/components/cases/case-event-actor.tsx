@@ -75,8 +75,8 @@ const ICONS: Partial<Record<ChangeSetRead["actor_type"], LucideIcon>> = {
 export function AutomationActorName({ actor }: { actor: AutomationActor }) {
   const Icon = ICONS[actor.actor.actor_type] ?? BotIcon
   const label = (
-    <span className="inline-flex items-center gap-1 font-medium">
-      <Icon className="size-3" />
+    <span className="inline-block font-medium">
+      <Icon className="mr-1 inline size-3 align-[-0.125em]" />
       {actor.name}
     </span>
   )
