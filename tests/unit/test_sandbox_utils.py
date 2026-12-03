@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 import uvloop
 
+from tracecat.sandbox import utils as sandbox_utils
 from tracecat.sandbox.utils import communicate_process_group
 
 
@@ -154,3 +155,59 @@ def test_communicate_process_group_aborted_run_kills_group(
             assert await _wait_until_dead(grandchild_pid)
 
     _run_on_loop(loop_kind, scenario())
+
+
+@pytest.mark.parametrize("loop_kind", ["asyncio", "uvloop"])
+def test_communicate_process_group_handles_already_exited_leader_with_grandchild(
+    tmp_path: Path,
+    loop_kind: str,
+) -> None:
+    """If the leader exits before communicate_process_group starts, still kill descendants."""
+
+    async def scenario() -> None:
+        async with _spawn_leader_with_grandchild(
+            tmp_path, leader_output="already-done\n"
+        ) as (proc, pid_file):
+            deadline = time.monotonic() + 5.0
+            while proc.returncode is None and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert proc.returncode == 0
+            grandchild_pid = await _read_pid_file(pid_file)
+            assert _process_is_running(grandchild_pid)
+
+            stdout, stderr = await communicate_process_group(proc, timeout=5.0)
+            assert stdout == b"already-done\n", stderr.decode()
+            assert await _wait_until_dead(grandchild_pid)
+
+    _run_on_loop(loop_kind, scenario())
+
+
+def test_communicate_process_group_uses_adaptive_poll_intervals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exit polling uses 1 ms for the fast window, then backs off to 10 ms."""
+    real_sleep = asyncio.sleep
+    recorded: list[float] = []
+
+    async def spy_sleep(delay: float) -> None:
+        recorded.append(delay)
+        await real_sleep(delay)
+
+    monkeypatch.setattr(sandbox_utils.asyncio, "sleep", spy_sleep)
+    monkeypatch.setattr(sandbox_utils, "_PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS", 0.02)
+
+    async def scenario() -> None:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import time; time.sleep(0.06); print('done')",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        stdout, stderr = await communicate_process_group(proc, timeout=5.0)
+        assert stdout.strip() == b"done", stderr.decode()
+
+    asyncio.run(scenario())
+    assert recorded[0] == sandbox_utils._PROCESS_EXIT_FAST_POLL_INTERVAL_SECONDS
+    assert recorded[-1] == sandbox_utils._PROCESS_EXIT_POLL_INTERVAL_SECONDS

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import functools
+import inspect
 import io
 import re
 import subprocess
@@ -1419,3 +1421,45 @@ def test_sandbox_runner_main_keeps_sdk_import_hook_for_post_return_non_daemon_th
     )
     assert orjson.loads(proc.stdout) == {"success": True, "result": {"started": True}}
     assert marker_file.read_text().strip() == "True"
+
+
+def test_run_udf_dispatches_partial_and_marked_coroutine_functions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_run_udf dispatches functools.partial and inspect.markcoroutinefunction async callables."""
+
+    async def base_async(prefix: str, value: str) -> str:
+        await asyncio.sleep(0)
+        return f"{prefix}:{value}"
+
+    def sync_returning_coro(value: str) -> Any:
+        return base_async("marked", value)
+
+    inspect.markcoroutinefunction(sync_returning_coro)
+    partial_async = functools.partial(base_async, "partial")
+
+    test_module: Any = types.ModuleType("test_dispatch_module")
+    test_module.partial_async = partial_async
+    test_module.marked_async = sync_returning_coro
+    monkeypatch.setattr(
+        minimal_runner.importlib,
+        "import_module",
+        lambda _p, *args, **kwargs: test_module,
+    )
+
+    assert (
+        minimal_runner._run_udf(
+            {"module": "test_dispatch_module", "name": "partial_async"},
+            {"value": "ok"},
+            {},
+        )
+        == "partial:ok"
+    )
+    assert (
+        minimal_runner._run_udf(
+            {"module": "test_dispatch_module", "name": "marked_async"},
+            {"value": "ok"},
+            {},
+        )
+        == "marked:ok"
+    )
