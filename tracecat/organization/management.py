@@ -43,6 +43,7 @@ from tracecat.logger import logger
 from tracecat.settings.service import SettingsService
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.tiers.service import TierService
+from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.service import WorkspaceService
 
@@ -221,6 +222,12 @@ async def delete_organization_with_cleanup(
     )
     workspaces = list(result.scalars().all())
     workspace_ids = [workspace.id for workspace in workspaces]
+    if await has_managed_sns_sources(session, workspace_ids):
+        raise TracecatValidationError(
+            "Cannot delete this organization while managed SNS event"
+            " sources still exist or are tearing down. Delete them and"
+            " wait for teardown to finish first."
+        )
 
     for workspace in workspaces:
         bootstrap_role = Role(

@@ -10819,8 +10819,18 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
         saved.append(params)
         return _stored_source(params, source_id)
 
+    managed_source_id = uuid.uuid4()
+
+    async def _get(requested_id: uuid.UUID) -> SimpleNamespace:
+        if requested_id == managed_source_id:
+            return SimpleNamespace(id=managed_source_id, kind="aws_sns_managed")
+        return SimpleNamespace(id=requested_id, kind="aws_sns")
+
     _patch_triggers(
-        monkeypatch, create_event_source=_create, update_event_source=_update
+        monkeypatch,
+        get_event_source=_get,
+        create_event_source=_create,
+        update_event_source=_update,
     )
     tools = {tool.name: tool for tool in await mcp_server.mcp.list_tools()}
     assert "bucket" in json.dumps(tools["create_event_source"].parameters)
@@ -10860,6 +10870,44 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
     assert cleared.structured_content is not None
     assert cleared.structured_content["config"].get("bucket") is None
     assert saved[-1].config.bucket is None
+    assert len(saved) == 2
+
+    # Managed SNS event sources are refused over MCP until the next PR.
+    managed_config = {
+        "kind": "aws_sns_managed",
+        "bucket": "uploads-bucket",
+        "aws_account_id": "123456789012",
+        "region": "us-east-1",
+    }
+    with pytest.raises(ToolError, match="not yet supported via MCP"):
+        await mcp_server.mcp.call_tool(
+            "create_event_source",
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "name": "managed-bucket",
+                "config": managed_config,
+            },
+        )
+    with pytest.raises(ToolError, match="not yet supported via MCP"):
+        await mcp_server.mcp.call_tool(
+            "update_event_source",
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "source_id": str(source_id),
+                "config": managed_config,
+            },
+        )
+    # Updating an existing managed source even with config=None (rename/status) is also refused.
+    with pytest.raises(ToolError, match="not yet supported via MCP"):
+        await mcp_server.mcp.call_tool(
+            "update_event_source",
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "source_id": str(managed_source_id),
+                "name": "renamed-managed",
+                "status": "online",
+            },
+        )
     assert len(saved) == 2
 
 

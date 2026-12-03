@@ -60,7 +60,9 @@ class ObjectStorageTriggerHandler(BaseTriggerHandler):
     kind: TriggerKind = TriggerKind.OBJECT_STORAGE
     entitlement: Entitlement | None = Entitlement.OBJECT_TRIGGERS
     read_scope: str | None = None
-    source_kinds: frozenset[EventSourceKind] = frozenset({EventSourceKind.AWS_SNS})
+    source_kinds: frozenset[EventSourceKind] = frozenset(
+        {EventSourceKind.AWS_SNS, EventSourceKind.AWS_SNS_MANAGED}
+    )
     fixed_target_message: str | None = None
     trigger_type: TriggerType = TriggerType.OBJECT_STORAGE
     agent_event_notice: str | None = AGENT_EVENT_NOTICE

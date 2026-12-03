@@ -55,7 +55,7 @@ def test_handler_static_metadata_matches_each_kind() -> None:
         TriggerKind.OBJECT_STORAGE: (
             Entitlement.OBJECT_TRIGGERS,
             None,
-            frozenset({EventSourceKind.AWS_SNS}),
+            frozenset({EventSourceKind.AWS_SNS, EventSourceKind.AWS_SNS_MANAGED}),
             False,
             TriggerType.OBJECT_STORAGE,
             AGENT_EVENT_NOTICE,

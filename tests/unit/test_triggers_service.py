@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.db import locks as db_locks
 from tracecat.db.models import (
     AgentPreset,
     EventOutbox,
@@ -36,7 +37,6 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
-from tracecat.triggers.handlers import base as handlers_base
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     AwsSnsSourceConfig,
@@ -1229,13 +1229,13 @@ async def test_gated_writes_take_the_workspace_config_lock(
     source_id = _os((await service.get_trigger(trigger_id)).config).source_id
     keys: list[int] = []
     # TriggersService._lock_config takes it through the shared helper.
-    real_lock = handlers_base.pg_advisory_xact_lock
+    real_lock = db_locks.pg_advisory_xact_lock
 
     async def recording_lock(session: AsyncSession, key: int) -> None:
         keys.append(key)
         await real_lock(session, key)
 
-    monkeypatch.setattr(handlers_base, "pg_advisory_xact_lock", recording_lock)
+    monkeypatch.setattr(db_locks, "pg_advisory_xact_lock", recording_lock)
 
     binding = await service.create_binding(
         trigger_id,

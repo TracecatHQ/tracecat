@@ -7,12 +7,13 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class SnsTopic:
-    """The parts of a pinned topic ARN that ingest uses."""
+    """The parts of a pinned topic ARN that ingest and provisioning use."""
 
     arn: str
     partition: str
     region: str
     account: str
+    name: str
 
     @classmethod
     def parse(cls, arn: str) -> SnsTopic:
@@ -25,7 +26,13 @@ class SnsTopic:
             case ["arn", partition, "sns", region, account, name] if (
                 partition and region and account and name
             ):
-                return cls(arn=arn, partition=partition, region=region, account=account)
+                return cls(
+                    arn=arn,
+                    partition=partition,
+                    region=region,
+                    account=account,
+                    name=name,
+                )
             case _:
                 raise ValueError("Not an SNS topic ARN")
 

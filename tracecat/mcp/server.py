@@ -353,7 +353,12 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
-from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    TriggerKind,
+    TriggerStatus,
+    TriggerTargetType,
+)
 from tracecat.triggers.exceptions import TriggerError
 from tracecat.triggers.runs.schemas import (
     TriggerRunOrigin,
@@ -7094,6 +7099,12 @@ async def get_event_source(
         return read_event_source(source, svc.role)
 
 
+_MANAGED_SNS_NOT_ON_MCP = (
+    "Managed SNS event sources (`aws_sns_managed`) are not yet supported via MCP."
+    " Use the Tracecat API or wait for the next release."
+)
+
+
 @mcp.tool()
 async def create_event_source(
     workspace_id: uuid.UUID,
@@ -7122,6 +7133,8 @@ async def create_event_source(
 
     Returns the new source as JSON, in the same shape as `get_event_source`.
     """
+    if config.kind == EventSourceKind.AWS_SNS_MANAGED:
+        raise ToolError(_MANAGED_SNS_NOT_ON_MCP)
     async with _triggers_service(
         workspace_id, "create event source", "trigger:create", event_sources=True
     ) as svc:
@@ -7163,14 +7176,17 @@ async def update_event_source(
     async with _triggers_service(
         workspace_id, "update event source", "trigger:update", event_sources=True
     ) as svc:
+        coerced_source_id = _coerce_uuid_arg(source_id, "source_id")
+        existing = await svc.get_event_source(coerced_source_id)
+        managed = EventSourceKind.AWS_SNS_MANAGED
+        if existing.kind == managed or (config is not None and config.kind == managed):
+            raise ToolError(_MANAGED_SNS_NOT_ON_MCP)
         params = EventSourceUpdate(
             name=name,
             config=config,
             status=TriggerStatus(status) if status else None,
         )
-        source = await svc.update_event_source(
-            _coerce_uuid_arg(source_id, "source_id"), params
-        )
+        source = await svc.update_event_source(coerced_source_id, params)
         return read_event_source(source, svc.role)
 
 

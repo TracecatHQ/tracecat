@@ -1721,7 +1721,7 @@ a workflow that writes under the prefix it watches.
 # === Managed SNS event sources === #
 # Matches AWS_REGION_PATTERN in tracecat/secrets/schemas.py and the region part
 # of SNS_TOPIC_ARN_PATTERN in tracecat/triggers/schemas.py.
-_AWS_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-\d$")
+_AWS_REGION_RE = re.compile(r"^[a-z]{2}(?:-[a-z]+)+-[0-9]$")
 # Standard SNS topic names allow 1..256 ASCII letters, digits, hyphens, and
 # underscores. Requiring 6..64 characters prevents overly broad IAM ARN prefixes
 # (such as a single character), leaves room for a generated suffix, and blocks

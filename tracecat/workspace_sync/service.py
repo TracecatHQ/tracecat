@@ -21,6 +21,7 @@ from tracecat.agent.skill.library.service import (
 )
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, has_any_scope
+from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import (
     CaseDropdownDefinition,
     CaseFields,
@@ -68,7 +69,6 @@ from tracecat.sync import (
     SyncPreviewResource,
     first_diff_per_resource,
 )
-from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.store.import_service import (

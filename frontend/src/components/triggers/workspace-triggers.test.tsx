@@ -103,7 +103,7 @@ jest.mock("@/components/loading/spinner", () => ({
   CenteredSpinner: () => <div>Loading</div>,
 }))
 
-const SOURCE: EventSourceRead = {
+const SOURCE = {
   id: "source-1",
   kind: "aws_sns",
   name: "Uploads",
@@ -119,7 +119,7 @@ const SOURCE: EventSourceRead = {
   endpoint_url: "https://tracecat.example.com/api/ingest/sns/token",
   created_at: "2026-11-27T00:00:00Z",
   updated_at: "2026-11-27T00:00:00Z",
-}
+} satisfies EventSourceRead
 
 const TRIGGER: TriggerRead = {
   id: "trigger-1",

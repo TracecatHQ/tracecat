@@ -12,6 +12,8 @@ rechecks the source in a transaction of its own.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -37,12 +39,15 @@ from tracecat.triggers.ingest.types import (
 
 
 async def load_source(
-    kind: EventSourceKind, endpoint_token: str, *, pin_key: str
+    kinds: Sequence[EventSourceKind],
+    endpoint_token: str,
+    *,
+    pin_key: str,
 ) -> IngestSource:
     """Find the source behind an ingest URL and require the entitlement.
 
     Args:
-        kind: The source kind the route serves.
+        kinds: The source kinds the route serves.
         endpoint_token: The token from the URL.
         pin_key: The config key whose value every message is checked against.
 
@@ -54,6 +59,7 @@ async def load_source(
             EventSource.id,
             EventSource.workspace_id,
             Workspace.organization_id,
+            EventSource.kind,
             EventSource.config[pin_key].astext,
             EventSource.config,
             EventSource.status,
@@ -62,7 +68,7 @@ async def load_source(
         .join(Workspace, Workspace.id == EventSource.workspace_id)
         .where(
             EventSource.endpoint_token == endpoint_token,
-            EventSource.kind == kind.value,
+            EventSource.kind.in_([kind.value for kind in kinds]),
             EventSource.deleted_at.is_(None),
             EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
@@ -77,6 +83,7 @@ async def load_source(
             source_id,
             workspace_id,
             organization_id,
+            source_kind,
             pin_value,
             config,
             status,
@@ -91,6 +98,7 @@ async def load_source(
         id=source_id,
         workspace_id=workspace_id,
         organization_id=organization_id,
+        kind=EventSourceKind(source_kind),
         status=TriggerStatus(status),
         provisioning_status=ProvisioningStatus(provisioning_status),
         pin_key=pin_key,
@@ -103,15 +111,27 @@ def require_online(source: IngestSource) -> None:
     """Refuse events for a source that is offline or not yet provisioned.
 
     Raises:
-        IngestError: ``SOURCE_OFFLINE``.
+        IngestError: ``SOURCE_OFFLINE`` (409, final) when the source is offline,
+            or when ``pending``/``failed`` with no topic provisioned yet;
+            ``UNAVAILABLE`` (503, retryable) when an online source with an
+            existing topic is ``pending`` or ``failed`` so SNS retries instead
+            of dropping events.
     """
-    if source.provisioning_status != ProvisioningStatus.READY:
-        raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready")
     if source.status != TriggerStatus.ONLINE:
         # Refused with a 4xx, which the provider treats as final: SNS moves
         # the message to the subscription's dead-letter queue instead of
         # retrying it for an hour.
         raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
+    if (
+        source.provisioning_status
+        in (ProvisioningStatus.PENDING, ProvisioningStatus.FAILED)
+        and source.pin_value is not None
+    ):
+        raise IngestError(
+            IngestErrorCode.UNAVAILABLE, "Event source configuration is updating"
+        )
+    if source.provisioning_status != ProvisioningStatus.READY:
+        raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready")
 
 
 async def ingest_events(source: IngestSource, parsed: ParsedMessage) -> IngestResult:
@@ -168,6 +188,10 @@ async def _queue_events(source: IngestSource, events: list[ParsedObjectEvent]) -
             new bucket pin), so the provider retries and the message is
             checked against the new config.
     """
+    if source.pin_value is None:
+        raise IngestError(
+            IngestErrorCode.TOPIC_MISMATCH, "Source no longer accepts this topic"
+        )
     # Recheck the source in the insert's transaction. FOR SHARE waits for,
     # and blocks, a concurrent source update, so no event checked against an
     # older config (the old topic, or no bucket pin) is queued after the
@@ -211,12 +235,19 @@ async def _queue_events(source: IngestSource, events: list[ParsedObjectEvent]) -
                 IngestErrorCode.TOPIC_MISMATCH, "Source no longer accepts this topic"
             )
         status, provisioning_status, same_config = row
+        if status != TriggerStatus.ONLINE.value:
+            raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
+        if provisioning_status in (
+            ProvisioningStatus.PENDING.value,
+            ProvisioningStatus.FAILED.value,
+        ):
+            raise IngestError(
+                IngestErrorCode.UNAVAILABLE, "Event source configuration is updating"
+            )
         if provisioning_status != ProvisioningStatus.READY.value:
             raise IngestError(
                 IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready"
             )
-        if status != TriggerStatus.ONLINE.value:
-            raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
         if not same_config:
             raise IngestError(
                 IngestErrorCode.UNAVAILABLE,
