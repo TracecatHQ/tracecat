@@ -61,8 +61,17 @@ export function getFeedActor(
       actor,
     }
   }
-  if (actor.actor_type === "user" && actor.actor_id) {
-    return users[actor.actor_id] ?? SYSTEM_USER
+  if (actor.actor_type === "user") {
+    const user = actor.actor_id ? users[actor.actor_id] : undefined
+    if (user) {
+      return user
+    }
+    // A person made it, but their user is gone: never credit Tracecat.
+    return {
+      id: actor.actor_id ?? "unknown",
+      name: UNKNOWN_ACTOR_NAME,
+      actor: { ...actor, actor_type: "unknown" },
+    }
   }
   return SYSTEM_USER
 }
@@ -104,16 +113,24 @@ export function AutomationActorName({ actor }: { actor: AutomationActor }) {
 
 /**
  * The workflow a change was made via, linking to its run for viewers allowed
- * to see it. Renders nothing for changes made directly.
+ * to see it. Older events have no change set, so their own run ID is used.
+ * Renders nothing for changes made directly.
  */
-export function ActorVia({ actor }: { actor: ChangeSetRead }) {
-  if (actor.via !== "workflow") {
+export function ActorVia({ event }: { event: CaseEventRead }) {
+  const { actor } = event
+  let wfExecId: string | null | undefined
+  if (actor.via === "workflow") {
+    wfExecId = actor.wf_exec_id ?? event.wf_exec_id
+  } else if (!actor.via && actor.actor_type !== "agent") {
+    wfExecId = event.wf_exec_id
+  }
+  if (actor.via !== "workflow" && !wfExecId) {
     return null
   }
   return (
     <span>
       via{" "}
-      <WorkflowLink wfExecId={actor.wf_exec_id}>
+      <WorkflowLink wfExecId={wfExecId}>
         <span className="inline-block font-medium">
           <WorkflowIcon className="mr-1 inline size-3 align-[-0.125em]" />
           {actor.wf_title ?? "a workflow"}

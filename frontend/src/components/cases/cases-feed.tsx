@@ -296,7 +296,7 @@ function CaseFeedEvent({
               for <EventActor user={onBehalfOf} />
             </span>
           )}
-          <ActorVia actor={event.actor} />
+          <ActorVia event={event} />
         </div>
       </div>
     </div>

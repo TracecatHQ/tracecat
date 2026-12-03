@@ -391,13 +391,17 @@ class FieldDiff(TypedDict):
 
 
 class ChangeSetActor(TypedDict, total=False):
-    """Who made a case event (user, agent, service_account or system), and how."""
+    """Who made a case event, and how.
+
+    ``actor_type`` is user, agent, service_account or system, or unknown for
+    events recorded before actors were tracked that have no user.
+    """
 
     actor_type: str
     actor_id: UUID | None
     actor_name: str | None
     on_behalf_of_user_id: UUID | None
-    via: str | None
+    via: Literal["workflow", "mcp"] | None
     wf_id: UUID | None
     wf_title: str | None
     wf_exec_id: str | None
