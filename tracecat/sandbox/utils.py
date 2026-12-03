@@ -71,6 +71,55 @@ async def _finish_process_group_cleanup(
             await communicate_task
 
 
+async def _wait_for_process_exit(process: asyncio.subprocess.Process) -> None:
+    """Wait for leader exit without waiting on inherited stdout/stderr pipes.
+
+    ``asyncio.subprocess.Process.wait()`` on CPython's stdlib event loop does
+    not resolve until every subprocess pipe reaches EOF, so a background
+    descendant holding stdout or stderr open would stall ``process.wait()``
+    indefinitely. Observing ``protocol.process_exited()`` wakes immediately on
+    ``SIGCHLD`` on both CPython ``asyncio`` and ``uvloop``, letting the caller
+    terminate the process group right away. Falls back to polling ``returncode``
+    for mock/non-standard process objects that lack a ``SubprocessProtocol``.
+    """
+    if process.returncode is not None:
+        return
+
+    # asyncio.subprocess.Process exposes no public leader-only exit awaitable;
+    # its internal _protocol receives process_exited() immediately on SIGCHLD.
+    # Require an instance __dict__ so slotted custom protocols fall back to polling.
+    protocol = getattr(process, "_protocol", None)
+    protocol_dict = getattr(protocol, "__dict__", None)
+    if isinstance(protocol, asyncio.SubprocessProtocol) and isinstance(
+        protocol_dict, dict
+    ):
+        exited = asyncio.Event()
+        had_instance_attr = "process_exited" in protocol_dict
+        original_process_exited = protocol.process_exited
+
+        def _on_process_exited() -> None:
+            exited.set()
+            original_process_exited()
+
+        # Patch the instance callback temporarily to wake on SIGCHLD without
+        # mutating the protocol class or leaving a reference cycle behind.
+        protocol.process_exited = _on_process_exited
+        try:
+            if process.returncode is not None:
+                return
+            await exited.wait()
+            return
+        finally:
+            if protocol.process_exited is _on_process_exited:
+                if had_instance_attr:
+                    protocol.process_exited = original_process_exited
+                else:
+                    delattr(protocol, "process_exited")
+
+    while process.returncode is None:
+        await asyncio.sleep(_PROCESS_EXIT_POLL_INTERVAL_SECONDS)
+
+
 async def communicate_process_group(
     process: asyncio.subprocess.Process,
     *,
@@ -82,8 +131,8 @@ async def communicate_process_group(
 
     A background descendant can inherit the leader's output pipes, causing both
     ``communicate()`` and asyncio's ``wait()`` to wait after the leader exits.
-    Polling ``returncode`` observes the leader exit independently, letting us
-    terminate the group immediately and close those pipes. Cancellation also
+    Observing the leader's exit event directly lets us terminate the group
+    immediately and close those pipes without polling. Cancellation also
     terminates the group before it propagates. Callers with a stronger process
     supervisor can supply its cleanup function as ``terminate``.
     """
@@ -93,8 +142,7 @@ async def communicate_process_group(
     operation_error: BaseException | None = None
     try:
         async with asyncio.timeout(timeout):
-            while process.returncode is None:
-                await asyncio.sleep(_PROCESS_EXIT_POLL_INTERVAL_SECONDS)
+            await _wait_for_process_exit(process)
             termination_task = asyncio.ensure_future(terminator(process))
             await asyncio.shield(termination_task)
             stdout, stderr = await communicate_task
