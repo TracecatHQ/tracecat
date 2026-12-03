@@ -65,26 +65,43 @@ class _ActivityPosition:
 class _ActivityEntry:
     position: _ActivityPosition
     item: WorkflowActivityRead
+    event_id: uuid.UUID | None = None
 
 
 class _ActivityCursor(BaseModel):
-    """The last returned item's position, tied to the workflow it was issued for."""
+    """The last returned item's position, tied to the workflow it was issued for.
+
+    Stored events are referenced by public ID, since surrogate IDs are a
+    database-wide sequence.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     workflow_id: uuid.UUID
-    position: _ActivityPosition
+    created_at: AwareDatetime
+    event_id: uuid.UUID | None
+    run_id: str
 
 
-def _encode_cursor(workflow_id: WorkflowID, position: _ActivityPosition) -> str:
-    cursor = _ActivityCursor(workflow_id=workflow_id, position=position)
+def _encode_cursor(
+    workflow_id: WorkflowID,
+    position: _ActivityPosition,
+    *,
+    event_id: uuid.UUID | None = None,
+) -> str:
+    cursor = _ActivityCursor(
+        workflow_id=workflow_id,
+        created_at=position.created_at,
+        event_id=event_id,
+        run_id=position.run_id,
+    )
     return base64.urlsafe_b64encode(cursor.model_dump_json().encode()).decode()
 
 
 def _decode_cursor(
     cursor: str, workflow_id: WorkflowID, *, now: datetime
-) -> _ActivityPosition:
-    """Read a cursor's position.
+) -> _ActivityCursor:
+    """Read a cursor.
 
     Raises:
         PaginationError: If the cursor is malformed, for another workflow, or
@@ -103,11 +120,11 @@ def _decode_cursor(
             "Cursor is for another workflow", code=PaginationErrorCode.INVALID_CURSOR
         )
     # Bounded values stay in range for whole-second rounding and UTC conversion.
-    if decoded.position.created_at > now + CURSOR_CLOCK_SKEW:
+    if decoded.created_at > now + CURSOR_CLOCK_SKEW:
         raise PaginationError(
             "Cursor is in the future", code=PaginationErrorCode.INVALID_CURSOR
         )
-    return decoded.position
+    return decoded
 
 
 def _ceil_to_second(value: datetime) -> datetime:
@@ -204,6 +221,7 @@ class WorkflowActivityService(BaseWorkspaceService):
                     event_id=db_event.surrogate_id,
                     run_id="",
                 ),
+                event_id=db_event.id,
                 item=_StoredActivityAdapter.validate_python(
                     {
                         **db_event.data,
@@ -327,6 +345,35 @@ class WorkflowActivityService(BaseWorkspaceService):
             by_run_id.values(), key=lambda entry: entry.position, reverse=True
         )[:limit]
 
+    async def _cursor_position(
+        self, workflow_id: WorkflowID, cursor: _ActivityCursor
+    ) -> _ActivityPosition:
+        """Resolve a cursor to its feed position.
+
+        Raises:
+            PaginationError: If the cursor's event is not in this workflow.
+        """
+        if cursor.event_id is None:
+            return _ActivityPosition(
+                created_at=cursor.created_at,
+                is_event=False,
+                event_id=0,
+                run_id=cursor.run_id,
+            )
+        surrogate_id = await self.events.get_event_surrogate_id(
+            workflow_id, cursor.event_id
+        )
+        if surrogate_id is None:
+            raise PaginationError(
+                "Cursor event not found", code=PaginationErrorCode.INVALID_CURSOR
+            )
+        return _ActivityPosition(
+            created_at=cursor.created_at,
+            is_event=True,
+            event_id=surrogate_id,
+            run_id="",
+        )
+
     @require_scope("workflow:read")
     async def list_activity(
         self, workflow_id: WorkflowID, page: PageParams
@@ -339,7 +386,7 @@ class WorkflowActivityService(BaseWorkspaceService):
         """
         now = datetime.now(UTC)
         since = now - WORKFLOW_ACTIVITY_WINDOW
-        before = (
+        cursor = (
             _decode_cursor(page.cursor, workflow_id, now=now)
             if page.cursor is not None
             else None
@@ -347,6 +394,11 @@ class WorkflowActivityService(BaseWorkspaceService):
         workflows = WorkflowsManagementService(self.session, role=self.role)
         if not await workflows.workflow_exists(workflow_id):
             raise TracecatNotFoundError(f"Workflow {workflow_id} not found")
+        before = (
+            await self._cursor_position(workflow_id, cursor)
+            if cursor is not None
+            else None
+        )
         # The window slid past the cursor, so nothing older remains in it.
         if before is not None and before.created_at < since:
             return WorkflowActivityPage(
@@ -379,7 +431,11 @@ class WorkflowActivityService(BaseWorkspaceService):
         return WorkflowActivityPage(
             items=items,
             next_cursor=(
-                _encode_cursor(workflow_id, entries[-1].position) if has_more else None
+                _encode_cursor(
+                    workflow_id, entries[-1].position, event_id=entries[-1].event_id
+                )
+                if has_more
+                else None
             ),
             has_more=has_more,
             users=users,

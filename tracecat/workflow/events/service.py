@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
@@ -161,6 +162,17 @@ class WorkflowEventsService(BaseWorkspaceService):
         if not exists or viewed:
             return None
         return self.add_event(workflow_id, RunViewedEvent(wf_exec_id=wf_exec_id))
+
+    async def get_event_surrogate_id(
+        self, workflow_id: WorkflowID, event_id: uuid.UUID
+    ) -> int | None:
+        """The surrogate ID of one of a workflow's events, if it exists."""
+        statement = select(WorkflowEvent.surrogate_id).where(
+            WorkflowEvent.workspace_id == self.workspace_id,
+            WorkflowEvent.workflow_id == workflow_id,
+            WorkflowEvent.id == event_id,
+        )
+        return (await self.session.execute(statement)).scalar_one_or_none()
 
     async def list_events(
         self,
