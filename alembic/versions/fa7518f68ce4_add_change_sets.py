@@ -78,13 +78,6 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("surrogate_id", name=op.f("pk_change_set")),
     )
     op.create_index(op.f("ix_change_set_id"), "change_set", ["id"], unique=True)
-    op.create_index(
-        "ix_change_set_actor_id",
-        "change_set",
-        ["actor_id"],
-        unique=False,
-        postgresql_where=sa.text("actor_id IS NOT NULL"),
-    )
     op.execute(enable_workspace_table_rls("change_set"))
     op.add_column("case_event", sa.Column("change_set_id", sa.UUID(), nullable=True))
 

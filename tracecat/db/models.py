@@ -4362,11 +4362,6 @@ class ChangeSet(WorkspaceModel):
             name="actor_type",
         ),
         CheckConstraint("via IN ('workflow', 'mcp')", name="via"),
-        Index(
-            "ix_change_set_actor_id",
-            "actor_id",
-            postgresql_where=text("actor_id IS NOT NULL"),
-        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
