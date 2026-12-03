@@ -105,7 +105,7 @@ function CaseFeedEvent({
   caseFieldDisplayNameById: ReadonlyMap<string, string>
 }) {
   const actor = getFeedActor(event, users)
-  const onBehalfOf = actor instanceof User ? null : getOnBehalfOf(event, users)
+  const onBehalfOf = getOnBehalfOf(event, users)
 
   return (
     <div className="relative">

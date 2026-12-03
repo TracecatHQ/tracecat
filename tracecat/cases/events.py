@@ -122,23 +122,13 @@ class CaseEventsService(BaseWorkspaceService):
                 }
             )
             user_ids.update(_referenced_user_ids(evt))
-            if actor.actor_type == ChangeActorType.USER and actor.actor_id:
-                user_ids.add(actor.actor_id)
             if actor.on_behalf_of_user_id is not None:
                 user_ids.add(actor.on_behalf_of_user_id)
             events.append(evt)
         # Same query as auth.users.search_users, which can't be imported here
         # without a cycle (auth.users -> organization -> cases.service).
-        users = (
-            (
-                await self.session.execute(
-                    select(User).where(User.__table__.c.id.in_(user_ids))
-                )
-            )
-            .scalars()
-            .all()
-            if user_ids
-            else []
+        users = await self.session.scalars(
+            select(User).where(User.__table__.c.id.in_(user_ids))
         )
         return CaseEventsWithUsers(
             events=events,
@@ -301,10 +291,8 @@ def _event_actor(
     """The actor of an event, from its change set or, for older events, its user."""
     if change_set is not None:
         actor = ChangeSetRead.model_validate(change_set)
-        if change_set.actor_type in (
-            ChangeActorType.AGENT,
-            ChangeActorType.SERVICE_ACCOUNT,
-        ) and (change_set.actor_id is not None):
+        # Only agents, service accounts and workflows have names here.
+        if change_set.actor_id is not None:
             actor.actor_name = names.get(change_set.actor_id)
         if change_set.wf_id is not None:
             actor.wf_title = names.get(change_set.wf_id)
