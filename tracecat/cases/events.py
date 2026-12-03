@@ -127,7 +127,12 @@ class CaseEventsService(BaseWorkspaceService):
         )
 
     async def _read_users(self, user_ids: set[uuid.UUID]) -> list[UserRead]:
-        """Read the users events mention, in one query."""
+        """Read the users events mention, in one query.
+
+        This repeats ``tracecat.auth.users.search_users`` on purpose: importing
+        that module here creates a cycle (auth.users -> organization ->
+        cases.service -> cases.events).
+        """
         if not user_ids:
             return []
         result = await self.session.execute(

@@ -39,9 +39,6 @@ from tracecat.triggers.chain_context import current_trigger_chain
 _CACHE_KEY = "tracecat.change_sets"
 """``Session.info`` key holding the change sets of the session's transaction."""
 
-_MAX_TOOL_CALL_ID_LENGTH = 255
-"""The agent runtime supplies tool call IDs, so bound what is stored."""
-
 _SYSTEM_ACTOR = ResolvedActor(
     actor_type=ChangeActorType.SYSTEM,
     actor_id=None,
@@ -58,7 +55,6 @@ def resolve_actor(
     agent_session: AgentSessionDetails | None,
     run_context: RunContext | None,
     trigger_chain: Sequence[uuid.UUID],
-    system: bool = False,
 ) -> ResolvedActor:
     """Work out who made a change from a request's verified identity.
 
@@ -76,11 +72,7 @@ def resolve_actor(
         agent_session: Details read from that agent session, if it exists.
         run_context: The workflow run context, for code inside a run.
         trigger_chain: The triggers that led to the change, oldest first.
-        system: Whether the caller marks this change as Tracecat's own.
     """
-    if system:
-        return _SYSTEM_ACTOR
-
     user_id = role.user_id if role is not None else None
     run_user_id = None if trigger_chain else user_id
 
@@ -99,11 +91,7 @@ def resolve_actor(
             agent_preset_version_id=(
                 agent_session.agent_preset_version_id if agent_session else None
             ),
-            tool_call_id=(
-                provenance.tool_call_id[:_MAX_TOOL_CALL_ID_LENGTH]
-                if provenance and provenance.tool_call_id
-                else None
-            ),
+            tool_call_id=provenance.tool_call_id if provenance else None,
         )
 
     if provenance is not None:
@@ -174,10 +162,9 @@ def _workflow_of_execution(wf_exec_id: str | None) -> WorkflowUUID | None:
     if wf_exec_id is None:
         return None
     try:
-        wf_id, _ = exec_id_to_parts(wf_exec_id)
+        return WorkflowUUID.new(exec_id_to_parts(wf_exec_id)[0])
     except ValueError:
         return None
-    return WorkflowUUID.new(wf_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,21 +197,11 @@ class ChangeSetService(BaseWorkspaceService):
         if (cached := cache.get(key)) is not None:
             return cached.id
 
-        agent_session_id = ctx_agent_session_id.get()
-        trigger_chain = await current_trigger_chain(self.session, self.workspace_id)
-        actor = resolve_actor(
-            self.role,
-            provenance=ctx_executor_provenance.get(),
-            agent_session_id=agent_session_id,
-            agent_session=(
-                await self._agent_session_details(agent_session_id)
-                if agent_session_id is not None and not system
-                else None
-            ),
-            run_context=ctx_run.get(),
-            trigger_chain=trigger_chain,
-            system=system,
-        )
+        if system:
+            # Tracecat's own changes credit no request, run or session.
+            actor, trigger_chain = _SYSTEM_ACTOR, ()
+        else:
+            actor, trigger_chain = await self._resolve_request_actor()
         change_set = ChangeSet(
             id=uuid.uuid4(),
             workspace_id=self.workspace_id,
@@ -236,6 +213,26 @@ class ChangeSetService(BaseWorkspaceService):
             id=change_set.id, owner=sync_session.get_nested_transaction()
         )
         return change_set.id
+
+    async def _resolve_request_actor(
+        self,
+    ) -> tuple[ResolvedActor, tuple[uuid.UUID, ...]]:
+        """Resolve the current request's actor and trigger chain."""
+        agent_session_id = ctx_agent_session_id.get()
+        trigger_chain = await current_trigger_chain(self.session, self.workspace_id)
+        actor = resolve_actor(
+            self.role,
+            provenance=ctx_executor_provenance.get(),
+            agent_session_id=agent_session_id,
+            agent_session=(
+                await self._agent_session_details(agent_session_id)
+                if agent_session_id is not None
+                else None
+            ),
+            run_context=ctx_run.get(),
+            trigger_chain=trigger_chain,
+        )
+        return actor, trigger_chain
 
     async def _agent_session_details(
         self, agent_session_id: uuid.UUID

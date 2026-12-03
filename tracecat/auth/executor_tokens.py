@@ -18,6 +18,10 @@ from tracecat.triggers.chain import (
     TriggerChainTooLongError,
 )
 
+TOOL_CALL_ID_MAX_LENGTH = 256
+"""Longest tool call ID a token carries. The sandboxed agent runtime reports
+the ID, so mint trims it rather than letting it grow every token."""
+
 ExecutionOrigin = Literal["agent", "workflow"]
 """Trusted entry point that initiated an executor action."""
 
@@ -45,7 +49,9 @@ class ExecutorTokenPayload(BaseModel):
     execution_origin: ExecutionOrigin | None = None
     root_action: str | None = None
     agent_session_id: SessionID | None = None
-    tool_call_id: str | None = None
+    tool_call_id: str | None = Field(
+        default=None, min_length=1, max_length=TOOL_CALL_ID_MAX_LENGTH
+    )
     """The model's tool call ID for an agent tool call; None otherwise."""
     wf_id: str
     wf_exec_id: str
@@ -94,6 +100,7 @@ def mint_executor_token(
         raise ValueError(
             "agent_session_id requires the tracecat-mcp agent execution origin"
         )
+    tool_call_id = tool_call_id[:TOOL_CALL_ID_MAX_LENGTH] if tool_call_id else None
     if tool_call_id is not None and agent_session_id is None:
         raise ValueError("tool_call_id requires agent_session_id")
     if len(trigger_chain) > TRIGGER_CHAIN_MAX_LENGTH:

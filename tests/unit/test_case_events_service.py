@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.auth.schemas import UserRead
+from tracecat.auth.schemas import UserRole
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES, SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.durations import CaseDurationAnchorSelection
@@ -40,6 +40,7 @@ from tracecat.db.models import (
     CaseDurationDefinition,
     CaseEvent,
     ChangeSet,
+    User,
     Workspace,
 )
 from tracecat.exceptions import TracecatAuthorizationError
@@ -663,10 +664,20 @@ class TestCaseEventChangeSets:
         svc_workspace: Workspace,
         test_case,
     ) -> None:
-        user_id = uuid.uuid4()
+        user = User(
+            id=uuid.uuid4(),
+            email=f"analyst-{uuid.uuid4().hex[:8]}@example.com",
+            hashed_password="hashed",
+            role=UserRole.BASIC,
+            is_active=True,
+            is_superuser=False,
+            is_verified=True,
+        )
+        session.add(user)
+        await session.flush()
         session_id = uuid.uuid4()
         service = CaseEventsService(
-            session=session, role=self._agent_role(svc_workspace, user_id)
+            session=session, role=self._agent_role(svc_workspace, user.id)
         )
         session_token = ctx_agent_session_id.set(session_id)
         try:
@@ -677,19 +688,12 @@ class TestCaseEventChangeSets:
         finally:
             ctx_agent_session_id.reset(session_token)
 
-        searched: list[set[uuid.UUID]] = []
-
-        async def fake_read_users(user_ids: set[uuid.UUID]) -> list[UserRead]:
-            searched.append(set(user_ids))
-            return []
-
-        with patch.object(service, "_read_users", fake_read_users):
-            result = await service.list_events_with_users(test_case)
+        result = await service.list_events_with_users(test_case)
 
         actor = result.events[0].root.actor
         assert actor.actor_type == ChangeActorType.AGENT
-        assert actor.on_behalf_of_user_id == user_id
-        assert user_id in searched[0]
+        assert actor.on_behalf_of_user_id == user.id
+        assert [u.id for u in result.users] == [user.id]
 
     async def test_system_generated_event_gets_a_system_change_set(
         self,

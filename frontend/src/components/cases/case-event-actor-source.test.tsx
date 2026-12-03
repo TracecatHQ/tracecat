@@ -112,16 +112,14 @@ describe("CaseEventActorSource", () => {
     expect(link.getAttribute("href")).toContain("exec_def")
   })
 
-  it("falls back to the event's run when the receipt has no full execution ID", () => {
+  it("shows a plain label when the run is not a full execution ID", () => {
     render(
       <CaseEventActorSource
-        event={makeEvent(
-          { actor_type: "workflow", wf_exec_id: "not-an-execution-id" },
-          { wf_exec_id: "wf_abc/exec_def" }
-        )}
+        event={makeEvent({ actor_type: "workflow", wf_exec_id: "run-uuid" })}
       />
     )
-    expect(screen.getByRole("link", { name: "via workflow" })).toBeVisible()
+    expect(screen.getByText("via workflow")).toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 
   it.each([

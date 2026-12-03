@@ -56,7 +56,6 @@ def _resolve(
     agent_session: AgentSessionDetails | None = None,
     run_context: RunContext | None = None,
     trigger_chain: tuple[uuid.UUID, ...] = (),
-    system: bool = False,
 ) -> ResolvedActor:
     return resolve_actor(
         role,
@@ -65,7 +64,6 @@ def _resolve(
         agent_session=agent_session,
         run_context=run_context,
         trigger_chain=trigger_chain,
-        system=system,
     )
 
 
@@ -208,10 +206,3 @@ def test_internal_service_without_a_run_is_the_system() -> None:
 
     assert actor.actor_type is ChangeActorType.SYSTEM
     assert actor.channel is ChangeChannel.INTERNAL
-
-
-def test_system_marked_change_is_the_system_even_for_an_agent() -> None:
-    actor = _resolve(_user_role(), agent_session_id=uuid.uuid4(), system=True)
-
-    assert actor.actor_type is ChangeActorType.SYSTEM
-    assert actor.on_behalf_of_user_id is None

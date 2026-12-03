@@ -486,3 +486,29 @@ def test_mint_executor_token_rejects_tool_call_without_agent_session(
             wf_id="wf-1",
             wf_exec_id="run-1",
         )
+
+
+@pytest.mark.parametrize(
+    ("tool_call_id", "expected"),
+    [
+        pytest.param("", None, id="empty-dropped"),
+        pytest.param("x" * 1000, "x" * 256, id="oversized-trimmed"),
+    ],
+)
+def test_mint_executor_token_bounds_tool_call_id(
+    monkeypatch: pytest.MonkeyPatch, tool_call_id: str, expected: str | None
+) -> None:
+    monkeypatch.setattr(config, "TRACECAT__SERVICE_KEY", "test-service-key")
+
+    token = mint_executor_token(
+        workspace_id=uuid.uuid4(),
+        user_id=None,
+        service_id="tracecat-mcp",
+        execution_origin="agent",
+        agent_session_id=_AGENT_SESSION_ID,
+        tool_call_id=tool_call_id,
+        wf_id="wf-1",
+        wf_exec_id="run-1",
+    )
+
+    assert verify_executor_token(token).tool_call_id == expected

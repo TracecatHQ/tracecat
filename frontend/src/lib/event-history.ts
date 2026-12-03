@@ -124,10 +124,11 @@ export type ExecutionId = {
  * or return null when the value is not one, instead of throwing.
  */
 export function tryExecutionId(fullExecutionId: string): ExecutionId | null {
-  if (!fullExecutionId.includes("/") && !fullExecutionId.includes(":")) {
+  try {
+    return executionId(fullExecutionId)
+  } catch {
     return null
   }
-  return executionId(fullExecutionId)
 }
 
 export function executionId(fullExecutionId: string): ExecutionId {
