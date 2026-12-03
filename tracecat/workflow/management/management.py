@@ -101,10 +101,11 @@ from tracecat.workflow.actions.schemas import (
     validate_control_flows,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
-from tracecat.workflow.events.enums import WorkflowEventType
+from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 from tracecat.workflow.events.service import (
     WorkflowEventsService,
     changed_workflow_fields,
+    workflow_update_sections,
 )
 from tracecat.workflow.executions.enums import ExecutionType, TriggerType
 from tracecat.workflow.executions.rerun import (
@@ -179,7 +180,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self, workflow_id: WorkflowID, params: WorkflowUpdate
     ) -> AuditEventDetails:
         return AuditEventDetails(
-            data={"changed_fields": sorted(params.model_fields_set)}
+            data={"changed_fields": workflow_update_sections(params.model_fields_set)}
         )
 
     @staticmethod
@@ -1446,6 +1447,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
             for item in layout["actions"]
             if item["ref"] in ref_to_action_id
         ]
+        await WorkflowEventsService(
+            self.session, role=self.role
+        ).record_workflow_updated(workflow.id, [WorkflowUpdateSection.DEFINITION])
         graph_service = WorkflowGraphService(self.session, role=self.role)
         await graph_service.apply_operations_to_locked_workflow(
             workflow,

@@ -233,7 +233,7 @@ async def _workflow_update(mp: pytest.MonkeyPatch, role: Role):
     service = WorkflowsManagementService(cast(Any, session), role=role)
     await service.update_workflow(workflow_id, WorkflowUpdate(status="online"))
     return _pair(
-        "workflow", "update", workflow_id, workflow_id, {"changed_fields": ["status"]}
+        "workflow", "update", workflow_id, workflow_id, {"changed_fields": ["metadata"]}
     )
 
 

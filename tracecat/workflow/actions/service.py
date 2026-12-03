@@ -20,7 +20,11 @@ from tracecat.workflow.actions.schemas import (
     ActionPositionUpdate,
     ActionUpdate,
 )
+from tracecat.workflow.events.enums import WorkflowUpdateSection
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workspace_sync.enums import SyncResourceType
+
+_ACTION_LAYOUT_FIELDS = frozenset({"position_x", "position_y"})
 
 
 class WorkflowActionService(BaseWorkspaceService):
@@ -132,6 +136,9 @@ class WorkflowActionService(BaseWorkspaceService):
             upstream_edges=params.upstream_edges,
         )
         self.session.add(action)
+        await WorkflowEventsService(
+            self.session, role=self.role
+        ).record_workflow_updated(workflow_id, [WorkflowUpdateSection.DEFINITION])
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -154,9 +161,21 @@ class WorkflowActionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "An action can only be locked to a run of its own workflow."
                 )
+        # getattr: ActionUpdate keys name Action columns dynamically.
+        changed_definition = any(
+            getattr(action, field) != value
+            for field, value in set_fields.items()
+            if field not in _ACTION_LAYOUT_FIELDS
+        )
         for field, value in set_fields.items():
             setattr(action, field, value)
         self.session.add(action)
+        if changed_definition:
+            await WorkflowEventsService(
+                self.session, role=self.role
+            ).record_workflow_updated(
+                action.workflow_id, [WorkflowUpdateSection.DEFINITION]
+            )
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -221,7 +240,9 @@ class WorkflowActionService(BaseWorkspaceService):
             Action.id == action.id,
         )
         await self.session.execute(delete_stmt)
-
+        await WorkflowEventsService(
+            self.session, role=self.role
+        ).record_workflow_updated(workflow_id, [WorkflowUpdateSection.DEFINITION])
         await self.session.commit()
 
     @require_scope("workflow:update")

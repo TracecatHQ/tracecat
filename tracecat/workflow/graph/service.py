@@ -25,6 +25,7 @@ from tracecat.identifiers import WorkflowID
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.guard import ensure_unmanaged
 from tracecat.service import BaseWorkspaceService
+from tracecat.workflow.events.enums import WorkflowUpdateSection
 from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.management.layout import (
     GeneratedWorkflowLayout,
@@ -291,7 +292,7 @@ class WorkflowGraphService(BaseWorkspaceService):
             workflow.graph_version += 1
             await WorkflowEventsService(
                 self.session, role=self.role
-            ).record_workflow_updated(workflow.id, ["definition"])
+            ).record_workflow_updated(workflow.id, [WorkflowUpdateSection.DEFINITION])
         await self.session.commit()
 
         # Refresh to get updated actions
