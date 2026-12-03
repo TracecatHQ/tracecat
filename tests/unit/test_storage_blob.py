@@ -436,6 +436,29 @@ class TestS3Operations:
         assert mock_s3.head_bucket.call_count == 2
 
     @pytest.mark.anyio
+    async def test_ensure_bucket_exists_treats_already_owned_as_success(
+        self, mock_s3: AsyncMock
+    ):
+        """BucketAlreadyOwnedByYou succeeds; BucketAlreadyExists still raises."""
+        mock_s3.head_bucket.side_effect = ClientError(
+            error_response={"Error": {"Code": "404"}},
+            operation_name="head_bucket",
+        )
+        mock_s3.create_bucket.side_effect = ClientError(
+            error_response={"Error": {"Code": "BucketAlreadyOwnedByYou"}},
+            operation_name="create_bucket",
+        )
+
+        await ensure_bucket_exists("results")
+
+        mock_s3.create_bucket.side_effect = ClientError(
+            error_response={"Error": {"Code": "BucketAlreadyExists"}},
+            operation_name="create_bucket",
+        )
+        with pytest.raises(ClientError):
+            await ensure_bucket_exists("other-account-bucket")
+
+    @pytest.mark.anyio
     async def test_get_storage_client_minio_uses_endpoint_and_env(self, monkeypatch):
         """get_storage_client for MinIO uses endpoint and AWS env vars"""
 

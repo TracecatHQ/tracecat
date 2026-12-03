@@ -5,6 +5,7 @@ import { Trash2Icon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { BitbucketIcon } from "@/components/organization/vcs-icons"
 import {
@@ -57,6 +58,8 @@ type BitbucketDataCenterTokenFormData = z.infer<
 
 /** Configure organization credentials for Bitbucket Data Center workspace sync. */
 export function BitbucketDataCenterTokenSetup() {
+  const canUpdate = useScopeCheck("org:vcs:update") === true
+  const canDelete = useScopeCheck("org:vcs:delete") === true
   const {
     credentialsStatus,
     credentialsStatusIsLoading,
@@ -125,31 +128,39 @@ export function BitbucketDataCenterTokenSetup() {
             <p className="text-xs text-muted-foreground">{statusLabel}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {isConfigured ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDialogOpen(true)}
-              >
-                {isCorrupted ? "Reconnect" : "Update"}
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                aria-label="Delete Bitbucket Data Center credentials"
-                onClick={() => setDeleteDialogOpen(true)}
-              >
-                <Trash2Icon className="size-3.5" />
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" onClick={() => setDialogOpen(true)}>
-              Connect
-            </Button>
-          )}
-        </div>
+        {(canUpdate || (isConfigured && canDelete)) && (
+          <div className="flex items-center gap-2">
+            {isConfigured ? (
+              <>
+                {canUpdate && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDialogOpen(true)}
+                  >
+                    {isCorrupted ? "Reconnect" : "Update"}
+                  </Button>
+                )}
+                {canDelete && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    aria-label="Delete Bitbucket Data Center credentials"
+                    onClick={() => setDeleteDialogOpen(true)}
+                  >
+                    <Trash2Icon className="size-3.5" />
+                  </Button>
+                )}
+              </>
+            ) : (
+              canUpdate && (
+                <Button size="sm" onClick={() => setDialogOpen(true)}>
+                  Connect
+                </Button>
+              )
+            )}
+          </div>
+        )}
       </div>
 
       <BitbucketDataCenterConnectionDialog

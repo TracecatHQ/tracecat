@@ -31,7 +31,7 @@ function gitProvidersItem() {
 }
 
 beforeEach(() => {
-  mockScopes = { "org:settings:read": true }
+  mockScopes = { "org:vcs:read": true }
   mockEntitlements = { git_sync: true }
 })
 

@@ -31,6 +31,7 @@ from tracecat.admission.types import (
     ADMISSION_WAKE_SIGNAL,
     ConcurrencyResource,
     NotAdmitted,
+    NotAdmittedReason,
 )
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import backfill_legacy_role_scopes
@@ -140,42 +141,61 @@ def _waiter(info: activity.Info) -> Waiter | None:
     return Waiter(workflow_id=info.workflow_id, run_id=info.workflow_run_id)
 
 
-async def _wake_waiter(lease: Lease, waiter: Waiter) -> None:
-    """Signal a run blocked at the limit that this release freed units. Never raises.
+async def _wake_waiters(lease: Lease, waiters: list[Waiter]) -> None:
+    """Signal runs blocked at the limit that this release freed units. Never raises.
 
-    A run that has closed is skipped for the next waiter. Any other failure
-    leaves the wake to the run's own backoff timer.
+    Each popped waiter corresponds to one freed unit and is attempted on its
+    own bounded timeout, so one failed or slow signal never strands the other
+    already-popped runs. Closed runs (``NOT_FOUND``) are replaced sequentially
+    up to ``ADMISSION_WAKE_MAX_SKIPS`` total skips across this release.
     """
     skips = 0
-    try:
-        async with asyncio.timeout(ADMISSION_WAKE_TIMEOUT_SECONDS):
-            while True:
-                handle = activity.client().get_workflow_handle(
-                    waiter.workflow_id, run_id=waiter.run_id
-                )
-                try:
+    for waiter in waiters:
+        current: Waiter | None = waiter
+        while current is not None:
+            handle = activity.client().get_workflow_handle(
+                current.workflow_id, run_id=current.run_id
+            )
+            try:
+                async with asyncio.timeout(ADMISSION_WAKE_TIMEOUT_SECONDS):
                     await handle.signal(ADMISSION_WAKE_SIGNAL)
-                    return
-                except RPCError as e:
-                    # Closed or missing runs are NOT_FOUND; anything else is ambiguous.
-                    if e.status is not RPCStatusCode.NOT_FOUND:
-                        raise
-                if skips >= ADMISSION_WAKE_MAX_SKIPS:
-                    return
-                skips += 1
-                next_waiter = await lease.store.pop_waiter(lease.org_id, lease.resource)
-                if next_waiter is None:
-                    return
-                waiter = next_waiter
-    except Exception as e:
-        logger.warning(
-            "concurrency.wake_failed",
-            org_id=str(lease.org_id),
-            resource=lease.resource.value,
-            workflow_id=waiter.workflow_id,
-            run_id=waiter.run_id,
-            error=str(e),
-        )
+                break
+            except RPCError as e:
+                # Closed or missing runs are NOT_FOUND; anything else is ambiguous.
+                if e.status is not RPCStatusCode.NOT_FOUND:
+                    logger.warning(
+                        "concurrency.wake_failed",
+                        org_id=str(lease.org_id),
+                        resource=lease.resource.value,
+                        workflow_id=current.workflow_id,
+                        run_id=current.run_id,
+                        error=str(e),
+                    )
+                    break
+            except Exception as e:
+                logger.warning(
+                    "concurrency.wake_failed",
+                    org_id=str(lease.org_id),
+                    resource=lease.resource.value,
+                    workflow_id=current.workflow_id,
+                    run_id=current.run_id,
+                    error=str(e),
+                )
+                break
+            if skips >= ADMISSION_WAKE_MAX_SKIPS:
+                break
+            skips += 1
+            try:
+                async with asyncio.timeout(ADMISSION_WAKE_TIMEOUT_SECONDS):
+                    current = await lease.store.pop_waiter(lease.org_id, lease.resource)
+            except Exception as e:
+                logger.warning(
+                    "concurrency.wake_pop_failed",
+                    org_id=str(lease.org_id),
+                    resource=lease.resource.value,
+                    error=str(e),
+                )
+                break
 
 
 def _for_each_width() -> int:
@@ -193,8 +213,8 @@ async def _stop_heartbeat_and_release(
         except asyncio.CancelledError:
             pass
     if lease is not None:
-        if (waiter := await lease.release(pop_waiter=True)) is not None:
-            await _wake_waiter(lease, waiter)
+        if waiters := await lease.release(pop_waiters=True):
+            await _wake_waiters(lease, waiters)
 
 
 def _source_capture(
@@ -315,6 +335,13 @@ class ExecutorActivities:
                 and resource is ConcurrencyResource.ACTIONS
                 and units == 1
             )
+            waiter = _waiter(act_info) if wake_on_release else None
+            # Only the first attempt of an active probe dequeues on admission,
+            # so a pre-block dispatch or Temporal retry never drops a blocked
+            # sibling's waiter entry.
+            dequeue_waiter = (
+                waiter is not None and input.ack_admission and act_attempt == 1
+            )
             try:
                 lease = await gate.acquire(
                     org_id=role.organization_id,
@@ -328,7 +355,8 @@ class ExecutorActivities:
                             + config.TRACECAT__EXECUTOR_ACTIVITY_PLATFORM_TIMEOUT
                         ),
                     ),
-                    waiter=_waiter(act_info) if wake_on_release else None,
+                    waiter=waiter,
+                    dequeue_waiter=dequeue_waiter,
                 )
             except NotAdmittedError as e:
                 return NotAdmitted(
@@ -337,6 +365,9 @@ class ExecutorActivities:
                     limit=e.limit,
                     attempt=act_attempt,
                     reason=e.reason,
+                    queued=(
+                        waiter is not None and e.reason is NotAdmittedReason.AT_LIMIT
+                    ),
                 )
 
         heartbeat_interval = config.TRACECAT__ACTIVITY_HEARTBEAT_INTERVAL

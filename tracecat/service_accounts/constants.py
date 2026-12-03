@@ -53,6 +53,9 @@ WORKSPACE_SERVICE_ACCOUNT_ASSIGNABLE_SCOPES: frozenset[str] = frozenset(
         "tunnel:update",
         "tunnel:delete",
         "workflow:read",
+        "workspace_sync:read",
+        "workspace_sync:update",
+        "workspace_sync:delete",
         "workspace_sync:push",
         "workspace_sync:pull",
         # Deprecated: grant nothing since the push/pull split. Still accepted so
@@ -87,6 +90,9 @@ ORG_SERVICE_ACCOUNT_ASSIGNABLE_SCOPES: frozenset[str] = (
             "org:settings:read",
             "org:settings:update",
             "org:settings:delete",
+            "org:vcs:read",
+            "org:vcs:update",
+            "org:vcs:delete",
             "org:workspace:read",
             "workspace:create",
             # Lets CI pipelines look up and sync custom registry repositories.

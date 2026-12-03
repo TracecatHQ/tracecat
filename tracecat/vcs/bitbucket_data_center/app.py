@@ -87,7 +87,7 @@ class BitbucketDataCenterTokenService(BaseOrgService):
         return BitbucketDataCenterTokenSecretState.VALID, secret, credentials
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:update")
+    @require_scope("org:vcs:update")
     async def save_bitbucket_data_center_token_credentials(
         self,
         *,
@@ -149,7 +149,7 @@ class BitbucketDataCenterTokenService(BaseOrgService):
         )
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:delete")
+    @require_scope("org:vcs:delete")
     async def delete_bitbucket_data_center_token_credentials(self) -> None:
         """Delete Bitbucket Data Center token credentials for the organization."""
         try:
@@ -169,7 +169,7 @@ class BitbucketDataCenterTokenService(BaseOrgService):
             ) from e
 
     @requires_entitlement(Entitlement.GIT_SYNC)
-    @require_scope("org:settings:read")
+    @require_scope("org:vcs:read")
     async def get_bitbucket_data_center_token_credentials_status(
         self,
     ) -> BitbucketDataCenterTokenCredentialsStatus:

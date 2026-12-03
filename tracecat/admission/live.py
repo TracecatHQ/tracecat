@@ -15,7 +15,7 @@ from typing import Final
 
 from tracecat.admission.gate import ATTEMPT_TIMEOUT_SECONDS, Lease
 from tracecat.admission.leases import LeaseStore
-from tracecat.admission.limits import resolve_limit
+from tracecat.admission.limits import LOOKUP_TIMEOUT_SECONDS, resolve_limit
 from tracecat.admission.metrics import WaitOutcome, record_wait
 from tracecat.admission.types import (
     Busy,
@@ -77,8 +77,12 @@ async def _at_limit(
     if not is_feature_enabled(FeatureFlag.WORKFLOW_CONCURRENCY_LIMITS):
         return None
     try:
-        # The lookup has its own budget, so a stale limit can still answer.
-        limit = await resolve_limit(org_id, resource)
+        # Best-effort pre-check: stay bounded by the 1 s lookup timeout even on a
+        # cold pod so live tool calls don't burn their wait budget here; the
+        # shielded read still warms the cache while the executor gate decides.
+        limit = await resolve_limit(
+            org_id, resource, timeout_seconds=LOOKUP_TIMEOUT_SECONDS
+        )
         if limit is None or limit <= 0:
             return None
         async with asyncio.timeout(ATTEMPT_TIMEOUT_SECONDS):

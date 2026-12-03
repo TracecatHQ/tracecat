@@ -12,14 +12,13 @@ Key design:
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import errno
 import importlib
+import inspect
 import json
 import math
 import os
-import random
 import re
 import resource
 import signal
@@ -30,7 +29,12 @@ import warnings
 from collections.abc import Callable, Coroutine, Mapping
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from importlib.abc import Loader
+    from importlib.machinery import ModuleSpec
 
 # Only import what we absolutely need - no tracecat imports!
 # Prefer orjson for performance (4-12x faster), fall back to stdlib json
@@ -89,6 +93,7 @@ _SUPPRESSED_OUTPUT_PREVIEW_CHAR_LIMIT = 500
 _TENANT_BUSY_ERROR_CODE = "tenant_db_busy"
 _TENANT_BUSY_MIN_RETRY_AFTER_SECONDS = 1.0
 _TENANT_BUSY_MAX_RETRY_AFTER_SECONDS = 10.0
+_SDK_CLIENT_MODULE = "tracecat_registry.sdk.client"
 
 
 def _is_tenant_busy(response: Any) -> bool:
@@ -118,12 +123,15 @@ def _tenant_busy_delay(response: Any, retries: int) -> float:
         max(floor, _TENANT_BUSY_MIN_RETRY_AFTER_SECONDS),
         _TENANT_BUSY_MAX_RETRY_AFTER_SECONDS,
     )
+    # Lazy import: random is only needed when retrying a legacy SDK's tenant-busy 503.
+    import random
+
     ceiling = min(floor * 2 ** min(retries, 10), _TENANT_BUSY_MAX_RETRY_AFTER_SECONDS)
     return random.uniform(floor, max(floor, ceiling))
 
 
-def _install_action_gateway_sdk_transport() -> None:
-    """Patch older registry SDK clients for the executor gateway.
+def _patch_action_gateway_sdk_client(sdk_client: ModuleType) -> None:
+    """Patch a loaded legacy ``tracecat_registry.sdk.client`` module in place.
 
     Legacy clients get the gateway socket transport. Clients that predate the
     tenant-busy retry (locked registry artifacts keep their SDK) get it too:
@@ -134,13 +142,8 @@ def _install_action_gateway_sdk_transport() -> None:
         return
     socket_path = _ACTION_GATEWAY_SOCKET
 
-    try:
-        import httpx
-
-        sdk_client = importlib.import_module("tracecat_registry.sdk.client")
-    except ImportError:
-        return
-
+    # Dynamic inspection is required because locked registry artifacts may ship
+    # older SDK module shapes without modern attributes.
     tracecat_client_cls = getattr(sdk_client, "TracecatClient", None)
     if tracecat_client_cls is None:
         return
@@ -149,6 +152,14 @@ def _install_action_gateway_sdk_transport() -> None:
         return
 
     if getattr(tracecat_client_cls, "_tracecat_action_gateway_transport", False):
+        return
+
+    try:
+        # Lazy imports: httpx and asyncio are only needed when patching a legacy SDK.
+        import asyncio
+
+        import httpx
+    except ImportError:
         return
 
     has_native_transport = hasattr(tracecat_client_cls, "_request_url_and_transport")
@@ -204,6 +215,70 @@ def _install_action_gateway_sdk_transport() -> None:
     tracecat_client_cls._tracecat_action_gateway_transport = True
 
 
+class _ActionGatewaySdkPatchingLoader:
+    """Loader wrapper that applies the legacy SDK gateway shim after module exec."""
+
+    def __init__(self, loader: Loader) -> None:
+        self._loader = loader
+
+    def create_module(self, spec: ModuleSpec) -> ModuleType | None:
+        # Delegate optional PEP 451 loader hook dynamically when present.
+        create = getattr(self._loader, "create_module", None)
+        if create is not None:
+            return create(spec)
+        return None
+
+    def exec_module(self, module: ModuleType) -> None:
+        self._loader.exec_module(module)
+        _patch_action_gateway_sdk_client(module)
+
+    def __getattr__(self, name: str) -> Any:
+        # Forward optional loader attributes (get_code, get_source, etc.).
+        return getattr(self._loader, name)
+
+
+class _ActionGatewaySdkImportHook:
+    """Lazy ``sys.meta_path`` finder that patches legacy SDK clients only if imported."""
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None = None,
+        target: ModuleType | None = None,
+    ) -> ModuleSpec | None:
+        if fullname != _SDK_CLIENT_MODULE or _ACTION_GATEWAY_SOCKET is None:
+            return None
+        # Lazy import: importlib.machinery is only loaded when an action imports the SDK.
+        import importlib.machinery
+
+        spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+        if (
+            spec is not None
+            and spec.loader is not None
+            and hasattr(spec.loader, "exec_module")
+        ):
+            spec.loader = cast("Loader", _ActionGatewaySdkPatchingLoader(spec.loader))
+        return spec
+
+
+def _install_process_action_gateway_sdk_import_hook() -> None:
+    """Install the lazy SDK import hook for the lifetime of the runner subprocess.
+
+    Keeping the hook installed until interpreter exit ensures background
+    non-daemon threads that import ``tracecat_registry.sdk.client`` after the
+    action function returns still receive the legacy gateway shim.
+    """
+    if _ACTION_GATEWAY_SOCKET is None:
+        return
+    if (loaded := sys.modules.get(_SDK_CLIENT_MODULE)) is not None:
+        _patch_action_gateway_sdk_client(loaded)
+        return
+    if not any(
+        isinstance(finder, _ActionGatewaySdkImportHook) for finder in sys.meta_path
+    ):
+        sys.meta_path.insert(0, _ActionGatewaySdkImportHook())
+
+
 class ActionTimeoutError(TimeoutError):
     """The action function call exceeded the action's timeout."""
 
@@ -215,6 +290,9 @@ def _timeout_message(timeout_seconds: float) -> str:
 async def _await_with_timeout(
     coro: Coroutine[Any, Any, Any], timeout_seconds: float | None
 ) -> Any:
+    # Lazy import: only async actions pay the asyncio import cost.
+    import asyncio
+
     scope = asyncio.timeout(timeout_seconds)
     try:
         async with scope:
@@ -327,8 +405,6 @@ def run_action_minimal(
     This is the core execution function for untrusted sandboxes.
     It does NOT import tracecat - only tracecat_registry.
 
-    For warm workers with concurrent requests, use run_action_minimal_async() instead.
-
     Args:
         action_impl: Action implementation metadata with:
             - type: 'udf' or 'template'
@@ -361,129 +437,6 @@ def run_action_minimal(
         raise ValueError(f"Unknown action type: {impl_type}")
 
 
-async def run_action_minimal_async(
-    action_impl: dict[str, Any],
-    args: Mapping[str, Any],
-    secret_env: dict[str, str],
-    *,
-    workspace_id: str,
-    workflow_id: str,
-    run_id: str,
-    executor_token: str,
-) -> Any:
-    """Run an action asynchronously (for warm workers with concurrent requests).
-
-    Unlike run_action_minimal(), this variant:
-    - Uses await for async functions (proper event loop integration)
-    - Uses asyncio.to_thread() for sync functions (doesn't block event loop)
-    - Sets up RegistryContext from explicit params (not env vars)
-    - Uses contextvars for task isolation with concurrent requests
-
-    Args:
-        action_impl: Action implementation metadata (type, module, name)
-        args: Pre-evaluated arguments to pass to the action
-        secret_env: Flat env-ready secret mapping
-        workspace_id: Workspace UUID for SDK context
-        workflow_id: Workflow UUID for SDK context
-        run_id: Run UUID for SDK context
-        executor_token: JWT token for SDK authentication
-
-    Returns:
-        The action result
-    """
-    impl_type = action_impl.get("type")
-
-    if impl_type == "udf":
-        return await _run_udf_async(
-            action_impl,
-            args,
-            secret_env,
-            workspace_id=workspace_id,
-            workflow_id=workflow_id,
-            run_id=run_id,
-            executor_token=executor_token,
-        )
-    elif impl_type == "template":
-        raise NotImplementedError(
-            "Template actions must be orchestrated at the activity level. "
-            "Backends should only receive UDF invocations."
-        )
-    else:
-        raise ValueError(f"Unknown action type: {impl_type}")
-
-
-async def _run_udf_async(
-    action_impl: dict[str, Any],
-    args: Mapping[str, Any],
-    secret_env: dict[str, str],
-    *,
-    workspace_id: str,
-    workflow_id: str,
-    run_id: str,
-    executor_token: str,
-) -> Any:
-    """Run a UDF action asynchronously with proper context setup."""
-    module_path = action_impl.get("module")
-    function_name = action_impl.get("name")
-
-    if not module_path or not function_name:
-        raise ValueError(
-            f"UDF action missing module or name: module={module_path}, name={function_name}"
-        )
-
-    # Set up registry context from request payload (not env vars)
-    # ContextVar ensures isolation between concurrent asyncio Tasks
-    try:
-        from tracecat_registry.context import RegistryContext, set_context
-
-        _install_action_gateway_sdk_transport()
-        registry_ctx = RegistryContext(
-            workspace_id=workspace_id,
-            workflow_id=workflow_id,
-            run_id=run_id,
-            api_url=_API_URL,  # Static, immutable
-            token=executor_token,
-        )
-        set_context(registry_ctx)
-    except ImportError:
-        pass  # Registry context not available
-
-    # Set secrets in registry secrets context (ContextVar - task-isolated)
-    # NOTE: We use ContextVar instead of os.environ because os.environ is
-    # process-global and not safe for concurrent async execution.
-    secrets_token = None
-    registry_secrets: ModuleType | None = None
-    try:
-        from tracecat_registry._internal import secrets as registry_secrets
-
-        secrets_token = registry_secrets.set_context(
-            _normalize_secret_context(secret_env)
-        )
-    except ImportError:
-        pass  # registry_secrets stays None
-        warnings.warn(
-            "Could not import tracecat_registry._internal.secrets - "
-            "secrets may not be available to actions",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-
-    try:
-        # Import the module from tracecat_registry
-        mod = importlib.import_module(module_path)
-        fn = getattr(mod, function_name)
-
-        # Use await for async, asyncio.to_thread for sync (doesn't block event loop)
-        if asyncio.iscoroutinefunction(fn):
-            return await fn(**args)
-        else:
-            return await asyncio.to_thread(fn, **args)
-    finally:
-        # Reset secrets context to prevent leakage between tasks
-        if registry_secrets is not None and secrets_token is not None:
-            registry_secrets.reset_context(secrets_token)
-
-
 def _run_udf(
     action_impl: dict[str, Any],
     args: Mapping[str, Any],
@@ -504,7 +457,6 @@ def _run_udf(
     try:
         from tracecat_registry.context import RegistryContext, set_context
 
-        _install_action_gateway_sdk_transport()
         registry_ctx = RegistryContext(
             workspace_id=os.environ.get("TRACECAT__WORKSPACE_ID", ""),
             workflow_id=os.environ.get("TRACECAT__WORKFLOW_ID", ""),
@@ -542,8 +494,11 @@ def _run_udf(
         fn = getattr(mod, function_name)
         _phase_ns["imported"] = time.time_ns()
 
-        # Check if async and run appropriately
-        if asyncio.iscoroutinefunction(fn):
+        # Check if async without importing asyncio for sync UDFs; inspect is
+        # already loaded by orjson/dataclasses.
+        if inspect.iscoroutinefunction(fn):
+            import asyncio
+
             return asyncio.run(_await_with_timeout(fn(**args), timeout_seconds))
         else:
             return _call_sync_with_timeout(fn, args, timeout_seconds)
@@ -924,6 +879,10 @@ if __name__ == "__main__":
     # httpx falls back to its stub `main`. Set only here, never at module
     # import, because the executor process also imports this module.
     sys.modules.setdefault("httpx._main", cast(ModuleType, None))
+
+    # Install once for the subprocess lifetime so background non-daemon threads
+    # importing a legacy SDK after the action returns still get patched.
+    _install_process_action_gateway_sdk_import_hook()
 
     _enforce_nproc_limit()
 

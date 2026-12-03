@@ -52,6 +52,7 @@ export function OrganizationSidebar({
   // Scope checks for org sidebar items
   const canViewSecretStores = useScopeCheck("org:secret:read")
   const canViewSettings = useScopeCheck("org:settings:read")
+  const canViewVcs = useScopeCheck("org:vcs:read")
   const canViewServiceAccounts = useScopeCheck("org:service_account:read")
   const canViewMembers = useScopeCheck("org:member:read")
   const canManageScim = useScopeCheck("org:scim:manage")
@@ -156,7 +157,7 @@ export function OrganizationSidebar({
       url: "/organization/vcs",
       icon: GitBranchIcon,
       isActive: pathname?.includes("/organization/vcs"),
-      visible: canViewSettings === true,
+      visible: canViewVcs === true,
       locked: !gitSyncEnabled,
     },
     // MCP settings page not yet implemented — hidden until route exists
