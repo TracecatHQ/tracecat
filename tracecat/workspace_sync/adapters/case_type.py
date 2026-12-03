@@ -76,7 +76,7 @@ class CaseTypeAdapter(FlatManifestAdapter):
                 .order_by(CaseType.name.asc(), CaseType.id.asc())
             )
         ).tuples()
-        assigner = await self.source_id_assigner(workspace_service)
+        mapped = await self.source_ids_by_local_id(workspace_service)
         action_source_ids = await _RESPONSE_ACTION_MAPPINGS.source_ids_by_local_id(
             workspace_service
         )
@@ -91,7 +91,8 @@ class CaseTypeAdapter(FlatManifestAdapter):
             definition = _map_response_actions(
                 CaseTypeDefinition.model_validate(version.definition), to_source_id
             )
-            source_id = assigner.assign(case_type.id, case_type.name)
+            # An unmapped case type's Git id is its own row id
+            source_id = mapped.get(case_type.id) or str(case_type.id)
             specs[source_id] = CaseTypeResourceSpec(
                 id=source_id,
                 name=case_type.name,
@@ -198,6 +199,12 @@ class CaseTypeAdapter(FlatManifestAdapter):
             )
             mapped = await self._row_by_source_id(
                 workspace_service, source_id=source_id, model=CaseType
+            ) or await session.scalar(
+                # The id a first push mints, before any mapping exists
+                select(CaseType).where(
+                    CaseType.workspace_id == workspace_service.workspace_id,
+                    CaseType.id == uuid.UUID(source_id),
+                )
             )
             if mapped is not None and mapped.name != spec.name:
                 raise TracecatValidationError(

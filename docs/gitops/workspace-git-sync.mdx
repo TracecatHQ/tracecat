@@ -213,7 +213,7 @@ Tracecat writes one file per case type under `case_types/`, named after its `nam
 ```yaml case_types/phishing.yml
 version: 1
 type: case_type
-id: phishing
+id: 3c1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a44
 name: phishing
 title: Phishing
 description: Reported phishing email.
@@ -239,7 +239,7 @@ tasks:
 
 | Field | Value |
 | --- | --- |
-| `id` | Stable identity of the file. A push writes the `name`. |
+| `id` | Stable UUID that identifies the case type. A push writes it. |
 | `name` | Name cases are created with. Lowercase letters, digits, and underscores. It cannot change. |
 | `title`, `description` | Display text. |
 | `fields` | Names of the case fields a case of this type has. |

@@ -64,11 +64,14 @@ async def workspace_resources(session: AsyncSession, svc_role: Role) -> None:
     )
 
 
+CASE_TYPE_SOURCE_ID = "3c1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a44"
+
+
 def _file(response_action_id: str, title: str = "Phishing") -> dict:
     return {
         "version": 1,
         "type": "case_type",
-        "id": "phishing",
+        "id": CASE_TYPE_SOURCE_ID,
         "name": "phishing",
         "title": title,
         "fields": ["sender_domain"],
@@ -91,7 +94,7 @@ def _file(response_action_id: str, title: str = "Phishing") -> dict:
 
 
 def test_spec_rejects_unsafe_expressions_and_unknown_keys() -> None:
-    base = {"id": "phishing", "name": "phishing", "title": "Phishing"}
+    base = {"id": CASE_TYPE_SOURCE_ID, "name": "phishing", "title": "Phishing"}
     assert CaseTypeResourceSpec.model_validate(base).definition() == (
         CaseTypeDefinition()
     )
@@ -100,6 +103,7 @@ def test_spec_rejects_unsafe_expressions_and_unknown_keys() -> None:
         {"tasks": [{"title": "${{ case.fields.not_listed }}"}]},
         {"tasks": [{"title": "Run", "workflow_alias": "isolate"}]},
         {"name": "Not A Slug"},
+        {"id": "phishing"},
     ):
         with pytest.raises(ValidationError):
             CaseTypeResourceSpec.model_validate({**base, **bad})
@@ -146,7 +150,12 @@ async def test_projection_writes_the_latest_version(
     }
     assert set(files) == {f"{CASE_TYPE_ROOT}/phishing.yml"}
     written = files[f"{CASE_TYPE_ROOT}/phishing.yml"]
-    assert written["id"] == written["name"] == "phishing"
+    assert written["name"] == "phishing"
+    # The Git id of a case type that was never synced is its row id
+    case_type_id = await session.scalar(
+        select(CaseType.id).where(CaseType.name == "phishing")
+    )
+    assert written["id"] == str(case_type_id)
     assert written["fields"] == ["sender_domain"]
     assert written["tables"] == ["iocs"]
     task = written["task_groups"][0]["tasks"][0]
@@ -191,14 +200,16 @@ async def test_import_creates_then_versions_only_on_a_changed_definition(
         )
 
     (imported,) = await adapter.import_specs(sync, snapshot.spec)
-    assert imported.source_id == "phishing"
+    assert imported.source_id == CASE_TYPE_SOURCE_ID
     assert await versions() == [1]
 
     # The same definition with a new title is not a new version
     retitled = CaseTypeResourceSpec.model_validate(
         _file(str(response_action.id), title="Phishing email")
     )
-    await adapter.import_specs(sync, WorkspaceSpec(case_types={"phishing": retitled}))
+    await adapter.import_specs(
+        sync, WorkspaceSpec(case_types={CASE_TYPE_SOURCE_ID: retitled})
+    )
     assert await versions() == [1]
     case_type = await session.scalar(
         select(CaseType).where(CaseType.id == imported.local_id)
@@ -210,7 +221,9 @@ async def test_import_creates_then_versions_only_on_a_changed_definition(
     await adapter.import_specs(
         sync,
         WorkspaceSpec(
-            case_types={"phishing": CaseTypeResourceSpec.model_validate(changed)}
+            case_types={
+                CASE_TYPE_SOURCE_ID: CaseTypeResourceSpec.model_validate(changed)
+            }
         ),
     )
     assert await versions() == [1, 2]
@@ -224,10 +237,12 @@ async def test_missing_references_block_the_pull(
     missing_action = str(uuid.uuid4())
     spec = WorkspaceSpec(
         case_types={
-            "phishing": CaseTypeResourceSpec.model_validate(_file(missing_action))
+            CASE_TYPE_SOURCE_ID: CaseTypeResourceSpec.model_validate(
+                _file(missing_action)
+            )
         }
     )
-    paths = {adapter.resource_type: {"phishing": "case_types/phishing.yml"}}
+    paths = {adapter.resource_type: {CASE_TYPE_SOURCE_ID: "case_types/phishing.yml"}}
 
     (diagnostic,) = await adapter.reference_diagnostics(sync, spec, paths=paths)
 

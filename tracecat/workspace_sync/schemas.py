@@ -708,8 +708,9 @@ class CaseTypeResourceSpec(BaseModel):
         default="case_type", description="Resource type discriminator."
     )
     id: str = Field(
-        min_length=1,
-        description="Stable source id. It identifies the case type; its path does not.",
+        description=(
+            "Stable UUID. It identifies the case type; its title and path do not."
+        ),
     )
     name: str = Field(
         pattern=r"^[a-z][a-z0-9_]{0,63}$",
@@ -735,6 +736,15 @@ class CaseTypeResourceSpec(BaseModel):
     tasks: list[CaseTypeTask] = Field(
         default_factory=list, description="Tasks outside any group, after the groups."
     )
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
 
     @model_validator(mode="after")
     def validate_definition(self) -> CaseTypeResourceSpec:
