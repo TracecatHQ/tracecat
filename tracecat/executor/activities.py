@@ -144,44 +144,58 @@ def _waiter(info: activity.Info) -> Waiter | None:
 async def _wake_waiters(lease: Lease, waiters: list[Waiter]) -> None:
     """Signal runs blocked at the limit that this release freed units. Never raises.
 
-    Each popped waiter corresponds to one freed unit. A run that has closed is
-    skipped for the next waiter (up to ``ADMISSION_WAKE_MAX_SKIPS`` replacements
-    across this release), while still attempting all already-popped waiters. Any
-    other failure leaves remaining wakes to the runs' fallback timers.
+    Each popped waiter corresponds to one freed unit and is attempted on its
+    own bounded timeout, so one failed or slow signal never strands the other
+    already-popped runs. Closed runs (``NOT_FOUND``) are replaced sequentially
+    up to ``ADMISSION_WAKE_MAX_SKIPS`` total skips across this release.
     """
-    if not waiters:
-        return
     skips = 0
-    failed_waiter = waiters[0]
-    try:
-        async with asyncio.timeout(ADMISSION_WAKE_TIMEOUT_SECONDS):
-            for waiter in waiters:
-                current: Waiter | None = waiter
-                while current is not None:
-                    failed_waiter = current
-                    handle = activity.client().get_workflow_handle(
-                        current.workflow_id, run_id=current.run_id
+    for waiter in waiters:
+        current: Waiter | None = waiter
+        while current is not None:
+            handle = activity.client().get_workflow_handle(
+                current.workflow_id, run_id=current.run_id
+            )
+            try:
+                async with asyncio.timeout(ADMISSION_WAKE_TIMEOUT_SECONDS):
+                    await handle.signal(ADMISSION_WAKE_SIGNAL)
+                break
+            except RPCError as e:
+                # Closed or missing runs are NOT_FOUND; anything else is ambiguous.
+                if e.status is not RPCStatusCode.NOT_FOUND:
+                    logger.warning(
+                        "concurrency.wake_failed",
+                        org_id=str(lease.org_id),
+                        resource=lease.resource.value,
+                        workflow_id=current.workflow_id,
+                        run_id=current.run_id,
+                        error=str(e),
                     )
-                    try:
-                        await handle.signal(ADMISSION_WAKE_SIGNAL)
-                        break
-                    except RPCError as e:
-                        # Closed or missing runs are NOT_FOUND; anything else is ambiguous.
-                        if e.status is not RPCStatusCode.NOT_FOUND:
-                            raise
-                    if skips >= ADMISSION_WAKE_MAX_SKIPS:
-                        break
-                    skips += 1
+                    break
+            except Exception as e:
+                logger.warning(
+                    "concurrency.wake_failed",
+                    org_id=str(lease.org_id),
+                    resource=lease.resource.value,
+                    workflow_id=current.workflow_id,
+                    run_id=current.run_id,
+                    error=str(e),
+                )
+                break
+            if skips >= ADMISSION_WAKE_MAX_SKIPS:
+                break
+            skips += 1
+            try:
+                async with asyncio.timeout(ADMISSION_WAKE_TIMEOUT_SECONDS):
                     current = await lease.store.pop_waiter(lease.org_id, lease.resource)
-    except Exception as e:
-        logger.warning(
-            "concurrency.wake_failed",
-            org_id=str(lease.org_id),
-            resource=lease.resource.value,
-            workflow_id=failed_waiter.workflow_id,
-            run_id=failed_waiter.run_id,
-            error=str(e),
-        )
+            except Exception as e:
+                logger.warning(
+                    "concurrency.wake_pop_failed",
+                    org_id=str(lease.org_id),
+                    resource=lease.resource.value,
+                    error=str(e),
+                )
+                break
 
 
 def _for_each_width() -> int:

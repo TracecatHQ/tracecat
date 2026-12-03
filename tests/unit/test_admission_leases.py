@@ -452,11 +452,10 @@ async def test_multi_unit_release_pops_one_waiter_per_freed_unit(
 
 
 @pytest.mark.anyio
-async def test_retry_probe_admission_leaves_sibling_waiter_and_release_pops_it(
+async def test_retry_probe_admission_leaves_sibling_waiter_on_queue(
     store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
 ) -> None:
-    """Attempt-2 probe retry (dequeue_waiter=False) keeps a blocked sibling queued,
-    and releasing that lease pops the queued entry rather than leaking it."""
+    """Attempt-2 probe retry (dequeue_waiter=False) preserves a blocked sibling's waiter."""
     run = _waiter("multi-branch")
     await _fill(store, org_id, "held")
     # Attempt 1 is admitted with dequeue_waiter=True, then a sibling bounces and re-queues.
@@ -476,8 +475,8 @@ async def test_retry_probe_admission_leaves_sibling_waiter_and_release_pops_it(
     ) == Busy(in_use=1, limit=1)
     assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [run.member()]
 
-    # Attempt 1 fails/releases via plain release, then Temporal retries as attempt 2
-    # with dequeue_waiter=False: the sibling's waiter entry stays on the queue.
+    # Attempt 1 releases without popping, then Temporal retries as attempt 2 with
+    # dequeue_waiter=False: the sibling's waiter entry stays on the queue.
     await store.release(org_id, ACTIONS, "probe-1:1", units=1)
     assert await store.try_acquire(
         org_id,
@@ -491,11 +490,49 @@ async def test_retry_probe_admission_leaves_sibling_waiter_and_release_pops_it(
     ) == Admitted(in_use=1, limit=1)
     assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [run.member()]
 
-    # When attempt 2 finishes, its release pops the queued entry (bounding any
-    # entry left behind if attempt 1 had died before acquiring).
+
+@pytest.mark.anyio
+async def test_attempt_2_probe_after_attempt_1_crash_with_older_waiters_pops_in_fifo_order(
+    store: LeaseStore, client: redis.Redis, org_id: uuid.UUID
+) -> None:
+    """If attempt 1 dies before acquiring with older waiters ahead, attempt 2's
+    un-dequeued entry stays in FIFO order behind older waiters until drained."""
+    older, crashed_probe = _waiter("older"), _waiter("crashed-probe")
+    await _fill(store, org_id, "h1", "h2")
+    # Older run joins first, then crashed_probe joins second.
+    assert await store.try_acquire(
+        org_id, ACTIONS, "o-1", units=1, limit=2, ttl_seconds=30, waiter=older
+    ) == Busy(in_use=2, limit=2)
+    assert await store.try_acquire(
+        org_id, ACTIONS, "c-1", units=1, limit=2, ttl_seconds=30, waiter=crashed_probe
+    ) == Busy(in_use=2, limit=2)
+
+    # One slot frees without popping; attempt 1 of crashed_probe never ran the Lua
+    # script, and attempt 2 is admitted with dequeue_waiter=False.
+    await store.release(org_id, ACTIONS, "h1", units=1)
+    assert await store.try_acquire(
+        org_id,
+        ACTIONS,
+        "probe-c:2",
+        units=1,
+        limit=2,
+        ttl_seconds=30,
+        waiter=crashed_probe,
+        dequeue_waiter=False,
+    ) == Admitted(in_use=2, limit=2)
+    # The stale entry sits behind older (original ZADD NX score), not ahead of it.
+    assert await client.zrange(waiter_key(org_id, ACTIONS), 0, -1) == [
+        older.member(),
+        crashed_probe.member(),
+    ]
+
+    # First release pops older; next release pops crashed_probe, draining the queue.
+    assert await store.release_and_pop_waiters(org_id, ACTIONS, "h2", units=1) == [
+        older
+    ]
     assert await store.release_and_pop_waiters(
-        org_id, ACTIONS, "probe-1:2", units=1
-    ) == [run]
+        org_id, ACTIONS, "probe-c:2", units=1
+    ) == [crashed_probe]
     assert await client.exists(waiter_key(org_id, ACTIONS)) == 0
 
 

@@ -715,6 +715,65 @@ async def test_ambiguous_wake_failure_stops_and_never_fails_the_action(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "error",
+    [
+        RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b""),
+        RuntimeError("temporal unreachable"),
+        TimeoutError(),
+    ],
+)
+async def test_ambiguous_wake_failure_still_signals_remaining_popped_waiters(
+    role: Role, mocks: SimpleNamespace, error: Exception
+) -> None:
+    """An error or timeout on waiter 0 of 3 must still signal waiters 1 and 2."""
+    lease = _lease(units=3)
+    lease.release.return_value = [_waiter("w0"), _waiter("w1"), _waiter("w2")]
+    lease.store.pop_waiter = AsyncMock()
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {"run-w0": error})
+
+    result = await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert not isinstance(result, NotAdmitted)
+    assert sent == [
+        ("run-w0", ADMISSION_WAKE_SIGNAL),
+        ("run-w1", ADMISSION_WAKE_SIGNAL),
+        ("run-w2", ADMISSION_WAKE_SIGNAL),
+    ]
+    lease.store.pop_waiter.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_pop_waiter_failure_still_signals_remaining_popped_waiters(
+    role: Role, mocks: SimpleNamespace
+) -> None:
+    """A timeout or Redis error inside pop_waiter must not strand later popped runs."""
+    lease = _lease(units=3)
+    lease.release.return_value = [_waiter("closed-0"), _waiter("w1"), _waiter("w2")]
+    lease.store.pop_waiter = AsyncMock(side_effect=TimeoutError())
+    mocks.acquire.return_value = lease
+    sent = _signal_handles(mocks, {"run-closed-0": _closed_run()})
+
+    with patch.object(executor_activities, "logger") as log:
+        result = await ExecutorActivities.execute_action_activity(_run_input(), role)
+
+    assert not isinstance(result, NotAdmitted)
+    assert sent == [
+        ("run-closed-0", ADMISSION_WAKE_SIGNAL),
+        ("run-w1", ADMISSION_WAKE_SIGNAL),
+        ("run-w2", ADMISSION_WAKE_SIGNAL),
+    ]
+    pop_warnings = [
+        c
+        for c in log.warning.call_args_list
+        if c.args[0] == "concurrency.wake_pop_failed"
+    ]
+    assert len(pop_warnings) == 1
+    assert "workflow_id" not in pop_warnings[0].kwargs
+
+
+@pytest.mark.anyio
 async def test_failed_action_still_wakes_the_popped_run(
     role: Role, mocks: SimpleNamespace
 ) -> None:

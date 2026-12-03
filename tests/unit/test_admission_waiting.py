@@ -1152,3 +1152,55 @@ async def test_same_activation_timer_and_wake_reports_wake_probe(
     assert admitted["timer_probes"] == 1
     assert admitted["queued"] is True
     assert admitted["admitted_by"] == "timer"
+
+
+@pytest.mark.anyio
+async def test_pre_block_queued_refusal_after_probe_admission_logs_stale_candidate(
+    fake: FakeWorkflow,
+) -> None:
+    """A pre-block dispatch (token=None) returning queued=True after a probe admission
+    in the same run logs concurrency.stale_queued_refusal_candidate for staging."""
+    log = MagicMock()
+    admission = RunAdmission(
+        resource=ConcurrencyResource.ACTIONS,
+        logger=log,
+        acks_enabled=True,
+        wake_enabled=True,
+    )
+    s1_admitted = asyncio.Event()
+    s1_calls = 0
+    s2_calls = 0
+
+    async def s1_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        nonlocal s1_calls
+        s1_calls += 1
+        if s1_calls == 1:
+            await asyncio.sleep(0)
+            return _busy(queued=True)
+        # S1's probe is admitted, calling _on_progress() (and dequeuing in Redis).
+        s1_admitted.set()
+        return {"type": "inline", "branch": "s1"}
+
+    async def s2_dispatch(_max_attempts: int, _probe_id: str | None) -> Any:
+        nonlocal s2_calls
+        s2_calls += 1
+        if s2_calls == 1:
+            # Dispatched pre-block (token=None), but its queued refusal arrives
+            # after S1's probe was already admitted.
+            await s1_admitted.wait()
+            await asyncio.sleep(0)
+            return _busy(queued=True)
+        return {"type": "inline", "branch": "s2"}
+
+    s1_task = asyncio.create_task(admission.execute(s1_dispatch, max_attempts=1))
+    s2_task = asyncio.create_task(admission.execute(s2_dispatch, max_attempts=1))
+    await asyncio.gather(s1_task, s2_task)
+
+    stale_logs = [
+        c.kwargs
+        for c in log.info.call_args_list
+        if c.args[0] == "concurrency.stale_queued_refusal_candidate"
+    ]
+    assert len(stale_logs) == 1
+    assert stale_logs[0]["resource"] == "actions"
+    assert stale_logs[0]["bounces"] == 1

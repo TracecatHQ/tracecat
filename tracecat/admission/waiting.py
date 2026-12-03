@@ -108,6 +108,8 @@ class RunAdmission:
         self._woken = False
         self._run_queued = False
         """Whether this run is believed to be queued at the org's limit."""
+        self._progress_count = 0
+        """Probe admissions recorded on this run (observability only)."""
         self._queued_fallback_enabled: bool | None = None
         """Lazily evaluated on the first queued refusal so under-limit runs record nothing."""
 
@@ -158,6 +160,7 @@ class RunAdmission:
         self._needs_timer = False
         self._backoff_step = 0
         self._run_queued = False
+        self._progress_count += 1
         if self._waiters == 0:
             self._blocked = False
 
@@ -337,6 +340,7 @@ class RunAdmission:
                 token = await self._take_token()
             # True when this result must not change the shared wait state.
             progress_recorded = True
+            progress_before = self._progress_count
             try:
                 if token is not None:
                     if self._needs_timer:
@@ -413,6 +417,13 @@ class RunAdmission:
                     queued=queued,
                     reason=not_admitted.reason,
                     wait_seconds=waited,
+                    bounces=bounces,
+                )
+            elif token is None and queued and self._progress_count != progress_before:
+                self._logger.info(
+                    "concurrency.stale_queued_refusal_candidate",
+                    resource=self.resource.value,
+                    reason=not_admitted.reason,
                     bounces=bounces,
                 )
             if not long_wait_logged and waited >= LONG_WAIT_SECONDS:
