@@ -19,10 +19,9 @@ async def get_workflow_activity(
     workflow_id: AnyWorkflowIDPath,
 ) -> WorkflowActivity:
     """Get a workflow's activity and runs from the last 7 days, newest first."""
-    workflow = await WorkflowsManagementService(session, role=role).get_workflow(
+    if not await WorkflowsManagementService(session, role=role).workflow_exists(
         workflow_id
-    )
-    if workflow is None:
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found"
         )

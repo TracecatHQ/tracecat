@@ -6383,7 +6383,7 @@ async def list_workflow_activity(
         workflow_id = WorkflowUUID.new(workflow_id)
         _, role = await _resolve_workspace_role(workspace_id)
         async with WorkflowsManagementService.with_session(role=role) as mgmt_svc:
-            if await mgmt_svc.get_workflow(workflow_id) is None:
+            if not await mgmt_svc.workflow_exists(workflow_id):
                 raise ToolError(f"Workflow {workflow_id} not found")
             activity_svc = WorkflowActivityService(mgmt_svc.session, role=role)
             return await activity_svc.get_activity(workflow_id)

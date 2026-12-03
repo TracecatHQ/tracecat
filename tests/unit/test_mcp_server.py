@@ -1454,8 +1454,8 @@ async def test_list_workflow_activity_returns_service_activity(monkeypatch):
     class _WorkflowService:
         session = SimpleNamespace()
 
-        async def get_workflow(self, _wf_id):
-            return SimpleNamespace(id=wf_id)
+        async def workflow_exists(self, _wf_id):
+            return True
 
     class _ActivityService:
         def __init__(self, _session, *, role):

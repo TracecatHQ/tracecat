@@ -1057,8 +1057,7 @@ async def create_workflow_execution_view(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow execution not found",
         ) from e
-    workflow = await WorkflowsManagementService(session, role=role).get_workflow(wf_id)
-    if workflow is None:
+    if not await WorkflowsManagementService(session, role=role).workflow_exists(wf_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow execution not found",

@@ -1,5 +1,6 @@
 "use client"
 
+import type { LucideIcon } from "lucide-react"
 import {
   AlertCircle,
   Clock,
@@ -11,11 +12,7 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { useMemo } from "react"
-import type {
-  RunStartedActivity,
-  RunViewedActivity,
-  WorkflowActivity,
-} from "@/client"
+import type { RunStartedActivity, WorkflowActivity } from "@/client"
 import { EventActor, EventIcon } from "@/components/cases/cases-feed-event"
 import { InlineDotSeparator } from "@/components/separator"
 import {
@@ -28,7 +25,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { useWorkflowActivity } from "@/hooks/use-workflow-activity"
 import { SYSTEM_USER, User } from "@/lib/auth"
-import { executionId as parseExecutionId } from "@/lib/event-history"
+import {
+  getWorkflowExecutionUrl,
+  executionId as parseExecutionId,
+} from "@/lib/event-history"
 import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -46,23 +46,34 @@ const RUN_STATUS_LABELS: Record<string, string> = {
 
 const FAILED_RUN_STATUSES = new Set(["FAILED", "TERMINATED", "TIMED_OUT"])
 
+const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+})
+
+const DATE_HEADER_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  weekday: "long",
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+})
+
 function formatFieldName(field: string): string {
   return field.replace(/_/g, " ")
 }
 
-function formatTime(createdAt: string): string {
-  return new Date(createdAt).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  })
-}
-
-function RunLink({ wfExecId, label }: { wfExecId: string; label: string }) {
+function RunLink({
+  wfExecId,
+  label = "run",
+}: {
+  wfExecId: string
+  label?: string
+}) {
   const workspaceId = useWorkspaceId()
   const { wf, exec } = parseExecutionId(wfExecId)
   return (
     <Link
-      href={`/workspaces/${encodeURIComponent(workspaceId)}/workflows/${encodeURIComponent(wf)}/executions/${encodeURIComponent(exec)}`}
+      href={getWorkflowExecutionUrl("", workspaceId, wf, exec)}
       className="font-medium hover:underline"
     >
       {label}
@@ -70,7 +81,7 @@ function RunLink({ wfExecId, label }: { wfExecId: string; label: string }) {
   )
 }
 
-function RunStartedEvent({
+function RunStartedContent({
   event,
   actor,
 }: {
@@ -80,50 +91,29 @@ function RunStartedEvent({
   const status = event.status ?? undefined
   const trigger = formatFieldName(event.trigger_type)
   return (
-    <div className="flex items-center space-x-2 text-xs">
-      <EventIcon icon={PlayIcon} />
-      <span>
-        {actor ? (
-          <>
-            <EventActor user={actor} /> started a{" "}
-          </>
-        ) : (
-          "A "
-        )}
-        <RunLink wfExecId={event.wf_exec_id} label="run" />{" "}
-        <span className="text-muted-foreground">via {trigger}</span>
-        {status && (
-          <span
-            className={cn(
-              "ml-1",
-              FAILED_RUN_STATUSES.has(status)
-                ? "text-destructive"
-                : "text-muted-foreground"
-            )}
-          >
-            ({RUN_STATUS_LABELS[status] ?? status.toLowerCase()})
-          </span>
-        )}
-      </span>
-    </div>
-  )
-}
-
-function RunViewedEvent({
-  event,
-  actor,
-}: {
-  event: RunViewedActivity
-  actor: User
-}) {
-  return (
-    <div className="flex items-center space-x-2 text-xs">
-      <EventIcon icon={EyeIcon} />
-      <span>
-        <EventActor user={actor} /> viewed a{" "}
-        <RunLink wfExecId={event.wf_exec_id} label="run" />
-      </span>
-    </div>
+    <>
+      {actor ? (
+        <>
+          <EventActor user={actor} /> started a{" "}
+        </>
+      ) : (
+        "A "
+      )}
+      <RunLink wfExecId={event.wf_exec_id} />{" "}
+      <span className="text-muted-foreground">via {trigger}</span>
+      {status && (
+        <span
+          className={cn(
+            "ml-1",
+            FAILED_RUN_STATUSES.has(status)
+              ? "text-destructive"
+              : "text-muted-foreground"
+          )}
+        >
+          ({RUN_STATUS_LABELS[status] ?? status.toLowerCase()})
+        </span>
+      )}
+    </>
   )
 }
 
@@ -137,49 +127,49 @@ function WorkflowActivityItem({
   const knownActor = event.user_id ? users[event.user_id] : undefined
   const actor = knownActor ?? SYSTEM_USER
 
-  let body: React.ReactNode
+  let icon: LucideIcon
+  let content: React.ReactNode
   switch (event.type) {
     case "workflow_created":
-      body = (
-        <div className="flex items-center space-x-2 text-xs">
-          <EventIcon icon={PlusIcon} />
-          <span>
-            <EventActor user={actor} /> created the workflow
-          </span>
-        </div>
+      icon = PlusIcon
+      content = (
+        <>
+          <EventActor user={actor} /> created the workflow
+        </>
       )
       break
     case "workflow_updated": {
       const fields = (event.changed_fields ?? []).map(formatFieldName)
-      body = (
-        <div className="flex items-center space-x-2 text-xs">
-          <EventIcon icon={PencilIcon} />
-          <span>
-            <EventActor user={actor} /> updated{" "}
-            {fields.length > 0 ? fields.join(", ") : "the workflow"}
-          </span>
-        </div>
+      icon = PencilIcon
+      content = (
+        <>
+          <EventActor user={actor} /> updated{" "}
+          {fields.length > 0 ? fields.join(", ") : "the workflow"}
+        </>
       )
       break
     }
     case "workflow_published":
-      body = (
-        <div className="flex items-center space-x-2 text-xs">
-          <EventIcon icon={GitCommitHorizontalIcon} />
-          <span>
-            <EventActor user={actor} /> published{" "}
-            {event.version != null
-              ? `version ${event.version}`
-              : "the workflow"}
-          </span>
-        </div>
+      icon = GitCommitHorizontalIcon
+      content = (
+        <>
+          <EventActor user={actor} /> published{" "}
+          {event.version != null ? `version ${event.version}` : "the workflow"}
+        </>
       )
       break
     case "run_viewed":
-      body = <RunViewedEvent event={event} actor={actor} />
+      icon = EyeIcon
+      content = (
+        <>
+          <EventActor user={actor} /> viewed a{" "}
+          <RunLink wfExecId={event.wf_exec_id} />
+        </>
+      )
       break
     case "run_started":
-      body = <RunStartedEvent event={event} actor={knownActor ?? null} />
+      icon = PlayIcon
+      content = <RunStartedContent event={event} actor={knownActor ?? null} />
       break
     default:
       return null
@@ -188,10 +178,13 @@ function WorkflowActivityItem({
   return (
     <div className="relative">
       <div className="flex items-center space-x-1">
-        {body}
+        <div className="flex items-center space-x-2 text-xs">
+          <EventIcon icon={icon} />
+          <span>{content}</span>
+        </div>
         <InlineDotSeparator />
         <span className="text-xs text-muted-foreground">
-          {formatTime(event.created_at)}
+          {TIME_FORMATTER.format(new Date(event.created_at))}
         </span>
       </div>
     </div>
@@ -230,6 +223,11 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
     return byId
   }, [activity])
 
+  const groupedEvents = useMemo(
+    () => groupEventsByDate(activity?.events ?? []),
+    [activity?.events]
+  )
+
   if (activityIsLoading) {
     return (
       <div className="space-y-4">
@@ -254,8 +252,7 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
     )
   }
 
-  const events = activity?.events ?? []
-  if (events.length === 0) {
+  if (groupedEvents.length === 0) {
     return (
       <Empty>
         <EmptyHeader>
@@ -273,16 +270,11 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
 
   return (
     <div className="space-y-4">
-      {groupEventsByDate(events).map(({ date, events: dateEvents }) => (
+      {groupedEvents.map(({ date, events: dateEvents }) => (
         <div key={date.toISOString()} className="space-y-2">
           <div className="sticky top-0 z-10 -mt-2 bg-background py-2">
             <div className="text-sm font-medium">
-              {date.toLocaleDateString(undefined, {
-                weekday: "long",
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              })}
+              {DATE_HEADER_FORMATTER.format(date)}
             </div>
           </div>
           <div className="relative">
