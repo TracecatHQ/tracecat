@@ -188,6 +188,13 @@ function groupEventsByDate(events: WorkflowActivityEvent[]) {
   }))
 }
 
+function loadMoreLabel(isFetching: boolean, hasError: boolean): string {
+  if (isFetching) {
+    return "Loading..."
+  }
+  return hasError ? "More activity could not be loaded. Retry" : "Load more"
+}
+
 /**
  * Workflow activity from the last 7 days, laid out like the case activity
  * feed: grouped by day with one line per event, newest first.
@@ -200,6 +207,7 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
     activityError,
     hasNextPage,
     isFetchingNextPage,
+    isFetchNextPageError,
     fetchNextPage,
   } = useWorkflowActivity(workflowId)
   const users = useMemo(() => {
@@ -228,7 +236,8 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
     )
   }
 
-  if (activityError) {
+  // A failed later page keeps the loaded pages and its Load more retry.
+  if (activityError && activityItems === undefined) {
     return (
       <div className="flex items-center justify-center p-8">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -289,7 +298,7 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
           disabled={isFetchingNextPage}
           onClick={fetchNextPage}
         >
-          {isFetchingNextPage ? "Loading..." : "Load more"}
+          {loadMoreLabel(isFetchingNextPage, isFetchNextPageError)}
         </Button>
       )}
     </div>

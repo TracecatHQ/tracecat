@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -35,6 +36,7 @@ from tracecat.workflow.events.schemas import (
 )
 from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.enums import TemporalSearchAttr
+from tracecat.workflow.executions.schemas import WorkflowExecutionStatusFilterMode
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 
@@ -45,20 +47,17 @@ _StoredActivityAdapter: TypeAdapter[StoredWorkflowActivity] = TypeAdapter(
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, order=True)
 class _ActivityPosition:
     """An item's place in the feed. Newest first sorts these descending.
 
     At one ``created_at``, stored events sort before runs.
     """
 
-    created_at: datetime
+    created_at: AwareDatetime
     is_event: bool
     event_id: int
     run_id: str
-
-    def key(self) -> tuple[datetime, bool, int, str]:
-        return (self.created_at, self.is_event, self.event_id, self.run_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,28 +72,22 @@ class _ActivityCursor(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     workflow_id: uuid.UUID
-    created_at: AwareDatetime
-    is_event: bool
-    event_id: int
-    run_id: str
+    position: _ActivityPosition
 
 
 def _encode_cursor(workflow_id: WorkflowID, position: _ActivityPosition) -> str:
-    cursor = _ActivityCursor(
-        workflow_id=workflow_id,
-        created_at=position.created_at,
-        is_event=position.is_event,
-        event_id=position.event_id,
-        run_id=position.run_id,
-    )
+    cursor = _ActivityCursor(workflow_id=workflow_id, position=position)
     return base64.urlsafe_b64encode(cursor.model_dump_json().encode()).decode()
 
 
-def _decode_cursor(cursor: str, workflow_id: WorkflowID) -> _ActivityPosition:
+def _decode_cursor(
+    cursor: str, workflow_id: WorkflowID, *, since: datetime, now: datetime
+) -> _ActivityPosition:
     """Read a cursor's position.
 
     Raises:
-        PaginationError: If the cursor is malformed or for another workflow.
+        PaginationError: If the cursor is malformed, for another workflow, or
+            positioned outside ``[since, now]``.
     """
     try:
         decoded = _ActivityCursor.model_validate_json(
@@ -108,12 +101,13 @@ def _decode_cursor(cursor: str, workflow_id: WorkflowID) -> _ActivityPosition:
         raise PaginationError(
             "Cursor is for another workflow", code=PaginationErrorCode.INVALID_CURSOR
         )
-    return _ActivityPosition(
-        created_at=decoded.created_at,
-        is_event=decoded.is_event,
-        event_id=decoded.event_id,
-        run_id=decoded.run_id,
-    )
+    # In-window values stay in range for whole-second rounding and UTC conversion.
+    if not since <= decoded.position.created_at <= now:
+        raise PaginationError(
+            "Cursor is outside the activity window",
+            code=PaginationErrorCode.INVALID_CURSOR,
+        )
+    return decoded.position
 
 
 def _ceil_to_second(value: datetime) -> datetime:
@@ -141,6 +135,37 @@ def _run_started_activity(execution: WorkflowExecution) -> RunStartedActivity:
     )
 
 
+def _run_entry(execution: WorkflowExecution) -> _ActivityEntry:
+    return _ActivityEntry(
+        position=_ActivityPosition(
+            created_at=execution.start_time,
+            is_event=False,
+            event_id=0,
+            run_id=execution.run_id,
+        ),
+        item=_run_started_activity(execution),
+    )
+
+
+def _runs_before(
+    executions: Sequence[WorkflowExecution],
+    *,
+    since: datetime,
+    before: _ActivityPosition | None,
+) -> list[_ActivityEntry]:
+    """Runs in the window strictly older than ``before``.
+
+    Visibility bounds are whole seconds, so they can admit runs on either side.
+    """
+    entries = [_run_entry(execution) for execution in executions]
+    return [
+        entry
+        for entry in entries
+        if entry.position.created_at >= since
+        and (before is None or entry.position < before)
+    ]
+
+
 class WorkflowActivityService(BaseWorkspaceService):
     """Read a workflow's stored events merged with its recent runs."""
 
@@ -158,14 +183,18 @@ class WorkflowActivityService(BaseWorkspaceService):
         before: _ActivityPosition | None,
         limit: int,
     ) -> list[_ActivityEntry]:
-        # Surrogate IDs start at 1, so 0 skips every event at a run's time.
-        event_before = (
-            (before.created_at, before.event_id if before.is_event else 0)
-            if before is not None
-            else None
-        )
+        before_created_at: datetime | None = None
+        before_event_id = 0
+        if before is not None:
+            before_created_at = before.created_at
+            # Surrogate IDs start at 1, so 0 skips every event at a run's time.
+            before_event_id = before.event_id if before.is_event else 0
         db_events = await self.events.list_events(
-            workflow_id, since=since, before=event_before, limit=limit
+            workflow_id,
+            since=since,
+            before_created_at=before_created_at,
+            before_event_id=before_event_id,
+            limit=limit,
         )
         return [
             _ActivityEntry(
@@ -187,50 +216,65 @@ class WorkflowActivityService(BaseWorkspaceService):
             for db_event in db_events
         ]
 
-    async def _list_runs(
+    async def _list_open_runs(
         self,
+        executions: WorkflowExecutionsService,
         workflow_id: WorkflowID,
         *,
         since: datetime,
+        start_time_to: datetime | None,
         before: _ActivityPosition | None,
         limit: int,
     ) -> list[_ActivityEntry]:
-        """The ``limit`` newest runs by start time in the window, older than ``before``.
+        """The ``limit`` newest open runs. Temporal lists open runs newest start first."""
+        newest: list[_ActivityEntry] = []
+        cursor: str | None = None
+        while len(newest) < limit:
+            page = await executions.list_executions_paginated(
+                pagination=CursorPaginationParams(
+                    limit=min(limit, config.TRACECAT__LIMIT_CURSOR_MAX), cursor=cursor
+                ),
+                workflow_id=workflow_id,
+                statuses={"RUNNING"},
+                start_time_from=since,
+                start_time_to=start_time_to,
+            )
+            newest.extend(_runs_before(page.items, since=since, before=before))
+            if not page.has_more or page.next_cursor is None:
+                break
+            cursor = page.next_cursor
+        return newest[:limit]
 
-        Temporal lists open runs first, then by close time descending, so a
-        run's place in that order is not its start-time place.
+    async def _list_closed_runs(
+        self,
+        executions: WorkflowExecutionsService,
+        workflow_id: WorkflowID,
+        *,
+        since: datetime,
+        start_time_to: datetime | None,
+        before: _ActivityPosition | None,
+        limit: int,
+    ) -> list[_ActivityEntry]:
+        """The ``limit`` newest closed runs by start time.
+
+        Temporal lists closed runs by close time descending, so a run's place
+        in that order is not its start-time place.
         """
-        exec_service = await WorkflowExecutionsService.connect(role=self.role)
-        start_time_to = (
-            _ceil_to_second(before.created_at) if before is not None else None
-        )
         newest: list[_ActivityEntry] = []
         cursor: str | None = None
         while True:
-            page = await exec_service.list_executions_paginated(
+            page = await executions.list_executions_paginated(
                 pagination=CursorPaginationParams(
                     limit=config.TRACECAT__LIMIT_CURSOR_MAX, cursor=cursor
                 ),
                 workflow_id=workflow_id,
+                statuses={"RUNNING"},
+                status_mode=WorkflowExecutionStatusFilterMode.EXCLUDE,
                 start_time_from=since,
                 start_time_to=start_time_to,
             )
-            for execution in page.items:
-                entry = _ActivityEntry(
-                    position=_ActivityPosition(
-                        created_at=execution.start_time,
-                        is_event=False,
-                        event_id=0,
-                        run_id=execution.run_id,
-                    ),
-                    item=_run_started_activity(execution),
-                )
-                if entry.position.created_at < since:
-                    continue
-                if before is not None and entry.position.key() >= before.key():
-                    continue
-                newest.append(entry)
-            newest.sort(key=lambda entry: entry.position.key(), reverse=True)
+            newest.extend(_runs_before(page.items, since=since, before=before))
+            newest.sort(key=lambda entry: entry.position, reverse=True)
             del newest[limit:]
             if not page.has_more or page.next_cursor is None:
                 return newest
@@ -244,6 +288,45 @@ class WorkflowActivityService(BaseWorkspaceService):
                 return newest
             cursor = page.next_cursor
 
+    async def _list_runs(
+        self,
+        workflow_id: WorkflowID,
+        *,
+        since: datetime,
+        before: _ActivityPosition | None,
+        limit: int,
+    ) -> list[_ActivityEntry]:
+        """The ``limit`` newest runs by start time in the window, older than ``before``."""
+        executions = await WorkflowExecutionsService.connect(role=self.role)
+        start_time_to = (
+            _ceil_to_second(before.created_at) if before is not None else None
+        )
+        open_runs, closed_runs = await asyncio.gather(
+            self._list_open_runs(
+                executions,
+                workflow_id,
+                since=since,
+                start_time_to=start_time_to,
+                before=before,
+                limit=limit,
+            ),
+            self._list_closed_runs(
+                executions,
+                workflow_id,
+                since=since,
+                start_time_to=start_time_to,
+                before=before,
+                limit=limit,
+            ),
+        )
+        # A run that closes between the two queries shows up in both.
+        by_run_id = {
+            entry.position.run_id: entry for entry in [*open_runs, *closed_runs]
+        }
+        return sorted(
+            by_run_id.values(), key=lambda entry: entry.position, reverse=True
+        )[:limit]
+
     @require_scope("workflow:read")
     async def list_activity(
         self, workflow_id: WorkflowID, page: PageParams
@@ -254,15 +337,16 @@ class WorkflowActivityService(BaseWorkspaceService):
             TracecatNotFoundError: If the workflow is not in this workspace.
             PaginationError: If the cursor is not one this list returned.
         """
+        now = datetime.now(UTC)
+        since = now - WORKFLOW_ACTIVITY_WINDOW
         before = (
-            _decode_cursor(page.cursor, workflow_id)
+            _decode_cursor(page.cursor, workflow_id, since=since, now=now)
             if page.cursor is not None
             else None
         )
         workflows = WorkflowsManagementService(self.session, role=self.role)
         if not await workflows.workflow_exists(workflow_id):
             raise TracecatNotFoundError(f"Workflow {workflow_id} not found")
-        since = datetime.now(UTC) - WORKFLOW_ACTIVITY_WINDOW
         events, runs = await asyncio.gather(
             self._list_events(
                 workflow_id, since=since, before=before, limit=page.limit + 1
@@ -272,7 +356,7 @@ class WorkflowActivityService(BaseWorkspaceService):
             ),
         )
         merged = sorted(
-            [*events, *runs], key=lambda entry: entry.position.key(), reverse=True
+            [*events, *runs], key=lambda entry: entry.position, reverse=True
         )
         entries = merged[: page.limit]
         has_more = len(merged) > page.limit

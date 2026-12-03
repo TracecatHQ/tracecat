@@ -32,7 +32,7 @@ own embedded collection truncation behavior below.
 - `list_workflow_action_runs(workspace_id, workflow_id, ref, limit=10)`
 - `lock_workflow_action(workspace_id, workflow_id, ref, execution_id)`
 - `list_workflow_executions(workspace_id, workflow_id, limit=20, cursor=None)`
-- `list_workflow_activity(workspace_id, workflow_id)`
+- `list_workflow_activity(workspace_id, workflow_id, limit=20, cursor=None)`
 - `get_workflow_execution(workspace_id, execution_id, action_refs=None, include_results=True, run_id=None)`
 - `get_execution_action_result(workspace_id, execution_id, action_ref, stream_id=None, max_bytes=65536, offset=0, run_id=None)`
 - `cancel_workflow_execution(workspace_id, execution_id)`
