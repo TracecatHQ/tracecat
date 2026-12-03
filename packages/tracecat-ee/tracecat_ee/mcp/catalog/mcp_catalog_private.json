@@ -2854,6 +2854,93 @@
       }
     },
     {
+      "slug": "sysdig-mcp",
+      "docs": "https://docs.sysdig.com/en/sysdig-monitor/monitor-ai/sysdig-monitor-mcp-server/",
+      "default_connection_option": "remote-oauth",
+      "connection_options": [
+        {
+          "id": "remote-oauth",
+          "label": "Remote OAuth",
+          "description": "Connect to Sysdig's hosted Monitor MCP server and sign in with your Sysdig account. Tools act with that user's Sysdig permissions.",
+          "docs": "https://docs.sysdig.com/en/sysdig-monitor/monitor-ai/sysdig-monitor-mcp-server/",
+          "connection_spec": {
+            "server_type": "http",
+            "auth_type": "OAUTH2",
+            "server_uri": "https://app.sysdigcloud.com/mcp/monitor",
+            "scopes": [],
+            "oauth_authorization_endpoint": null,
+            "oauth_token_endpoint": null,
+            "credentials": [
+              {
+                "key": "SYSDIG_MCP_ENDPOINT",
+                "label": "Sysdig Monitor MCP server URL",
+                "description": "Regional Sysdig Monitor MCP endpoint: your Sysdig region URL followed by /mcp/monitor, e.g. https://app.sysdigcloud.com/mcp/monitor (US East), https://us2.app.sysdig.com/mcp/monitor (US West), https://eu1.app.sysdig.com/mcp/monitor (EU Central), or https://app.au1.sysdig.com/mcp/monitor (AP Sydney).",
+                "required": true,
+                "secret": false,
+                "type": "url",
+                "default_value": "https://app.sysdigcloud.com/mcp/monitor",
+                "placeholder": "https://app.sysdigcloud.com/mcp/monitor",
+                "target": "server_uri"
+              }
+            ],
+            "_research": {
+              "confidence": "high",
+              "docker_only": false,
+              "notes": "Sysdig hosts a first-party Monitor MCP server over streamable HTTP at <region URL>/mcp/monitor in every SaaS region; Sysdig recommends it for production and positions the sysdiglabs/sysdig-mcp-server repository for experimentation. Unauthenticated POSTs return 401 with WWW-Authenticate pointing at /.well-known/oauth-protected-resource/mcp/monitor, whose authorization server is the MCP URL itself. The authorization server metadata advertises /mcp/monitor/authorize, /mcp/monitor/token, /mcp/monitor/register (dynamic client registration), PKCE S256, token_endpoint_auth_methods none and client_secret_post, and no scopes, so endpoints are discovered per region and left null. Tools list Kubernetes clusters, namespaces, nodes, workloads and pods, fetch metrics, live logs, pod manifests, storage and quota status, discover metrics and labels, run PromQL, and view or manage users, teams and roles. Rate limits are 20 requests per 10 seconds and 5 concurrent calls.",
+              "sources": [
+                "https://docs.sysdig.com/en/sysdig-monitor/monitor-ai/sysdig-monitor-mcp-server/",
+                "https://www.sysdig.com/blog/announcing-the-sysdig-mcp-server-for-monitoring",
+                "https://us2.app.sysdig.com/.well-known/oauth-protected-resource/mcp/monitor",
+                "https://us2.app.sysdig.com/.well-known/oauth-authorization-server/mcp/monitor"
+              ]
+            }
+          }
+        },
+        {
+          "id": "api-token",
+          "label": "API token",
+          "description": "Connect to Sysdig's hosted Monitor MCP server with a Sysdig Monitor API token or service account token in the Authorization header.",
+          "docs": "https://docs.sysdig.com/en/sysdig-monitor/monitor-ai/sysdig-monitor-mcp-server/",
+          "connection_spec": {
+            "server_type": "http",
+            "auth_type": "CUSTOM",
+            "server_uri": null,
+            "credentials": [
+              {
+                "key": "SYSDIG_MCP_ENDPOINT",
+                "label": "Sysdig Monitor MCP server URL",
+                "description": "Regional Sysdig Monitor MCP endpoint: your Sysdig region URL followed by /mcp/monitor, e.g. https://app.sysdigcloud.com/mcp/monitor (US East), https://us2.app.sysdig.com/mcp/monitor (US West), https://eu1.app.sysdig.com/mcp/monitor (EU Central), or https://app.au1.sysdig.com/mcp/monitor (AP Sydney).",
+                "required": true,
+                "secret": false,
+                "type": "url",
+                "default_value": "https://app.sysdigcloud.com/mcp/monitor",
+                "placeholder": "https://app.sysdigcloud.com/mcp/monitor",
+                "target": "server_uri"
+              },
+              {
+                "key": "Authorization",
+                "label": "Sysdig API token (Authorization header)",
+                "description": "Sysdig Monitor API token or service account token sent as 'Bearer <token>'. Tools act with that token's Sysdig permissions.",
+                "required": true,
+                "secret": true,
+                "placeholder": "Bearer <token>",
+                "target": "http_header"
+              }
+            ],
+            "_research": {
+              "confidence": "high",
+              "docker_only": false,
+              "notes": "Sysdig's Monitor MCP documentation lists API-token authentication as the alternative to OAuth for clients that cannot complete the browser flow: send Authorization: Bearer <Sysdig Monitor API token> to the regional /mcp/monitor endpoint. The server's CORS response allows the Authorization header.",
+              "sources": [
+                "https://docs.sysdig.com/en/sysdig-monitor/monitor-ai/sysdig-monitor-mcp-server/",
+                "https://docs.sysdig.com/en/administration/retrieve-the-sysdig-api-token/"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "slug": "workday-mcp",
       "docs": "https://developer.workday.com/documentation/GUID-949559e7-10c3-438a-abb2-e452c23d9da8-enHYPHENus/AgentReadyMCPTools",
       "connection_spec": {

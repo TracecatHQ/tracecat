@@ -1,0 +1,42 @@
+type: action
+definition:
+  title: List pipeline scan results
+  description: Get a list of pipeline scan results. Calls GET /secure/vulnerability/v1/pipeline-results.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: list_pipeline_results
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    cursor:
+      type: str | None
+      description: Cursor is a string used to retrieve a particular page of data. It is an opaque structure, and should not be mangled. It could be retrieved in the body of each request. If a response does not contain a cursor, it means that it's the last page.
+      default: null
+    limit:
+      type: int | None
+      description: Limit for pagination
+      default: null
+    filter:
+      type: str | None
+      description: Query language expression for filtering results. Only the `freeText` parameter is supported (searches the full image name).
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig API base URL for your region, for example https://api.us2.sysdig.com or https://api.eu1.sysdig.com. Defaults to https://api.us1.sysdig.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://api.us1.sysdig.com" }}/secure/vulnerability/v1/pipeline-results
+      method: GET
+      params:
+        cursor: ${{ inputs.cursor }}
+        limit: ${{ inputs.limit }}
+        filter: ${{ inputs.filter }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

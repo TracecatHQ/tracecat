@@ -1,0 +1,53 @@
+type: action
+definition:
+  title: Run PromQL range query
+  description: Evaluate a PromQL expression query over a range of time. Calls GET /prometheus/api/v1/query_range.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: query_prometheus_range
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    query:
+      type: str
+      description: The Prometheus expression query string.
+    start:
+      type: str
+      description: The inclusive start timestamp of the query range as RFC3339 or a unix timestamp.
+    end:
+      type: str
+      description: The inclusive end timestamp of the query range as RFC3339 or a unix timestamp.
+    step:
+      type: str
+      description: The query resolution step width, specified as a duration or a floating-point number of seconds.
+    timeout:
+      type: str | None
+      description: The evaluation timeout. The default is 2 minutes.
+      default: null
+    limit:
+      type: int | None
+      description: The maximum number of returned series. To disable the limit, set the value to 0.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig API base URL for your region, for example https://api.us2.sysdig.com or https://api.eu1.sysdig.com. Defaults to https://api.us1.sysdig.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://api.us1.sysdig.com" }}/prometheus/api/v1/query_range
+      method: GET
+      params:
+        query: ${{ inputs.query }}
+        start: ${{ inputs.start }}
+        end: ${{ inputs.end }}
+        step: ${{ inputs.step }}
+        timeout: ${{ inputs.timeout }}
+        limit: ${{ inputs.limit }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

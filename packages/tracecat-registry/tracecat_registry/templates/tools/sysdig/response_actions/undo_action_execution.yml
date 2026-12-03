@@ -1,0 +1,35 @@
+type: action
+definition:
+  title: Undo action execution
+  description: Undoes an Action Execution, for example unpausing a paused container or removing an isolation network policy. Calls DELETE /secure/response-actions/v1alpha1/action-executions/{actionExecutionId}.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: undo_action_execution
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    actionExecutionId:
+      type: str
+      description: ID of the action execution
+    callerId:
+      type: str | None
+      description: The ID of the user that executed the Response action.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig API base URL for your region, for example https://api.us2.sysdig.com or https://api.eu1.sysdig.com. Defaults to https://api.us1.sysdig.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://api.us1.sysdig.com" }}/secure/response-actions/v1alpha1/action-executions/${{ FN.url_encode(inputs.actionExecutionId) }}
+      method: DELETE
+      params:
+        callerId: ${{ inputs.callerId }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

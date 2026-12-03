@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Submit action execution
+  description: Submits the execution of an action. The action will be executed asynchronously and the response will contain the action execution ID. Use Get action execution to track its status. Calls POST /secure/response-actions/v1alpha1/action-executions.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: submit_action_execution
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    actionType:
+      type: str
+      description: 'The name of the Response Action to execute. It may be one of: KILL_PROCESS, KILL_CONTAINER, STOP_CONTAINER, PAUSE_CONTAINER, FILE_QUARANTINE, FILE_ACQUIRE, DELETE_POD, ROLLOUT_RESTART, KUBERNETES_VOLUME_SNAPSHOT, GET_LOGS, ISOLATE_NETWORK. Do not submit undo actions here; use Undo action execution instead.'
+    parameters:
+      # Generic: Sysdig documents ActionExecutionParameters as a free-form map whose keys depend on actionType.
+      type: dict[str, Any]
+      description: The parameters used to request the Response Action execution, keyed by parameter name (string, integer, or boolean values). Use List response actions to discover each action's parameters.
+    callerId:
+      type: str | None
+      description: The ID of the user that executed the Response action.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig API base URL for your region, for example https://api.us2.sysdig.com or https://api.eu1.sysdig.com. Defaults to https://api.us1.sysdig.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://api.us1.sysdig.com" }}/secure/response-actions/v1alpha1/action-executions
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+      payload:
+        actionType: ${{ inputs.actionType }}
+        parameters: ${{ inputs.parameters }}
+        callerId: ${{ inputs.callerId }}
+  returns: ${{ steps.request.result }}

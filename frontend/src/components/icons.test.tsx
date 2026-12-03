@@ -222,6 +222,24 @@ describe("Cribl registry icon mappings", () => {
   })
 })
 
+describe("Sysdig registry icon mappings", () => {
+  it.each(["tools.sysdig", "tools.sysdig.list_events"])(
+    "renders the Sysdig mark for %s",
+    (key) => {
+      expect(svgTitle(getIcon(key))).toBe("Sysdig")
+    }
+  )
+
+  it("renders the Sysdig mark for the sysdig provider", () => {
+    const Icon = providerIcons.sysdig
+    expect(svgTitle(<Icon />)).toBe("Sysdig")
+  })
+
+  it("registers the Sysdig MCP catalog icon", () => {
+    expect(providerIcons.sysdig_mcp).toBeDefined()
+  })
+})
+
 describe("Proofpoint registry icon mappings", () => {
   it.each([
     "tools.proofpoint_tap",

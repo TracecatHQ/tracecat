@@ -321,6 +321,7 @@
               "tools/spur",
               "tools/sublime",
               "tools/swif",
+              "tools/sysdig",
               "tools/tavily",
               "tools/tenable_sc",
               "tools/terraform",

@@ -1,0 +1,47 @@
+type: action
+definition:
+  title: List resources
+  description: Search for Inventory Resources based on the given filter. Calls GET /secure/inventory/v1/resources.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: list_resources
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    filter:
+      type: str | None
+      description: 'Query language expression for filtering results. Operators: `and`, `not`, `=`, `!=`, `in`, `contains`, `startsWith`, `exists`. Supported fields include accountName, accountId, cluster, distribution, labels, name, namespace, platform, category, type, zone, image fields, package fields, and vulnerability fields. Example: platform = "AWS" and name starts with "acl"'
+      default: null
+    pageNumber:
+      type: int | None
+      description: Page number. Defaults to 1.
+      default: null
+    pageSize:
+      type: int | None
+      description: Page size. Defaults to 20.
+      default: null
+    withEnrichedContainers:
+      type: bool | None
+      description: If true then for kubernetes workload resources additional container information will be included.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig API base URL for your region, for example https://api.us2.sysdig.com or https://api.eu1.sysdig.com. Defaults to https://api.us1.sysdig.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://api.us1.sysdig.com" }}/secure/inventory/v1/resources
+      method: GET
+      params:
+        filter: ${{ inputs.filter }}
+        pageNumber: ${{ inputs.pageNumber }}
+        pageSize: ${{ inputs.pageSize }}
+        withEnrichedContainers: ${{ inputs.withEnrichedContainers }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}
