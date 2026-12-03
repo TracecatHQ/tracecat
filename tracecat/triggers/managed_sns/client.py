@@ -1,28 +1,20 @@
-"""Thin SNS client wrapper scoped to the merged managed-SNS worker IAM contract.
+"""Thin SNS client scoped to the managed-SNS background worker IAM grant.
 
-The background worker role is granted only these eight SNS actions on
-``arn:<partition>:sns:<region-or-*>:<account>:<prefix>*``:
-
-- ``sns:CreateTopic`` + ``sns:TagResource`` (via ``create_topic``)
-- ``sns:GetTopicAttributes`` (via ``get_topic_attributes``)
-- ``sns:SetTopicAttributes`` (via ``set_topic_attributes``)
-- ``sns:ListSubscriptionsByTopic`` (via ``list_subscriptions_by_topic``)
-- ``sns:Subscribe`` (via ``subscribe``, HTTPS only)
-- ``sns:Unsubscribe`` (via ``unsubscribe``)
-- ``sns:DeleteTopic`` (via ``delete_topic``)
-
-Account-wide list actions (``sns:ListTopics``, ``sns:ListSubscriptions``) and
-``sns:ListTagsForResource`` are intentionally absent from the IAM contract and
-are never called here. ``sts:GetCallerIdentity`` (used only as a teardown
-fallback when a deleting row has no persisted ``topic_arn`` yet) requires no
-IAM permissions in AWS.
+The worker role may call only these SNS actions on
+``arn:<partition>:sns:<region-or-*>:<account>:<prefix>*``: ``CreateTopic`` and
+``TagResource`` (``create_topic``), ``SetTopicAttributes``,
+``ListSubscriptionsByTopic``, ``Subscribe`` (HTTPS only), ``Unsubscribe`` and
+``DeleteTopic``. ``GetTopicAttributes`` is granted but unused. Account-wide
+list actions (``ListTopics``, ``ListSubscriptions``, ``ListTagsForResource``)
+are not granted and never called. ``sts:GetCallerIdentity`` needs no IAM grant.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Literal, Protocol
 
 import aioboto3
 from aiobotocore.config import AioConfig
@@ -30,8 +22,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from tracecat.exceptions import TracecatException
 
-# AWS SNS ClientError codes where retrying without a config/IAM change cannot
-# succeed. Everything else (throttling, 5xx, transport errors) is retryable.
+# Codes where a retry cannot succeed without a config or IAM change.
 _PERMANENT_ERROR_CODES = frozenset(
     {
         "AccessDenied",
@@ -52,7 +43,7 @@ _PERMANENT_ERROR_CODES = frozenset(
     }
 )
 _NOT_FOUND_CODES = frozenset({"NotFound", "NotFoundException"})
-THROTTLING_ERROR_CODES = frozenset(
+_THROTTLING_CODES = frozenset(
     {
         "Throttled",
         "Throttling",
@@ -62,10 +53,16 @@ THROTTLING_ERROR_CODES = frozenset(
     }
 )
 
-_WORKER_SNS_CLIENT_CONFIG = AioConfig(
-    connect_timeout=5,
-    read_timeout=15,
-    retries={"max_attempts": 2, "mode": "standard"},
+_CONNECT_TIMEOUT_SECONDS = 5
+_READ_TIMEOUT_SECONDS = 15
+_MAX_ATTEMPTS = 2
+# Longest one call can take, before the short retry backoff. The reconciler's
+# heartbeat timeout must stay well above it.
+MAX_CALL_SECONDS = _MAX_ATTEMPTS * (_CONNECT_TIMEOUT_SECONDS + _READ_TIMEOUT_SECONDS)
+_CLIENT_CONFIG = AioConfig(
+    connect_timeout=_CONNECT_TIMEOUT_SECONDS,
+    read_timeout=_READ_TIMEOUT_SECONDS,
+    retries={"max_attempts": _MAX_ATTEMPTS, "mode": "standard"},
 )
 
 
@@ -77,12 +74,10 @@ class SnsSubscription:
     protocol: str
     endpoint: str
 
-
-@dataclass(frozen=True, slots=True)
-class SnsTopicAttributes:
-    """Topic attributes read by reconciliation."""
-
-    policy: str | None
+    @property
+    def confirmed(self) -> bool:
+        """Pending subscriptions report ``PendingConfirmation`` instead of an ARN."""
+        return self.subscription_arn.startswith("arn:")
 
 
 class ManagedSnsClientError(TracecatException):
@@ -96,271 +91,179 @@ class ManagedSnsClientError(TracecatException):
 
     @property
     def is_throttling(self) -> bool:
-        """Whether this error indicates AWS API throttling."""
-        return self.code in THROTTLING_ERROR_CODES
+        return self.code in _THROTTLING_CODES
+
+    @property
+    def is_not_found(self) -> bool:
+        return self.code in _NOT_FOUND_CODES
 
 
 class ManagedSnsClient(Protocol):
-    """Per-topic SNS operations used by the managed SNS provisioner/reconciler."""
+    """Per-topic SNS operations used by the managed SNS provisioner."""
 
     async def create_topic(
         self, *, region: str, name: str, tags: Sequence[tuple[str, str]]
     ) -> str:
-        """Create or fetch a Standard SNS topic with ``name`` and ``tags``."""
+        """Create (or fetch, if it exists) a standard topic and return its ARN."""
         ...
 
-    async def get_topic_attributes(
-        self, *, region: str, topic_arn: str
-    ) -> SnsTopicAttributes | None:
-        """Return topic attributes, or ``None`` if the topic does not exist."""
-        ...
-
-    async def set_topic_attributes(
-        self,
-        *,
-        region: str,
-        topic_arn: str,
-        attribute_name: str,
-        attribute_value: str,
+    async def set_topic_policy(
+        self, *, region: str, topic_arn: str, policy: str
     ) -> None:
-        """Set one attribute on an existing SNS topic."""
+        """Replace the topic's access policy. Raises a not-found error if missing."""
         ...
 
     async def list_subscriptions_by_topic(
         self, *, region: str, topic_arn: str
     ) -> list[SnsSubscription] | None:
-        """Return all subscriptions on ``topic_arn``, or ``None`` if missing."""
+        """Return every subscription on the topic, or ``None`` if it is missing."""
         ...
 
     async def subscribe(
-        self,
-        *,
-        region: str,
-        topic_arn: str,
-        endpoint: str,
-        delivery_policy: str,
-    ) -> str:
-        """Subscribe ``endpoint`` over HTTPS with ``delivery_policy``."""
+        self, *, region: str, topic_arn: str, endpoint: str, delivery_policy: str
+    ) -> None:
+        """Subscribe ``endpoint`` over HTTPS; SNS then sends a confirmation."""
         ...
 
     async def unsubscribe(self, *, region: str, subscription_arn: str) -> None:
-        """Remove a subscription, treating ``NotFound`` as already removed."""
+        """Remove a subscription; a missing one counts as removed."""
         ...
 
     async def delete_topic(self, *, region: str, topic_arn: str) -> None:
-        """Delete a topic, treating ``NotFound`` as already deleted."""
+        """Delete a topic; a missing one counts as deleted."""
         ...
 
-    async def get_caller_identity(
-        self, *, fallback_region: str | None = None
-    ) -> tuple[str, str]:
-        """Return ``(partition, account_id)`` for the worker's AWS identity.
+    async def get_caller_identity(self, *, fallback_region: str) -> tuple[str, str]:
+        """Return the worker's ``(partition, account_id)``.
 
-        Calls ``sts:GetCallerIdentity`` in the worker's own region, falling
-        back to ``fallback_region`` if the worker session has no region set,
-        and failing with a retryable error if neither is set.
+        Calls STS in the worker's own region, or in ``fallback_region`` when
+        the worker has none configured.
         """
         ...
 
 
-def _client_error_code(exc: ClientError) -> str:
-    return str(exc.response.get("Error", {}).get("Code") or "Unknown")
-
-
 def _wrap_client_error(action: str, exc: ClientError) -> ManagedSnsClientError:
-    code = _client_error_code(exc)
+    """Keep only the AWS error code: messages can echo the secret endpoint URL."""
+    code = str(exc.response.get("Error", {}).get("Code") or "Unknown")
     retryable = code not in _PERMANENT_ERROR_CODES and code not in _NOT_FOUND_CODES
     return ManagedSnsClientError(action=action, code=code, retryable=retryable)
 
 
-def _wrap_botocore_error(action: str, exc: BotoCoreError) -> ManagedSnsClientError:
-    return ManagedSnsClientError(action=action, code=type(exc).__name__, retryable=True)
-
-
 class Aioboto3ManagedSnsClient:
-    """``ManagedSnsClient`` backed by ``aioboto3`` using the worker's IAM role."""
+    """``ManagedSnsClient`` backed by ``aioboto3`` using the worker's IAM role.
 
-    def __init__(self, session: aioboto3.Session | None = None) -> None:
+    ``heartbeat`` runs before every AWS call, so a Temporal activity stays
+    alive however many calls one source needs.
+    """
+
+    def __init__(
+        self,
+        session: aioboto3.Session | None = None,
+        *,
+        heartbeat: Callable[[], None] = lambda: None,
+    ) -> None:
         self._session = session or aioboto3.Session()
+        self._heartbeat = heartbeat
+
+    @asynccontextmanager
+    async def _client(
+        self, service: Literal["sns", "sts"], region: str, action: str
+    ) -> AsyncGenerator[Any]:
+        # aiobotocore clients are dynamically typed, hence ``Any``.
+        self._heartbeat()
+        try:
+            async with self._session.client(
+                service, region_name=region, config=_CLIENT_CONFIG
+            ) as client:
+                yield client
+        except ClientError as exc:
+            raise _wrap_client_error(action, exc) from None
+        except BotoCoreError as exc:
+            raise ManagedSnsClientError(
+                action=action, code=type(exc).__name__, retryable=True
+            ) from None
 
     async def create_topic(
         self, *, region: str, name: str, tags: Sequence[tuple[str, str]]
     ) -> str:
-        try:
-            async with self._session.client(
-                "sns", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sns:
-                response = await sns.create_topic(
-                    Name=name,
-                    Tags=[{"Key": key, "Value": value} for key, value in tags],
-                )
-        except ClientError as exc:
-            raise _wrap_client_error("CreateTopic", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("CreateTopic", exc) from None
+        async with self._client("sns", region, "CreateTopic") as sns:
+            response = await sns.create_topic(
+                Name=name, Tags=[{"Key": key, "Value": value} for key, value in tags]
+            )
         return str(response["TopicArn"])
 
-    async def get_topic_attributes(
-        self, *, region: str, topic_arn: str
-    ) -> SnsTopicAttributes | None:
-        try:
-            async with self._session.client(
-                "sns", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sns:
-                response = await sns.get_topic_attributes(TopicArn=topic_arn)
-        except ClientError as exc:
-            if _client_error_code(exc) in _NOT_FOUND_CODES:
-                return None
-            raise _wrap_client_error("GetTopicAttributes", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("GetTopicAttributes", exc) from None
-        attributes = response.get("Attributes") or {}
-        raw_policy = attributes.get("Policy")
-        return SnsTopicAttributes(
-            policy=raw_policy if isinstance(raw_policy, str) else None
-        )
-
-    async def set_topic_attributes(
-        self,
-        *,
-        region: str,
-        topic_arn: str,
-        attribute_name: str,
-        attribute_value: str,
+    async def set_topic_policy(
+        self, *, region: str, topic_arn: str, policy: str
     ) -> None:
-        try:
-            async with self._session.client(
-                "sns", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sns:
-                await sns.set_topic_attributes(
-                    TopicArn=topic_arn,
-                    AttributeName=attribute_name,
-                    AttributeValue=attribute_value,
-                )
-        except ClientError as exc:
-            raise _wrap_client_error("SetTopicAttributes", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("SetTopicAttributes", exc) from None
+        async with self._client("sns", region, "SetTopicAttributes") as sns:
+            await sns.set_topic_attributes(
+                TopicArn=topic_arn, AttributeName="Policy", AttributeValue=policy
+            )
 
     async def list_subscriptions_by_topic(
         self, *, region: str, topic_arn: str
     ) -> list[SnsSubscription] | None:
         subscriptions: list[SnsSubscription] = []
-        next_token: str | None = None
+        page_args = {"TopicArn": topic_arn}
         try:
-            async with self._session.client(
-                "sns", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sns:
+            async with self._client("sns", region, "ListSubscriptionsByTopic") as sns:
                 while True:
-                    if next_token is None:
-                        response = await sns.list_subscriptions_by_topic(
-                            TopicArn=topic_arn
+                    response = await sns.list_subscriptions_by_topic(**page_args)
+                    subscriptions.extend(
+                        SnsSubscription(
+                            subscription_arn=str(item.get("SubscriptionArn") or ""),
+                            protocol=str(item.get("Protocol") or ""),
+                            endpoint=str(item.get("Endpoint") or ""),
                         )
-                    else:
-                        response = await sns.list_subscriptions_by_topic(
-                            TopicArn=topic_arn, NextToken=next_token
-                        )
-                    for item in response.get("Subscriptions") or ():
-                        subscriptions.append(
-                            SnsSubscription(
-                                subscription_arn=str(item.get("SubscriptionArn") or ""),
-                                protocol=str(item.get("Protocol") or ""),
-                                endpoint=str(item.get("Endpoint") or ""),
-                            )
-                        )
-                    token = response.get("NextToken")
-                    if not token:
-                        break
-                    next_token = str(token)
-        except ClientError as exc:
-            if _client_error_code(exc) in _NOT_FOUND_CODES:
+                        for item in response.get("Subscriptions") or ()
+                    )
+                    if not (token := response.get("NextToken")):
+                        return subscriptions
+                    page_args["NextToken"] = str(token)
+                    self._heartbeat()
+        except ManagedSnsClientError as exc:
+            if exc.is_not_found:
                 return None
-            raise _wrap_client_error("ListSubscriptionsByTopic", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("ListSubscriptionsByTopic", exc) from None
-        return subscriptions
+            raise
 
     async def subscribe(
-        self,
-        *,
-        region: str,
-        topic_arn: str,
-        endpoint: str,
-        delivery_policy: str,
-    ) -> str:
-        try:
-            async with self._session.client(
-                "sns", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sns:
-                response = await sns.subscribe(
-                    TopicArn=topic_arn,
-                    Protocol="https",
-                    Endpoint=endpoint,
-                    Attributes={"DeliveryPolicy": delivery_policy},
-                    ReturnSubscriptionArn=True,
-                )
-        except ClientError as exc:
-            raise _wrap_client_error("Subscribe", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("Subscribe", exc) from None
-        return str(response.get("SubscriptionArn") or "")
+        self, *, region: str, topic_arn: str, endpoint: str, delivery_policy: str
+    ) -> None:
+        async with self._client("sns", region, "Subscribe") as sns:
+            await sns.subscribe(
+                TopicArn=topic_arn,
+                Protocol="https",
+                Endpoint=endpoint,
+                Attributes={"DeliveryPolicy": delivery_policy},
+            )
 
     async def unsubscribe(self, *, region: str, subscription_arn: str) -> None:
         try:
-            async with self._session.client(
-                "sns", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sns:
+            async with self._client("sns", region, "Unsubscribe") as sns:
                 await sns.unsubscribe(SubscriptionArn=subscription_arn)
-        except ClientError as exc:
-            if _client_error_code(exc) in _NOT_FOUND_CODES:
-                return
-            raise _wrap_client_error("Unsubscribe", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("Unsubscribe", exc) from None
+        except ManagedSnsClientError as exc:
+            if not exc.is_not_found:
+                raise
 
     async def delete_topic(self, *, region: str, topic_arn: str) -> None:
         try:
-            async with self._session.client(
-                "sns", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sns:
+            async with self._client("sns", region, "DeleteTopic") as sns:
                 await sns.delete_topic(TopicArn=topic_arn)
-        except ClientError as exc:
-            if _client_error_code(exc) in _NOT_FOUND_CODES:
-                return
-            raise _wrap_client_error("DeleteTopic", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("DeleteTopic", exc) from None
+        except ManagedSnsClientError as exc:
+            if not exc.is_not_found:
+                raise
 
-    async def get_caller_identity(
-        self, *, fallback_region: str | None = None
-    ) -> tuple[str, str]:
-        # Prefer the worker's own AWS region so an un-opted-in source region
-        # cannot break STS; fall back to the source's configured region (never
-        # a hardcoded commercial region) if the worker has no region configured.
-        sts_region = getattr(self._session, "region_name", None) or fallback_region
-        if not sts_region:
-            raise ManagedSnsClientError(
-                action="GetCallerIdentity",
-                code="MissingRegion",
-                retryable=True,
-            )
-        try:
-            async with self._session.client(
-                "sts", region_name=sts_region, config=_WORKER_SNS_CLIENT_CONFIG
-            ) as sts:
-                response = await sts.get_caller_identity()
-        except ClientError as exc:
-            raise _wrap_client_error("GetCallerIdentity", exc) from None
-        except BotoCoreError as exc:
-            raise _wrap_botocore_error("GetCallerIdentity", exc) from None
+    async def get_caller_identity(self, *, fallback_region: str) -> tuple[str, str]:
+        # The worker's own region first: STS may be off in an opt-in source region.
+        region = self._session.region_name or fallback_region
+        async with self._client("sts", region, "GetCallerIdentity") as sts:
+            response = await sts.get_caller_identity()
         account_id = str(response.get("Account") or "")
-        caller_arn = str(response.get("Arn") or "")
-        parts = caller_arn.split(":")
-        partition = parts[1] if len(parts) >= 2 and parts[1] else "aws"
         if not account_id:
             raise ManagedSnsClientError(
-                action="GetCallerIdentity",
-                code="InvalidResponse",
-                retryable=True,
+                action="GetCallerIdentity", code="InvalidResponse", retryable=True
             )
+        # The caller ARN looks like arn:<partition>:sts::<account>:assumed-role/...
+        arn_parts = str(response.get("Arn") or "").split(":")
+        partition = arn_parts[1] if len(arn_parts) > 1 and arn_parts[1] else "aws"
         return (partition, account_id)

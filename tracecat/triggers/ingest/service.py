@@ -39,7 +39,7 @@ from tracecat.triggers.ingest.types import (
 
 
 async def load_source(
-    kind: EventSourceKind | Sequence[EventSourceKind],
+    kinds: Sequence[EventSourceKind],
     endpoint_token: str,
     *,
     pin_key: str,
@@ -47,18 +47,13 @@ async def load_source(
     """Find the source behind an ingest URL and require the entitlement.
 
     Args:
-        kind: One source kind or a sequence of source kinds the route serves.
+        kinds: The source kinds the route serves.
         endpoint_token: The token from the URL.
         pin_key: The config key whose value every message is checked against.
 
     Raises:
         IngestError: ``SOURCE_NOT_FOUND`` or ``NOT_ENTITLED``.
     """
-    allowed_kinds = (
-        (kind.value,)
-        if isinstance(kind, EventSourceKind)
-        else tuple(each.value for each in kind)
-    )
     stmt = (
         select(
             EventSource.id,
@@ -73,7 +68,7 @@ async def load_source(
         .join(Workspace, Workspace.id == EventSource.workspace_id)
         .where(
             EventSource.endpoint_token == endpoint_token,
-            EventSource.kind.in_(allowed_kinds),
+            EventSource.kind.in_([kind.value for kind in kinds]),
             EventSource.deleted_at.is_(None),
             EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )

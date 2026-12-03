@@ -24,7 +24,6 @@ with workflow.unsafe.imports_passed_through():
     from tracecat import config
     from tracecat.logger import logger
     from tracecat.triggers.managed_sns.client import Aioboto3ManagedSnsClient
-    from tracecat.triggers.managed_sns.policy import ManagedSnsReconcileSummary
     from tracecat.triggers.managed_sns.service import ManagedSnsProvisioner
 
 MANAGED_SNS_RECONCILER_ID = "managed-sns-reconciler"
@@ -33,8 +32,8 @@ _PERIODIC_INTERVAL_SECONDS = 300.0
 _RECONCILE_TIMEOUT_SECONDS = 30
 _RETRY_DELAY_SECONDS = 30
 _ENSURE_INTERVAL_SECONDS = 600
-# Longer than worst-case single AWS call (2 attempts x 20s + backoff ~= 42s)
-# so a slow AWS call cannot outlast the heartbeat timeout and spawn an overlap.
+# Well above MAX_CALL_SECONDS: the client heartbeats before every AWS call, so
+# no single call can outlast it and start an overlapping attempt.
 _HEARTBEAT_TIMEOUT = timedelta(seconds=120)
 _THROTTLE_BACKOFF_INITIAL_SECONDS = 30
 _THROTTLE_BACKOFF_MAX_SECONDS = 300
@@ -48,62 +47,60 @@ type ReconcileTrigger = Literal["work", "periodic", "disabled"]
 
 @dataclass(frozen=True, slots=True)
 class ReconcileBatchRequest:
-    """Parameters for one ``reconcile_managed_sns_batch`` activity call."""
+    """``periodic`` adds the ``failed``/``ready`` pass, resuming after ``ready_after_id``."""
 
-    include_periodic: bool = False
+    periodic: bool = False
     ready_after_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReconcileBatchResult:
+    """``ready_cursor`` is where the next periodic pass resumes; ``None`` when done."""
+
+    throttled: bool = False
+    ready_cursor: str | None = None
+
+
+def _provisioner() -> ManagedSnsProvisioner:
+    return ManagedSnsProvisioner(Aioboto3ManagedSnsClient(heartbeat=activity.heartbeat))
 
 
 @activity.defn
 async def wait_for_managed_sns_work() -> ReconcileTrigger:
-    """Return ``work`` as soon as a pending/deleting source exists, or ``periodic`` after 5 minutes."""
+    """Return ``work`` as soon as a pending/deleting source is due, or ``periodic`` after 5 minutes."""
     if not config.TRACECAT__MANAGED_SNS_ENABLED:
         return "disabled"
-    provisioner = ManagedSnsProvisioner(
-        client=Aioboto3ManagedSnsClient(),
-        heartbeat=activity.heartbeat,
-    )
+    provisioner = _provisioner()
     deadline = time.monotonic() + _PERIODIC_INTERVAL_SECONDS
-    while True:
-        if await provisioner.has_pending_work():
-            return "work"
+    while not await provisioner.has_pending_work():
         if time.monotonic() >= deadline:
             return "periodic"
         activity.heartbeat()
         await asyncio.sleep(_POLL_INTERVAL_SECONDS)
+    return "work"
 
 
 @activity.defn
 async def reconcile_managed_sns_batch(
-    request: ReconcileBatchRequest | None = None,
-) -> ManagedSnsReconcileSummary:
-    """Process bounded batches of managed SNS provisioning, teardown, and convergence."""
+    request: ReconcileBatchRequest,
+) -> ReconcileBatchResult:
+    """Run one work batch and, when ``periodic``, one converge page.
+
+    Throttling stops the run at once; the converge page is skipped.
+    """
     if not config.TRACECAT__MANAGED_SNS_ENABLED:
-        return ManagedSnsReconcileSummary()
-    req = request or ReconcileBatchRequest()
-    ready_after_id = uuid.UUID(req.ready_after_id) if req.ready_after_id else None
-    provisioner = ManagedSnsProvisioner(
-        client=Aioboto3ManagedSnsClient(),
-        heartbeat=activity.heartbeat,
+        return ReconcileBatchResult(ready_cursor=request.ready_after_id)
+    provisioner = _provisioner()
+    cursor = uuid.UUID(request.ready_after_id) if request.ready_after_id else None
+    await provisioner.reconcile_work_batch()
+    if request.periodic and not provisioner.throttled:
+        cursor = await provisioner.reconcile_converge_batch(ready_after_id=cursor)
+    if provisioner.throttled:
+        logger.warning("AWS throttled managed SNS calls; backing off")
+    return ReconcileBatchResult(
+        throttled=provisioner.throttled,
+        ready_cursor=str(cursor) if cursor else None,
     )
-    summary = await provisioner.reconcile_work_batch()
-    if req.include_periodic and not summary.throttled:
-        summary = summary.merged(
-            await provisioner.reconcile_converge_batch(ready_after_id=ready_after_id)
-        )
-    if summary.total_handled:
-        logger.info(
-            "Reconciled managed SNS event sources",
-            provisioned=summary.provisioned,
-            failed=summary.failed,
-            retrying=summary.retrying,
-            torn_down=summary.torn_down,
-            repaired=summary.repaired,
-            skipped=summary.skipped,
-            throttled=summary.throttled,
-            include_periodic=req.include_periodic,
-        )
-    return summary
 
 
 @workflow.defn
@@ -115,47 +112,40 @@ class ManagedSnsReconciler:
         last_periodic_at = workflow.time()
         throttle_backoff_seconds = _THROTTLE_BACKOFF_INITIAL_SECONDS
         while not workflow.info().is_continue_as_new_suggested():
-            if ready_cursor is not None:
-                trigger: ReconcileTrigger = "periodic"
-            else:
+            # A periodic pass runs every 5 minutes and pages through until done.
+            periodic = (
+                ready_cursor is not None
+                or workflow.time() - last_periodic_at >= _PERIODIC_INTERVAL_SECONDS
+            )
+            if not periodic:
                 trigger = await workflow.execute_activity(
                     wait_for_managed_sns_work,
                     start_to_close_timeout=timedelta(minutes=6),
                     heartbeat_timeout=_HEARTBEAT_TIMEOUT,
                     retry_policy=_ACTIVITY_RETRY_POLICY,
                 )
-            if trigger == "disabled":
-                await workflow.sleep(timedelta(minutes=5))
-                continue
-            now = workflow.time()
-            run_periodic = (
-                trigger == "periodic"
-                or ready_cursor is not None
-                or (now - last_periodic_at) >= _PERIODIC_INTERVAL_SECONDS
-            )
-            summary = await workflow.execute_activity(
+                if trigger == "disabled":
+                    await workflow.sleep(timedelta(minutes=5))
+                    continue
+                periodic = trigger == "periodic"
+            result = await workflow.execute_activity(
                 reconcile_managed_sns_batch,
-                ReconcileBatchRequest(
-                    include_periodic=run_periodic,
-                    ready_after_id=ready_cursor if run_periodic else None,
-                ),
+                ReconcileBatchRequest(periodic=periodic, ready_after_id=ready_cursor),
                 start_to_close_timeout=timedelta(minutes=15),
                 heartbeat_timeout=_HEARTBEAT_TIMEOUT,
                 retry_policy=_ACTIVITY_RETRY_POLICY,
             )
-            if summary.throttled:
-                if run_periodic and summary.next_ready_cursor is not None:
-                    ready_cursor = summary.next_ready_cursor
+            if periodic:
+                ready_cursor = result.ready_cursor
+            if result.throttled:
                 await workflow.sleep(timedelta(seconds=throttle_backoff_seconds))
                 throttle_backoff_seconds = min(
                     throttle_backoff_seconds * 2, _THROTTLE_BACKOFF_MAX_SECONDS
                 )
-            else:
-                throttle_backoff_seconds = _THROTTLE_BACKOFF_INITIAL_SECONDS
-                if run_periodic:
-                    ready_cursor = summary.next_ready_cursor
-                    if ready_cursor is None:
-                        last_periodic_at = workflow.time()
+                continue
+            throttle_backoff_seconds = _THROTTLE_BACKOFF_INITIAL_SECONDS
+            if periodic and ready_cursor is None:
+                last_periodic_at = workflow.time()
         workflow.continue_as_new(ready_cursor)
 
 

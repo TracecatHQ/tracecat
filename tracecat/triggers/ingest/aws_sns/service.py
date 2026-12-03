@@ -135,12 +135,11 @@ async def _handle_subscription_confirmation(
     await refuse_if_over(await check_confirmation_rate(source.id))
     # The model guarantees a token on confirmation messages.
     token = envelope.token or ""
-    if source.kind == EventSourceKind.AWS_SNS_MANAGED:
-        subscription_arn = await confirm_subscription(
-            topic=topic, token=token, authenticated=True
-        )
-    else:
-        subscription_arn = await confirm_subscription(topic=topic, token=token)
+    subscription_arn = await confirm_subscription(
+        topic=topic,
+        token=token,
+        authenticated=source.kind == EventSourceKind.AWS_SNS_MANAGED,
+    )
     stmt = (
         update(EventSource)
         .where(

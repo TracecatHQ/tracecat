@@ -1,27 +1,39 @@
-"""Provisioning, teardown, and DB-driven reconciliation for managed SNS sources.
+"""Provisioning, teardown, and reconciliation of platform-owned SNS topics.
 
-Every topic name is deterministic from the event source ID (``<prefix><id.hex>``),
-so ``CreateTopic`` is idempotent across crashes and retries. Source rows are
-never removed before their AWS SNS topic is torn down: ``delete_event_source``
-soft-deletes managed rows into ``deleting`` and teardown removes the row only
-after ``Unsubscribe`` and ``DeleteTopic`` succeed.
+The background worker drives every managed source through
+``event_source.provisioning_status``:
+
+- ``pending``: create the topic, save its ARN on the row, set the access
+  policy, subscribe the HTTPS ingest endpoint, then mark ``ready``. The topic
+  name is ``<prefix><source id hex>``, so ``CreateTopic`` is idempotent and a
+  crash at any step converges on retry without a second topic. A retryable AWS
+  error keeps ``pending`` (retried after ``RETRY_BACKOFF``); a permanent one
+  marks ``failed``.
+- ``failed``: retried by the periodic pass, or after an edit.
+- ``ready``: the periodic pass recreates a missing topic and re-subscribes a
+  missing or unconfirmed subscription.
+- ``deleting`` (soft-deleted): unsubscribe, delete the topic, then remove the
+  row. The row is never removed before its topic, and every error keeps it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+import orjson
 from pydantic import ValidationError
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, text, true, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import EventSource
+from tracecat.db.rls import RLS_BYPASS_ON, RLS_VAR_BYPASS
 from tracecat.db.soft_delete import with_deleted
 from tracecat.logger import logger
 from tracecat.triggers.enums import (
@@ -38,725 +50,428 @@ from tracecat.triggers.managed_sns.client import (
 from tracecat.triggers.managed_sns.policy import (
     MANAGED_SNS_DELIVERY_POLICY,
     TOPIC_ARN_KEY,
-    ManagedSnsReconcileSummary,
-    ProvisionOutcome,
-    ReconcileReadyOutcome,
-    TeardownOutcome,
     build_managed_topic_policy,
     format_provisioning_error,
     is_managed_topic_arn,
     managed_topic_name,
     managed_topic_tags,
-    policies_match,
-    serialize_managed_topic_policy,
 )
 from tracecat.triggers.schemas import AwsSnsManagedSourceConfigRead
 from tracecat.triggers.types import event_source_endpoint_url
 
-DEFAULT_WORK_BATCH_SIZE = 50
-DEFAULT_CONVERGE_BATCH_SIZE = 100
-DEFAULT_RETRY_BACKOFF = timedelta(seconds=30)
-_MISSING_DELETE_MAX_ATTEMPTS = 3
-_MISSING_DELETE_INITIAL_DELAY_SECONDS = 0.5
-type _PersistTopicState = Literal["live", "deleting", "missing"]
+WORK_BATCH_SIZE = 50
+CONVERGE_BATCH_SIZE = 100
+RETRY_BACKOFF = timedelta(seconds=30)
+ORPHAN_DELETE_ATTEMPTS = 3
+ORPHAN_DELETE_DELAY_SECONDS = 0.5
+
+_KIND = EventSourceKind.AWS_SNS_MANAGED.value
+_PENDING = ProvisioningStatus.PENDING.value
+_READY = ProvisioningStatus.READY.value
+_FAILED = ProvisioningStatus.FAILED.value
+_DELETING = ProvisioningStatus.DELETING.value
 
 
-def _find_matching_subscription(
-    subscriptions: list[SnsSubscription], *, endpoint_url: str
+class _Refused(Exception):
+    """A problem no retry can fix, with a message safe to show the user."""
+
+
+def _read_config(source: EventSource) -> AwsSnsManagedSourceConfigRead:
+    try:
+        return AwsSnsManagedSourceConfigRead.model_validate(
+            {**source.config, "kind": source.kind}
+        )
+    except ValidationError:
+        raise _Refused(
+            "Stored managed SNS source configuration is invalid."
+            " Delete and recreate this event source."
+        ) from None
+
+
+def _endpoint_url(source: EventSource) -> str:
+    url = event_source_endpoint_url(
+        EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
+    )
+    if not url.startswith("https://"):
+        raise _Refused(
+            "Managed SNS requires TRACECAT__PUBLIC_API_URL to use https://."
+            " Ask your Tracecat administrator to configure an HTTPS public API URL."
+        )
+    return url
+
+
+def _require_region_allowed(region: str) -> None:
+    """Refuse to create a topic or subscription outside the allowed regions."""
+    if region not in config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS:
+        raise _Refused(
+            f"Region {region!r} is not enabled for managed SNS on this deployment."
+            " Delete this source or ask your administrator to allow the region."
+        )
+
+
+def _managed_topic(source: EventSource, topic_arn: str, region: str) -> SnsTopic:
+    """Parse ``topic_arn``, refusing anything but this source's own managed topic."""
+    if not is_managed_topic_arn(topic_arn, source_id=source.id, region=region):
+        raise _Refused("Refused to manage SNS topic outside the managed topic prefix.")
+    return SnsTopic.parse(topic_arn)
+
+
+def _find_subscription(
+    subscriptions: list[SnsSubscription], endpoint_url: str
 ) -> SnsSubscription | None:
-    """Find a confirmed or pending HTTPS subscription for ``endpoint_url``."""
-    pending_match: SnsSubscription | None = None
+    """The HTTPS subscription for ``endpoint_url``, preferring a confirmed one."""
+    pending: SnsSubscription | None = None
     for sub in subscriptions:
         if sub.protocol.lower() != "https" or sub.endpoint != endpoint_url:
             continue
-        if sub.subscription_arn.startswith("arn:"):
+        if sub.confirmed:
             return sub
-        if pending_match is None:
-            pending_match = sub
-    return pending_match
+        pending = pending or sub
+    return pending
 
 
-def _is_confirmed_arn(subscription_arn: str) -> bool:
-    return subscription_arn.startswith("arn:")
-
-
-def _map_provision_to_ready(outcome: ProvisionOutcome) -> ReconcileReadyOutcome:
-    match outcome:
-        case ProvisionOutcome.PROVISIONED:
-            return ReconcileReadyOutcome.REPAIRED
-        case ProvisionOutcome.FAILED:
-            return ReconcileReadyOutcome.FAILED
-        case ProvisionOutcome.RETRYING:
-            return ReconcileReadyOutcome.RETRYING
-        case ProvisionOutcome.SKIPPED:
-            return ReconcileReadyOutcome.SKIPPED
+def _log_failure(
+    message: str,
+    source: EventSource,
+    exc: _Refused | ManagedSnsClientError,
+    *,
+    region: str,
+    topic_arn: str | None = None,
+) -> None:
+    ids = {
+        "source_id": str(source.id),
+        "workspace_id": str(source.workspace_id),
+        "region": region,
+        "topic_arn": topic_arn,
+    }
+    if isinstance(exc, _Refused):
+        logger.error(message, reason=str(exc), **ids)
+        return
+    # OptInRequired can mean the region was disabled with the topic still in it.
+    log = logger.error if exc.code == "OptInRequired" else logger.warning
+    log(message, action=exc.action, code=exc.code, retryable=exc.retryable, **ids)
 
 
 class ManagedSnsProvisioner:
-    """Provision, tear down, and reconcile platform-owned SNS topics from DB state."""
+    """Provision, tear down, and reconcile managed SNS topics from DB state.
 
-    def __init__(
-        self,
-        client: ManagedSnsClient,
-        *,
-        heartbeat: Callable[[], None] | None = None,
-        work_batch_size: int = DEFAULT_WORK_BATCH_SIZE,
-        converge_batch_size: int = DEFAULT_CONVERGE_BATCH_SIZE,
-        retry_backoff: timedelta = DEFAULT_RETRY_BACKOFF,
-        missing_delete_delay_seconds: float = _MISSING_DELETE_INITIAL_DELAY_SECONDS,
-    ) -> None:
+    ``throttled`` turns on at the first AWS throttling error; batches stop
+    there so the reconciler can back off.
+    """
+
+    def __init__(self, client: ManagedSnsClient) -> None:
         self.client = client
-        self._heartbeat = heartbeat
-        self.work_batch_size = work_batch_size
-        self.converge_batch_size = converge_batch_size
-        self.retry_backoff = retry_backoff
-        self._missing_delete_delay_seconds = missing_delete_delay_seconds
-        self._throttled_in_batch = False
+        self.throttled = False
 
-    def _beat(self) -> None:
-        if self._heartbeat is not None:
-            self._heartbeat()
+    # ----- Batches -----
 
-    async def has_pending_work(self) -> bool:
-        """Return whether any managed SNS row is ready for immediate work.
-
-        Hits the partial index ``ix_event_source_provisioning_work``. Rows that
-        previously recorded an error wait for ``retry_backoff`` so an AWS outage
-        cannot spin the worker in a tight loop.
-        """
-        retry_cutoff = datetime.now(UTC) - self.retry_backoff
-        stmt = with_deleted(
-            select(EventSource.id)
-            .where(
-                EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
-                EventSource.provisioning_status.in_(
-                    (
-                        ProvisioningStatus.PENDING.value,
-                        ProvisioningStatus.DELETING.value,
-                    )
-                ),
-                or_(
-                    EventSource.provisioning_error.is_(None),
-                    EventSource.updated_at <= retry_cutoff,
-                ),
-            )
-            .limit(1)
-        )
-        async with get_async_session_bypass_rls_context_manager() as session:
-            return (await session.scalar(stmt)) is not None
-
-    async def reconcile_work_batch(self) -> ManagedSnsReconcileSummary:
-        """Process one bounded batch of ``pending`` and ``deleting`` managed sources."""
-        retry_cutoff = datetime.now(UTC) - self.retry_backoff
+    async def _due_work(self, limit: int) -> list[tuple[uuid.UUID, str]]:
+        """``pending`` and ``deleting`` rows, skipping recent errors for ``RETRY_BACKOFF``."""
+        retry_cutoff = datetime.now(UTC) - RETRY_BACKOFF
         stmt = with_deleted(
             select(EventSource.id, EventSource.provisioning_status)
             .where(
-                EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
-                EventSource.provisioning_status.in_(
-                    (
-                        ProvisioningStatus.PENDING.value,
-                        ProvisioningStatus.DELETING.value,
-                    )
-                ),
+                EventSource.kind == _KIND,
+                EventSource.provisioning_status.in_((_PENDING, _DELETING)),
                 or_(
                     EventSource.provisioning_error.is_(None),
                     EventSource.updated_at <= retry_cutoff,
                 ),
             )
             .order_by(EventSource.updated_at.asc())
-            .limit(self.work_batch_size)
+            .limit(limit)
         )
         async with get_async_session_bypass_rls_context_manager() as session:
-            rows = (await session.execute(stmt)).tuples().all()
+            return list((await session.execute(stmt)).tuples().all())
 
-        self._throttled_in_batch = False
-        provisioned = failed = retrying = torn_down = skipped = 0
-        for source_id, status_value in rows:
-            self._beat()
-            if status_value == ProvisioningStatus.DELETING.value:
-                match await self.teardown_source(source_id):
-                    case TeardownOutcome.TORN_DOWN:
-                        torn_down += 1
-                    case TeardownOutcome.RETRYING:
-                        retrying += 1
-                    case TeardownOutcome.SKIPPED:
-                        skipped += 1
+    async def has_pending_work(self) -> bool:
+        return bool(await self._due_work(limit=1))
+
+    async def reconcile_work_batch(self) -> None:
+        """Provision or tear down one batch of due ``pending`` and ``deleting`` rows."""
+        for source_id, status in await self._due_work(limit=WORK_BATCH_SIZE):
+            if status == _DELETING:
+                await self.teardown_source(source_id)
             else:
-                match await self.provision_source(source_id):
-                    case ProvisionOutcome.PROVISIONED:
-                        provisioned += 1
-                    case ProvisionOutcome.FAILED:
-                        failed += 1
-                    case ProvisionOutcome.RETRYING:
-                        retrying += 1
-                    case ProvisionOutcome.SKIPPED:
-                        skipped += 1
-            if self._throttled_in_batch:
-                logger.warning(
-                    "Stopping managed SNS work batch early after AWS throttling"
-                )
-                break
-        return ManagedSnsReconcileSummary(
-            provisioned=provisioned,
-            failed=failed,
-            retrying=retrying,
-            torn_down=torn_down,
-            skipped=skipped,
-            throttled=self._throttled_in_batch,
-        )
+                await self.provision_source(source_id)
+            if self.throttled:
+                return
 
     async def reconcile_converge_batch(
         self, *, ready_after_id: uuid.UUID | None = None
-    ) -> ManagedSnsReconcileSummary:
-        """Converge bounded batches of ``failed`` and ``ready`` managed sources.
+    ) -> uuid.UUID | None:
+        """Retry due ``failed`` rows, then repair one page of ``ready`` rows.
 
-        ``ready`` sources are scanned in deterministic ``id`` order using
-        ``ready_after_id`` so large deployments cycle through every source
-        without mutating ``updated_at`` on healthy rows.
+        ``ready`` rows are paged by ``id``, so every one is visited without
+        touching ``updated_at`` on healthy rows.
+
+        Returns:
+            Where the next ``ready`` page starts, or ``None`` after the last
+            page. When throttled, the last row finished, so the pass resumes
+            there.
         """
-        retry_cutoff = datetime.now(UTC) - self.retry_backoff
         failed_stmt = (
             select(EventSource.id)
             .where(
-                EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status == ProvisioningStatus.FAILED.value,
-                EventSource.updated_at <= retry_cutoff,
+                EventSource.kind == _KIND,
+                EventSource.provisioning_status == _FAILED,
+                EventSource.updated_at <= datetime.now(UTC) - RETRY_BACKOFF,
             )
             .order_by(EventSource.updated_at.asc())
-            .limit(self.converge_batch_size)
+            .limit(CONVERGE_BATCH_SIZE)
         )
-        ready_filters = [
-            EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
-            EventSource.deleted_at.is_(None),
-            EventSource.provisioning_status == ProvisioningStatus.READY.value,
-        ]
-        if ready_after_id is not None:
-            ready_filters.append(EventSource.id > ready_after_id)
         ready_stmt = (
             select(EventSource.id)
-            .where(*ready_filters)
+            .where(
+                EventSource.kind == _KIND,
+                EventSource.provisioning_status == _READY,
+                EventSource.id > ready_after_id if ready_after_id else true(),
+            )
             .order_by(EventSource.id.asc())
-            .limit(self.converge_batch_size + 1)
+            .limit(CONVERGE_BATCH_SIZE)
         )
         async with get_async_session_bypass_rls_context_manager() as session:
             failed_ids = list((await session.scalars(failed_stmt)).all())
-            fetched_ready_ids = list((await session.scalars(ready_stmt)).all())
+            ready_ids = list((await session.scalars(ready_stmt)).all())
 
-        has_more_ready = len(fetched_ready_ids) > self.converge_batch_size
-        ready_ids = fetched_ready_ids[: self.converge_batch_size]
-        next_ready_cursor = str(ready_ids[-1]) if has_more_ready and ready_ids else None
-
-        self._throttled_in_batch = False
-        provisioned = failed = retrying = repaired = skipped = 0
         for source_id in failed_ids:
-            self._beat()
-            match await self.provision_source(source_id):
-                case ProvisionOutcome.PROVISIONED:
-                    provisioned += 1
-                case ProvisionOutcome.FAILED:
-                    failed += 1
-                case ProvisionOutcome.RETRYING:
-                    retrying += 1
-                case ProvisionOutcome.SKIPPED:
-                    skipped += 1
-            if self._throttled_in_batch:
-                logger.warning(
-                    "Stopping managed SNS converge batch early after AWS throttling"
-                )
-                break
+            await self.provision_source(source_id)
+            if self.throttled:
+                return ready_after_id
+        for source_id in ready_ids:
+            await self.reconcile_ready_source(source_id)
+            if self.throttled:
+                return ready_after_id
+            ready_after_id = source_id
+        return ready_after_id if len(ready_ids) == CONVERGE_BATCH_SIZE else None
 
-        last_completed_ready_id: uuid.UUID | None = None
-        if not self._throttled_in_batch:
-            for source_id in ready_ids:
-                self._beat()
-                match await self.reconcile_ready_source(source_id):
-                    case ReconcileReadyOutcome.REPAIRED:
-                        repaired += 1
-                    case ReconcileReadyOutcome.FAILED:
-                        failed += 1
-                    case ReconcileReadyOutcome.RETRYING:
-                        retrying += 1
-                    case ReconcileReadyOutcome.SKIPPED:
-                        skipped += 1
-                    case ReconcileReadyOutcome.OK:
-                        pass
-                if self._throttled_in_batch:
-                    logger.warning(
-                        "Stopping managed SNS ready-source batch early after AWS throttling"
-                    )
-                    break
-                last_completed_ready_id = source_id
+    # ----- One source -----
 
-        if self._throttled_in_batch:
-            resume_cursor = (
-                str(last_completed_ready_id)
-                if last_completed_ready_id is not None
-                else (str(ready_after_id) if ready_after_id is not None else None)
-            )
-        else:
-            resume_cursor = next_ready_cursor
-
-        return ManagedSnsReconcileSummary(
-            provisioned=provisioned,
-            failed=failed,
-            retrying=retrying,
-            repaired=repaired,
-            skipped=skipped,
-            next_ready_cursor=resume_cursor,
-            throttled=self._throttled_in_batch,
-        )
-
-    async def provision_source(self, source_id: uuid.UUID) -> ProvisionOutcome:
-        """Create/converge topic, policy, and HTTPS subscription for one source."""
+    async def provision_source(self, source_id: uuid.UUID) -> None:
+        """Converge the topic, policy, and HTTPS subscription, then mark ``ready``."""
         source = await self._load_source(source_id)
         if (
             source is None
-            or source.kind != EventSourceKind.AWS_SNS_MANAGED.value
             or source.deleted_at is not None
-            or source.provisioning_status == ProvisioningStatus.DELETING.value
+            or source.provisioning_status == _DELETING
         ):
-            return ProvisionOutcome.SKIPPED
-
-        cfg = await self._validate_source_for_provisioning(source)
-        if cfg is None:
-            return ProvisionOutcome.FAILED
-
-        endpoint_url = event_source_endpoint_url(
-            EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
-        )
+            return
+        region = str(source.config.get("region", ""))
         try:
-            topic_arn = await self._ensure_topic(source=source, cfg=cfg)
-            if topic_arn is None:
-                return ProvisionOutcome.SKIPPED
-            topic = await self._apply_policy_with_recreate(
-                source=source, cfg=cfg, topic_arn=topic_arn
-            )
+            cfg = _read_config(source)
+            endpoint_url = _endpoint_url(source)
+            if cfg.topic_arn is None:
+                topic = await self._create_topic(source, cfg.region)
+            else:
+                topic = _managed_topic(source, cfg.topic_arn, cfg.region)
+            if topic is not None:
+                topic = await self._apply_policy(source, cfg, topic)
             if topic is None:
-                return ProvisionOutcome.SKIPPED
-            confirmed_arn = await self._ensure_https_subscription(
-                source=source, cfg=cfg, topic=topic, endpoint_url=endpoint_url
-            )
-            if confirmed_arn == _SUBSCRIPTION_BLOCKED:
-                return ProvisionOutcome.FAILED
-        except ManagedSnsClientError as exc:
-            if exc.is_throttling:
-                self._throttled_in_batch = True
-            error_text = format_provisioning_error(exc, region=cfg.region)
-            logger.warning(
-                "Managed SNS provisioning failed",
+                return  # The source was deleted while its topic was created.
+            confirmed_arn = await self._ensure_subscription(topic, endpoint_url)
+        except (_Refused, ManagedSnsClientError) as exc:
+            await self._record_failure(source, exc, region=region)
+            return
+
+        if await self._mark_ready(source, cfg, confirmed_arn):
+            logger.info(
+                "Provisioned managed SNS event source",
                 source_id=str(source.id),
                 workspace_id=str(source.workspace_id),
-                region=cfg.region,
-                action=exc.action,
-                code=exc.code,
-                retryable=exc.retryable,
-            )
-            await self._record_failure(
-                source.id,
-                source.workspace_id,
-                error_text,
-                permanent=not exc.retryable,
-                current_status=source.provisioning_status,
-            )
-            return (
-                ProvisionOutcome.RETRYING if exc.retryable else ProvisionOutcome.FAILED
-            )
-
-        marked = await self._mark_ready(
-            source_id=source.id,
-            workspace_id=source.workspace_id,
-            cfg=cfg,
-            confirmed_subscription_arn=confirmed_arn,
-        )
-        if not marked:
-            return ProvisionOutcome.SKIPPED
-        logger.info(
-            "Provisioned managed SNS event source",
-            source_id=str(source.id),
-            workspace_id=str(source.workspace_id),
-            region=cfg.region,
-            topic_arn=topic.arn,
-            subscription_confirmed=confirmed_arn is not None,
-        )
-        return ProvisionOutcome.PROVISIONED
-
-    async def teardown_source(self, source_id: uuid.UUID) -> TeardownOutcome:
-        """Unsubscribe, delete topic, then hard-delete a ``deleting`` source row."""
-        source = await self._load_source(source_id)
-        if (
-            source is None
-            or source.kind != EventSourceKind.AWS_SNS_MANAGED.value
-            or source.deleted_at is None
-            or source.provisioning_status != ProvisioningStatus.DELETING.value
-        ):
-            return TeardownOutcome.SKIPPED
-
-        raw_topic_arn = source.config.get(TOPIC_ARN_KEY)
-        configured_region = source.config.get("region")
-        region_hint = (
-            configured_region
-            if isinstance(configured_region, str) and configured_region
-            else "unknown"
-        )
-        persisted_topic_arn: str | None = (
-            raw_topic_arn if isinstance(raw_topic_arn, str) and raw_topic_arn else None
-        )
-        topic_arn: str | None = persisted_topic_arn
-        if (
-            topic_arn is None
-            and isinstance(configured_region, str)
-            and configured_region
-        ):
-            # Crash recovery: CreateTopic may have succeeded in AWS before the
-            # worker crashed prior to persisting topic_arn. Derive the exact
-            # deterministic ARN via sts:GetCallerIdentity in the worker's own
-            # region (no IAM permission required) and clean up idempotently.
-            try:
-                self._beat()
-                partition, account_id = await self.client.get_caller_identity(
-                    fallback_region=configured_region
-                )
-            except ManagedSnsClientError as exc:
-                if exc.is_throttling:
-                    self._throttled_in_batch = True
-                error_text = format_provisioning_error(exc, region=configured_region)
-                logger.warning(
-                    "Managed SNS teardown could not resolve caller identity;"
-                    " keeping row for retry",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
-                    region=configured_region,
-                    action=exc.action,
-                    code=exc.code,
-                    retryable=exc.retryable,
-                )
-                await self._record_teardown_error(
-                    source.id, source.workspace_id, error_text
-                )
-                return TeardownOutcome.RETRYING
-            topic_arn = (
-                f"arn:{partition}:sns:{configured_region}:{account_id}:"
-                f"{managed_topic_name(source.id)}"
-            )
-
-        if topic_arn is not None:
-            expected_region = (
-                configured_region
-                if isinstance(configured_region, str) and configured_region
-                else None
-            )
-            if not is_managed_topic_arn(
-                topic_arn, source_id=source.id, region=expected_region
-            ):
-                logger.error(
-                    "Refusing to tear down SNS topic outside managed prefix",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
-                    topic_arn=topic_arn,
-                )
-                await self._record_teardown_error(
-                    source.id,
-                    source.workspace_id,
-                    "Refused to delete SNS topic outside the managed topic prefix.",
-                )
-                return TeardownOutcome.SKIPPED
-
-            topic = SnsTopic.parse(topic_arn)
-            region_hint = topic.region
-            try:
-                self._beat()
-                subscriptions = await self.client.list_subscriptions_by_topic(
-                    region=topic.region, topic_arn=topic.arn
-                )
-                if subscriptions is not None:
-                    for sub in subscriptions:
-                        if _is_confirmed_arn(sub.subscription_arn):
-                            self._beat()
-                            await self.client.unsubscribe(
-                                region=topic.region,
-                                subscription_arn=sub.subscription_arn,
-                            )
-                self._beat()
-                await self.client.delete_topic(region=topic.region, topic_arn=topic.arn)
-            except ManagedSnsClientError as exc:
-                if exc.is_throttling:
-                    self._throttled_in_batch = True
-                error_text = format_provisioning_error(exc, region=region_hint)
-                # Keep the deleting row on all teardown errors (including
-                # OptInRequired, which AWS SNS also emits for account-level
-                # subscription issues and cannot be distinguished reliably from
-                # a disabled opt-in region by error code alone).
-                log_fn = logger.error if exc.code == "OptInRequired" else logger.warning
-                log_fn(
-                    "Managed SNS teardown failed; keeping row for retry",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
-                    region=region_hint,
-                    topic_arn=topic.arn,
-                    action=exc.action,
-                    code=exc.code,
-                    retryable=exc.retryable,
-                )
-                await self._record_teardown_error(
-                    source.id, source.workspace_id, error_text
-                )
-                return TeardownOutcome.RETRYING
-
-        # Only remove the soft-deleted row after AWS teardown succeeded, and
-        # require config->>'topic_arn' to still match what teardown loaded so a
-        # concurrent CreateTopic that persisted a topic ARN onto this deleting
-        # row cannot be orphaned.
-        delete_filters = [
-            EventSource.id == source.id,
-            EventSource.workspace_id == source.workspace_id,
-            EventSource.provisioning_status == ProvisioningStatus.DELETING.value,
-            EventSource.deleted_at.is_not(None),
-        ]
-        if persisted_topic_arn is None:
-            delete_filters.append(EventSource.config[TOPIC_ARN_KEY].astext.is_(None))
-        else:
-            delete_filters.append(
-                EventSource.config[TOPIC_ARN_KEY].astext == persisted_topic_arn
-            )
-        async with get_async_session_bypass_rls_context_manager() as session:
-            removed = await session.scalar(
-                delete(EventSource).where(*delete_filters).returning(EventSource.id)
-            )
-            await session.commit()
-        if removed is None:
-            return TeardownOutcome.SKIPPED
-        logger.info(
-            "Tore down managed SNS event source",
-            source_id=str(source.id),
-            workspace_id=str(source.workspace_id),
-            region=region_hint,
-            had_topic=bool(topic_arn),
-        )
-        return TeardownOutcome.TORN_DOWN
-
-    async def reconcile_ready_source(
-        self, source_id: uuid.UUID
-    ) -> ReconcileReadyOutcome:
-        """Verify topic policy and repair any missing subscription on a ready source."""
-        source = await self._load_source(source_id)
-        if (
-            source is None
-            or source.kind != EventSourceKind.AWS_SNS_MANAGED.value
-            or source.deleted_at is not None
-            or source.provisioning_status != ProvisioningStatus.READY.value
-        ):
-            return ReconcileReadyOutcome.SKIPPED
-
-        try:
-            cfg = AwsSnsManagedSourceConfigRead.model_validate(
-                {**source.config, "kind": source.kind}
-            )
-        except ValidationError:
-            return ReconcileReadyOutcome.SKIPPED
-
-        if cfg.topic_arn is None:
-            return _map_provision_to_ready(await self.provision_source(source.id))
-
-        if not is_managed_topic_arn(
-            cfg.topic_arn, source_id=source.id, region=cfg.region
-        ):
-            logger.error(
-                "Refusing to reconcile SNS topic outside managed prefix",
-                source_id=str(source.id),
-                workspace_id=str(source.workspace_id),
-                topic_arn=cfg.topic_arn,
-            )
-            return ReconcileReadyOutcome.SKIPPED
-
-        topic = SnsTopic.parse(cfg.topic_arn)
-        endpoint_url = event_source_endpoint_url(
-            EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
-        )
-        repaired = False
-        try:
-            self._beat()
-            attrs = await self.client.get_topic_attributes(
-                region=topic.region, topic_arn=topic.arn
-            )
-            if attrs is None:
-                return _map_provision_to_ready(await self.provision_source(source.id))
-
-            expected_policy = build_managed_topic_policy(
+                region=region,
                 topic_arn=topic.arn,
-                bucket=cfg.bucket,
-                aws_account_id=cfg.aws_account_id,
-                partition=topic.partition,
+                subscription_confirmed=confirmed_arn is not None,
             )
-            if not policies_match(attrs.policy, expected_policy):
-                self._beat()
-                await self.client.set_topic_attributes(
-                    region=topic.region,
-                    topic_arn=topic.arn,
-                    attribute_name="Policy",
-                    attribute_value=serialize_managed_topic_policy(
-                        topic_arn=topic.arn,
-                        bucket=cfg.bucket,
-                        aws_account_id=cfg.aws_account_id,
-                        partition=topic.partition,
-                    ),
-                )
-                repaired = True
 
-            self._beat()
+    async def reconcile_ready_source(self, source_id: uuid.UUID) -> None:
+        """Recreate a missing topic and re-subscribe a missing subscription.
+
+        Errors are logged and the source stays ``ready``: its topic and
+        subscription may still deliver, and a final 409 would drop events.
+        """
+        source = await self._load_source(source_id)
+        if (
+            source is None
+            or source.deleted_at is not None
+            or source.provisioning_status != _READY
+        ):
+            return
+        region = str(source.config.get("region", ""))
+        try:
+            cfg = _read_config(source)
+            if cfg.topic_arn is None:
+                await self.provision_source(source.id)
+                return
+            topic = _managed_topic(source, cfg.topic_arn, cfg.region)
             subscriptions = await self.client.list_subscriptions_by_topic(
                 region=topic.region, topic_arn=topic.arn
             )
             if subscriptions is None:
-                return _map_provision_to_ready(await self.provision_source(source.id))
-
-            repaired = (
-                await self._reconcile_subscription(
-                    source=source,
-                    topic=topic,
-                    subscriptions=subscriptions,
-                    endpoint_url=endpoint_url,
-                )
-                or repaired
-            )
-        except ManagedSnsClientError as exc:
-            if exc.is_throttling:
-                self._throttled_in_batch = True
-            logger.warning(
+                # Deleted out of band: provisioning recreates the same topic.
+                await self.provision_source(source.id)
+                return
+            repaired = await self._repair_subscription(source, topic, subscriptions)
+        except (_Refused, ManagedSnsClientError) as exc:
+            self._note_throttling(exc)
+            _log_failure(
                 "Managed SNS ready-source reconciliation failed",
-                source_id=str(source.id),
-                workspace_id=str(source.workspace_id),
-                region=topic.region,
-                action=exc.action,
-                code=exc.code,
-                retryable=exc.retryable,
+                source,
+                exc,
+                region=region,
             )
-            return (
-                ReconcileReadyOutcome.RETRYING
-                if exc.retryable
-                else ReconcileReadyOutcome.FAILED
-            )
-
+            return
         if repaired:
             logger.info(
-                "Repaired managed SNS event source",
+                "Repaired managed SNS event source subscription",
                 source_id=str(source.id),
                 workspace_id=str(source.workspace_id),
-                region=topic.region,
+                region=region,
                 topic_arn=topic.arn,
             )
-            return ReconcileReadyOutcome.REPAIRED
-        return ReconcileReadyOutcome.OK
 
-    # ----- Internal helpers -----
-
-    async def _validate_source_for_provisioning(
-        self, source: EventSource
-    ) -> AwsSnsManagedSourceConfigRead | None:
-        try:
-            cfg = AwsSnsManagedSourceConfigRead.model_validate(
-                {**source.config, "kind": source.kind}
-            )
-        except ValidationError:
-            await self._record_failure(
-                source.id,
-                source.workspace_id,
-                "Stored managed SNS source configuration is invalid."
-                " Delete and recreate this event source.",
-                permanent=True,
-                current_status=source.provisioning_status,
-            )
-            return None
-
-        if cfg.topic_arn is None and (
-            cfg.region not in config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS
+    async def teardown_source(self, source_id: uuid.UUID) -> None:
+        """Unsubscribe and delete the topic, then remove the ``deleting`` row."""
+        source = await self._load_source(source_id)
+        if (
+            source is None
+            or source.deleted_at is None
+            or source.provisioning_status != _DELETING
         ):
-            await self._record_failure(
-                source.id,
-                source.workspace_id,
-                f"Region {cfg.region!r} is not enabled for managed SNS topic"
-                " provisioning on this deployment. Delete this source or ask"
-                " your administrator to allow the region.",
-                permanent=True,
-                current_status=source.provisioning_status,
+            return
+        region = str(source.config.get("region", ""))
+        saved_arn: str | None = source.config.get(TOPIC_ARN_KEY) or None
+        topic_arn = saved_arn
+        try:
+            if topic_arn is None:
+                # CreateTopic may have succeeded before its ARN was saved: the
+                # name is deterministic, so rebuild the ARN from the worker's
+                # identity and delete idempotently.
+                partition, account_id = await self.client.get_caller_identity(
+                    fallback_region=region
+                )
+                topic_arn = (
+                    f"arn:{partition}:sns:{region}:{account_id}:"
+                    f"{managed_topic_name(source.id)}"
+                )
+            topic = _managed_topic(source, topic_arn, region)
+            subscriptions = await self.client.list_subscriptions_by_topic(
+                region=topic.region, topic_arn=topic.arn
             )
-            return None
+            for sub in subscriptions or ():
+                if sub.confirmed:
+                    await self.client.unsubscribe(
+                        region=topic.region, subscription_arn=sub.subscription_arn
+                    )
+            await self.client.delete_topic(region=topic.region, topic_arn=topic.arn)
+        except (_Refused, ManagedSnsClientError) as exc:
+            _log_failure(
+                "Managed SNS teardown failed; keeping row for retry",
+                source,
+                exc,
+                region=region,
+                topic_arn=topic_arn,
+            )
+            await self._record_teardown_error(source, self._error_text(exc, region))
+            return
 
-        endpoint_url = event_source_endpoint_url(
-            EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
+        # Delete only if topic_arn is still what this pass loaded: a stale
+        # attempt may have saved a newly created topic since, and removing the
+        # row now would orphan that topic.
+        saved_arn_unchanged = (
+            EventSource.config[TOPIC_ARN_KEY].astext.is_(None)
+            if saved_arn is None
+            else EventSource.config[TOPIC_ARN_KEY].astext == saved_arn
         )
-        if not endpoint_url.startswith("https://"):
-            await self._record_failure(
-                source.id,
-                source.workspace_id,
-                "Managed SNS requires TRACECAT__PUBLIC_API_URL to use https://."
-                " Ask your Tracecat administrator to configure an HTTPS public"
-                " API URL.",
-                permanent=True,
-                current_status=source.provisioning_status,
+        async with get_async_session_bypass_rls_context_manager() as session:
+            removed = await session.scalar(
+                delete(EventSource)
+                .where(
+                    EventSource.id == source.id,
+                    EventSource.workspace_id == source.workspace_id,
+                    EventSource.provisioning_status == _DELETING,
+                    EventSource.deleted_at.is_not(None),
+                    saved_arn_unchanged,
+                )
+                .returning(EventSource.id)
             )
-            return None
-        return cfg
+            await session.commit()
+        if removed is not None:
+            logger.info(
+                "Tore down managed SNS event source",
+                source_id=str(source.id),
+                workspace_id=str(source.workspace_id),
+                region=region,
+                topic_arn=topic_arn,
+            )
 
-    async def _apply_policy_with_recreate(
-        self,
-        *,
-        source: EventSource,
-        cfg: AwsSnsManagedSourceConfigRead,
-        topic_arn: str,
+    # ----- Steps -----
+
+    async def _create_topic(self, source: EventSource, region: str) -> SnsTopic | None:
+        """Create the topic and save its ARN on the row before using it.
+
+        Returns:
+            The topic, or ``None`` if the row is ``deleting`` (teardown deletes
+            the saved topic) or gone (the topic is deleted here, since nothing
+            else knows it exists).
+        """
+        _require_region_allowed(region)
+        topic_arn = await self.client.create_topic(
+            region=region,
+            name=managed_topic_name(source.id),
+            tags=managed_topic_tags(
+                source_id=source.id, workspace_id=source.workspace_id
+            ),
+        )
+        topic = _managed_topic(source, topic_arn, region)
+        match await self._save_topic_arn(source, topic_arn):
+            case "live":
+                return topic
+            case "deleting":
+                return None
+            case "missing":
+                await self._delete_orphaned_topic(source, topic)
+                return None
+
+    async def _apply_policy(
+        self, source: EventSource, cfg: AwsSnsManagedSourceConfigRead, topic: SnsTopic
     ) -> SnsTopic | None:
-        topic = SnsTopic.parse(topic_arn)
-        policy_json = serialize_managed_topic_policy(
+        """Set the topic policy, recreating the topic if it was deleted out of band."""
+        try:
+            await self._set_policy(cfg, topic)
+            return topic
+        except ManagedSnsClientError as exc:
+            if not exc.is_not_found:
+                raise
+        recreated = await self._create_topic(source, cfg.region)
+        if recreated is not None:
+            await self._set_policy(cfg, recreated)
+        return recreated
+
+    async def _set_policy(
+        self, cfg: AwsSnsManagedSourceConfigRead, topic: SnsTopic
+    ) -> None:
+        policy = build_managed_topic_policy(
             topic_arn=topic.arn,
             bucket=cfg.bucket,
             aws_account_id=cfg.aws_account_id,
             partition=topic.partition,
         )
-        try:
-            self._beat()
-            await self.client.set_topic_attributes(
-                region=topic.region,
-                topic_arn=topic.arn,
-                attribute_name="Policy",
-                attribute_value=policy_json,
-            )
-            return topic
-        except ManagedSnsClientError as exc:
-            if exc.code not in {"NotFound", "NotFoundException"}:
-                raise
-            if cfg.region not in config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS:
-                raise ManagedSnsClientError(
-                    action="CreateTopic", code="AuthorizationError", retryable=False
-                ) from None
-            recreated_arn = await self._create_and_persist_topic(
-                source=source, region=cfg.region
-            )
-            if recreated_arn is None:
-                return None
-            topic = SnsTopic.parse(recreated_arn)
-            self._beat()
-            await self.client.set_topic_attributes(
-                region=topic.region,
-                topic_arn=topic.arn,
-                attribute_name="Policy",
-                attribute_value=serialize_managed_topic_policy(
-                    topic_arn=topic.arn,
-                    bucket=cfg.bucket,
-                    aws_account_id=cfg.aws_account_id,
-                    partition=topic.partition,
-                ),
-            )
-            return topic
+        await self.client.set_topic_policy(
+            region=topic.region,
+            topic_arn=topic.arn,
+            policy=orjson.dumps(policy).decode(),
+        )
 
-    async def _ensure_https_subscription(
-        self,
-        *,
-        source: EventSource,
-        cfg: AwsSnsManagedSourceConfigRead,
-        topic: SnsTopic,
-        endpoint_url: str,
+    async def _ensure_subscription(
+        self, topic: SnsTopic, endpoint_url: str
     ) -> str | None:
-        self._beat()
+        """Subscribe the endpoint unless a subscription exists.
+
+        Returns:
+            The subscription ARN once confirmed, else ``None``. Only the API's
+            ``ConfirmSubscription`` handler or a confirmed listing marks a
+            subscription confirmed.
+        """
         subscriptions = await self.client.list_subscriptions_by_topic(
             region=topic.region, topic_arn=topic.arn
         )
@@ -764,371 +479,271 @@ class ManagedSnsProvisioner:
             raise ManagedSnsClientError(
                 action="ListSubscriptionsByTopic", code="NotFound", retryable=True
             )
-        existing = _find_matching_subscription(subscriptions, endpoint_url=endpoint_url)
-        if existing is not None:
-            # Wait for confirmation if a matching PendingConfirmation
-            # subscription already exists rather than re-calling Subscribe on
-            # every provisioning retry.
-            return (
-                existing.subscription_arn
-                if _is_confirmed_arn(existing.subscription_arn)
-                else None
+        if (existing := _find_subscription(subscriptions, endpoint_url)) is not None:
+            # A pending subscription waits for its confirmation; no second Subscribe.
+            return existing.subscription_arn if existing.confirmed else None
+        await self._subscribe(topic, endpoint_url)
+        return None
+
+    async def _repair_subscription(
+        self, source: EventSource, topic: SnsTopic, subscriptions: list[SnsSubscription]
+    ) -> bool:
+        """Sync a confirmed subscription to the row, or subscribe again.
+
+        Returns:
+            Whether anything changed.
+        """
+        endpoint_url = _endpoint_url(source)
+        existing = _find_subscription(subscriptions, endpoint_url)
+        if existing is not None and existing.confirmed:
+            if (
+                source.subscription_status == SubscriptionStatus.CONFIRMED.value
+                and source.subscription_ref == existing.subscription_arn
+            ):
+                return False
+            await self._set_subscription_state(
+                source, topic, SubscriptionStatus.CONFIRMED, existing.subscription_arn
             )
-        if cfg.region not in config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS:
-            await self._record_failure(
-                source.id,
-                source.workspace_id,
-                f"Region {cfg.region!r} is not allowed for managed SNS"
-                " subscriptions on this deployment.",
-                permanent=True,
-                current_status=source.provisioning_status,
+            return True
+        # Missing or still pending: subscribe again, which also resends the
+        # confirmation. Mark pending first, and only if unchanged, so a fast
+        # confirmation callback that lands meanwhile is not overwritten.
+        _require_region_allowed(topic.region)
+        if (
+            source.subscription_status != SubscriptionStatus.PENDING.value
+            or source.subscription_ref is not None
+        ):
+            await self._set_subscription_state(
+                source, topic, SubscriptionStatus.PENDING, None, only_if_unchanged=True
             )
-            return _SUBSCRIPTION_BLOCKED
-        # ReturnSubscriptionArn=True returns an ARN even while the subscription
-        # is still PendingConfirmation. Never mark confirmed here: only the API
-        # ConfirmSubscription handler (or a confirmed entry in
-        # ListSubscriptionsByTopic) transitions subscription_status to confirmed.
-        self._beat()
+        await self._subscribe(topic, endpoint_url)
+        return True
+
+    async def _subscribe(self, topic: SnsTopic, endpoint_url: str) -> None:
+        _require_region_allowed(topic.region)
         await self.client.subscribe(
             region=topic.region,
             topic_arn=topic.arn,
             endpoint=endpoint_url,
             delivery_policy=MANAGED_SNS_DELIVERY_POLICY,
         )
-        return None
 
-    async def _reconcile_subscription(
-        self,
-        *,
-        source: EventSource,
-        topic: SnsTopic,
-        subscriptions: list[SnsSubscription],
-        endpoint_url: str,
-    ) -> bool:
-        existing = _find_matching_subscription(subscriptions, endpoint_url=endpoint_url)
-        if existing is not None and _is_confirmed_arn(existing.subscription_arn):
-            if (
-                source.subscription_status != SubscriptionStatus.CONFIRMED.value
-                or source.subscription_ref != existing.subscription_arn
-            ):
-                await self._sync_subscription_state(
-                    source_id=source.id,
-                    workspace_id=source.workspace_id,
+    async def _delete_orphaned_topic(
+        self, source: EventSource, topic: SnsTopic
+    ) -> None:
+        """Delete a topic created after its row was removed, retrying transient errors."""
+        for attempt in range(1, ORPHAN_DELETE_ATTEMPTS + 1):
+            try:
+                await self.client.delete_topic(region=topic.region, topic_arn=topic.arn)
+            except ManagedSnsClientError as exc:
+                self._note_throttling(exc)
+                if exc.retryable and attempt < ORPHAN_DELETE_ATTEMPTS:
+                    await asyncio.sleep(
+                        ORPHAN_DELETE_DELAY_SECONDS * 2 ** (attempt - 1)
+                    )
+                    continue
+                _log_failure(
+                    "Failed to delete SNS topic created after its source was removed",
+                    source,
+                    exc,
+                    region=topic.region,
                     topic_arn=topic.arn,
-                    status=SubscriptionStatus.CONFIRMED,
-                    subscription_ref=existing.subscription_arn,
                 )
-                return True
-            return False
-
-        if (
-            topic.region in config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS
-            and endpoint_url.startswith("https://")
-        ):
-            # Mark pending BEFORE calling Subscribe so a fast
-            # SubscriptionConfirmation callback arriving while Subscribe is in
-            # flight cannot be overwritten back to pending after Subscribe returns.
-            if (
-                source.subscription_status != SubscriptionStatus.PENDING.value
-                or source.subscription_ref is not None
-            ):
-                await self._sync_subscription_state(
-                    source_id=source.id,
-                    workspace_id=source.workspace_id,
-                    topic_arn=topic.arn,
-                    status=SubscriptionStatus.PENDING,
-                    subscription_ref=None,
-                    expected_status=source.subscription_status,
-                    expected_ref=source.subscription_ref,
-                )
-            self._beat()
-            await self.client.subscribe(
-                region=topic.region,
-                topic_arn=topic.arn,
-                endpoint=endpoint_url,
-                delivery_policy=MANAGED_SNS_DELIVERY_POLICY,
-            )
-            return True
-
-        logger.warning(
-            "Skipping managed SNS subscription repair in disallowed region"
-            " or non-HTTPS endpoint",
-            source_id=str(source.id),
-            workspace_id=str(source.workspace_id),
-            region=topic.region,
-        )
-        return False
-
-    async def _ensure_topic(
-        self, *, source: EventSource, cfg: AwsSnsManagedSourceConfigRead
-    ) -> str | None:
-        if cfg.topic_arn is not None:
-            if not is_managed_topic_arn(
-                cfg.topic_arn, source_id=source.id, region=cfg.region
-            ):
-                logger.error(
-                    "Refusing to provision SNS topic outside managed prefix",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
-                    topic_arn=cfg.topic_arn,
-                )
-                await self._record_failure(
-                    source.id,
-                    source.workspace_id,
-                    "Refused to manage SNS topic outside the managed topic prefix.",
-                    permanent=True,
-                    current_status=source.provisioning_status,
-                )
-                return None
-            return cfg.topic_arn
-        return await self._create_and_persist_topic(source=source, region=cfg.region)
-
-    async def _create_and_persist_topic(
-        self, *, source: EventSource, region: str
-    ) -> str | None:
-        topic_name = managed_topic_name(source.id)
-        tags = managed_topic_tags(source_id=source.id, workspace_id=source.workspace_id)
-        self._beat()
-        topic_arn = await self.client.create_topic(
-            region=region, name=topic_name, tags=tags
-        )
-        if not is_managed_topic_arn(topic_arn, source_id=source.id, region=region):
-            logger.error(
-                "AWS returned SNS topic ARN outside managed prefix",
+                return
+            logger.info(
+                "Deleted SNS topic created after its source was removed",
                 source_id=str(source.id),
                 workspace_id=str(source.workspace_id),
-                topic_arn=topic_arn,
+                topic_arn=topic.arn,
             )
-            await self._record_failure(
-                source.id,
-                source.workspace_id,
-                "Created SNS topic ARN did not match the configured managed prefix.",
-                permanent=True,
-                current_status=source.provisioning_status,
-            )
-            return None
+            return
 
-        # Persist topic_arn immediately (even if delete_event_source raced with
-        # CreateTopic) so teardown always knows the ARN and never leaves an orphan.
-        # If the row was already hard-deleted by an overlapping teardown attempt,
-        # delete the just-created topic immediately before returning.
-        persist_state = await self._persist_topic_arn(
-            source_id=source.id,
-            workspace_id=source.workspace_id,
-            topic_arn=topic_arn,
-        )
-        if persist_state == "missing":
-            await self._delete_orphaned_topic_with_retries(
-                source_id=source.id,
-                workspace_id=source.workspace_id,
-                region=region,
-                topic_arn=topic_arn,
-            )
-            return None
-        return topic_arn if persist_state == "live" else None
+    # ----- Errors -----
 
-    async def _delete_orphaned_topic_with_retries(
-        self,
-        *,
-        source_id: uuid.UUID,
-        workspace_id: uuid.UUID,
-        region: str,
-        topic_arn: str,
+    def _note_throttling(self, exc: _Refused | ManagedSnsClientError) -> None:
+        if isinstance(exc, ManagedSnsClientError) and exc.is_throttling:
+            self.throttled = True
+
+    def _error_text(self, exc: _Refused | ManagedSnsClientError, region: str) -> str:
+        self._note_throttling(exc)
+        if isinstance(exc, _Refused):
+            return str(exc)
+        return format_provisioning_error(exc, region=region)
+
+    async def _record_failure(
+        self, source: EventSource, exc: _Refused | ManagedSnsClientError, *, region: str
     ) -> None:
-        """Retry DeleteTopic when the source row was already hard-deleted."""
-        delay = self._missing_delete_delay_seconds
-        for attempt in range(1, _MISSING_DELETE_MAX_ATTEMPTS + 1):
-            try:
-                self._beat()
-                await self.client.delete_topic(region=region, topic_arn=topic_arn)
-            except ManagedSnsClientError as exc:
-                if exc.is_throttling:
-                    self._throttled_in_batch = True
-                if exc.retryable and attempt < _MISSING_DELETE_MAX_ATTEMPTS:
-                    if delay > 0:
-                        await asyncio.sleep(delay)
-                    delay *= 2
-                    continue
-                logger.error(
-                    "Failed to delete SNS topic created after source row was removed",
-                    source_id=str(source_id),
-                    workspace_id=str(workspace_id),
-                    region=region,
-                    topic_arn=topic_arn,
-                    code=exc.code,
-                    attempts=attempt,
-                )
-                return
-            else:
-                logger.info(
-                    "Deleted SNS topic created after source row was already removed",
-                    source_id=str(source_id),
-                    workspace_id=str(workspace_id),
-                    region=region,
-                    topic_arn=topic_arn,
-                    attempts=attempt,
-                )
-                return
+        """Save the error; a permanent one also marks the source ``failed``."""
+        _log_failure("Managed SNS provisioning failed", source, exc, region=region)
+        values: dict[str, Any] = {
+            "provisioning_error": self._error_text(exc, region),
+            "updated_at": func.now(),
+        }
+        if isinstance(exc, _Refused) or not exc.retryable:
+            values["provisioning_status"] = _FAILED
+        await self._update(
+            source,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != _DELETING,
+            values=values,
+        )
+
+    async def _record_teardown_error(
+        self, source: EventSource, error_text: str
+    ) -> None:
+        await self._update(
+            source,
+            EventSource.deleted_at.is_not(None),
+            EventSource.provisioning_status == _DELETING,
+            values={"provisioning_error": error_text, "updated_at": func.now()},
+        )
+
+    # ----- Rows -----
 
     async def _load_source(self, source_id: uuid.UUID) -> EventSource | None:
-        stmt = with_deleted(select(EventSource).where(EventSource.id == source_id))
         async with get_async_session_bypass_rls_context_manager() as session:
-            return await session.scalar(stmt)
+            return await session.scalar(
+                with_deleted(
+                    select(EventSource).where(
+                        EventSource.id == source_id, EventSource.kind == _KIND
+                    )
+                )
+            )
 
-    async def _persist_topic_arn(
-        self,
-        *,
-        source_id: uuid.UUID,
-        workspace_id: uuid.UUID,
-        topic_arn: str,
-    ) -> _PersistTopicState:
-        """Save ``topic_arn`` into ``event_source.config``; return live/deleting/missing."""
+    async def _update(
+        self, source: EventSource, *conditions: Any, values: dict[str, Any]
+    ) -> bool:
+        """Update the source's row if ``conditions`` hold; return whether it did."""
         async with get_async_session_bypass_rls_context_manager() as session:
-            # Same lock order as TriggersService.update_event_source and
-            # delete_event_source so a concurrent config update cannot overwrite
-            # the newly persisted topic_arn with a stale snapshot.
-            await lock_trigger_config(session, workspace_id)
-            source = await session.scalar(
+            updated = await session.scalar(
+                update(EventSource)
+                .where(
+                    EventSource.id == source.id,
+                    EventSource.workspace_id == source.workspace_id,
+                    *conditions,
+                )
+                .values(**values)
+                .returning(EventSource.id)
+            )
+            await session.commit()
+        return updated is not None
+
+    async def _save_topic_arn(
+        self, source: EventSource, topic_arn: str
+    ) -> Literal["live", "deleting", "missing"]:
+        """Save ``topic_arn`` on the row, even a ``deleting`` one, so teardown finds it."""
+        async with get_async_session_bypass_rls_context_manager() as session:
+            # Same lock order as TriggersService.update_event_source, so a
+            # concurrent edit cannot overwrite the ARN with a stale config.
+            await lock_trigger_config(session, source.workspace_id)
+            row = await session.scalar(
                 with_deleted(
                     select(EventSource)
                     .where(
-                        EventSource.id == source_id,
-                        EventSource.workspace_id == workspace_id,
+                        EventSource.id == source.id,
+                        EventSource.workspace_id == source.workspace_id,
                     )
                     .with_for_update()
                 )
             )
-            if source is None:
+            if row is None:
                 return "missing"
-            source.config = {**source.config, TOPIC_ARN_KEY: topic_arn}
-            source.updated_at = datetime.now(UTC)
-            still_live = (
-                source.deleted_at is None
-                and source.provisioning_status != ProvisioningStatus.DELETING.value
-            )
+            row.config = {**row.config, TOPIC_ARN_KEY: topic_arn}
+            row.updated_at = datetime.now(UTC)
+            live = row.deleted_at is None and row.provisioning_status != _DELETING
             await session.commit()
-            return "live" if still_live else "deleting"
+        return "live" if live else "deleting"
 
     async def _mark_ready(
         self,
-        *,
-        source_id: uuid.UUID,
-        workspace_id: uuid.UUID,
+        source: EventSource,
         cfg: AwsSnsManagedSourceConfigRead,
         confirmed_subscription_arn: str | None,
     ) -> bool:
+        """Mark ``ready`` unless the row was deleted or edited since it was loaded."""
         values: dict[str, Any] = {
-            "provisioning_status": ProvisioningStatus.READY.value,
+            "provisioning_status": _READY,
             "provisioning_error": None,
             "updated_at": func.now(),
         }
         if confirmed_subscription_arn is not None:
             values["subscription_status"] = SubscriptionStatus.CONFIRMED.value
             values["subscription_ref"] = confirmed_subscription_arn
-        stmt = (
-            update(EventSource)
-            .where(
-                EventSource.id == source_id,
-                EventSource.workspace_id == workspace_id,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
-                EventSource.config["bucket"].astext == cfg.bucket,
-                EventSource.config["aws_account_id"].astext == cfg.aws_account_id,
-                EventSource.config["region"].astext == cfg.region,
-            )
-            .values(**values)
-            .returning(EventSource.id)
+        return await self._update(
+            source,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != _DELETING,
+            EventSource.config["bucket"].astext == cfg.bucket,
+            EventSource.config["aws_account_id"].astext == cfg.aws_account_id,
+            EventSource.config["region"].astext == cfg.region,
+            values=values,
         )
-        async with get_async_session_bypass_rls_context_manager() as session:
-            updated = (await session.execute(stmt)).scalar_one_or_none()
-            await session.commit()
-            return updated is not None
 
-    async def _record_failure(
+    async def _set_subscription_state(
         self,
-        source_id: uuid.UUID,
-        workspace_id: uuid.UUID,
-        error_text: str,
-        *,
-        permanent: bool,
-        current_status: str,
-    ) -> None:
-        next_status = ProvisioningStatus.FAILED.value if permanent else current_status
-        stmt = (
-            update(EventSource)
-            .where(
-                EventSource.id == source_id,
-                EventSource.workspace_id == workspace_id,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
-            )
-            .values(
-                provisioning_status=next_status,
-                provisioning_error=error_text,
-                updated_at=func.now(),
-            )
-        )
-        async with get_async_session_bypass_rls_context_manager() as session:
-            await session.execute(stmt)
-            await session.commit()
-
-    async def _record_teardown_error(
-        self, source_id: uuid.UUID, workspace_id: uuid.UUID, error_text: str
-    ) -> None:
-        stmt = (
-            update(EventSource)
-            .where(
-                EventSource.id == source_id,
-                EventSource.workspace_id == workspace_id,
-                EventSource.provisioning_status == ProvisioningStatus.DELETING.value,
-                EventSource.deleted_at.is_not(None),
-            )
-            .values(
-                provisioning_error=error_text,
-                updated_at=func.now(),
-            )
-        )
-        async with get_async_session_bypass_rls_context_manager() as session:
-            await session.execute(stmt)
-            await session.commit()
-
-    async def _sync_subscription_state(
-        self,
-        *,
-        source_id: uuid.UUID,
-        workspace_id: uuid.UUID,
-        topic_arn: str,
+        source: EventSource,
+        topic: SnsTopic,
         status: SubscriptionStatus,
         subscription_ref: str | None,
-        expected_status: str | None = None,
-        expected_ref: str | None = None,
+        *,
+        only_if_unchanged: bool = False,
     ) -> None:
-        filters = [
-            EventSource.id == source_id,
-            EventSource.workspace_id == workspace_id,
+        conditions = [
             EventSource.deleted_at.is_(None),
-            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
-            EventSource.config[TOPIC_ARN_KEY].astext == topic_arn,
+            EventSource.provisioning_status != _DELETING,
+            EventSource.config[TOPIC_ARN_KEY].astext == topic.arn,
         ]
-        if expected_status is not None:
-            filters.append(EventSource.subscription_status == expected_status)
-            filters.append(
-                EventSource.subscription_ref.is_(None)
-                if expected_ref is None
-                else EventSource.subscription_ref == expected_ref
-            )
-        stmt = (
-            update(EventSource)
-            .where(*filters)
-            .values(
-                subscription_status=status.value,
-                subscription_ref=subscription_ref,
-                updated_at=func.now(),
+        if only_if_unchanged:
+            conditions += [
+                EventSource.subscription_status == source.subscription_status,
+                EventSource.subscription_ref.is_not_distinct_from(
+                    source.subscription_ref
+                ),
+            ]
+        await self._update(
+            source,
+            *conditions,
+            values={
+                "subscription_status": status.value,
+                "subscription_ref": subscription_ref,
+                "updated_at": func.now(),
+            },
+        )
+
+
+async def has_managed_sns_sources(
+    session: AsyncSession, workspace_ids: Sequence[uuid.UUID]
+) -> bool:
+    """Whether any managed SNS source, live or tearing down, is in these workspaces.
+
+    Workspace and organization deletion refuse while this holds: ``ON DELETE
+    CASCADE`` would drop a row before its topic is deleted. Each workspace's
+    trigger config lock is taken first, so no source is created meanwhile.
+
+    An organization-scoped caller cannot see workspace rows under RLS, so the
+    read runs with ``app.rls_bypass`` on. The bypass is set inside a savepoint
+    on the caller's own connection and rolled back right after the read, so it
+    never outlives this query and no second pool connection is needed.
+    """
+    if not workspace_ids:
+        return False
+    for workspace_id in sorted(workspace_ids):
+        await lock_trigger_config(session, workspace_id)
+    savepoint = await session.begin_nested()
+    try:
+        await session.execute(
+            text(f"SELECT set_config('{RLS_VAR_BYPASS}', '{RLS_BYPASS_ON}', true)")
+        )
+        found = await session.scalar(
+            with_deleted(
+                select(EventSource.id)
+                .where(
+                    EventSource.workspace_id.in_(workspace_ids),
+                    EventSource.kind == _KIND,
+                )
+                .limit(1)
             )
         )
-        async with get_async_session_bypass_rls_context_manager() as session:
-            await session.execute(stmt)
-            await session.commit()
-
-
-_SUBSCRIPTION_BLOCKED = "__subscription_blocked__"
+    finally:
+        await savepoint.rollback()
+    return found is not None

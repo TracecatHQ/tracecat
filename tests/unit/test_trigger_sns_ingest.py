@@ -267,7 +267,9 @@ def aws(cert_pem: bytes) -> Iterator[respx.MockRouter]:
 def confirm_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
 
-    async def _confirm(*, topic: SnsTopic, token: str) -> str:
+    async def _confirm(
+        *, topic: SnsTopic, token: str, authenticated: bool = False
+    ) -> str:
         calls.append((topic.arn, token))
         return SUBSCRIPTION_ARN
 
@@ -569,6 +571,37 @@ async def test_notification_refused_for_unready_or_deleting_source(
     assert response.status_code == expected_http
     assert _code(response) == expected_code
     assert await _outbox(session, source) == []
+
+
+@pytest.mark.parametrize(
+    "provisioning_status", [ProvisioningStatus.PENDING, ProvisioningStatus.FAILED]
+)
+async def test_unready_source_checks_topic_and_signature_before_its_state(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    provisioning_status: ProvisioningStatus,
+) -> None:
+    """The retryable 503 for an unready source comes only after the topic and
+    signature checks pass, so an unverified caller learns nothing from it."""
+    source.provisioning_status = provisioning_status.value
+    await session.commit()
+
+    wrong_topic = await _post(
+        client,
+        source,
+        sign("Notification", _s3_message(_s3_record()), topic=OTHER_TOPIC),
+    )
+    tampered = sign("Notification", _s3_message(_s3_record("a.csv")))
+    tampered["Message"] = _s3_message(_s3_record("tampered.csv"))
+    bad_signature = await _post(client, source, tampered)
+
+    assert wrong_topic.status_code == 403
+    assert _code(wrong_topic) == "topic_mismatch"
+    assert bad_signature.status_code == 403
+    assert _code(bad_signature) == "signature_invalid"
 
 
 async def test_notification_with_subject_verifies(
@@ -1548,7 +1581,9 @@ async def test_confirmation_rejected_by_sns(
     aws: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def _reject(*, topic: SnsTopic, token: str) -> str:
+    async def _reject(
+        *, topic: SnsTopic, token: str, authenticated: bool = False
+    ) -> str:
         raise IngestError(IngestErrorCode.CONFIRMATION_REJECTED, "no")
 
     monkeypatch.setattr(sns_service, "confirm_subscription", _reject)

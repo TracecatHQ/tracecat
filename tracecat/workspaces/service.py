@@ -14,17 +14,13 @@ from tracecat.authz.enums import OwnerType
 from tracecat.authz.membership import lock_role_changes
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
 from tracecat.cases.service import CaseFieldsService
-from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import (
     AgentPreset,
-    EventSource,
     Membership,
     Organization,
     Ownership,
     Workspace,
 )
-from tracecat.db.rls import temporary_rls_bypass
-from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatException,
@@ -35,7 +31,7 @@ from tracecat.identifiers import UserID, WorkspaceID
 from tracecat.service import BaseOrgService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers.enums import EventSourceKind
+from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.schemas import (
     WorkspaceSearch,
@@ -282,25 +278,7 @@ class WorkspaceService(BaseOrgService):
         result = await self.session.execute(statement)
         workspace = result.scalar_one()
 
-        # Refuse workspace deletion while any managed SNS source row (live or
-        # still tearing down) exists so ON DELETE CASCADE cannot drop the row
-        # before the background worker deletes its AWS SNS topic. Toggle RLS
-        # bypass on the existing session/connection (avoiding a nested pool
-        # checkout) so org-scoped callers under TRACECAT__RLS_MODE=enforce
-        # cannot miss workspace-scoped event_source rows.
-        await lock_trigger_config(self.session, workspace.id)
-        async with temporary_rls_bypass(self.session):
-            has_managed_sns = await self.session.scalar(
-                with_deleted(
-                    select(EventSource.id)
-                    .where(
-                        EventSource.workspace_id == workspace.id,
-                        EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
-                    )
-                    .limit(1)
-                )
-            )
-        if has_managed_sns is not None:
+        if await has_managed_sns_sources(self.session, [workspace.id]):
             raise TracecatManagementError(
                 "Cannot delete this workspace while managed SNS event sources"
                 " still exist or are tearing down. Delete them and wait for"

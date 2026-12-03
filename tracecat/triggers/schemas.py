@@ -117,7 +117,8 @@ _S3_BUCKET_ARN = re.compile(
 )
 
 
-def _aws_partition_for_region(region: str) -> str:
+def aws_partition_for_region(region: str) -> str:
+    """Return the AWS partition (`aws`, `aws-cn` or `aws-us-gov`) of a normalized region."""
     if region.startswith("cn-"):
         return "aws-cn"
     if region.startswith("us-gov-"):
@@ -226,7 +227,7 @@ class AwsSnsManagedSourceConfig(Schema):
             bucket_str.startswith("arn:")
             and (arn := _S3_BUCKET_ARN.fullmatch(bucket_str)) is not None
             and re.fullmatch(AWS_REGION_PATTERN, region_str) is not None
-            and arn.group("partition") != _aws_partition_for_region(region_str)
+            and arn.group("partition") != aws_partition_for_region(region_str)
         ):
             raise ValueError(
                 "The bucket ARN is in another AWS partition than the region"

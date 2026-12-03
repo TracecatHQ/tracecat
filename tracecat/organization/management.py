@@ -20,10 +20,9 @@ from tracecat.authz.seeding import seed_system_roles_for_org
 from tracecat.cases.service import CaseFieldsService
 from tracecat.db.engine import get_async_session_bypass_rls_context_manager
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.locks import lock_mcp_refresh_token_users, lock_trigger_config
+from tracecat.db.locks import lock_mcp_refresh_token_users
 from tracecat.db.models import (
     AccessToken,
-    EventSource,
     MCPRefreshToken,
     Organization,
     OrganizationMembership,
@@ -38,15 +37,13 @@ from tracecat.db.models import (
     Workspace,
 )
 from tracecat.db.models import Role as DBRole
-from tracecat.db.rls import temporary_rls_bypass
-from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
 from tracecat.settings.service import SettingsService
 from tracecat.tiers.exceptions import DefaultTierNotConfiguredError
 from tracecat.tiers.service import TierService
-from tracecat.triggers.enums import EventSourceKind
+from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.service import WorkspaceService
 
@@ -224,32 +221,13 @@ async def delete_organization_with_cleanup(
         select(Workspace).where(Workspace.organization_id == organization.id)
     )
     workspaces = list(result.scalars().all())
-    workspace_ids = sorted(workspace.id for workspace in workspaces)
-    for workspace_id in workspace_ids:
-        await lock_trigger_config(session, workspace_id)
-    if workspace_ids:
-        # Check under in-session RLS bypass (same connection, no nested pool
-        # checkout) after locking every workspace's trigger config:
-        # DELETE /organization runs with an org-scoped role (workspace_id=NULL),
-        # which cannot see workspace-scoped event_source rows under
-        # TRACECAT__RLS_MODE=enforce.
-        async with temporary_rls_bypass(session):
-            has_managed_sns = await session.scalar(
-                with_deleted(
-                    select(EventSource.id)
-                    .where(
-                        EventSource.workspace_id.in_(workspace_ids),
-                        EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
-                    )
-                    .limit(1)
-                )
-            )
-        if has_managed_sns is not None:
-            raise TracecatValidationError(
-                "Cannot delete this organization while managed SNS event"
-                " sources still exist or are tearing down. Delete them and"
-                " wait for teardown to finish first."
-            )
+    workspace_ids = [workspace.id for workspace in workspaces]
+    if await has_managed_sns_sources(session, workspace_ids):
+        raise TracecatValidationError(
+            "Cannot delete this organization while managed SNS event"
+            " sources still exist or are tearing down. Delete them and"
+            " wait for teardown to finish first."
+        )
 
     for workspace in workspaces:
         bootstrap_role = Role(
