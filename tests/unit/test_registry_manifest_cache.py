@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from contextlib import asynccontextmanager
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import delete, select
@@ -18,6 +18,7 @@ from tracecat.db.models import (
     RegistryRepository,
     RegistryVersion,
 )
+from tracecat.exceptions import RegistryError
 from tracecat.executor import registry_resolver
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.constants import DEFAULT_REGISTRY_ORIGIN
@@ -108,6 +109,14 @@ async def test_list_actions_from_index_by_repository_parses_manifest_once_and_re
     assert {action.action for action in second} == set(action_names)
     # 5 actions in the repository across 2 calls -> manifest parsed exactly once.
     mock_parse.assert_called_once()
+
+    # If the manifest disappears between index and manifest queries, fail
+    # instead of silently dropping actions.
+    with (
+        patch.object(service, "_load_action_manifests", new=AsyncMock(return_value={})),
+        pytest.raises(RegistryError, match="Manifest missing"),
+    ):
+        await service.list_actions_from_index_by_repository(repo.id)
 
 
 @pytest.mark.anyio

@@ -570,7 +570,9 @@ class RegistryActionsService(BaseOrgService):
         for row in eligible_rows:
             manifest = manifests.get((row.source, row.registry_version_id))
             if manifest is None:
-                continue
+                raise RegistryError(
+                    "Manifest missing for a selected registry repository version"
+                )
             action_name = f"{row.namespace}.{row.name}"
             manifest_action = manifest.actions.get(action_name)
             if manifest_action:
@@ -1107,13 +1109,10 @@ class RegistryActionsService(BaseOrgService):
             union_all(org_statement, platform_statement)
         )
         manifest_rows = typing_cast(list[_VersionManifestRow], result.all())
-        parsed_manifests = await asyncio.gather(
-            *(
-                asyncio.to_thread(parse_registry_manifest_json, row.manifest_json)
-                for row in manifest_rows
+        for row in manifest_rows:
+            manifest = await asyncio.to_thread(
+                parse_registry_manifest_json, row.manifest_json
             )
-        )
-        for row, manifest in zip(manifest_rows, parsed_manifests, strict=True):
             if row.source == "org":
                 json_size = len(row.manifest_json)
                 # LRUCache rejects an entry larger than its whole bound.
