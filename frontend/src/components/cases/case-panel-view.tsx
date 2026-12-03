@@ -752,6 +752,7 @@ export function CasePanelView({
                           Comments
                         </h3>
                         <CommentSection
+                          key={caseId}
                           caseId={caseId}
                           workspaceId={workspaceId}
                         />
