@@ -46,7 +46,7 @@ def _run_started_activity(execution: WorkflowExecution) -> RunStartedActivity:
         try:
             user_id = uuid.UUID(raw_user_id)
         except ValueError:
-            user_id = None
+            pass
     return RunStartedActivity(
         user_id=user_id,
         created_at=execution.start_time,

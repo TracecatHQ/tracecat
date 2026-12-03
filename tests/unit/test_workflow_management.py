@@ -852,12 +852,12 @@ async def test_validate_edit_document_alias_uniqueness(alias_taken: bool) -> Non
 async def test_persist_edit_document_maps_alias_integrity_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A concurrent alias claim at commit becomes a recoverable WorkflowEditError.
+    """A concurrent alias claim at flush becomes a recoverable WorkflowEditError.
 
     Pre-validation catches conflicts under normal conditions, but a concurrent
-    edit can claim the alias between the check and the commit. The commit's
-    IntegrityError -> WorkflowEditError mapping keeps that race recoverable
-    instead of letting the unique violation escape as a 500.
+    edit can claim the alias between the check and the write. A user edit first
+    flushes on the activity coalesce query, so the IntegrityError surfaces there
+    and must still map to WorkflowEditError instead of escaping as a 500.
     """
 
     from tests._db_error_utils import unique_violation
@@ -881,7 +881,7 @@ async def test_persist_edit_document_maps_alias_integrity_error(
         add=MagicMock(),
         execute=AsyncMock(side_effect=integrity_error),
         flush=AsyncMock(),
-        commit=AsyncMock(side_effect=integrity_error),
+        commit=AsyncMock(),
         rollback=AsyncMock(),
         refresh=AsyncMock(),
     )
@@ -896,6 +896,7 @@ async def test_persist_edit_document_maps_alias_integrity_error(
             updated_document=updated_document,
         )
     assert "alias" in str(exc.value).lower()
+    session.commit.assert_not_awaited()
     session.rollback.assert_awaited_once()
 
 
