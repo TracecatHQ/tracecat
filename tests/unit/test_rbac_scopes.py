@@ -321,6 +321,25 @@ class TestOrgRoleScopes:
         for scopes in PRESET_ROLE_SCOPES.values():
             assert not {"workflow:sync", "workspace_sync:sync"} & scopes
 
+    def test_git_sync_crud_scopes_belong_to_admins(self):
+        """Workspace Git connection CRUD belongs to workspace admins+; org VCS to org admins+."""
+        ws_crud = {
+            "workspace_sync:read",
+            "workspace_sync:update",
+            "workspace_sync:delete",
+        }
+        org_vcs = {"org:vcs:read", "org:vcs:update", "org:vcs:delete"}
+
+        assert not (ws_crud & VIEWER_SCOPES)
+        assert not (ws_crud & EDITOR_SCOPES)
+        for scopes in (ADMIN_SCOPES, ORG_ADMIN_SCOPES, ORG_OWNER_SCOPES):
+            assert ws_crud <= scopes
+
+        assert not (org_vcs & ORG_MEMBER_SCOPES)
+        assert not (org_vcs & ADMIN_SCOPES)
+        for scopes in (ORG_ADMIN_SCOPES, ORG_OWNER_SCOPES):
+            assert org_vcs <= scopes
+
 
 _BOTH = ("workflow:read", "workflow:execute")
 

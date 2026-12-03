@@ -9,7 +9,7 @@ from sqlalchemy.orm import load_only, noload
 
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
-from tracecat.authz.controls import has_scope, require_scope
+from tracecat.authz.controls import check_scopes, has_scope, require_scope
 from tracecat.authz.enums import OwnerType
 from tracecat.authz.membership import lock_role_changes
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -36,6 +36,62 @@ from tracecat.workspaces.schemas import (
     WorkspaceSearch,
     WorkspaceUpdate,
 )
+
+_GIT_SYNC_SETTINGS_KEYS: frozenset[str] = frozenset({"git_provider", "git_repo_url"})
+
+
+def _required_workspace_update_scopes(
+    workspace: Workspace, params: WorkspaceUpdate
+) -> tuple[str, ...]:
+    """Return the scopes required to apply ``params`` to ``workspace``."""
+    set_fields = params.model_dump(exclude_unset=True, mode="json")
+    has_settings = "settings" in set_fields
+    settings_patch = set_fields.pop("settings", None)
+    existing_settings = workspace.settings or {}
+    had_git_connection = bool(
+        existing_settings.get("git_repo_url") or existing_settings.get("git_provider")
+    )
+
+    required: list[str] = []
+    if set_fields:
+        required.append("workspace:update")
+
+    if has_settings:
+        if settings_patch is None:
+            required.append("workspace:update")
+            if had_git_connection:
+                required.append("workspace_sync:delete")
+        else:
+            non_git_keys = set(settings_patch) - _GIT_SYNC_SETTINGS_KEYS
+            git_keys = set(settings_patch) & _GIT_SYNC_SETTINGS_KEYS
+            if non_git_keys:
+                required.append("workspace:update")
+            if git_keys:
+                clearing_repo = (
+                    "git_repo_url" in git_keys
+                    and settings_patch["git_repo_url"] is None
+                )
+                setting_provider = (
+                    "git_provider" in git_keys
+                    and settings_patch["git_provider"] is not None
+                )
+                clearing_orphan_provider = (
+                    git_keys == {"git_provider"}
+                    and settings_patch["git_provider"] is None
+                    and not existing_settings.get("git_repo_url")
+                )
+                if clearing_repo:
+                    required.append("workspace_sync:delete")
+                    if setting_provider:
+                        required.append("workspace_sync:update")
+                elif clearing_orphan_provider:
+                    required.append("workspace_sync:delete")
+                else:
+                    required.append("workspace_sync:update")
+
+    if not required:
+        required.append("workspace:update")
+    return tuple(dict.fromkeys(required))
 
 
 class WorkspaceService(BaseOrgService):
@@ -203,12 +259,24 @@ class WorkspaceService(BaseOrgService):
         result = await self.session.execute(statement)
         return result.scalar_one_or_none()
 
-    @require_scope("workspace:update")
     @audit_log(resource_type="workspace", action="update")
     async def update_workspace(
         self, workspace: Workspace, params: WorkspaceUpdate
     ) -> Workspace:
         """Update a workspace."""
+        set_fields = params.model_dump(exclude_unset=True, mode="json")
+        if "settings" in set_fields and set_fields["settings"] is None:
+            locked = await self.session.scalar(
+                select(Workspace)
+                .where(
+                    Workspace.organization_id == self.organization_id,
+                    Workspace.id == workspace.id,
+                )
+                .with_for_update()
+            )
+            if locked is not None:
+                workspace = locked
+        check_scopes(self.role, *_required_workspace_update_scopes(workspace, params))
         if params.default_agent_preset_id is not None:
             preset_id = await self.session.scalar(
                 select(AgentPreset.id)
@@ -223,7 +291,6 @@ class WorkspaceService(BaseOrgService):
                 raise TracecatValidationError(
                     "Default agent must be an active preset in this workspace"
                 )
-        set_fields = params.model_dump(exclude_unset=True, mode="json")
         if "default_agent_preset_id" in set_fields:
             set_fields["default_agent_preset_id"] = params.default_agent_preset_id
         self.logger.info("Updating workspace", set_fields=set_fields)

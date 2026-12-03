@@ -99,6 +99,14 @@ class NotAdmitted(BaseModel):
             "predates a new reason still parses the result as not admitted."
         ),
     )
+    queued: bool = Field(
+        default=False,
+        description=(
+            "Whether this run was queued at the organization's limit for a wake "
+            "on release. False for unqueued waits (for_each, deferrals) and "
+            "histories recorded before this field."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod
