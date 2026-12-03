@@ -62,6 +62,7 @@ from tracecat.tables.schemas import (
     TableUpdate,
 )
 from tracecat.tables.service import TablesService
+from tracecat.workflow.management.folders.service import WorkflowFolderService
 from tracecat.workflow.management.management import WorkflowsManagementService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
@@ -647,19 +648,23 @@ async def test_default_type_lists_more_fields_than_a_type_may_hold(
     assert len(default.model_dump(mode="json")["definition"]["fields"]) == len(names)
 
 
+def _workflow(svc_role: Role, title: str) -> Workflow:
+    return Workflow(
+        title=title,
+        description="",
+        status="offline",
+        alias=None,
+        workspace_id=svc_role.workspace_id,
+    )
+
+
 async def test_workflow_delete_is_refused_while_a_case_type_runs_it(
     service: CaseTypesService,
     session: AsyncSession,
     svc_role: Role,
     workspace_resources: None,
 ) -> None:
-    workflow = Workflow(
-        title="Isolate endpoint",
-        description="",
-        status="offline",
-        alias=None,
-        workspace_id=svc_role.workspace_id,
-    )
+    workflow = _workflow(svc_role, "Isolate endpoint")
     session.add(workflow)
     await session.commit()
     action = await ResponseActionsService(
@@ -677,3 +682,46 @@ async def test_workflow_delete_is_refused_while_a_case_type_runs_it(
         await WorkflowsManagementService(session, role=svc_role).delete_workflow(
             WorkflowUUID.new(workflow.id)
         )
+
+    # A caller who cannot read cases is refused without the case type's name
+    deleter = svc_role.model_copy(update={"scopes": frozenset({"workflow:delete"})})
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await WorkflowsManagementService(session, role=deleter).delete_workflow(
+            WorkflowUUID.new(workflow.id)
+        )
+    assert "phishing" not in str(exc_info.value)
+    assert exc_info.value.detail == {"code": "referenced_by_case_type"}
+
+
+async def test_folder_delete_keeps_every_workflow_when_a_case_type_runs_one(
+    service: CaseTypesService,
+    session: AsyncSession,
+    svc_role: Role,
+    workspace_resources: None,
+) -> None:
+    plain = _workflow(svc_role, "Plain")
+    used = _workflow(svc_role, "Isolate endpoint")
+    session.add_all([plain, used])
+    await session.commit()
+    folders = WorkflowFolderService(session, role=svc_role)
+    folder = await folders.create_folder(name="response", parent_path="/")
+    for workflow in (plain, used):
+        await folders.move_workflow(WorkflowUUID.new(workflow.id), folder)
+    action = await ResponseActionsService(
+        session=session, role=svc_role
+    ).create_response_action(
+        ResponseActionCreate(workflow_id=WorkflowUUID.new(used.id))
+    )
+    await service.create_case_type(
+        CaseTypeCreate(
+            name="phishing", title="Phishing", definition=_definition(action.id)
+        )
+    )
+
+    with pytest.raises(TracecatConflictError, match="phishing"):
+        await folders.delete_folder(folder.id, recursive=True, delete_workflows=True)
+
+    remaining = await session.scalars(
+        select(Workflow.id).where(Workflow.id.in_([plain.id, used.id]))
+    )
+    assert set(remaining.all()) == {plain.id, used.id}

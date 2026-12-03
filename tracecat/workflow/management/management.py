@@ -17,8 +17,8 @@ from temporalio import activity
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.audit.logger import AuditEventDetails, audit_log
-from tracecat.authz.controls import require_scope
-from tracecat.case_types.references import CaseTypeErrorCode, workflow_case_types
+from tracecat.authz.controls import has_scope, require_scope
+from tracecat.case_types.references import ensure_workflows_not_referenced
 from tracecat.contexts import ctx_logical_time
 from tracecat.db.models import (
     Action,
@@ -50,7 +50,6 @@ from tracecat.dsl.validation import normalize_trigger_inputs
 from tracecat.dsl.view import RFGraph
 from tracecat.exceptions import (
     BuiltinRegistryHasNoSelectionError,
-    TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
     WorkflowAliasResolutionError,
@@ -865,18 +864,12 @@ class WorkflowsManagementService(BaseWorkspaceService):
         result = await self.session.execute(statement)
         workflow = result.scalar_one()
 
-        # The cascade removes the workflow's response action, which new cases
-        # of a case type that runs it still need
-        if case_types := await workflow_case_types(
-            self.session, self.workspace_id, workflow_uuid
-        ):
-            raise TracecatConflictError(
-                f"Workflow is used by case types: {', '.join(case_types)}",
-                detail={
-                    "code": CaseTypeErrorCode.REFERENCED.value,
-                    "referenced_by": case_types,
-                },
-            )
+        await ensure_workflows_not_referenced(
+            self.session,
+            self.workspace_id,
+            [workflow_uuid],
+            show_names=has_scope(self.role.scopes or frozenset(), "case:read"),
+        )
 
         # Clean up Temporal schedules before cascade deletion
         # This prevents orphaned schedules in Temporal

@@ -7,6 +7,7 @@ actions services can import it without a cycle.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from enum import StrEnum
 
 import sqlalchemy as sa
@@ -108,17 +109,44 @@ async def response_action_case_types(
     )
 
 
-async def workflow_case_types(
-    session: AsyncSession, workspace_id: uuid.UUID, workflow_id: uuid.UUID
-) -> list[str]:
-    """Names of the case types whose latest version runs a workflow's response action."""
+async def ensure_workflows_not_referenced(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    workflow_ids: Sequence[uuid.UUID],
+    *,
+    show_names: bool,
+) -> None:
+    """Refuse to delete workflows whose response action a case type runs.
+
+    Deleting a workflow cascades to its response action, which new cases of a
+    case type that runs it still need.
+
+    Args:
+        show_names: Whether the caller may read cases. The case type names are
+            left out of the error otherwise.
+
+    Raises:
+        TracecatConflictError: With the case type names in ``detail`` when
+            ``show_names`` is set.
+    """
+    if not workflow_ids:
+        return
     action_ids = await session.scalars(
         select(ResponseAction.id).where(
             ResponseAction.workspace_id == workspace_id,
-            ResponseAction.workflow_id == workflow_id,
+            ResponseAction.workflow_id.in_(workflow_ids),
         )
     )
     names: set[str] = set()
     for action_id in action_ids.all():
         names.update(await response_action_case_types(session, workspace_id, action_id))
-    return sorted(names)
+    if not names:
+        return
+    detail: dict[str, str | list[str]] = {"code": CaseTypeErrorCode.REFERENCED.value}
+    if not show_names:
+        raise TracecatConflictError("Workflow is used by a case type", detail=detail)
+    referenced_by = sorted(names)
+    raise TracecatConflictError(
+        f"Workflow is used by case types: {', '.join(referenced_by)}",
+        detail={**detail, "referenced_by": referenced_by},
+    )
