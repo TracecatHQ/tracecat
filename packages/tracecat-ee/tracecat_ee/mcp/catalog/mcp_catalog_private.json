@@ -1118,6 +1118,77 @@
       }
     },
     {
+      "slug": "opencti-mcp",
+      "docs": "https://github.com/OpenCTI-Platform/opencti/blob/master/docs/docs/deployment/mcp-server.md",
+      "default_connection_option": "api-key",
+      "connection_options": [
+        {
+          "id": "api-key",
+          "label": "XTM One API key",
+          "description": "Connect to the OpenCTI MCP server hosted by XTM One with a personal XTM One API key. Tool calls run as the matching OpenCTI user, with that user's permissions and markings.",
+          "docs": "https://xtm-one-platform.github.io/xtm-one/latest/usage/resources/platform-mcp-servers/",
+          "connection_spec": {
+            "server_type": "http",
+            "auth_type": "CUSTOM",
+            "server_uri": "https://<your-xtm-one-host>/mcp/opencti",
+            "credentials": [
+              {
+                "key": "your-xtm-one-host",
+                "label": "XTM One host",
+                "description": "Host of the XTM One instance your OpenCTI platform is registered with, e.g. xtm-one.example.com. The OpenCTI MCP server is served at https://<your-xtm-one-host>/mcp/opencti.",
+                "target": "server_uri",
+                "required": true,
+                "secret": false
+              },
+              {
+                "key": "Authorization",
+                "label": "XTM One API key (Authorization header)",
+                "description": "Personal XTM One API key created in My Profile > API Keys, sent as 'Bearer fcp-...'.",
+                "required": true,
+                "secret": true,
+                "placeholder": "Bearer fcp-...",
+                "target": "http_header"
+              }
+            ]
+          }
+        },
+        {
+          "id": "oauth",
+          "label": "XTM One OAuth",
+          "description": "Connect to the OpenCTI MCP server hosted by XTM One with OAuth 2.1. Authorization endpoints and client registration are discovered from XTM One.",
+          "docs": "https://xtm-one-platform.github.io/xtm-one/latest/usage/resources/platform-mcp-servers/",
+          "connection_spec": {
+            "server_type": "http",
+            "auth_type": "OAUTH2",
+            "server_uri": "https://<your-xtm-one-host>/mcp/opencti",
+            "scopes": [],
+            "oauth_authorization_endpoint": null,
+            "oauth_token_endpoint": null,
+            "credentials": [
+              {
+                "key": "your-xtm-one-host",
+                "label": "XTM One host",
+                "description": "Host of the XTM One instance your OpenCTI platform is registered with, e.g. xtm-one.example.com. The OpenCTI MCP server is served at https://<your-xtm-one-host>/mcp/opencti.",
+                "target": "server_uri",
+                "required": true,
+                "secret": false
+              }
+            ]
+          }
+        }
+      ],
+      "_research": {
+        "confidence": "medium",
+        "docker_only": false,
+        "notes": "OpenCTI's native MCP server is embedded in XTM One (Community Edition) and exposed at /mcp/opencti once an OpenCTI platform is registered with XTM One; a plain OpenCTI instance has no MCP endpoint. Transport is Streamable HTTP. XTM One accepts a personal API key (fcp-...) as a Bearer token, or an OAuth 2.1 access token that MCP clients discover automatically, with dynamic client registration for clients without a client metadata document. Each call runs as the matching OpenCTI user (matched by email) through a short-lived token signed by XTM One. Tools cover search and read, create and update of entities, observables, indicators, relationships, containers and notes, labels and markings, and observable-to-indicator promotion; platform administration is excluded by a server-side allow-list. Not verified against a live XTM One instance; OAuth discovery metadata was not probed.",
+        "sources": [
+          "https://github.com/OpenCTI-Platform/opencti/blob/master/docs/docs/deployment/mcp-server.md",
+          "https://xtm-one-platform.github.io/xtm-one/latest/usage/resources/platform-mcp-servers/",
+          "https://xtm-one-platform.github.io/xtm-one/latest/usage/my-profile/"
+        ]
+      }
+    },
+    {
       "slug": "microsoft-entra-id-mcp",
       "docs": "https://learn.microsoft.com/en-us/graph/mcp-server/overview",
       "connection_spec": {

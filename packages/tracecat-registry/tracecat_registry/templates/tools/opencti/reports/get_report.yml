@@ -1,0 +1,68 @@
+type: action
+definition:
+  title: Get report
+  description: Get a report by ID.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_report.py
+  namespace: tools.opencti
+  name: get_report
+  expects:
+    id:
+      type: str
+      description: OpenCTI internal ID or STIX ID.
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        query Report($id: String) {
+          report(id: $id) {
+            id standard_id entity_type parent_types created_at updated_at createdBy {
+              id
+              name
+              entity_type
+            }
+            objectMarking {
+              id
+              definition
+            }
+            objectLabel {
+              id
+              value
+            }
+            externalReferences {
+              edges {
+                node {
+                  id
+                  source_name
+                  url
+                  external_id
+                }
+              }
+            }
+            created modified confidence revoked name description report_types published objects(first: 500) {
+              edges {
+                node {
+                  ... on BasicObject {
+                    id
+                    entity_type
+                  }
+                  ... on StixCoreObject {
+                    representative {
+                      main
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      operation_name: Report
+      variables:
+        id: ${{ inputs.id }}
+  returns: ${{ steps.call_graphql.result }}

@@ -1,0 +1,106 @@
+type: action
+definition:
+  title: Create report
+  description: Create a report. An existing report with the same name and published date is updated instead.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_report.py
+  namespace: tools.opencti
+  name: create_report
+  expects:
+    name:
+      type: str
+      description: Report name.
+    published:
+      type: str
+      description: Publication date (ISO 8601).
+    report_types:
+      type: list[str] | None
+      description: Report types, e.g. threat-report.
+      default: null
+    objects:
+      type: list[str] | None
+      description: IDs of entities and relationships to contain.
+      default: null
+    description:
+      type: str | None
+      description: Description.
+      default: null
+    confidence:
+      type: int | None
+      description: Confidence level (0-100).
+      default: null
+    createdBy:
+      type: str | None
+      description: ID of the author identity.
+      default: null
+    objectMarking:
+      type: list[str] | None
+      description: IDs of marking definitions (e.g. TLP).
+      default: null
+    objectLabel:
+      type: list[str] | None
+      description: Label IDs or values.
+      default: null
+    externalReferences:
+      type: list[str] | None
+      description: IDs of external references.
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation ReportAdd($input: ReportAddInput!) {
+          reportAdd(input: $input) {
+            id standard_id entity_type parent_types created_at updated_at createdBy {
+              id
+              name
+              entity_type
+            }
+            objectMarking {
+              id
+              definition
+            }
+            objectLabel {
+              id
+              value
+            }
+            externalReferences {
+              edges {
+                node {
+                  id
+                  source_name
+                  url
+                  external_id
+                }
+              }
+            }
+            created
+            modified
+            confidence
+            revoked
+            name
+            description
+            report_types
+            published
+          }
+        }
+      operation_name: ReportAdd
+      variables:
+        input:
+          name: ${{ inputs.name }}
+          published: ${{ inputs.published }}
+          report_types: ${{ inputs.report_types }}
+          objects: ${{ inputs.objects }}
+          description: ${{ inputs.description }}
+          confidence: ${{ inputs.confidence }}
+          createdBy: ${{ inputs.createdBy }}
+          objectMarking: ${{ inputs.objectMarking }}
+          objectLabel: ${{ inputs.objectLabel }}
+          externalReferences: ${{ inputs.externalReferences }}
+  returns: ${{ steps.call_graphql.result }}
