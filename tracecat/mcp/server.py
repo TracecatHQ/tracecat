@@ -167,9 +167,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
-from tracecat.cases.event_schemas import (
-    CaseEventRead,
-)
+from tracecat.cases.event_schemas import CaseEventsWithUsers
 from tracecat.cases.schemas import (
     CaseBatchResponse,
     CaseCommentCreate,
@@ -1554,13 +1552,6 @@ class CaseCreatedResponse(BaseModel):
     message: str
     id: uuid.UUID
     short_id: str
-
-
-class CaseEventsResponse(BaseModel):
-    """Case activity events plus referenced users."""
-
-    events: list[CaseEventRead] = Field(default_factory=list)
-    users: list[UserRead] = Field(default_factory=list)
 
 
 class AgentPresetListItem(BaseModel):
@@ -9658,7 +9649,7 @@ async def run_case_task(
 async def list_case_events(
     workspace_id: uuid.UUID,
     case_id: uuid.UUID,
-) -> CaseEventsResponse:
+) -> CaseEventsWithUsers:
     """List activity events for a case. Events are system-generated audit
     entries that track every change to a case — status changes, priority
     changes, assignee changes, comments, tasks, tags, field changes, etc.
@@ -9670,11 +9661,12 @@ async def list_case_events(
     Each event has an ``actor`` that says what made it. ``actor_type`` is one
     of ``user``, ``agent`` (a Tracecat agent session), ``external_agent`` (an
     MCP client acting as a user), ``workflow``, ``service_account``,
-    ``system``, or ``unknown`` for older events recorded without a user.
-    ``on_behalf_of_user_id`` is the person whose authority it ran under, if
-    any. Workflow and agent events also carry ``wf_exec_id``,
-    ``agent_session_id``, ``agent_preset_version_id`` and ``tool_call_id``
-    where known.
+    ``system``, or ``unknown`` for older events recorded without a user. It
+    also has ``actor_id``, ``on_behalf_of_user_id`` (the person whose
+    authority it ran under, if any), ``channel``, and where known ``wf_id``
+    and ``wf_exec_id`` (the run that made the change, or for an agent the run
+    that started its session), ``agent_session_id``, ``agent_preset_id``,
+    ``agent_preset_version_id`` and ``tool_call_id``. Needs ``case:read``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including on-behalf-of users).
@@ -9688,8 +9680,7 @@ async def list_case_events(
             case = await svc.get_case(case_id)
             if case is None:
                 raise ToolError(f"Case {case_id!r} not found")
-            result = await svc.events.list_events_with_users(case)
-            return CaseEventsResponse(events=result.events, users=result.users)
+            return await svc.events.list_events_with_users(case)
     except ToolError:
         raise
     except ValueError as e:

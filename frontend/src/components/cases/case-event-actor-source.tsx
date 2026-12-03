@@ -46,13 +46,7 @@ export function CaseEventActorSource({ event }: { event: CaseEventRead }) {
     case "agent":
       return <AgentSource sessionId={actor.agent_session_id} />
     case "workflow":
-      // Fall back to the event's own run for changes recorded during a
-      // rolling deploy, when the receipt may hold a run UUID instead.
-      return (
-        <WorkflowExecutionLink
-          wfExecIds={[actor.wf_exec_id, event.wf_exec_id]}
-        />
-      )
+      return <WorkflowExecutionLink wfExecId={actor.wf_exec_id} />
     case "external_agent":
       return (
         <SourceLabel
@@ -64,9 +58,9 @@ export function CaseEventActorSource({ event }: { event: CaseEventRead }) {
     case "service_account":
       return <SourceLabel icon={BotIcon} label="via API key" />
     default:
-      // Events recorded before actors were tracked may still name a run.
+      // Older events and Tracecat's own changes inside a run may still name it.
       if (event.wf_exec_id) {
-        return <WorkflowExecutionLink wfExecIds={[event.wf_exec_id]} />
+        return <WorkflowExecutionLink wfExecId={event.wf_exec_id} />
       }
       return null
   }
@@ -100,7 +94,7 @@ function SourceLabel({
   )
 }
 
-function AgentSource({ sessionId }: { sessionId?: string | null }) {
+function AgentSource({ sessionId }: { sessionId: string | null | undefined }) {
   const canViewSessions = useScopeCheck("agent:read")
   const { openChatSession } = useCaseChatSession()
   if (!sessionId || !canViewSessions) {
@@ -125,23 +119,20 @@ function AgentSource({ sessionId }: { sessionId?: string | null }) {
   )
 }
 
-/** Links "via workflow" to the first of `wfExecIds` that is a full execution ID. */
+/** Links "via workflow" to the run when `wfExecId` is a full execution ID. */
 function WorkflowExecutionLink({
-  wfExecIds,
+  wfExecId,
 }: {
-  wfExecIds: Array<string | null | undefined>
+  wfExecId: string | null | undefined
 }) {
   const workspaceId = useWorkspaceId()
   const { appInfo } = useAppInfo()
   const baseUrl = appInfo?.public_app_url
-  let url: string | null = null
-  for (const wfExecId of wfExecIds) {
-    const parts = wfExecId ? tryExecutionId(wfExecId) : null
-    if (baseUrl && parts) {
-      url = getWorkflowExecutionUrl(baseUrl, workspaceId, parts.wf, parts.exec)
-      break
-    }
-  }
+  const parts = wfExecId ? tryExecutionId(wfExecId) : null
+  const url =
+    baseUrl && parts
+      ? getWorkflowExecutionUrl(baseUrl, workspaceId, parts.wf, parts.exec)
+      : null
   if (!url) {
     return <span>via workflow</span>
   }
