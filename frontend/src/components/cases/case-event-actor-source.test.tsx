@@ -1,13 +1,19 @@
-import { render, screen } from "@testing-library/react"
-import type { CaseEventRead, UserRead } from "@/client"
+import { fireEvent, render, screen } from "@testing-library/react"
+import type { CaseEventRead, ChangeSetRead, UserRead } from "@/client"
 import {
   CaseEventActorSource,
   getCaseEventPerson,
 } from "@/components/cases/case-event-actor-source"
 import { SYSTEM_USER, User } from "@/lib/auth"
 
+const mockOpenChatSession = jest.fn()
+let mockCanReadAgents: boolean | undefined = true
+
 jest.mock("@/hooks/use-case-chat-session", () => ({
-  useCaseChatSession: () => ({ openChatSession: jest.fn() }),
+  useCaseChatSession: () => ({ openChatSession: mockOpenChatSession }),
+}))
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: () => mockCanReadAgents,
 }))
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => ({ appInfo: { public_app_url: "https://app.test" } }),
@@ -27,46 +33,98 @@ const ALICE_READ: UserRead = {
 }
 const USERS: Record<string, User> = { [ALICE_ID]: new User(ALICE_READ) }
 
-function makeEvent(actor: CaseEventRead["actor"], userId?: string) {
+function makeEvent(
+  actor: ChangeSetRead,
+  extra: { user_id?: string; wf_exec_id?: string } = {}
+) {
   return {
     type: "priority_changed",
     old: "medium",
     new: "high",
     created_at: "2026-12-02T00:00:00Z",
-    user_id: userId ?? null,
+    user_id: extra.user_id ?? null,
+    wf_exec_id: extra.wf_exec_id ?? null,
     actor,
   } as CaseEventRead
 }
 
+beforeEach(() => {
+  mockOpenChatSession.mockReset()
+  mockCanReadAgents = true
+})
+
 describe("getCaseEventPerson", () => {
   it("names the person an agent acted on behalf of", () => {
-    const event = makeEvent(
-      {
-        actor_type: "agent",
-        on_behalf_of_user_id: ALICE_ID,
-        agent_session_id: "session-1",
-      },
-      ALICE_ID
-    )
+    const event = makeEvent({
+      actor_type: "agent",
+      on_behalf_of_user_id: ALICE_ID,
+      agent_session_id: "session-1",
+    })
     expect(getCaseEventPerson(event, USERS).id).toBe(ALICE_ID)
   })
 
   it("names Tracecat when no person stood behind the change", () => {
     // A scheduled run keeps its creator's user_id but has no on-behalf-of user.
-    const event = makeEvent({ actor_type: "workflow" }, ALICE_ID)
+    const event = makeEvent({ actor_type: "workflow" }, { user_id: ALICE_ID })
     expect(getCaseEventPerson(event, USERS)).toBe(SYSTEM_USER)
-  })
-
-  it("falls back to user_id for events without an actor", () => {
-    const event = makeEvent(undefined, ALICE_ID)
-    expect(getCaseEventPerson(event, USERS).id).toBe(ALICE_ID)
   })
 })
 
 describe("CaseEventActorSource", () => {
+  it("opens the agent session when allowed", () => {
+    render(
+      <CaseEventActorSource
+        event={makeEvent({
+          actor_type: "agent",
+          agent_session_id: "session-1",
+        })}
+      />
+    )
+    fireEvent.click(screen.getByRole("button", { name: /via agent/ }))
+    expect(mockOpenChatSession).toHaveBeenCalledWith("session-1")
+  })
+
+  it("shows a plain label to viewers who cannot read agent sessions", () => {
+    mockCanReadAgents = false
+    render(
+      <CaseEventActorSource
+        event={makeEvent({
+          actor_type: "agent",
+          agent_session_id: "session-1",
+        })}
+      />
+    )
+    expect(screen.getByText("via agent")).toBeInTheDocument()
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  it("links a workflow to its execution", () => {
+    render(
+      <CaseEventActorSource
+        event={makeEvent({
+          actor_type: "workflow",
+          wf_exec_id: "wf_abc/exec_def",
+        })}
+      />
+    )
+    const link = screen.getByRole("link", { name: "via workflow" })
+    expect(link.getAttribute("href")).toContain("wf_abc")
+    expect(link.getAttribute("href")).toContain("exec_def")
+  })
+
+  it("falls back to the event's run when the receipt has no full execution ID", () => {
+    render(
+      <CaseEventActorSource
+        event={makeEvent(
+          { actor_type: "workflow", wf_exec_id: "not-an-execution-id" },
+          { wf_exec_id: "wf_abc/exec_def" }
+        )}
+      />
+    )
+    expect(screen.getByRole("link", { name: "via workflow" })).toBeVisible()
+  })
+
   it.each([
-    [{ actor_type: "agent", agent_session_id: "session-1" }, "via agent"],
-    [{ actor_type: "workflow", wf_exec_id: "wf_abc/exec_def" }, "via workflow"],
     [{ actor_type: "external_agent" }, "via MCP client"],
     [{ actor_type: "service_account" }, "via API key"],
   ] as const)("labels %o as %s", (actor, label) => {

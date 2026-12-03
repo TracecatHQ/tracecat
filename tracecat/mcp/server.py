@@ -140,7 +140,6 @@ from tracecat.agent.types import OutputType
 from tracecat.audit.logger import AuditEventDetails, audit_log
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
-from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.cases.dropdowns.schemas import (
@@ -9684,21 +9683,13 @@ async def list_case_events(
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
             if case is None:
                 raise ToolError(f"Case {case_id!r} not found")
-            events, user_ids = await svc.events.list_event_reads(case)
-
-            users: list[UserRead] = []
-            if user_ids:
-                user_models = await search_users(session=svc.session, user_ids=user_ids)
-                users = [
-                    UserRead.model_validate(u, from_attributes=True)
-                    for u in user_models
-                ]
-
-            return CaseEventsResponse(events=events, users=users)
+            result = await svc.events.list_events_with_users(case)
+            return CaseEventsResponse(events=result.events, users=result.users)
     except ToolError:
         raise
     except ValueError as e:

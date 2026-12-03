@@ -13,36 +13,49 @@ parent) therefore share the receipt that caused them.
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy import event, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 
 from tracecat.auth.types import Role
 from tracecat.change_sets.enums import ChangeActorType, ChangeChannel
-from tracecat.change_sets.types import ResolvedActor
+from tracecat.change_sets.types import AgentSessionDetails, ResolvedActor
 from tracecat.contexts import (
     ExecutorProvenance,
+    ctx_agent_session_id,
     ctx_executor_provenance,
     ctx_run,
-    ctx_trigger_chain,
 )
 from tracecat.db.models import AgentSession, ChangeSet
 from tracecat.dsl.schemas import RunContext
-from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.identifiers.workflow import WorkflowUUID, exec_id_to_parts
 from tracecat.service import BaseWorkspaceService
+from tracecat.triggers.chain_context import current_trigger_chain
 
-_CACHE_KEY = "tracecat.change_set_ids"
-"""``Session.info`` key holding this transaction's change set IDs."""
+_CACHE_KEY = "tracecat.change_sets"
+"""``Session.info`` key holding the change sets of the session's transaction."""
 
-MCP_SERVICE_ID = "tracecat-mcp"
+_MAX_TOOL_CALL_ID_LENGTH = 255
+"""The agent runtime supplies tool call IDs, so bound what is stored."""
+
+_SYSTEM_ACTOR = ResolvedActor(
+    actor_type=ChangeActorType.SYSTEM,
+    actor_id=None,
+    on_behalf_of_user_id=None,
+    channel=ChangeChannel.INTERNAL,
+)
 
 
 def resolve_actor(
     role: Role | None,
     *,
     provenance: ExecutorProvenance | None,
+    agent_session_id: uuid.UUID | None,
+    agent_session: AgentSessionDetails | None,
     run_context: RunContext | None,
     trigger_chain: Sequence[uuid.UUID],
     system: bool = False,
@@ -59,43 +72,50 @@ def resolve_actor(
     Args:
         role: The request's role.
         provenance: Verified executor-token claims, for executor requests.
+        agent_session_id: Verified agent session of an agent's tool call.
+        agent_session: Details read from that agent session, if it exists.
         run_context: The workflow run context, for code inside a run.
         trigger_chain: The triggers that led to the change, oldest first.
         system: Whether the caller marks this change as Tracecat's own.
-
-    Returns:
-        The resolved actor. Agent fields that need a database read (preset
-        and source workflow run) are filled in by ``ChangeSetService``.
     """
+    if system:
+        return _SYSTEM_ACTOR
+
     user_id = role.user_id if role is not None else None
     run_user_id = None if trigger_chain else user_id
 
-    if system:
-        return ResolvedActor(
-            actor_type=ChangeActorType.SYSTEM,
-            actor_id=None,
-            on_behalf_of_user_id=None,
-            channel=ChangeChannel.INTERNAL,
-        )
-
-    if provenance is not None and provenance.agent_session_id is not None:
+    if agent_session_id is not None:
+        source_wf_exec_id = agent_session.source_wf_exec_id if agent_session else None
+        source_wf_id = _workflow_of_execution(source_wf_exec_id)
         return ResolvedActor(
             actor_type=ChangeActorType.AGENT,
-            actor_id=provenance.agent_session_id,
+            actor_id=agent_session_id,
             on_behalf_of_user_id=run_user_id,
             channel=ChangeChannel.AGENT_TOOL,
-            agent_session_id=provenance.agent_session_id,
-            tool_call_id=provenance.tool_call_id,
+            wf_id=source_wf_id.short() if source_wf_id else None,
+            wf_exec_id=source_wf_exec_id,
+            agent_session_id=agent_session_id,
+            agent_preset_id=agent_session.agent_preset_id if agent_session else None,
+            agent_preset_version_id=(
+                agent_session.agent_preset_version_id if agent_session else None
+            ),
+            tool_call_id=(
+                provenance.tool_call_id[:_MAX_TOOL_CALL_ID_LENGTH]
+                if provenance and provenance.tool_call_id
+                else None
+            ),
         )
 
     if provenance is not None:
         return _workflow_actor(
-            provenance.wf_id, provenance.wf_exec_id, on_behalf_of=run_user_id
+            _parse_workflow_id(provenance.wf_id),
+            provenance.wf_exec_id,
+            on_behalf_of=run_user_id,
         )
 
     if run_context is not None:
         return _workflow_actor(
-            str(run_context.wf_id), run_context.wf_exec_id, on_behalf_of=run_user_id
+            run_context.wf_id, run_context.wf_exec_id, on_behalf_of=run_user_id
         )
 
     match role:
@@ -106,9 +126,7 @@ def resolve_actor(
                 on_behalf_of_user_id=None,
                 channel=ChangeChannel.API,
             )
-        case Role(type="user", service_id=service_id, user_id=uid) if (
-            service_id == MCP_SERVICE_ID
-        ):
+        case Role(type="user", service_id="tracecat-mcp", user_id=uid):
             return ResolvedActor(
                 actor_type=ChangeActorType.EXTERNAL_AGENT,
                 actor_id=None,
@@ -123,35 +141,50 @@ def resolve_actor(
                 channel=ChangeChannel.UI,
             )
         case _:
-            return ResolvedActor(
-                actor_type=ChangeActorType.SYSTEM,
-                actor_id=None,
-                on_behalf_of_user_id=None,
-                channel=ChangeChannel.INTERNAL,
-            )
+            return _SYSTEM_ACTOR
 
 
 def _workflow_actor(
-    wf_id: str, wf_exec_id: str, *, on_behalf_of: uuid.UUID | None
+    wf_id: WorkflowUUID | None, wf_exec_id: str, *, on_behalf_of: uuid.UUID | None
 ) -> ResolvedActor:
     return ResolvedActor(
         actor_type=ChangeActorType.WORKFLOW,
-        actor_id=_workflow_uuid(wf_id),
+        actor_id=uuid.UUID(int=wf_id.int) if wf_id else None,
         on_behalf_of_user_id=on_behalf_of,
         channel=ChangeChannel.WORKFLOW_ACTION,
-        wf_id=wf_id,
+        wf_id=wf_id.short() if wf_id else None,
         wf_exec_id=wf_exec_id,
     )
 
 
-def _workflow_uuid(wf_id: str | None) -> uuid.UUID | None:
-    """The workflow ID as a plain UUID, or None if it doesn't parse."""
-    if wf_id is None:
-        return None
+def _parse_workflow_id(wf_id: str) -> WorkflowUUID | None:
+    """The token's workflow ID, or None if it is not a workflow ID.
+
+    The claim is signed by our own executor, so a bad value is a bug, not an
+    attack; recording the change without a workflow ID beats failing it.
+    """
     try:
-        return uuid.UUID(int=WorkflowUUID.new(wf_id).int)
+        return WorkflowUUID.new(wf_id)
     except ValueError:
         return None
+
+
+def _workflow_of_execution(wf_exec_id: str | None) -> WorkflowUUID | None:
+    """The workflow of an execution ID (``wf_…/exec_…`` or ``wf_…:exec_…``)."""
+    if wf_exec_id is None:
+        return None
+    try:
+        wf_id, _ = exec_id_to_parts(wf_exec_id)
+    except ValueError:
+        return None
+    return WorkflowUUID.new(wf_id)
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedChangeSet:
+    id: uuid.UUID
+    owner: SessionTransaction | None
+    """The savepoint that inserted the change set; None for the outer transaction."""
 
 
 class ChangeSetService(BaseWorkspaceService):
@@ -169,97 +202,111 @@ class ChangeSetService(BaseWorkspaceService):
             system: Use a separate change set for changes the caller marks as
                 Tracecat's own, so they are not credited to the request's actor.
         """
-        cache: dict[tuple[uuid.UUID, bool], uuid.UUID] = self.session.info.setdefault(
-            _CACHE_KEY, {}
+        sync_session = self.session.sync_session
+        cache: dict[tuple[uuid.UUID, bool], _CachedChangeSet] = (
+            sync_session.info.setdefault(_CACHE_KEY, {})
         )
         key = (self.workspace_id, system)
         if (cached := cache.get(key)) is not None:
-            return cached
+            return cached.id
 
-        trigger_chain = ctx_trigger_chain.get()
-        run_context = ctx_run.get()
-        if not trigger_chain and run_context is not None:
-            trigger_chain = tuple(run_context.trigger_chain)
+        agent_session_id = ctx_agent_session_id.get()
+        trigger_chain = await current_trigger_chain(self.session, self.workspace_id)
         actor = resolve_actor(
             self.role,
             provenance=ctx_executor_provenance.get(),
-            run_context=run_context,
+            agent_session_id=agent_session_id,
+            agent_session=(
+                await self._agent_session_details(agent_session_id)
+                if agent_session_id is not None and not system
+                else None
+            ),
+            run_context=ctx_run.get(),
             trigger_chain=trigger_chain,
             system=system,
         )
         change_set = ChangeSet(
             id=uuid.uuid4(),
             workspace_id=self.workspace_id,
-            actor_type=actor.actor_type,
-            actor_id=actor.actor_id,
-            on_behalf_of_user_id=actor.on_behalf_of_user_id,
-            channel=actor.channel,
-            wf_id=actor.wf_id,
-            wf_exec_id=actor.wf_exec_id,
-            agent_session_id=actor.agent_session_id,
-            tool_call_id=actor.tool_call_id,
             trigger_chain=list(trigger_chain),
+            **dataclasses.asdict(actor),
         )
-        if actor.agent_session_id is not None:
-            await self._add_agent_session_details(change_set, actor)
         self.session.add(change_set)
-        cache[key] = change_set.id
+        cache[key] = _CachedChangeSet(
+            id=change_set.id, owner=sync_session.get_nested_transaction()
+        )
         return change_set.id
 
-    async def _add_agent_session_details(
-        self, change_set: ChangeSet, actor: ResolvedActor
-    ) -> None:
-        """Copy the agent session's preset, source run and trigger chain."""
+    async def _agent_session_details(
+        self, agent_session_id: uuid.UUID
+    ) -> AgentSessionDetails | None:
+        """Read what the change set copies from the agent session."""
         row = (
             await self.session.execute(
                 select(
                     AgentSession.agent_preset_id,
                     AgentSession.agent_preset_version_id,
                     AgentSession.source_wf_exec_id,
-                    AgentSession.trigger_chain,
                 ).where(
                     AgentSession.workspace_id == self.workspace_id,
-                    AgentSession.id == actor.agent_session_id,
+                    AgentSession.id == agent_session_id,
                 )
             )
         ).one_or_none()
         if row is None:
-            return
-        preset_id, preset_version_id, source_wf_exec_id, trigger_chain = row
-        change_set.agent_preset_id = preset_id
-        change_set.agent_preset_version_id = preset_version_id
-        if source_wf_exec_id is not None:
-            change_set.wf_exec_id = source_wf_exec_id
-            change_set.wf_id = source_wf_exec_id.split("/", 1)[0]
-        if trigger_chain:
-            change_set.trigger_chain = list(trigger_chain)
-            # A trigger-started agent acts on behalf of nobody.
-            change_set.on_behalf_of_user_id = None
-
-    async def get_many(
-        self, change_set_ids: Sequence[uuid.UUID]
-    ) -> dict[uuid.UUID, ChangeSet]:
-        """Read change sets by ID in one query."""
-        if not change_set_ids:
-            return {}
-        result = await self.session.execute(
-            select(ChangeSet).where(
-                ChangeSet.workspace_id == self.workspace_id,
-                ChangeSet.id.in_(set(change_set_ids)),
-            )
+            return None
+        preset_id, preset_version_id, source_wf_exec_id = row
+        return AgentSessionDetails(
+            agent_preset_id=preset_id,
+            agent_preset_version_id=preset_version_id,
+            source_wf_exec_id=source_wf_exec_id,
         )
-        return {cs.id: cs for cs in result.scalars().all()}
 
 
-def _clear_after_commit(session: Session) -> None:
-    """Start a new change set in the next transaction."""
-    session.info.pop(_CACHE_KEY, None)
+def _clear_after_transaction_end(
+    session: Session, transaction: SessionTransaction
+) -> None:
+    """Start new change sets once the outer transaction ends, however it ends.
+
+    ``after_commit`` is not enough: SQLAlchemy also fires it when a savepoint
+    is released, and it does not fire when a session closes without a commit.
+    """
+    if transaction.parent is None:
+        session.info.pop(_CACHE_KEY, None)
 
 
-def _clear_after_rollback(session: Session, previous_transaction: object) -> None:
-    """Forget change sets a rollback may have discarded."""
-    session.info.pop(_CACHE_KEY, None)
+def _forget_rolled_back_savepoint(
+    session: Session, previous_transaction: SessionTransaction
+) -> None:
+    """Forget change sets written inside a savepoint that rolled back.
+
+    The outer transaction keeps reusing its own change set. The outer
+    transaction's own rollback is handled by ``_clear_after_transaction_end``.
+    """
+    cache: dict[tuple[uuid.UUID, bool], _CachedChangeSet] | None = session.info.get(
+        _CACHE_KEY
+    )
+    if not cache or previous_transaction.parent is None:
+        return
+    for key, cached in list(cache.items()):
+        if _within(cached.owner, previous_transaction):
+            del cache[key]
 
 
-event.listen(Session, "after_commit", _clear_after_commit)
-event.listen(Session, "after_soft_rollback", _clear_after_rollback)
+def _within(
+    transaction: SessionTransaction | None, ancestor: SessionTransaction
+) -> bool:
+    """Whether ``transaction`` is the savepoint ``ancestor`` or nested in it."""
+    current = transaction
+    while current is not None:
+        if current is ancestor:
+            return True
+        current = current.parent
+    return False
+
+
+# These hooks apply to every Session in the process. The cache lives in
+# ``Session.info`` so all services sharing a session reuse one change set, and
+# it must be dropped when the transaction that wrote the row ends.
+event.listen(Session, "after_transaction_end", _clear_after_transaction_end)
+event.listen(Session, "after_soft_rollback", _forget_rolled_back_savepoint)
