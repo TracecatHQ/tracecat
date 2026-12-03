@@ -31,6 +31,7 @@ from tracecat.identifiers import UserID, WorkspaceID
 from tracecat.service import BaseOrgService
 from tracecat.tiers.entitlements import check_entitlement
 from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.managed_sns.service import has_managed_sns_sources
 from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspaces.schemas import (
     WorkspaceSearch,
@@ -343,6 +344,13 @@ class WorkspaceService(BaseOrgService):
         )
         result = await self.session.execute(statement)
         workspace = result.scalar_one()
+
+        if await has_managed_sns_sources(self.session, [workspace.id]):
+            raise TracecatManagementError(
+                "Cannot delete this workspace while managed SNS event sources"
+                " still exist or are tearing down. Delete them and wait for"
+                " teardown to finish first."
+            )
         bootstrap_role = Role(
             type="service",
             service_id="tracecat-service",

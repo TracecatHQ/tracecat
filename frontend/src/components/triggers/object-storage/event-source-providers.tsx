@@ -109,6 +109,10 @@ function SnsBucketPin({ workspaceId, source }: ProviderSetupProps) {
   const { updateEventSource } = useTriggerMutations(workspaceId)
   const saved = source.config.bucket ?? ""
   const [bucket, setBucket] = useState(saved)
+  if (source.config.kind !== "aws_sns") {
+    return null
+  }
+  const topicArn = source.config.topic_arn
   const changed = bucket.trim() !== saved
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
@@ -120,7 +124,7 @@ function SnsBucketPin({ workspaceId, source }: ProviderSetupProps) {
         requestBody: {
           config: {
             kind: "aws_sns",
-            topic_arn: source.config.topic_arn,
+            topic_arn: topicArn,
             bucket: pin || null,
           },
         },
@@ -179,6 +183,9 @@ function SnsBucketPin({ workspaceId, source }: ProviderSetupProps) {
 }
 
 function SnsSetup({ workspaceId, source }: ProviderSetupProps) {
+  if (source.config.kind !== "aws_sns") {
+    return null
+  }
   const subscribeCommand = source.endpoint_url
     ? `aws sns subscribe --topic-arn ${shellQuote(source.config.topic_arn)} --protocol https --notification-endpoint ${shellQuote(source.endpoint_url)}`
     : null
@@ -267,9 +274,8 @@ function SetupSteps({
  * Every storage provider the object storage trigger can read, by event source
  * kind. Adding a provider is one entry here plus its fields and setup steps.
  */
-export const EVENT_SOURCE_PROVIDERS: Record<
-  EventSourceKind,
-  EventSourceProviderDefinition
+export const EVENT_SOURCE_PROVIDERS: Partial<
+  Record<EventSourceKind, EventSourceProviderDefinition>
 > = {
   aws_sns: {
     kind: "aws_sns",
@@ -287,7 +293,10 @@ export const EVENT_SOURCE_PROVIDERS: Record<
         ? { kind: "aws_sns", topic_arn: topicArn, bucket }
         : { kind: "aws_sns", topic_arn: topicArn }
     },
-    describeSource: (source) => source.config.topic_arn,
+    describeSource: (source) =>
+      source.config.kind === "aws_sns"
+        ? source.config.topic_arn
+        : (source.config.topic_arn ?? source.config.bucket),
     sender: "SNS",
     Setup: SnsSetup,
   },
@@ -295,7 +304,10 @@ export const EVENT_SOURCE_PROVIDERS: Record<
 
 /** Providers in picker order. */
 export const EVENT_SOURCE_PROVIDER_LIST: EventSourceProviderDefinition[] =
-  Object.values(EVENT_SOURCE_PROVIDERS)
+  Object.values(EVENT_SOURCE_PROVIDERS).filter(
+    (provider): provider is EventSourceProviderDefinition =>
+      provider !== undefined
+  )
 
 /**
  * The provider of a source's kind, or `undefined` for a kind this build does

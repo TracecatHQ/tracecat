@@ -71,7 +71,7 @@ async def list_event_sources(
 
 
 @event_sources_router.post(
-    "", status_code=status.HTTP_201_CREATED, responses=_errors(409)
+    "", status_code=status.HTTP_201_CREATED, responses=_errors(400, 409)
 )
 @require_scope("trigger:create")
 async def create_event_source(

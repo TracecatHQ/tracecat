@@ -29,10 +29,12 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute
 
+from tracecat import config
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.db.errors import is_foreign_key_violation, is_unique_violation
+from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import (
     AgentPreset,
     EventOutbox,
@@ -65,7 +67,6 @@ from tracecat.triggers.handlers.base import (
 from tracecat.triggers.handlers.base import (
     get_trigger_row as _get_trigger_row,
 )
-from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.triggers.handlers.base import (
     not_found as _not_found,
 )
@@ -75,8 +76,11 @@ from tracecat.triggers.handlers.webhook import (
 )
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
+    AwsSnsManagedSourceConfig,
+    AwsSnsManagedSourceConfigRead,
     AwsSnsSourceConfig,
     EventSourceConfig,
+    EventSourceConfigRead,
     EventSourceCreate,
     EventSourceRead,
     EventSourceUpdate,
@@ -121,19 +125,46 @@ _FIXED_TARGET_BY_KIND: dict[TriggerKind, str] = {
 # ----- Per-kind mapping between API configs and stored columns -----
 
 
-def _source_config(source: EventSource) -> EventSourceConfig:
+def _source_config(source: EventSource) -> EventSourceConfigRead:
     match EventSourceKind(source.kind):
         case EventSourceKind.AWS_SNS:
             return AwsSnsSourceConfig.model_validate(
                 {**source.config, "kind": source.kind}
             )
+        case EventSourceKind.AWS_SNS_MANAGED:
+            return AwsSnsManagedSourceConfigRead.model_validate(
+                {**source.config, "kind": source.kind}
+            )
 
 
-def _source_identity(config: EventSourceConfig) -> tuple[str, ...]:
+def _source_identity(
+    source_config: EventSourceConfig | EventSourceConfigRead,
+) -> tuple[str, ...]:
     """What identifies where a source's events come from."""
-    match config:
-        case AwsSnsSourceConfig(topic_arn=topic_arn):
-            return (topic_arn,)
+    if isinstance(source_config, AwsSnsSourceConfig):
+        return (source_config.topic_arn,)
+    return (
+        source_config.bucket,
+        source_config.aws_account_id,
+        source_config.region,
+    )
+
+
+def _source_input_equal(
+    new_config: EventSourceConfig, current: EventSourceConfigRead
+) -> bool:
+    """Whether ``new_config`` matches the mutable input fields of ``current``."""
+    match (new_config, current):
+        case (AwsSnsSourceConfig(), AwsSnsSourceConfig()):
+            return new_config == current
+        case (AwsSnsManagedSourceConfig(), AwsSnsManagedSourceConfigRead()):
+            return (
+                new_config.bucket == current.bucket
+                and new_config.aws_account_id == current.aws_account_id
+                and new_config.region == current.region
+            )
+        case _:
+            return False
 
 
 def _initial_provisioning_status(kind: EventSourceKind) -> ProvisioningStatus:
@@ -141,6 +172,8 @@ def _initial_provisioning_status(kind: EventSourceKind) -> ProvisioningStatus:
     match kind:
         case EventSourceKind.AWS_SNS:
             return ProvisioningStatus.READY
+        case EventSourceKind.AWS_SNS_MANAGED:
+            return ProvisioningStatus.PENDING
 
 
 def _requires_async_teardown(kind: EventSourceKind) -> bool:
@@ -154,6 +187,34 @@ def _requires_async_teardown(kind: EventSourceKind) -> bool:
     match kind:
         case EventSourceKind.AWS_SNS:
             return False
+        case EventSourceKind.AWS_SNS_MANAGED:
+            return True
+
+
+def _require_managed_sns_enabled() -> None:
+    if not config.TRACECAT__MANAGED_SNS_ENABLED:
+        raise TriggerError(
+            TriggerErrorCode.INVALID,
+            "Managed SNS event sources are not enabled on this deployment.",
+        )
+
+
+def _require_managed_sns_region_allowed(region: str) -> None:
+    allowed = config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS
+    if region in allowed:
+        return
+    if not allowed:
+        raise TriggerError(
+            TriggerErrorCode.INVALID,
+            f"Region {region!r} is not allowed for managed SNS event sources."
+            " No regions are enabled on this deployment.",
+        )
+    allowed_display = ", ".join(allowed)
+    raise TriggerError(
+        TriggerErrorCode.INVALID,
+        f"Region {region!r} is not allowed for managed SNS event sources."
+        f" Allowed regions: {allowed_display}.",
+    )
 
 
 def _bound_triggers_conflict(count: int) -> TriggerError:
@@ -195,7 +256,7 @@ def read_event_source(source: EventSource, role: Role) -> EventSourceRead:
         subscription_ref=source.subscription_ref if can_manage else None,
         endpoint_url=(
             event_source_endpoint_url(kind, source.endpoint_token)
-            if can_manage
+            if can_manage and kind == EventSourceKind.AWS_SNS
             else None
         ),
         created_at=source.created_at,
@@ -233,20 +294,23 @@ class TriggersService(BaseWorkspaceService):
             has_previous=result.has_previous,
         )
 
-    async def get_event_source(self, source_id: uuid.UUID) -> EventSource:
+    async def get_event_source(
+        self, source_id: uuid.UUID, *, for_update: bool = False
+    ) -> EventSource:
         """Get a source of the workspace.
 
         Raises:
             TriggerError: ``not_found`` if the workspace has no such source.
         """
-        source = await self.session.scalar(
-            select(EventSource).where(
-                EventSource.workspace_id == self.workspace_id,
-                EventSource.id == source_id,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
-            )
+        stmt = select(EventSource).where(
+            EventSource.workspace_id == self.workspace_id,
+            EventSource.id == source_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        source = await self.session.scalar(stmt)
         if source is None:
             raise _not_found("Event source")
         return source
@@ -256,9 +320,38 @@ class TriggersService(BaseWorkspaceService):
         """Create a source with a new endpoint token.
 
         Raises:
-            TriggerError: ``conflict`` if the workspace already has a source for
-                the same feed (for ``aws_sns``, the same topic).
+            TriggerError: ``invalid`` if managed SNS is disabled or the region
+                is not allowed; ``conflict`` if the workspace already has a
+                source for the same feed (for ``aws_sns``, the same topic) or
+                is at its managed SNS source cap.
         """
+        if isinstance(params.config, AwsSnsManagedSourceConfig):
+            _require_managed_sns_enabled()
+            _require_managed_sns_region_allowed(params.config.region)
+            # Serialize managed creates against each other and against
+            # delete_workspace so concurrent requests cannot race past the cap.
+            await self._lock_config()
+            managed_count = (
+                await self.session.scalar(
+                    with_deleted(
+                        select(func.count())
+                        .select_from(EventSource)
+                        .where(
+                            EventSource.workspace_id == self.workspace_id,
+                            EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
+                        )
+                    )
+                )
+                or 0
+            )
+            cap = config.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE
+            if managed_count >= cap:
+                raise TriggerError(
+                    TriggerErrorCode.CONFLICT,
+                    f"This workspace has reached the limit of {cap} managed SNS"
+                    " event sources. Delete an unused source before creating"
+                    " another.",
+                )
         source = EventSource(
             workspace_id=self.workspace_id,
             kind=params.config.kind.value,
@@ -296,14 +389,16 @@ class TriggersService(BaseWorkspaceService):
                 kind, or ``conflict`` as for create.
         """
         await self._lock_config()
-        source = await self.get_event_source(source_id)
+        source = await self.get_event_source(source_id, for_update=True)
         current = _source_config(source)
         moves_feed = params.config is not None and _source_identity(
             params.config
         ) != _source_identity(current)
         # Clearing or changing a pin changes which events reach the online
         # triggers, as a new feed does, but the subscription stays.
-        changes_events = params.config is not None and params.config != current
+        changes_events = params.config is not None and not _source_input_equal(
+            params.config, current
+        )
         if _makes_live(source.status, params.status, changed=changes_events):
             await self._check_can_run_bound(
                 select(Trigger.id).where(
@@ -321,10 +416,33 @@ class TriggersService(BaseWorkspaceService):
                 raise TriggerError(
                     TriggerErrorCode.INVALID, "A source's kind cannot change"
                 )
-            if moves_feed:
-                source.subscription_status = SubscriptionStatus.PENDING.value
-                source.subscription_ref = None
-            source.config = _stored_source_config(params.config)
+            if isinstance(params.config, AwsSnsManagedSourceConfig) and isinstance(
+                current, AwsSnsManagedSourceConfigRead
+            ):
+                if params.config.region != current.region:
+                    raise TriggerError(
+                        TriggerErrorCode.INVALID,
+                        "A managed SNS source's region cannot change."
+                        " Create a new event source in the target region instead.",
+                    )
+                retrying_failed = (
+                    source.provisioning_status == ProvisioningStatus.FAILED.value
+                )
+                if changes_events or retrying_failed:
+                    _require_managed_sns_enabled()
+                    if current.topic_arn is None:
+                        _require_managed_sns_region_allowed(params.config.region)
+                    source.provisioning_status = ProvisioningStatus.PENDING.value
+                    source.provisioning_error = None
+                stored = _stored_source_config(params.config)
+                if current.topic_arn is not None:
+                    stored["topic_arn"] = current.topic_arn
+                source.config = stored
+            else:
+                if moves_feed:
+                    source.subscription_status = SubscriptionStatus.PENDING.value
+                    source.subscription_ref = None
+                source.config = _stored_source_config(params.config)
         await self._commit_source()
         await self.session.refresh(source)
         return source

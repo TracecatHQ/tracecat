@@ -60,9 +60,9 @@ from tracecat.workflow.schedules.schemas import check_cron, check_schedule_spec
 
 # Commercial, GovCloud and China partitions. FIFO topics cannot deliver to
 # HTTPS endpoints, so the name allows no ".fifo" suffix.
-SNS_TOPIC_ARN_PATTERN = (
-    r"^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-\d:\d{12}:[A-Za-z0-9_-]{1,256}$"
-)
+SNS_TOPIC_ARN_PATTERN = r"^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-[0-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$"
+AWS_ACCOUNT_ID_PATTERN = r"^[0-9]{12}$"
+AWS_REGION_PATTERN = r"^[a-z]{2}(?:-[a-z]+)+-[0-9]$"
 
 TopicArn = Annotated[
     str,
@@ -71,6 +71,22 @@ TopicArn = Annotated[
     Field(
         description="ARN of the customer's SNS topic. The source accepts no other.",
         examples=["arn:aws:sns:us-east-1:123456789012:bucket-events"],
+    ),
+]
+AwsAccountId = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=AWS_ACCOUNT_ID_PATTERN),
+    Field(
+        description="12-digit AWS account ID that owns the S3 bucket.",
+        examples=["123456789012"],
+    ),
+]
+AwsRegion = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=AWS_REGION_PATTERN),
+    Field(
+        description="AWS region of the S3 bucket and managed SNS topic.",
+        examples=["us-east-1"],
     ),
 ]
 Name = Annotated[
@@ -92,13 +108,22 @@ Instruction = Annotated[
 # General purpose bucket names. Older buckets in us-east-1 may break these
 # rules; they cannot be pinned.
 _S3_BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
-_IP_ADDRESS = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
+_IP_ADDRESS = re.compile(r"[0-9]{1,3}(\.[0-9]{1,3}){3}")
 # Prefixes and suffixes S3 reserves for other resource types.
 _S3_RESERVED_PREFIXES = ("xn--", "sthree-", "amzn-s3-demo-")
 _S3_RESERVED_SUFFIXES = ("-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3")
 _S3_BUCKET_ARN = re.compile(
     r"arn:(?P<partition>aws(?:-cn|-us-gov)?):s3:::(?P<name>[^/:]+)"
 )
+
+
+def aws_partition_for_region(region: str) -> str:
+    """Return the AWS partition (`aws`, `aws-cn` or `aws-us-gov`) of a normalized region."""
+    if region.startswith("cn-"):
+        return "aws-cn"
+    if region.startswith("us-gov-"):
+        return "aws-us-gov"
+    return "aws"
 
 
 def _normalize_s3_bucket(value: str, *, topic_arn: str | None) -> str | None:
@@ -169,7 +194,85 @@ class AwsSnsSourceConfig(Schema):
         return _normalize_s3_bucket(value, topic_arn=info.data.get("topic_arn"))
 
 
-EventSourceConfig = Annotated[AwsSnsSourceConfig, Field(discriminator="kind")]
+class AwsSnsManagedSourceConfig(Schema):
+    """Events pushed by a platform-owned SNS topic provisioned for one S3 bucket.
+
+    The platform creates a standard SNS topic in ``region`` whose policy allows
+    only ``bucket`` in ``aws_account_id`` to publish. ``topic_arn`` is read-only
+    output returned in ``AwsSnsManagedSourceConfigRead`` once provisioned and is
+    never accepted from callers.
+    """
+
+    kind: Literal[EventSourceKind.AWS_SNS_MANAGED]
+    bucket: str = Field(
+        description="S3 bucket allowed to publish to the managed topic. Accepts"
+        " a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.",
+        examples=["my-bucket"],
+    )
+    aws_account_id: AwsAccountId
+    region: AwsRegion
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_bucket_arn_partition_matches_region(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        raw_bucket = data.get("bucket")
+        raw_region = data.get("region")
+        if not isinstance(raw_bucket, str) or not isinstance(raw_region, str):
+            return data
+        bucket_str = raw_bucket.strip()
+        region_str = raw_region.strip().lower()
+        if (
+            bucket_str.startswith("arn:")
+            and (arn := _S3_BUCKET_ARN.fullmatch(bucket_str)) is not None
+            and re.fullmatch(AWS_REGION_PATTERN, region_str) is not None
+            and arn.group("partition") != aws_partition_for_region(region_str)
+        ):
+            raise ValueError(
+                "The bucket ARN is in another AWS partition than the region"
+            )
+        return data
+
+    @field_validator("bucket", mode="before")
+    @classmethod
+    def _normalize_required_bucket(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        normalized = _normalize_s3_bucket(value, topic_arn=None)
+        if normalized is None:
+            raise ValueError("S3 bucket name is required")
+        return normalized
+
+    @field_validator("region", mode="before")
+    @classmethod
+    def _normalize_region(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+
+class AwsSnsManagedSourceConfigRead(AwsSnsManagedSourceConfig):
+    """Read view of a managed SNS source, including its provisioned topic ARN."""
+
+    topic_arn: TopicArn | None = Field(
+        default=None,
+        description="ARN of the platform-owned SNS topic once provisioned."
+        " Read-only; null while provisioning has not yet created the topic.",
+        examples=[
+            "arn:aws:sns:us-east-1:987654321098:tracecat-ingest-0123456789abcdef"
+        ],
+    )
+
+
+EventSourceConfig = Annotated[
+    AwsSnsSourceConfig | AwsSnsManagedSourceConfig,
+    Field(discriminator="kind"),
+]
+EventSourceConfigRead = Annotated[
+    AwsSnsSourceConfig | AwsSnsManagedSourceConfigRead,
+    Field(discriminator="kind"),
+]
 
 
 class EventSourceCreate(Schema):
@@ -192,7 +295,7 @@ class EventSourceRead(Schema):
     id: uuid.UUID
     kind: EventSourceKind
     name: str
-    config: EventSourceConfig
+    config: EventSourceConfigRead
     status: TriggerStatus
     provisioning_status: ProvisioningStatus = Field(
         default=ProvisioningStatus.READY,

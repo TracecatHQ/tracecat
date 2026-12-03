@@ -132,6 +132,19 @@ async def lock_mcp_refresh_token_users(
         )
 
 
+async def lock_trigger_config(session: AsyncSession, workspace_id: uuid.UUID) -> None:
+    """Serialize a workspace's trigger config writes until the transaction ends.
+
+    ``TriggersService`` takes it before every write that checks or changes a
+    trigger's targets or managed event source cap; workspace/organization
+    deletion and schedule action switches take it too.
+    """
+    await pg_advisory_xact_lock(
+        session,
+        derive_lock_key_from_parts("tracecat.triggers.config", str(workspace_id)),
+    )
+
+
 def derive_lock_key(workspace_id: WorkspaceID, repo_url: str) -> int:
     """Derive a stable 64-bit lock key from workspace_id and repo_url.
 
