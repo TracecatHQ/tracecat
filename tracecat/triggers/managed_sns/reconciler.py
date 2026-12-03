@@ -89,7 +89,8 @@ async def reconcile_managed_sns_batch(
     Throttling stops the run at once; the converge page is skipped.
     """
     if not config.TRACECAT__MANAGED_SNS_ENABLED:
-        return ReconcileBatchResult(ready_cursor=request.ready_after_id)
+        # No cursor, so the workflow goes back to waiting (and sleeping).
+        return ReconcileBatchResult()
     provisioner = _provisioner()
     cursor = uuid.UUID(request.ready_after_id) if request.ready_after_id else None
     await provisioner.reconcile_work_batch()

@@ -308,6 +308,15 @@ class ManagedSnsProvisioner:
             )
             if subscriptions is None:
                 # Deleted out of band: provisioning recreates the same topic.
+                # Its subscription went with it, so the row must not stay
+                # confirmed while the new one waits for confirmation.
+                await self._set_subscription_state(
+                    source,
+                    topic,
+                    SubscriptionStatus.PENDING,
+                    None,
+                    only_if_unchanged=True,
+                )
                 await self.provision_source(source.id)
                 return
             repaired = await self._repair_subscription(source, topic, subscriptions)
@@ -410,9 +419,9 @@ class ManagedSnsProvisioner:
         """Create the topic and save its ARN on the row before using it.
 
         Returns:
-            The topic, or ``None`` if the row is ``deleting`` (teardown deletes
-            the saved topic) or gone (the topic is deleted here, since nothing
-            else knows it exists).
+            The topic, or ``None`` if the row is ``deleting`` or gone. Either
+            way the topic is deleted here: teardown may already have deleted
+            this same ARN and passed the point where it would notice.
         """
         _require_region_allowed(region)
         topic_arn = await self.client.create_topic(
@@ -426,9 +435,7 @@ class ManagedSnsProvisioner:
         match await self._save_topic_arn(source, topic_arn):
             case "live":
                 return topic
-            case "deleting":
-                return None
-            case "missing":
+            case "deleting" | "missing":
                 await self._delete_orphaned_topic(source, topic)
                 return None
 
@@ -502,7 +509,11 @@ class ManagedSnsProvisioner:
             ):
                 return False
             await self._set_subscription_state(
-                source, topic, SubscriptionStatus.CONFIRMED, existing.subscription_arn
+                source,
+                topic,
+                SubscriptionStatus.CONFIRMED,
+                existing.subscription_arn,
+                only_if_unchanged=True,
             )
             return True
         # Missing or still pending: subscribe again, which also resends the
@@ -531,7 +542,7 @@ class ManagedSnsProvisioner:
     async def _delete_orphaned_topic(
         self, source: EventSource, topic: SnsTopic
     ) -> None:
-        """Delete a topic created after its row was removed, retrying transient errors."""
+        """Delete a topic created after its row was deleted or removed, retrying transient errors."""
         for attempt in range(1, ORPHAN_DELETE_ATTEMPTS + 1):
             try:
                 await self.client.delete_topic(region=topic.region, topic_arn=topic.arn)
@@ -543,7 +554,7 @@ class ManagedSnsProvisioner:
                     )
                     continue
                 _log_failure(
-                    "Failed to delete SNS topic created after its source was removed",
+                    "Failed to delete SNS topic created after its source was deleted",
                     source,
                     exc,
                     region=topic.region,
@@ -551,7 +562,7 @@ class ManagedSnsProvisioner:
                 )
                 return
             logger.info(
-                "Deleted SNS topic created after its source was removed",
+                "Deleted SNS topic created after its source was deleted",
                 source_id=str(source.id),
                 workspace_id=str(source.workspace_id),
                 topic_arn=topic.arn,

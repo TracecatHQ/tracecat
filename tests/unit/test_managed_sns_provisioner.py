@@ -59,6 +59,7 @@ from tracecat.triggers.managed_sns.policy import (
 )
 from tracecat.triggers.managed_sns.reconciler import (
     ReconcileBatchRequest,
+    ReconcileBatchResult,
     reconcile_managed_sns_batch,
     wait_for_managed_sns_work,
 )
@@ -718,10 +719,10 @@ async def test_delete_during_create_topic_saves_arn_for_teardown(
     row = await _row(session, source.id)
     assert row is not None
     assert row.provisioning_status == DELETING
-    assert row.config["topic_arn"] in fake.topics
+    assert row.config["topic_arn"] is not None
+    assert fake.topics == {}
 
     await provisioner.teardown_source(source.id)
-    assert fake.topics == {}
     assert await _row(session, source.id) is None
 
 
@@ -860,11 +861,35 @@ async def test_teardown_keeps_row_when_stale_attempt_saves_topic_arn_meanwhile(
     row = await _row(session, source.id)
     assert row is not None
     assert row.provisioning_status == DELETING
-    assert row.config["topic_arn"] in fake.topics
+    assert row.config["topic_arn"] is not None
+    assert fake.topics == {}
 
     await provisioner.teardown_source(source.id)
-    assert fake.topics == {}
     assert await _row(session, source.id) is None
+
+
+async def test_stale_attempt_recreating_the_same_topic_during_teardown_deletes_it(
+    service: TriggersService,
+    session: AsyncSession,
+    fake: FakeManagedSnsClient,
+    provisioner: ManagedSnsProvisioner,
+    new_source: NewSource,
+) -> None:
+    """The saved ARN does not change, so teardown removes the row: the stale
+    attempt must delete the topic it recreated."""
+    source = await new_source()
+    await provisioner.provision_source(source.id)
+    await service.delete_event_source(source.id)
+    stale = ManagedSnsProvisioner(fake)
+
+    async def _stale_create_lands() -> None:
+        fake.on_delete_topic = None
+        assert await stale._create_topic(source, "us-east-1") is None
+
+    fake.on_delete_topic = _stale_create_lands
+    await provisioner.teardown_source(source.id)
+    assert await _row(session, source.id) is None
+    assert fake.topics == {}
 
 
 @pytest.mark.parametrize(
@@ -979,11 +1004,19 @@ async def test_repair_resubscribes_and_recreates_a_deleted_topic(
     )
     assert len(fake.topics[topic_arn].subscriptions) == 1
 
-    # The topic was deleted: the same topic is recreated with policy and subscription.
+    # The topic was deleted while confirmed: the same topic is recreated with
+    # policy and subscription, and the row waits for the new confirmation.
+    await _set_subscription(session, source.id, confirmed_arn)
     fake.topics.clear()
     await provisioner.reconcile_ready_source(source.id)
     assert fake.topics[topic_arn].policy is not None
     assert len(fake.topics[topic_arn].subscriptions) == 1
+    row = await _row(session, source.id)
+    assert row is not None
+    assert (row.subscription_status, row.subscription_ref) == (
+        SubscriptionStatus.PENDING.value,
+        None,
+    )
 
 
 async def _set_subscription(
@@ -999,18 +1032,34 @@ async def _set_subscription(
     await session.commit()
 
 
+@pytest.mark.parametrize("listed_confirmed", [False, True])
 async def test_repair_does_not_overwrite_a_confirmation_that_lands_meanwhile(
     session: AsyncSession,
     fake: FakeManagedSnsClient,
     provisioner: ManagedSnsProvisioner,
     new_source: NewSource,
+    listed_confirmed: bool,
 ) -> None:
+    """Both repair writes (mark pending, sync a listed confirmation) are
+    compare-and-set against the row the worker loaded."""
     source = await new_source()
     await provisioner.provision_source(source.id)
     await _set_subscription(session, source.id, "arn:aws:sns:old-subscription")
     row = await _row(session, source.id)
     assert row is not None
-    fake.topics[row.config["topic_arn"]].subscriptions.clear()
+    listed = fake.topics[row.config["topic_arn"]].subscriptions
+    listed.clear()
+    if listed_confirmed:
+        endpoint = event_source_endpoint_url(
+            EventSourceKind.AWS_SNS_MANAGED, source.endpoint_token
+        )
+        listed.append(
+            SnsSubscription(
+                subscription_arn="arn:aws:sns:stale-listing",
+                protocol="https",
+                endpoint=endpoint,
+            )
+        )
 
     async def _confirm() -> None:
         # The API's ConfirmSubscription handler lands after the worker loaded
@@ -1138,8 +1187,10 @@ async def test_activities_do_nothing_when_feature_disabled(
     monkeypatch.setattr(config, "TRACECAT__MANAGED_SNS_ENABLED", False)
 
     assert await wait_for_managed_sns_work() == "disabled"
-    result = await reconcile_managed_sns_batch(ReconcileBatchRequest(periodic=True))
-    assert not result.throttled
+    request = ReconcileBatchRequest(periodic=True, ready_after_id=str(source.id))
+    result = await reconcile_managed_sns_batch(request)
+    # A cursor would make the workflow call the activity again at once.
+    assert result == ReconcileBatchResult()
     assert await _row(session, source.id) is not None
 
 
@@ -1389,6 +1440,7 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
     heartbeats first, and cannot outlast the heartbeat timeout."""
     log: list[str] = []
     sts_regions: list[str] = []
+    worst_case_seconds: list[float] = []
 
     class _FakeApi:
         async def __aenter__(self) -> _FakeApi:
@@ -1428,6 +1480,11 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
         ) -> _FakeApi:
             if service_name == "sts":
                 sts_regions.append(region_name)
+            # botocore's total_max_attempts counts every try, the first included.
+            attempts = config.retries["total_max_attempts"]
+            worst_case_seconds.append(
+                attempts * (config.connect_timeout + config.read_timeout)
+            )
             return _FakeApi()
 
     def _beat() -> None:
@@ -1470,4 +1527,5 @@ async def test_aioboto3_client_heartbeats_before_each_call_within_granted_action
     assert "heartbeat" not in log[1::2]
 
     heartbeat_timeout = managed_sns_reconciler._HEARTBEAT_TIMEOUT  # pyright: ignore[reportPrivateUsage]
+    assert set(worst_case_seconds) == {managed_sns_client.MAX_CALL_SECONDS}
     assert managed_sns_client.MAX_CALL_SECONDS < heartbeat_timeout.total_seconds() / 2

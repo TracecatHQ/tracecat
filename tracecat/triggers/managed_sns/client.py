@@ -55,14 +55,16 @@ _THROTTLING_CODES = frozenset(
 
 _CONNECT_TIMEOUT_SECONDS = 5
 _READ_TIMEOUT_SECONDS = 15
-_MAX_ATTEMPTS = 2
+_TOTAL_ATTEMPTS = 2  # The first try plus one retry.
 # Longest one call can take, before the short retry backoff. The reconciler's
 # heartbeat timeout must stay well above it.
-MAX_CALL_SECONDS = _MAX_ATTEMPTS * (_CONNECT_TIMEOUT_SECONDS + _READ_TIMEOUT_SECONDS)
+MAX_CALL_SECONDS = _TOTAL_ATTEMPTS * (_CONNECT_TIMEOUT_SECONDS + _READ_TIMEOUT_SECONDS)
 _CLIENT_CONFIG = AioConfig(
     connect_timeout=_CONNECT_TIMEOUT_SECONDS,
     read_timeout=_READ_TIMEOUT_SECONDS,
-    retries={"max_attempts": _MAX_ATTEMPTS, "mode": "standard"},
+    # botocore's ``max_attempts`` counts retries only; ``total_max_attempts``
+    # counts every try, which is what MAX_CALL_SECONDS assumes.
+    retries={"total_max_attempts": _TOTAL_ATTEMPTS, "mode": "standard"},
 )
 
 
