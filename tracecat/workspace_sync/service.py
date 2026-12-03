@@ -1084,7 +1084,9 @@ class WorkspaceSyncService(SyncMappingService):
             and SyncResourceType.TRIGGER in entitled_non_workflow_types
             and (full_workspace_export or SyncResourceType.TRIGGER in selection)
         ):
-            await TRIGGER_RESOURCE_ADAPTER.validate_export(self)
+            await TRIGGER_RESOURCE_ADAPTER.validate_export(
+                self, selection.get(SyncResourceType.TRIGGER) if selection else None
+            )
         # Resolve the workflows to project, including child workflows they call.
         workflow_closure = await self._projectable_workflow_closure(
             selection,
@@ -3297,10 +3299,10 @@ def _export_read_scopes_for_projection(
     roots = projection.manifest.resources.model_dump()
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         root = roots[adapter.spec_attr].strip("/")
-        if adapter.read_scope and any(
-            path == root or path.startswith(root + "/") for path in delete_roots
-        ):
-            scopes.add(adapter.read_scope)
+        if any(path == root or path.startswith(root + "/") for path in delete_roots):
+            if adapter.read_scope:
+                scopes.add(adapter.read_scope)
+            scopes.update(adapter.root_read_scopes)
     return scopes
 
 

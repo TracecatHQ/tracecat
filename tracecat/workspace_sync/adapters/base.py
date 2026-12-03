@@ -386,6 +386,12 @@ class ResourceAdapter(ABC):
     """Pydantic spec model the resource serializes to and from."""
     read_scope: ClassVar[str | None] = None
     """RBAC scope required to export or dry-run import this resource type."""
+    root_read_scopes: ClassVar[frozenset[str]] = frozenset()
+    """Further scopes a push needs to delete this type's root.
+
+    For types whose listing hides rows the caller cannot read, so a push from
+    that listing would delete files it never showed.
+    """
     create_scope: ClassVar[str | None] = None
     """RBAC scope required when applying an import may create this resource type."""
     update_scope: ClassVar[str | None] = None

@@ -61,6 +61,7 @@ from tracecat.workspace_sync.adapters import (
     TRIGGER_RESOURCE_ADAPTER,
 )
 from tracecat.workspace_sync.adapters.base import SyncMappingService
+from tracecat.workspace_sync.adapters.trigger import with_workflow_source_ids
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.operations.domain import durable_pull_preview
 from tracecat.workspace_sync.schemas import (
@@ -75,7 +76,10 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceSpec,
 )
 from tracecat.workspace_sync.serialization import canonical_json_text
-from tracecat.workspace_sync.service import WorkspaceSyncService
+from tracecat.workspace_sync.service import (
+    WorkspaceSyncService,
+    _export_read_scopes_for_projection,
+)
 from tracecat.workspace_sync.types import SyncMappingTarget
 from tracecat.workspace_sync.workflow import serialize_workflow_spec
 
@@ -291,6 +295,28 @@ def test_spec_validates_bindings_and_id() -> None:
                 TriggerBindingSpec(workflow="wf_a", status=TriggerStatus.OFFLINE),
             ],
         )
+
+
+def test_bindings_are_ordered_by_their_git_identity() -> None:
+    """Local UUID order differs between workspaces; the file order must not."""
+    trigger = _trigger_spec(
+        table="alerts",
+        bindings=[
+            TriggerBindingSpec(workflow="short-b"),
+            TriggerBindingSpec(agent="triage", instruction="Triage it."),
+            TriggerBindingSpec(workflow="short-a"),
+        ],
+    )
+
+    (rewritten,) = with_workflow_source_ids(
+        {trigger.id: trigger}, {"short-a": "wf_b", "short-b": "wf_a"}
+    ).values()
+
+    assert [b.target_key() for b in rewritten.bindings] == [
+        ("agent", "triage"),
+        ("workflow", "wf_a"),
+        ("workflow", "wf_b"),
+    ]
 
 
 def test_workspace_files_written_before_triggers_still_parse() -> None:
@@ -943,11 +969,36 @@ async def test_push_without_table_read_is_refused(
         )
 
 
+async def test_a_push_that_deletes_the_trigger_root_needs_table_read(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A package push owns ``triggers/`` without selecting a trigger."""
+    projection = await WorkspaceSyncService(session, svc_role).project_workspace(
+        resource_ids={SyncResourceType.TRIGGER: set()},
+        create_missing_mappings=False,
+    )
+
+    assert {"trigger:read", "table:read"} <= _export_read_scopes_for_projection(
+        projection, ["triggers"]
+    )
+    assert "table:read" not in _export_read_scopes_for_projection(projection, [])
+
+
 async def test_push_refuses_a_filter_that_no_longer_fits_its_table(
     session: AsyncSession, svc_role: Role
 ) -> None:
     """A destination pull would reject the deleted column, so the push does."""
     table = await _table(session, svc_role)
+    healthy = await TriggersService(session, svc_role).create_trigger(
+        TriggerCreate(
+            name="Any alert",
+            config=TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table.id,
+                operations=[TableTriggerOperation.INSERT],
+            ),
+        )
+    )
     await TriggersService(session, svc_role).create_trigger(
         TriggerCreate(
             name="New alerts",
@@ -970,13 +1021,21 @@ async def test_push_refuses_a_filter_that_no_longer_fits_its_table(
     projection = await TRIGGER_RESOURCE_ADAPTER.project(
         _SyncService(session=session, role=svc_role)
     )
-    assert len(projection.specs) == 1
+    assert len(projection.specs) == 2
+    sync = WorkspaceSyncService(session, svc_role)
     with pytest.raises(TracecatValidationError, match="no longer fits"):
-        await WorkspaceSyncService(session, svc_role).project_workspace(
+        await sync.project_workspace(
             resource_ids={SyncResourceType.TRIGGER: set()},
             create_missing_mappings=False,
             validate_export=True,
         )
+    # A push of only the healthy trigger is not blocked by the broken one.
+    selected = await sync.project_workspace(
+        resource_ids={SyncResourceType.TRIGGER: {healthy.id}},
+        create_missing_mappings=False,
+        validate_export=True,
+    )
+    assert [t.name for t in selected.spec.triggers.values()] == ["Any alert"]
 
 
 async def test_push_names_the_workflow_id_the_export_assigns(

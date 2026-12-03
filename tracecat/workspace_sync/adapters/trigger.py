@@ -17,7 +17,7 @@ trigger whose table is not in the commit blocks the pull.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -69,6 +69,12 @@ _WORKFLOWS = WorkflowAdapter()
 
 _SYNCED_KINDS = (TriggerKind.TABLE,)
 """Trigger kinds this adapter projects and imports."""
+_KIND_READ_SCOPES = frozenset(
+    scope
+    for scope in (get_handler(kind).read_scope for kind in _SYNCED_KINDS)
+    if scope is not None
+)
+"""Scopes the trigger service needs to show each synced kind."""
 
 _PAGE_SIZE = 100
 
@@ -95,6 +101,7 @@ class TriggerAdapter(FlatManifestAdapter):
     spec_attr = "triggers"
     model = TriggerResourceSpec
     read_scope = "trigger:read"
+    root_read_scopes = _KIND_READ_SCOPES
     create_scope = "trigger:create"
     update_scope = "trigger:update"
     required_entitlements = frozenset({Entitlement.TABLE_TRIGGERS})
@@ -127,19 +134,22 @@ class TriggerAdapter(FlatManifestAdapter):
                     operations=config.operations,
                     filter=config.filter,
                 ),
-                bindings=[
-                    _binding_spec(binding, preset_slugs)
-                    for binding in sorted(
-                        trigger.bindings,
-                        key=lambda each: (each.target_type, str(each.target_id)),
-                    )
-                ],
+                bindings=_sorted_bindings(
+                    _binding_spec(binding, preset_slugs) for binding in trigger.bindings
+                ),
             )
             resources.append(self.projected_resource(source_id, trigger.id))
         return ResourceProjection(specs=specs, resources=resources)
 
-    async def validate_export(self, workspace_service: SyncMappingService) -> None:
+    async def validate_export(
+        self,
+        workspace_service: SyncMappingService,
+        local_ids: set[uuid.UUID] | None,
+    ) -> None:
         """Refuse a push whose trigger files would be wrong. Push only.
+
+        ``local_ids`` are the triggers the push selects; ``None`` or empty
+        selects every trigger.
 
         Raises:
             ScopeDeniedError: If the workspace has synced triggers and the
@@ -162,6 +172,8 @@ class TriggerAdapter(FlatManifestAdapter):
             if (scope := get_handler(kind).read_scope) is not None:
                 check_scopes(workspace_service.role, scope)
         for trigger in await _list_triggers(_service(workspace_service)):
+            if local_ids and trigger.id not in local_ids:
+                continue
             config = cast(TableTriggerConfigRead, trigger.config)
             if config.filter_error is not None:
                 raise TracecatValidationError(
@@ -363,18 +375,25 @@ def with_workflow_source_ids(
     return {
         source_id: trigger.model_copy(
             update={
-                "bindings": [
+                "bindings": _sorted_bindings(
                     binding.model_copy(
                         update={"workflow": source_ids[binding.workflow]}
                     )
                     if binding.workflow is not None and binding.workflow in source_ids
                     else binding
                     for binding in trigger.bindings
-                ]
+                )
             }
         )
         for source_id, trigger in triggers.items()
     }
+
+
+def _sorted_bindings(
+    bindings: Iterable[TriggerBindingSpec],
+) -> list[TriggerBindingSpec]:
+    """Order bindings by their Git identity, the same in every workspace."""
+    return sorted(bindings, key=lambda binding: binding.target_key())
 
 
 def _trigger_update(
