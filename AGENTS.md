@@ -128,8 +128,10 @@ operations meant to run dynamically inside a workflow or by a preset agent,
 such as creating a case, updating a row, or running a search.
 
 - Static configuration that users set up once and then reference (for
-  example case types or response actions) is configured through the UI, MCP
-  tools, and REST API only. Do not add UDFs for it unless asked.
+  example case types or response actions) is created and edited through the
+  UI, MCP tools, and REST API only. Do not add create, update, or delete UDFs
+  for it. Read-only UDFs (list, get) are fine when workflows or agents need to
+  look the configuration up.
 - If unsure whether a feature is runtime or static, say which surfaces you
   plan to add during planning instead of adding UDFs by default.
 
