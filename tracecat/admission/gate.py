@@ -201,25 +201,11 @@ async def _try_admit(
     resource: ConcurrencyResource,
     lease_id: str,
     units: int,
+    limit: int,
     deadline: datetime,
     waiter: Waiter | None,
     dequeue_waiter: bool = False,
-) -> tuple[Admitted | Busy | Unenforced | Deferred | _Unlimited, Lease | None]:
-    try:
-        limit = await resolve_limit(org_id, resource)
-    except LimitUnavailableError as e:
-        return Deferred(reason=NotAdmittedReason.LIMIT_UNAVAILABLE, error=e), None
-    if limit is None:
-        return _Unlimited(), None
-    if limit <= 0:
-        # Tier APIs don't validate this yet. Never wait forever on a bad value.
-        logger.error(
-            "concurrency.invalid_limit",
-            org_id=str(org_id),
-            resource=resource.value,
-            limit=limit,
-        )
-        return _Unlimited(), None
+) -> tuple[Admitted | Busy | Unenforced | Deferred, Lease | None]:
     units = min(units, limit)
     store: LeaseStore | None = None
     try:
@@ -314,21 +300,46 @@ async def acquire(
         _fail_open(org_id=org_id, resource=resource, reason="breaker_open")
         return None
 
-    give_up_at = time.monotonic() + FAIL_OPEN_AFTER_SECONDS
+    give_up_at: float | None = None
     backoff = RETRY_BACKOFF_SECONDS
     # An attempt whose Redis reply was lost may hold the lease; release it on
     # any way out that doesn't keep it.
     lease_uncertain = False
     while True:
-        admission, lease = await _try_admit(
-            org_id=org_id,
-            resource=resource,
-            lease_id=lease_id,
-            units=max(1, units),
-            deadline=deadline,
-            waiter=waiter,
-            dequeue_waiter=dequeue_waiter,
-        )
+        try:
+            limit = await resolve_limit(org_id, resource)
+        except LimitUnavailableError as e:
+            admission: Admitted | Busy | Unenforced | Deferred | _Unlimited = Deferred(
+                reason=NotAdmittedReason.LIMIT_UNAVAILABLE, error=e
+            )
+            lease: Lease | None = None
+        else:
+            if limit is None:
+                admission, lease = _Unlimited(), None
+            elif limit <= 0:
+                # Tier APIs don't validate this yet. Never wait forever on a bad value.
+                logger.error(
+                    "concurrency.invalid_limit",
+                    org_id=str(org_id),
+                    resource=resource.value,
+                    limit=limit,
+                )
+                admission, lease = _Unlimited(), None
+            else:
+                # Start the Redis fail-open budget after the limit lookup returns,
+                # so a slow cold-pod DB read never consumes Redis retries.
+                if give_up_at is None:
+                    give_up_at = time.monotonic() + FAIL_OPEN_AFTER_SECONDS
+                admission, lease = await _try_admit(
+                    org_id=org_id,
+                    resource=resource,
+                    lease_id=lease_id,
+                    units=max(1, units),
+                    limit=limit,
+                    deadline=deadline,
+                    waiter=waiter,
+                    dequeue_waiter=dequeue_waiter,
+                )
         match admission:
             case _Unlimited():
                 return None
@@ -383,7 +394,7 @@ async def acquire(
                 )
             case Unenforced(error=error):
                 lease_uncertain = True
-                if time.monotonic() + backoff >= give_up_at:
+                if give_up_at is not None and time.monotonic() + backoff >= give_up_at:
                     # Redis is shared by every org: skip it for a while.
                     _breaker_open_until = time.monotonic() + BREAKER_SECONDS
                     # The acquire may have run with its reply lost.
