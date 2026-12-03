@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from hashlib import sha256
 from typing import Any, Literal
 from uuid import UUID
 
 import orjson
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from tracecat_registry import RegistrySecretType
 
 from tracecat.registry.actions.schemas import (
@@ -137,6 +138,20 @@ class RegistryVersionManifest(BaseModel):
             action.to_action_create(repository_id=repository_id, origin=origin)
             for action in self.actions.values()
         ]
+
+
+def parse_registry_manifest_json(manifest_json: str) -> RegistryVersionManifest:
+    """Validate a registry version manifest from its JSONB text.
+
+    Pydantic's JSON parser caps nesting depth, which JSONB does not, so text it
+    rejects is validated again from ``json.loads`` (the driver's former path).
+    Real validation errors raise from there. ``orjson`` is not used because it
+    turns integers beyond 64 bits into floats.
+    """
+    try:
+        return RegistryVersionManifest.model_validate_json(manifest_json)
+    except ValidationError:
+        return RegistryVersionManifest.model_validate(json.loads(manifest_json))
 
 
 def registry_manifest_fingerprint(manifest: RegistryVersionManifest) -> str:

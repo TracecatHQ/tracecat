@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -83,7 +82,10 @@ from tracecat.registry.loaders import (
 )
 from tracecat.registry.repository import Repository
 from tracecat.registry.sync.service import RegistrySyncService
-from tracecat.registry.versions.schemas import RegistryVersionManifest
+from tracecat.registry.versions.schemas import (
+    RegistryVersionManifest,
+    parse_registry_manifest_json,
+)
 from tracecat.secrets.enums import SecretType
 from tracecat.secrets.schemas import SecretDefinition
 from tracecat.service import BaseOrgService
@@ -106,20 +108,6 @@ ORG_MANIFEST_CACHE_MAX_JSON_BYTES = 16 * 1024 * 1024
 class _CachedOrgManifest:
     manifest: RegistryVersionManifest
     json_size: int
-
-
-def _parse_manifest(manifest_json: str) -> RegistryVersionManifest:
-    """Validate a registry version manifest from its JSONB text.
-
-    Pydantic's JSON parser caps nesting depth, which JSONB does not, so text it
-    rejects is validated again from ``json.loads`` (the driver's former path).
-    Real validation errors raise from there. orjson is not used because it
-    turns integers beyond 64 bits into floats.
-    """
-    try:
-        return RegistryVersionManifest.model_validate_json(manifest_json)
-    except ValidationError:
-        return RegistryVersionManifest.model_validate(json.loads(manifest_json))
 
 
 _platform_manifests: LRUCache[uuid.UUID, RegistryVersionManifest] = LRUCache(
@@ -1121,7 +1109,7 @@ class RegistryActionsService(BaseOrgService):
         manifest_rows = typing_cast(list[_VersionManifestRow], result.all())
         parsed_manifests = await asyncio.gather(
             *(
-                asyncio.to_thread(_parse_manifest, row.manifest_json)
+                asyncio.to_thread(parse_registry_manifest_json, row.manifest_json)
                 for row in manifest_rows
             )
         )
