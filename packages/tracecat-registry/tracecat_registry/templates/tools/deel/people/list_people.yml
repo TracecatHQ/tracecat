@@ -55,12 +55,12 @@ definition:
         Employee's current band placement. Allowed values: ABOVE, WITHIN, BELOW.
       default: null
     comparative_ratios_from:
-      type: str | None
+      type: float | None
       description: >-
         Employee's minimum band placement.
       default: null
     comparative_ratios_to:
-      type: str | None
+      type: float | None
       description: >-
         Employee's maximum band placement.
       default: null
