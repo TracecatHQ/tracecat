@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -625,7 +626,14 @@ async def test_list_activity_rejects_bad_cursors(
     future = cursor_at(datetime.fromisoformat("9999-12-31T23:59:59.5+00:00"))
     ancient = cursor_at(datetime.fromisoformat("0001-01-01T00:00:00.5+05:00"))
     pages_read = fake_executions.pages_read
-    for cursor in ("not-a-cursor", other_page.next_cursor, future):
+    # Stored events are referenced by public ID, not the shared sequence.
+    assert "surrogate" not in base64.urlsafe_b64decode(other_page.next_cursor).decode()
+    unknown_event = _encode_cursor(
+        wf_id,
+        _ActivityPosition(created_at=now, is_event=True, event_id=1, run_id=""),
+        event_id=uuid.uuid4(),
+    )
+    for cursor in ("not-a-cursor", other_page.next_cursor, future, unknown_event):
         with pytest.raises(PaginationError):
             await service.list_activity(wf_id, PageParams(cursor=cursor))
     # A cursor the sliding window has passed ends the feed.
