@@ -13,7 +13,7 @@ import uuid
 import weakref
 from collections.abc import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.orm import SessionTransaction
 
 from tracecat.agent.session.types import is_session_owner
@@ -250,14 +250,23 @@ class ChangeSetService(BaseWorkspaceService):
                 )
             )
             names.update(dict(rows.tuples().all()))
+        # Workspace and organization service accounts need their own read
+        # scope, matching the service accounts API.
+        readable_accounts: list[ColumnElement[bool]] = []
+        if self._can_read("workspace:service_account:read"):
+            readable_accounts.append(ServiceAccount.workspace_id == self.workspace_id)
+        if self._can_read("org:service_account:read"):
+            readable_accounts.append(
+                and_(
+                    ServiceAccount.organization_id == self.role.organization_id,
+                    ServiceAccount.workspace_id.is_(None),
+                )
+            )
         account_ids = ids.get(ChangeActorType.SERVICE_ACCOUNT)
-        if account_ids and self._can_read(
-            "workspace:service_account:read", "org:service_account:read"
-        ):
+        if account_ids and readable_accounts:
             rows = await self.session.execute(
                 select(ServiceAccount.id, ServiceAccount.name).where(
-                    ServiceAccount.organization_id == self.role.organization_id,
-                    ServiceAccount.id.in_(account_ids),
+                    ServiceAccount.id.in_(account_ids), or_(*readable_accounts)
                 )
             )
             names.update(dict(rows.tuples().all()))
