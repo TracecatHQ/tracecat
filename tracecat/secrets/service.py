@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Protocol, TypeGuard
+from typing import Protocol, TypeGuard, overload
 
 from cryptography.fernet import InvalidToken
 from pydantic import SecretStr, ValidationError
@@ -159,7 +159,17 @@ class SecretsService(BaseOrgService):
             }
         )
 
-    def _base_secret_update_audit_details(
+    @overload
+    def _secret_update_audit_details(
+        self, secret: Secret, params: SecretUpdate
+    ) -> AuditEventDetails: ...
+
+    @overload
+    def _secret_update_audit_details(
+        self, secret: OrganizationSecret, params: SecretUpdate
+    ) -> AuditEventDetails: ...
+
+    def _secret_update_audit_details(
         self, secret: BaseSecret, params: SecretUpdate
     ) -> AuditEventDetails:
         key_names = (
@@ -175,33 +185,21 @@ class SecretsService(BaseOrgService):
             }
         )
 
-    def _base_secret_delete_audit_details(
-        self, secret: BaseSecret
-    ) -> AuditEventDetails:
+    @overload
+    def _secret_delete_audit_details(self, secret: Secret) -> AuditEventDetails: ...
+
+    @overload
+    def _secret_delete_audit_details(
+        self, secret: OrganizationSecret
+    ) -> AuditEventDetails: ...
+
+    def _secret_delete_audit_details(self, secret: BaseSecret) -> AuditEventDetails:
         return AuditEventDetails(
             data={
                 "secret_name": secret.name,
                 "key_names": self.secret_key_names(secret),
             }
         )
-
-    def _secret_update_audit_details(
-        self, secret: Secret, params: SecretUpdate
-    ) -> AuditEventDetails:
-        return self._base_secret_update_audit_details(secret, params)
-
-    def _secret_delete_audit_details(self, secret: Secret) -> AuditEventDetails:
-        return self._base_secret_delete_audit_details(secret)
-
-    def _org_secret_update_audit_details(
-        self, secret: OrganizationSecret, params: SecretUpdate
-    ) -> AuditEventDetails:
-        return self._base_secret_update_audit_details(secret, params)
-
-    def _org_secret_delete_audit_details(
-        self, org_secret: OrganizationSecret
-    ) -> AuditEventDetails:
-        return self._base_secret_delete_audit_details(org_secret)
 
     # === Base secrets ===
 
@@ -642,7 +640,7 @@ class SecretsService(BaseOrgService):
     @audit_log(
         resource_type="organization_secret",
         action="update",
-        attempt_metadata=_org_secret_update_audit_details,
+        attempt_metadata=_secret_update_audit_details,
     )
     async def _update_org_secret(
         self, secret: OrganizationSecret, params: SecretUpdate
@@ -657,11 +655,11 @@ class SecretsService(BaseOrgService):
     @audit_log(
         resource_type="organization_secret",
         action="delete",
-        attempt_metadata=_org_secret_delete_audit_details,
+        attempt_metadata=_secret_delete_audit_details,
     )
-    async def _delete_org_secret(self, org_secret: OrganizationSecret) -> None:
+    async def _delete_org_secret(self, secret: OrganizationSecret) -> None:
         """Delete an organization secret for callers with their own access gate."""
-        await self._delete_secret(org_secret)
+        await self._delete_secret(secret)
 
     @require_scope(*REGISTRY_SSH_KEY_SCOPES, require_all=False)
     async def get_ssh_key(
