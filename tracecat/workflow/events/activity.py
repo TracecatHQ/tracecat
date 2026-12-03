@@ -82,7 +82,7 @@ class WorkflowActivityService(BaseWorkspaceService):
             )
             runs.extend(_run_started_activity(item) for item in page.items)
             if not page.has_more or page.next_cursor is None:
-                return runs[:MAX_ACTIVITY_ITEMS], False
+                return runs[:MAX_ACTIVITY_ITEMS], len(runs) > MAX_ACTIVITY_ITEMS
             cursor = page.next_cursor
         return runs[:MAX_ACTIVITY_ITEMS], True
 
