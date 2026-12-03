@@ -9783,8 +9783,9 @@ async def list_case_events(
     where known ``wf_id``, ``wf_title`` (null without ``workflow:read``),
     ``wf_exec_id`` (the run the change was made via, or for an agent the run
     that started its session), ``agent_preset_id``,
-    ``agent_preset_version_id`` and ``tool_call_id``. For an agent,
-    ``actor_id`` is its session. Needs ``case:read``.
+    ``agent_preset_version_id`` and ``tool_call_id``. ``actor_id`` is the
+    user, the service account, or for a Tracecat agent its session. It is
+    omitted for ``system`` and for MCP clients, which have no session. Needs ``case:read``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``
     (array of user objects referenced by events, including user actors and

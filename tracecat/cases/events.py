@@ -122,13 +122,19 @@ class CaseEventsService(BaseWorkspaceService):
                 }
             )
             user_ids.update(_referenced_user_ids(evt))
+            if actor.actor_type == ChangeActorType.USER and actor.actor_id:
+                user_ids.add(actor.actor_id)
             if actor.on_behalf_of_user_id is not None:
                 user_ids.add(actor.on_behalf_of_user_id)
             events.append(evt)
         # Same query as auth.users.search_users, which can't be imported here
         # without a cycle (auth.users -> organization -> cases.service).
-        users = await self.session.scalars(
-            select(User).where(User.__table__.c.id.in_(user_ids))
+        users = (
+            await self.session.scalars(
+                select(User).where(User.__table__.c.id.in_(user_ids))
+            )
+            if user_ids
+            else []
         )
         return CaseEventsWithUsers(
             events=events,
