@@ -55,6 +55,10 @@ import {
   STATUSES,
   VERDICTS,
 } from "@/components/cases/case-categories"
+import {
+  AutomationActorName,
+  type FeedActor,
+} from "@/components/cases/case-event-actor"
 import { UserHoverCard } from "@/components/cases/case-panel-common"
 import { InlineDotSeparator } from "@/components/separator"
 import {
@@ -63,7 +67,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import type { User } from "@/lib/auth"
+import { User } from "@/lib/auth"
 import { caseHref } from "@/lib/cases/urls"
 import { cn, formatFileSize } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -89,7 +93,10 @@ export function EventIcon({
   )
 }
 
-export function EventActor({ user }: { user: User }) {
+export function EventActor({ user }: { user: FeedActor }) {
+  if (!(user instanceof User)) {
+    return <AutomationActorName actor={user} />
+  }
   return (
     <UserHoverCard user={user}>
       <span className="inline-block cursor-pointer font-medium hover:underline">
@@ -105,7 +112,7 @@ export function AssigneeChangedEvent({
   userMap,
 }: {
   event: AssigneeChangedEventRead
-  actor: User
+  actor: FeedActor
   userMap: Record<string, User>
 }) {
   const assigneeId = event.new
@@ -145,7 +152,7 @@ export function StatusChangedEvent({
   actor,
 }: {
   event: StatusChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   if (event.old === event.new) {
     return null
@@ -169,7 +176,7 @@ export function PriorityChangedEvent({
   actor,
 }: {
   event: PriorityChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   if (event.old === event.new) {
     return null
@@ -193,7 +200,7 @@ export function SeverityChangedEvent({
   actor,
 }: {
   event: SeverityChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   if (event.old === event.new) {
     return null
@@ -218,7 +225,7 @@ export function VerdictChangedEvent({
   actor,
 }: {
   event: VerdictChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   if (event.old === event.new) {
     return null
@@ -257,7 +264,7 @@ export function CaseReopenedEvent({
   actor,
 }: {
   event: ReopenedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   const newStatus = STATUSES[event.new]
   return (
@@ -275,7 +282,7 @@ export function CaseViewedEvent({
   actor,
 }: {
   event: CaseEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -292,7 +299,7 @@ export function CaseClosedEvent({
   actor,
 }: {
   event: ClosedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   const newStatus = STATUSES[event.new]
   return (
@@ -310,7 +317,7 @@ export function CaseUpdatedEvent({
   actor,
 }: {
   event: UpdatedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   switch (event.field) {
     case "summary":
@@ -349,7 +356,7 @@ export function FieldsChangedEvent({
   caseFieldDisplayNameById,
 }: {
   event: FieldChangedEventRead
-  actor: User
+  actor: FeedActor
   caseFieldDisplayNameById: ReadonlyMap<string, string>
 }) {
   return (
@@ -394,7 +401,7 @@ export function AttachmentCreatedEvent({
   actor,
 }: {
   event: AttachmentCreatedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -426,7 +433,7 @@ export function AttachmentDeletedEvent({
   actor,
 }: {
   event: AttachmentDeletedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -444,7 +451,7 @@ export function PayloadChangedEvent({
   actor,
 }: {
   event: PayloadChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -461,7 +468,7 @@ export function CommentCreatedEvent({
   actor,
 }: {
   event: CommentCreatedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -478,7 +485,7 @@ export function CommentReplyCreatedEvent({
   actor,
 }: {
   event: CommentReplyCreatedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -495,7 +502,7 @@ export function CommentUpdatedEvent({
   actor,
 }: {
   event: CommentUpdatedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -512,7 +519,7 @@ export function CommentReplyUpdatedEvent({
   actor,
 }: {
   event: CommentReplyUpdatedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -530,7 +537,7 @@ export function CommentDeletedEvent({
   userMap,
 }: {
   event: CommentDeletedEventRead
-  actor: User
+  actor: FeedActor
   userMap: Record<string, User>
 }) {
   const author = event.author_id ? userMap[event.author_id] : undefined
@@ -556,7 +563,7 @@ export function CommentReplyDeletedEvent({
   userMap,
 }: {
   event: CommentReplyDeletedEventRead
-  actor: User
+  actor: FeedActor
   userMap: Record<string, User>
 }) {
   const author = event.author_id ? userMap[event.author_id] : undefined
@@ -583,7 +590,7 @@ export function TaskCreatedEvent({
   actor,
 }: {
   event: TaskCreatedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -601,7 +608,7 @@ export function TaskDeletedEvent({
   actor,
 }: {
   event: TaskDeletedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -634,7 +641,7 @@ export function TaskStatusChangedEvent({
   actor,
 }: {
   event: TaskStatusChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   if (event.old === event.new) return null
   const oldStatus = TASK_STATUS_LABELS[event.old]
@@ -659,7 +666,7 @@ export function TaskAssigneeChangedEvent({
   userMap,
 }: {
   event: TaskAssigneeChangedEventRead
-  actor: User
+  actor: FeedActor
   userMap: Record<string, User>
 }) {
   const oldAssignee = event.old ? userMap[event.old] : null
@@ -692,7 +699,7 @@ export function TaskPriorityChangedEvent({
   actor,
 }: {
   event: TaskPriorityChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   if (event.old === event.new) return null
   const oldPriority = PRIORITIES[event.old]
@@ -716,7 +723,7 @@ export function DropdownValueChangedEvent({
   actor,
 }: {
   event: DropdownValueChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   const oldLabel = event.old_option_label
   const newLabel = event.new_option_label
@@ -760,7 +767,7 @@ export function TaskWorkflowChangedEvent({
   actor,
 }: {
   event: TaskWorkflowChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   if (event.old === event.new) return null
   const hasOld = !!event.old
@@ -869,7 +876,7 @@ export function ParentChangedEvent({
   actor,
 }: {
   event: ParentChangedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -886,7 +893,7 @@ export function SubCasesAddedEvent({
   actor,
 }: {
   event: SubCasesAddedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -905,7 +912,7 @@ export function SubCasesRemovedEvent({
   actor,
 }: {
   event: SubCasesRemovedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -924,7 +931,7 @@ export function TagAddedEvent({
   actor,
 }: {
   event: TagAddedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">
@@ -942,7 +949,7 @@ export function TagRemovedEvent({
   actor,
 }: {
   event: TagRemovedEventRead
-  actor: User
+  actor: FeedActor
 }) {
   return (
     <div className="flex items-center space-x-2 text-xs">

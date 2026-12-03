@@ -17306,6 +17306,19 @@ export const $ChangeSetRead = {
       description:
         "What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.",
     },
+    actor_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Name",
+      description:
+        "Current display name of an agent (preset or session title), workflow or API key actor. Looked up when read, so it follows renames; null for people and for deleted actors.",
+    },
     actor_id: {
       anyOf: [
         {

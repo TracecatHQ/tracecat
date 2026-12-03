@@ -192,9 +192,13 @@ async def test_case_changes_record_their_actor(
     assert workflow_actor["wf_exec_id"] == wf_exec_id
     # Trigger-started, so no person stands behind it despite Alice's role.
     assert "on_behalf_of_user_id" not in workflow_actor
+    # No workflow row exists for this made-up run, so there is no name.
+    assert "actor_name" not in workflow_actor
 
     agent_actor = actors[3][1]
     assert agent_actor["actor_id"] == str(agent_session.id)
+    # Looked up when read: the agent's preset name.
+    assert agent_actor["actor_name"] == "Triage"
     assert agent_actor["on_behalf_of_user_id"] == str(alice.id)
     assert agent_actor["agent_preset_id"] == str(preset.id)
     assert agent_actor["tool_call_id"] == "toolu_1"

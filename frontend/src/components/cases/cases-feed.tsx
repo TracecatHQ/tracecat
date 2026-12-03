@@ -4,9 +4,9 @@ import { AlertCircle, Clock, Link2, PlusIcon, Unlink2 } from "lucide-react"
 import { useMemo } from "react"
 import type { CaseEventRead, CaseFieldRead } from "@/client"
 import {
-  CaseEventActorSource,
-  getCaseEventPerson,
-} from "@/components/cases/case-event-actor-source"
+  getFeedActor,
+  getOnBehalfOf,
+} from "@/components/cases/case-event-actor"
 import {
   AssigneeChangedEvent,
   AttachmentCreatedEvent,
@@ -103,7 +103,8 @@ function CaseFeedEvent({
   users: Record<string, User>
   caseFieldDisplayNameById: ReadonlyMap<string, string>
 }) {
-  const actor = getCaseEventPerson(event, users)
+  const actor = getFeedActor(event, users)
+  const onBehalfOf = actor instanceof User ? null : getOnBehalfOf(event, users)
 
   return (
     <div className="relative">
@@ -289,7 +290,11 @@ function CaseFeedEvent({
         <InlineDotSeparator />
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
           <CreatedAtTimestamp createdAt={event.created_at} />
-          <CaseEventActorSource event={event} />
+          {onBehalfOf && (
+            <span>
+              for <EventActor user={onBehalfOf} />
+            </span>
+          )}
         </div>
       </div>
     </div>
