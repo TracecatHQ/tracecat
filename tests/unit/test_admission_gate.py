@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -598,6 +600,267 @@ async def test_a_stalled_shared_read_is_bounded(
 
         service.get_effective_limits = AsyncMock(return_value=_effective(4))
         assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+
+
+@contextmanager
+def _patch_tier_read(
+    get_effective_limits: Any,
+    *,
+    session_enter: Any = None,
+) -> Iterator[tuple[MagicMock, MagicMock, MagicMock]]:
+    """Patch ``limits`` DB session and ``TierService.get_effective_limits``."""
+    session_cm = MagicMock()
+    session_cm.__aenter__ = AsyncMock(
+        side_effect=session_enter,
+        return_value=MagicMock(),
+    )
+    session_cm.__aexit__ = AsyncMock(return_value=None)
+    service = MagicMock()
+    service.get_effective_limits = get_effective_limits
+    with (
+        patch.object(
+            limits,
+            "get_async_session_tenant_context_manager",
+            return_value=session_cm,
+        ) as session_factory,
+        patch.object(limits, "TierService", return_value=service),
+    ):
+        yield session_factory, session_cm, service
+
+
+@pytest.mark.anyio
+async def test_cold_cache_slow_read_admits_concurrent_callers_with_one_db_read() -> (
+    None
+):
+    """On a cold pod, a >1 s first read admits every concurrent caller on one DB read."""
+
+    async def slow_read(org_id: uuid.UUID) -> EffectiveLimits:
+        assert org_id == ORG_ID
+        await asyncio.sleep(1.2)
+        return _effective(4)
+
+    read = AsyncMock(side_effect=slow_read)
+    store = _store(Admitted(in_use=1, limit=4))
+    with (
+        _patch_tier_read(read) as (session_factory, _, _),
+        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+    ):
+        leases = await asyncio.gather(
+            *(
+                gate.acquire(
+                    org_id=ORG_ID,
+                    resource=ACTIONS,
+                    lease_id=f"run:{i}:1",
+                    units=1,
+                    deadline=_deadline(),
+                )
+                for i in range(8)
+            )
+        )
+
+    assert all(lease is not None for lease in leases)
+    session_factory.assert_called_once_with(organization_id=ORG_ID)
+    read.assert_awaited_once_with(ORG_ID)
+
+
+@pytest.mark.anyio
+async def test_cold_cache_failing_read_defers_admission() -> None:
+    """A cold-pod database failure still defers instead of failing open."""
+    create = AsyncMock()
+    with (
+        _patch_tier_read(AsyncMock(side_effect=RuntimeError("db down"))),
+        patch.object(gate.LeaseStore, "create", new=create),
+        pytest.raises(NotAdmittedError) as exc_info,
+    ):
+        await _admit()
+
+    assert exc_info.value.reason is NotAdmittedReason.LIMIT_UNAVAILABLE
+    assert (exc_info.value.in_use, exc_info.value.limit) == (-1, -1)
+    create.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_cold_cache_stalled_read_defers_at_read_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hung cold-pod read still defers once it hits READ_TIMEOUT_SECONDS."""
+    monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 0.05)
+    hang = asyncio.Event()
+
+    async def hung_read(org_id: uuid.UUID) -> EffectiveLimits:
+        del org_id
+        await hang.wait()
+        return _effective(4)
+
+    create = AsyncMock()
+    with (
+        _patch_tier_read(hung_read) as (_, session_cm, _),
+        patch.object(gate.LeaseStore, "create", new=create),
+        pytest.raises(NotAdmittedError) as exc_info,
+    ):
+        await _admit()
+
+    assert exc_info.value.reason is NotAdmittedReason.LIMIT_UNAVAILABLE
+    assert ORG_ID not in limits._in_flight
+    session_cm.__aexit__.assert_awaited_once()
+    create.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_warm_cache_slow_read_serves_stale_after_lookup_timeout(
+    clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a usable stale value exists, callers still time out at LOOKUP_TIMEOUT_SECONDS."""
+    monkeypatch.setattr(limits, "LOOKUP_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 5.0)
+    limits._cache[ORG_ID] = limits._CachedLimits(
+        limits=_effective(4), fetched_at=clock.now - 45
+    )
+    release = asyncio.Event()
+
+    async def slow_refresh(org_id: uuid.UUID) -> EffectiveLimits:
+        del org_id
+        await release.wait()
+        return _effective(2)
+
+    read = AsyncMock(side_effect=slow_refresh)
+    with _patch_tier_read(read), patch.object(limits, "logger") as log:
+        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+        assert log.warning.call_count == 1
+        assert log.warning.call_args.args[0] == "concurrency.stale_limit"
+        # Returned on LOOKUP_TIMEOUT_SECONDS while the shared refresh kept running.
+        in_flight = limits._in_flight[ORG_ID]
+        assert not in_flight.done()
+        release.set()
+        await in_flight
+        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 2
+
+    read.assert_awaited_once_with(ORG_ID)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("age_seconds", [59.98, 65.0], ids=["stale-tail", "past-stale"])
+async def test_cache_without_usable_fallback_waits_for_fresh_read(
+    clock: FakeClock, monkeypatch: pytest.MonkeyPatch, age_seconds: float
+) -> None:
+    """Without a stale value that survives LOOKUP_TIMEOUT_SECONDS, callers wait for DB."""
+    monkeypatch.setattr(limits, "LOOKUP_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 5.0)
+    limits._cache[ORG_ID] = limits._CachedLimits(
+        limits=_effective(4), fetched_at=clock.now - age_seconds
+    )
+
+    async def slow_refresh(org_id: uuid.UUID) -> EffectiveLimits:
+        del org_id
+        await asyncio.sleep(0.12)
+        return _effective(2)
+
+    with _patch_tier_read(AsyncMock(side_effect=slow_refresh)) as (_, _, service):
+        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 2
+
+        # Once past two TTLs, a read failure still defers and never serves stale.
+        clock.now += 65
+        service.get_effective_limits = AsyncMock(side_effect=RuntimeError("db down"))
+        with pytest.raises(LimitUnavailableError):
+            await limits.resolve_limit(ORG_ID, ACTIONS)
+
+
+@pytest.mark.anyio
+async def test_slow_cold_limit_read_preserves_redis_retry_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cold DB read longer than FAIL_OPEN_AFTER_SECONDS must not eat Redis retries."""
+    monkeypatch.setattr(gate, "FAIL_OPEN_AFTER_SECONDS", 0.2)
+    monkeypatch.setattr(gate, "RETRY_BACKOFF_SECONDS", 0.01)
+
+    async def slow_read(org_id: uuid.UUID) -> EffectiveLimits:
+        del org_id
+        await asyncio.sleep(0.25)
+        return _effective(5)
+
+    store = _store(Admitted(in_use=1, limit=5))
+    store.try_acquire = AsyncMock(
+        side_effect=[RedisConnectionError("transient"), Admitted(in_use=1, limit=5)]
+    )
+    store.pool_exhausted = MagicMock(return_value=False)
+
+    with (
+        _patch_tier_read(AsyncMock(side_effect=slow_read)),
+        patch.object(gate.LeaseStore, "create", new=AsyncMock(return_value=store)),
+    ):
+        lease = await _admit()
+
+    assert lease is not None
+    assert store.try_acquire.await_count == 2
+    assert gate._breaker_open_until == 0.0
+
+
+@pytest.mark.anyio
+async def test_limits_read_logs_duration_once_per_database_read(
+    clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Duration is logged once per actual DB read, covering ok, error, and timeout."""
+    release = asyncio.Event()
+
+    async def slow_enter() -> MagicMock:
+        clock.now += 0.4
+        return MagicMock()
+
+    async def slow_read(org_id: uuid.UUID) -> EffectiveLimits:
+        del org_id
+        await release.wait()
+        clock.now += 2.1
+        return _effective(4)
+
+    with (
+        _patch_tier_read(
+            AsyncMock(side_effect=slow_read), session_enter=slow_enter
+        ) as (_, session_cm, service),
+        patch.object(limits, "logger") as log,
+    ):
+        waiters = [
+            asyncio.create_task(limits.resolve_limit(ORG_ID, ACTIONS)) for _ in range(5)
+        ]
+        await asyncio.sleep(0)
+        release.set()
+        assert await asyncio.gather(*waiters) == [4] * 5
+
+        log.info.assert_called_once()
+        assert log.info.call_args.args[0] == "concurrency.limits_read"
+        fields = log.info.call_args.kwargs
+        assert fields["org_id"] == str(ORG_ID)
+        assert fields["cold"] is True
+        assert fields["outcome"] == "ok"
+        assert fields["session_seconds"] == pytest.approx(0.4)
+        assert fields["duration_seconds"] == pytest.approx(2.5)
+
+        # Warm failing read logs once with cold=False and outcome="error".
+        clock.now += 35
+        service.get_effective_limits = AsyncMock(side_effect=RuntimeError("db down"))
+        assert await limits.resolve_limit(ORG_ID, ACTIONS) == 4
+        assert log.info.call_count == 2
+        fail_fields = log.info.call_args.kwargs
+        assert fail_fields["cold"] is False
+        assert fail_fields["outcome"] == "error"
+        assert fail_fields["session_seconds"] == pytest.approx(0.4)
+        assert fail_fields["duration_seconds"] == pytest.approx(0.4)
+
+        # Session checkout timeout logs outcome="timeout" and session_seconds=None.
+        monkeypatch.setattr(limits, "READ_TIMEOUT_SECONDS", 0.05)
+        limits.clear_limits_cache()
+
+        async def hung_enter() -> MagicMock:
+            await asyncio.Event().wait()
+            return MagicMock()
+
+        session_cm.__aenter__ = AsyncMock(side_effect=hung_enter)
+        with pytest.raises(LimitUnavailableError):
+            await limits.resolve_limit(ORG_ID, ACTIONS)
+        assert log.info.call_count == 3
+        timeout_fields = log.info.call_args.kwargs
+        assert timeout_fields["cold"] is True
+        assert timeout_fields["outcome"] == "timeout"
+        assert timeout_fields["session_seconds"] is None
 
 
 def test_pool_check_never_raises_on_an_unexpected_pool() -> None:
