@@ -8,10 +8,10 @@ icon: "lock"
 
 ## Overview
 
-Object storage triggers start a workflow or an agent when an object is created in an S3 bucket. S3 publishes each event to an SNS topic in your AWS account, and the topic delivers it to a Tracecat HTTPS endpoint. Tracecat stores one event per object, then starts the triggers bound to it.
+Object storage triggers start a workflow or an agent when an object is created in an S3 bucket. S3 publishes each event to an SNS topic, and the topic delivers it to a Tracecat HTTPS endpoint. The topic is either one Tracecat creates and owns, or your own in your AWS account. Tracecat stores one event per object, then starts the triggers bound to it.
 
 ```
-S3 bucket ──event notification──► your SNS topic ──HTTPS──► Tracecat endpoint
+S3 bucket ──event notification──► SNS topic (Tracecat's or yours) ──HTTPS──► Tracecat endpoint
 ```
 
 Tracecat never reads your bucket on ingest. The triggered workflow or agent fetches the object with your workspace's AWS credentials.
@@ -23,7 +23,7 @@ An event source uses one of two kinds of SNS topic:
 
 ## Managed SNS topic
 
-Tracecat creates one standard SNS topic per event source, in your bucket's region. The topic's policy lets only your bucket, in the AWS account you name, publish to it, and Tracecat subscribes the topic to itself.
+Tracecat creates one standard SNS topic per event source, in your bucket's region. The topic's policy lets only your bucket, in the AWS account you name, publish to it, and Tracecat subscribes its HTTPS ingest endpoint to the topic.
 
 1. In the Triggers tab, create an object storage trigger with a new event source, and choose `Amazon S3 (Tracecat-managed SNS topic)`. Enter the bucket name or ARN, the 12-digit ID of the AWS account that owns the bucket, and the bucket's region. You can only pick the regions your deployment allows.
 2. Open the source from `Event sources`. While Tracecat creates the topic, the source shows `Provisioning pending`; once the topic exists, usually within a minute, the panel shows its ARN with a copy button.
@@ -39,7 +39,7 @@ Tracecat creates one standard SNS topic per event source, in your bucket's regio
 
 The bucket and account ID can change later; the source shows `Provisioning pending` while Tracecat updates the topic policy, and the topic ARN stays the same. The region can't change: create another source for a bucket in another region. If provisioning fails, the panel shows the error; fix the bucket or account ID and save, or press `Retry`.
 
-Events sent while the source is offline are dropped: a managed topic has no dead-letter queue, so Tracecat ignores uploads until you turn the source online again. Deleting the source deletes its topic. A workspace holds up to 25 managed sources by default.
+Events sent while the source is offline are dropped: a managed topic has no dead-letter queue, so Tracecat ignores uploads until you turn the source online again. Turning a source online when it already has online workflow or agent triggers needs the `workflow:execute` or `agent:execute` scope for their targets. Deleting the source deletes its topic. A workspace holds up to 25 managed sources by default.
 
 Each event's `account` field is the AWS account ID you entered, because S3 messages carry no account ID. The topic policy only lets that account's bucket publish.
 

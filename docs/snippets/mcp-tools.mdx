@@ -270,7 +270,7 @@
 
   For `{"kind": "aws_sns", "topic_arn": "arn:aws:sns:..."}`, subscribe the topic to the returned `endpoint_url` (null unless the caller also holds `trigger:update`) over HTTPS with raw message delivery off. The source accepts messages from that topic only. A workspace has at most one source per topic. Add `"bucket": "<name or bucket ARN>"` to accept events for that S3 bucket only; a message with an `ObjectCreated:*` record for any other bucket is refused. The pin checks only the bucket name written in each message and is not an ownership check: the topic policy's `aws:SourceArn` and `aws:SourceAccount` conditions remain the ownership controls.
 
-  For `{"kind": "aws_sns_managed", "bucket": "<name or bucket ARN>", "aws_account_id": "<12 digits>", "region": "<bucket's region>"}`, Tracecat creates an SNS topic in that region that only that bucket in that account can publish to, and subscribes it itself. The source starts with `provisioning_status` `pending`; poll `get_event_source` until it is `ready`, then the bucket's owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at `config.topic_arn`. Check `get_managed_sns_settings` first: the kind must be enabled and the region allowed. A workspace holds a capped number of managed sources.
+  For `{"kind": "aws_sns_managed", "bucket": "<name or bucket ARN>", "aws_account_id": "<12 digits>", "region": "<bucket's region>"}`, Tracecat creates an SNS topic in that region that only that bucket in that account can publish to, and subscribes it itself. The source starts with `provisioning_status` `pending`; poll `get_event_source` until it is `ready` or `failed`. On `failed`, read `provisioning_error`, then send the same config to `update_event_source` to retry. Once `ready`, the bucket's owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at `config.topic_arn`. Check `get_managed_sns_settings` first: the kind must be enabled and the region allowed. A workspace holds a capped number of managed sources.
 </ResponseField>
 
 <ResponseField name="update_event_source" type="tool">
@@ -312,7 +312,7 @@
 <ResponseField name="create_trigger" type="tool">
   Create a trigger. Add targets with `create_trigger_binding`.
 
-  For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`, the source must be an event source of this workspace that delivers object events (kind `aws_sns`). An empty `key_prefix` matches every key. A workflow that writes under the prefix it watches triggers itself. Needs the `object_triggers` plan feature.
+  For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`, the source must be an event source of this workspace that delivers object events (kind `aws_sns` or `aws_sns_managed`). An empty `key_prefix` matches every key. A workflow that writes under the prefix it watches triggers itself. Needs the `object_triggers` plan feature.
 
   For `{"kind": "schedule", "workflow_id": ..., "cron": "0 9 * * *"}` (or `"every": "PT1H"` instead of `cron`, plus optional `offset`, `start_at`, `end_at`, `timeout` seconds and `inputs`), this creates the workflow's schedule, bound to that workflow; the workflow must have been saved. It needs `schedule:create`, `schedule:read` and `workflow:execute`. A schedule always starts its workflow. With the `trigger_targets` plan feature, `create_trigger_binding` adds other workflows and agents; each online one starts once per fire. Without it, it refuses one.
 

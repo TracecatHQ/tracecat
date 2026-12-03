@@ -247,8 +247,10 @@ export function useEventSources(
   return { sources: data ?? [], isLoading, error }
 }
 
-// How often an open source is read again while Tracecat is still setting it up.
+// How often an open source is read again while Tracecat creates its topic, and
+// (slower) while it may recover on its own from a failure.
 const PROVISIONING_POLL_MS = 5_000
+const RECOVERY_POLL_MS = 30_000
 
 /**
  * Whether Tracecat may still change `source` on its own: provisioning that is
@@ -274,8 +276,9 @@ export function isEventSourceSettingUp(
 
 /**
  * Reads one event source, with its endpoint URL and subscription state.
- * Reads it again every few seconds while Tracecat is still setting it up, so
- * a managed source's topic ARN and state show up without a reload.
+ * Reads it again every 5 s while Tracecat creates its topic, and every 30 s
+ * while it may still recover on its own, so a managed source's topic ARN and
+ * state show up without a reload.
  */
 export function useEventSource(
   workspaceId: string,
@@ -287,22 +290,30 @@ export function useEventSource(
     queryFn: async () =>
       await triggersGetEventSource({ workspaceId, sourceId: sourceId ?? "" }),
     enabled: enabled && Boolean(workspaceId && sourceId),
-    refetchInterval: (query) =>
-      isEventSourceSettingUp(query.state.data) ? PROVISIONING_POLL_MS : false,
+    refetchInterval: (query) => {
+      const source = query.state.data
+      if (!isEventSourceSettingUp(source)) {
+        return false
+      }
+      return source?.provisioning_status === "pending"
+        ? PROVISIONING_POLL_MS
+        : RECOVERY_POLL_MS
+    },
     retry: retryHandler,
   })
 }
 
 /**
  * Whether this deployment can create managed SNS sources, and in which
- * regions. Rarely changes, so it is read once per session.
+ * regions. Deployment settings, so it is read once per workspace and session,
+ * outside the event source keys that mutations refresh.
  */
 export function useManagedSnsSettings(
   workspaceId: string,
   { enabled = true }: { enabled?: boolean } = {}
 ) {
   return useQuery<ManagedSnsSettingsRead, TracecatApiError>({
-    queryKey: [...eventSourcesQueryKey(workspaceId), "managed-sns-settings"],
+    queryKey: ["managed-sns-settings", workspaceId],
     queryFn: async () => await triggersGetManagedSnsSettings({ workspaceId }),
     enabled: enabled && Boolean(workspaceId),
     staleTime: Number.POSITIVE_INFINITY,

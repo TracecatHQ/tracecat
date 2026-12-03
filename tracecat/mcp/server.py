@@ -7098,9 +7098,10 @@ async def get_event_source(
     deliver to (for `aws_sns`, the SNS subscription endpoint). It never changes.
     `subscription_ref` is also null without `trigger:update`. For
     `aws_sns_managed`, `endpoint_url` is always null (Tracecat subscribes its
-    own topic), `provisioning_status` is `pending`, `ready`, `failed` or
-    `deleting`, and `config.topic_arn` is the topic the bucket's S3 event
-    notification must point at once it is `ready`.
+    own ingest endpoint to the topic), `provisioning_status` is `pending`,
+    `ready` or `failed`, and `config.topic_arn` is the topic the bucket's S3
+    event notification must point at once it is `ready`. A deleted source is
+    not found while Tracecat tears its topic down.
     """
     async with _triggers_service(
         workspace_id, "get event source", "trigger:read", event_sources=True
@@ -7151,8 +7152,10 @@ async def create_event_source(
     creates an SNS topic in that region that only that bucket in that account
     can publish to, and subscribes it itself. The source starts with
     `provisioning_status` `pending`; poll `get_event_source` until it is
-    `ready`, then the bucket's owner points the bucket's S3 event notification
-    (`s3:ObjectCreated:*`) at `config.topic_arn`. Check
+    `ready` or `failed`. On `failed`, read `provisioning_error`, then send the
+    same config to `update_event_source` to retry. Once `ready`, the bucket's
+    owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at
+    `config.topic_arn`. Check
     `get_managed_sns_settings` first: the kind must be enabled and the region
     allowed. A workspace holds a capped number of managed sources.
 
@@ -7477,7 +7480,8 @@ async def create_trigger(
 
     For `{"kind": "object_storage", "source_id": ..., "key_prefix": "..."}`,
     the source must be an event source of this workspace that delivers object
-    events (kind `aws_sns`). An empty `key_prefix` matches every key. A
+    events (kind `aws_sns` or `aws_sns_managed`). An empty `key_prefix`
+    matches every key. A
     workflow that writes under the prefix it watches triggers itself. Needs
     the `object_triggers` plan feature.
 
