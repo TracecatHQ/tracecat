@@ -2422,11 +2422,12 @@ def _try_build_workflow_edit_document(
     """Build the edit document, or ``None`` when stored state cannot be rendered.
 
     Out-of-bounds metadata raises ``WorkflowEditError``; malformed stored action
-    inputs or control flow raise ``ValidationError`` or ``yaml.YAMLError``.
+    inputs or control flow raise ``ValidationError`` or ``yaml.YAMLError``; YAML
+    binary inputs that are not UTF-8 raise ``UnicodeDecodeError`` on JSON dump.
     """
     try:
         return build_workflow_edit_document(workflow)
-    except (WorkflowEditError, ValidationError, yaml.YAMLError):
+    except (WorkflowEditError, ValidationError, yaml.YAMLError, UnicodeDecodeError):
         return None
 
 
