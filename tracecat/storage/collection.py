@@ -27,7 +27,7 @@ from pydantic import BaseModel
 from temporalio import activity
 
 from tracecat import config
-from tracecat.concurrency import cooperative, cooperative_every
+from tracecat.concurrency import map_bounded
 from tracecat.logger import logger
 from tracecat.storage import blob
 from tracecat.storage.object import (
@@ -46,6 +46,17 @@ from tracecat.storage.utils import (
 
 if TYPE_CHECKING:
     pass
+
+
+# Cap concurrent S3 GET/PUT operations per collection call. The shared S3
+# client pool holds 100 connections across all concurrent activities on the
+# worker (`blob._STORAGE_CLIENT_MAX_POOL_CONNECTIONS`), so 16 lets a single
+# large scatter/gather or subflow sync achieve ~12-16x speedup while leaving
+# headroom for concurrent activities and bounding peak in-flight memory.
+# Nested CollectionObject materialization queues cleanly on the 100-conn pool
+# because outer chunk downloads complete before inner item retrievals start.
+COLLECTION_IO_MAX_CONCURRENCY = 16
+COLLECTION_IO_YIELD_EVERY = 64
 
 
 # === Manifest Schemas === #
@@ -137,10 +148,9 @@ async def store_collection(
 
     await blob.ensure_bucket_exists_once(bucket)
 
-    # Upload chunks
-    chunk_refs: list[ObjectRef] = []
-    for i in range(num_chunks):
-        start = i * chunk_size
+    # Upload chunks with bounded parallelism, storing refs by fixed chunk index.
+    async def _upload_chunk(chunk_idx: int) -> ObjectRef:
+        start = chunk_idx * chunk_size
         end = min(start + chunk_size, count)
         chunk_items = items[start:end]
 
@@ -150,7 +160,9 @@ async def store_collection(
         )
         chunk_bytes = serialize_object(chunk.model_dump())
         chunk_sha256 = await compute_sha256_async(chunk_bytes)
-        chunk_key = content_addressed_key(f"{prefix}/chunks/{i}.json", chunk_sha256)
+        chunk_key = content_addressed_key(
+            f"{prefix}/chunks/{chunk_idx}.json", chunk_sha256
+        )
 
         await blob.upload_file(
             content=chunk_bytes,
@@ -159,7 +171,7 @@ async def store_collection(
             content_type="application/json",
         )
 
-        chunk_ref = ObjectRef(
+        return ObjectRef(
             backend="s3",
             bucket=bucket,
             key=chunk_key,
@@ -168,7 +180,13 @@ async def store_collection(
             content_type="application/json",
             encoding="json",
         )
-        chunk_refs.append(chunk_ref)
+
+    chunk_refs = await map_bounded(
+        range(num_chunks),
+        _upload_chunk,
+        max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+        yield_every=COLLECTION_IO_YIELD_EVERY,
+    )
 
     # Upload manifest
     manifest = CollectionManifestV1(
@@ -215,9 +233,6 @@ async def store_collection(
         element_kind=element_kind,
         typename="list",
     )
-
-
-_COLLECTION_MATERIALIZE_YIELD_EVERY = 64
 
 
 async def _fetch_manifest(collection: CollectionObject) -> CollectionManifestV1:
@@ -308,8 +323,7 @@ async def get_collection_page(
     start_chunk = offset // collection.chunk_size
     end_chunk = (end - 1) // collection.chunk_size
 
-    items: list[Any] = []
-    async for chunk_idx in cooperative(range(start_chunk, end_chunk + 1)):
+    async def _fetch_chunk_slice(chunk_idx: int) -> list[Any]:
         chunk = await _fetch_chunk(manifest.chunks[chunk_idx])
 
         # Calculate slice within this chunk
@@ -317,7 +331,18 @@ async def get_collection_page(
         local_start = max(0, offset - chunk_start)
         local_end = min(len(chunk.items), end - chunk_start)
 
-        items.extend(chunk.items[local_start:local_end])
+        return chunk.items[local_start:local_end]
+
+    chunk_slices = await map_bounded(
+        range(start_chunk, end_chunk + 1),
+        _fetch_chunk_slice,
+        max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+        yield_every=COLLECTION_IO_YIELD_EVERY,
+    )
+
+    items: list[Any] = []
+    for chunk_slice in chunk_slices:
+        items.extend(chunk_slice)
 
     return items
 
@@ -382,17 +407,19 @@ async def materialize_collection_values(
     if collection.element_kind == "value":
         return items
 
-    # element_kind == "stored_object": retrieve each handle, yielding periodically
-    # so large inline-handle collections cannot monopolize the shared I/O loop.
-    values: list[Any] = []
-    async for item in cooperative_every(
-        items, every=_COLLECTION_MATERIALIZE_YIELD_EVERY
-    ):
+    # element_kind == "stored_object": retrieve each handle with bounded
+    # parallelism, storing by fixed index and yielding periodically so large
+    # inline-handle collections cannot monopolize the shared I/O loop.
+    async def _materialize_item(item: Any) -> Any:
         stored = StoredObjectValidator.validate_python(item)
-        value = await retrieve_stored_object(stored)
-        values.append(value)
+        return await retrieve_stored_object(stored)
 
-    return values
+    return await map_bounded(
+        items,
+        _materialize_item,
+        max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+        yield_every=COLLECTION_IO_YIELD_EVERY,
+    )
 
 
 # === Temporal Activities === #

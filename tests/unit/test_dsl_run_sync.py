@@ -276,7 +276,7 @@ async def test_store_collection_as_refs_yields_cooperatively(
 
     ticker = asyncio.create_task(concurrent_ticker())
     try:
-        item_count = action._COLLECTION_LOOP_YIELD_EVERY * 10
+        item_count = collection_module.COLLECTION_IO_YIELD_EVERY * 10
         await action._store_collection_as_refs("prefix", list(range(item_count)))
     finally:
         done = True
@@ -431,7 +431,7 @@ async def test_materialize_collection_values_yields_cooperatively_on_inline_hand
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reading large inline-handle collections yields so other loop coroutines run."""
-    item_count = collection_module._COLLECTION_MATERIALIZE_YIELD_EVERY * 10
+    item_count = collection_module.COLLECTION_IO_YIELD_EVERY * 10
     inline_handles = [
         InlineObject(data=i, typename="int").model_dump() for i in range(item_count)
     ]

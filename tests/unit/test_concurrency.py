@@ -1,4 +1,5 @@
 import asyncio
+import random
 import time
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from tracecat.concurrency import (
     cooperative,
     cooperative_every,
     drain_future_through_cancellation,
+    map_bounded,
     rejoin_future_through_cancellation,
 )
 
@@ -268,3 +270,139 @@ async def test_rejoin_future_chains_cleanup_failure_from_cancellation() -> None:
     with pytest.raises(asyncio.CancelledError) as raised:
         await joining_task
     assert raised.value.__cause__ is cleanup_error
+
+
+@pytest.mark.anyio
+async def test_map_bounded_preserves_order_none_values_and_bounds_concurrency() -> None:
+    """Randomized and reverse delays still store outputs at exact fixed indices."""
+    rng = random.Random(2756)
+    item_count = 64
+    bound = 8
+    delays = [rng.uniform(0.001, 0.015) for _ in range(item_count)]
+    # Force earlier indices to be slower than tail indices so completion order inverts.
+    delays[0] = 0.025
+    delays[-1] = 0.0005
+
+    in_flight = 0
+    peak_in_flight = 0
+
+    async def _process(item: int) -> str | None:
+        nonlocal in_flight, peak_in_flight
+        in_flight += 1
+        peak_in_flight = max(peak_in_flight, in_flight)
+        try:
+            await asyncio.sleep(delays[item])
+            return None if item % 7 == 0 else f"item-{item}"
+        finally:
+            in_flight -= 1
+
+    results = await map_bounded(
+        list(range(item_count)),
+        _process,
+        max_concurrency=bound,
+        yield_every=16,
+    )
+
+    expected = [None if i % 7 == 0 else f"item-{i}" for i in range(item_count)]
+    assert results == expected
+    assert 1 < peak_in_flight <= bound
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("max_concurrency", "yield_every"),
+    [
+        (0, None),
+        (-1, None),
+        (4, 0),
+        (4, -5),
+    ],
+)
+async def test_map_bounded_rejects_non_positive_bounds(
+    max_concurrency: int,
+    yield_every: int | None,
+) -> None:
+    async def _noop(item: int) -> int:
+        return item
+
+    with pytest.raises(ValueError, match="must be greater than 0"):
+        await map_bounded(
+            [1, 2],
+            _noop,
+            max_concurrency=max_concurrency,
+            yield_every=yield_every,
+        )
+
+
+@pytest.mark.anyio
+async def test_map_bounded_unwraps_taskgroup_exception_and_cancels_siblings() -> None:
+    """A worker failure raises the underlying exception directly and cancels peers."""
+    started = asyncio.Event()
+    cancelled_siblings = 0
+
+    async def _work(item: int) -> int:
+        nonlocal cancelled_siblings
+        if item == 3:
+            await started.wait()
+            raise ValueError("corrupt item 3")
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled_siblings += 1
+            raise
+        return item
+
+    with pytest.raises(ValueError, match="corrupt item 3") as exc_info:
+        await map_bounded(list(range(12)), _work, max_concurrency=6)
+
+    assert not isinstance(exc_info.value, ExceptionGroup)
+    assert cancelled_siblings >= 1
+
+
+@pytest.mark.anyio
+async def test_map_bounded_preserves_inner_exception_group_consistently() -> None:
+    """Only the outer TaskGroup wrapper is stripped; a callback ExceptionGroup survives."""
+
+    async def _raise_group(item: int) -> int:
+        if item == 0:
+            raise ExceptionGroup("inner", [ValueError("leaf")])
+        await asyncio.Event().wait()
+        return item
+
+    with pytest.raises(ExceptionGroup) as single_exc:
+        await map_bounded([0], _raise_group, max_concurrency=4)
+    with pytest.raises(ExceptionGroup) as multi_exc:
+        await map_bounded([0, 1], _raise_group, max_concurrency=4)
+
+    assert single_exc.value.message == "inner"
+    assert multi_exc.value.message == "inner"
+
+
+@pytest.mark.anyio
+async def test_map_bounded_propagates_caller_cancellation_to_workers() -> None:
+    """Cancelling the outer task propagates CancelledError and stops all workers."""
+    all_running = asyncio.Event()
+    running = 0
+    cancelled = 0
+
+    async def _wait(_item: int) -> int:
+        nonlocal running, cancelled
+        running += 1
+        if running == 4:
+            all_running.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled += 1
+            raise
+        return 0
+
+    task = asyncio.create_task(map_bounded(list(range(10)), _wait, max_concurrency=4))
+    await all_running.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert cancelled == 4

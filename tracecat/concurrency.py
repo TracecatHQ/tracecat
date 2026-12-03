@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from typing import Any, TypeVar, override
 
@@ -169,3 +169,92 @@ async def cooperative_every[T](
         yield item
         if index % every == 0:
             await asyncio.sleep(delay)
+
+
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
+
+
+async def map_bounded[T, R](
+    items: Sequence[T],
+    fn: Callable[[T], Awaitable[R]],
+    *,
+    max_concurrency: int,
+    yield_every: int | None = None,
+) -> list[R]:
+    """Apply an async function to items with bounded concurrency, preserving order.
+
+    Runs a fixed pool of at most ``min(max_concurrency, len(items))`` worker
+    tasks inside an ``asyncio.TaskGroup`` and writes each result directly to
+    its fixed index so output order always matches ``items`` regardless of
+    completion order. Unwraps the outer ``TaskGroup`` ``ExceptionGroup`` back
+    to its primary child exception so callers observe the original exception
+    type consistently across single-item and multi-item inputs.
+
+    Args:
+        items: Sequence of input elements to transform.
+        fn: Async callable invoked once per item.
+        max_concurrency: Maximum number of concurrent in-flight ``fn`` calls.
+        yield_every: Optional cadence (in total processed items across the
+            pool) at which workers yield via ``asyncio.sleep(0)`` so large
+            non-suspending batches cannot starve sibling coroutines.
+
+    Returns:
+        List of results in the exact index order of ``items``.
+
+    Raises:
+        ValueError: If ``max_concurrency`` or ``yield_every`` is not positive.
+        RuntimeError: If a worker is cancelled internally without cancelling
+            the caller, leaving an output slot unset.
+    """
+    if max_concurrency <= 0:
+        raise ValueError("'max_concurrency' must be greater than 0")
+    if yield_every is not None and yield_every <= 0:
+        raise ValueError("'yield_every' must be greater than 0")
+
+    total = len(items)
+    if total == 0:
+        return []
+    if total == 1:
+        return [await fn(items[0])]
+
+    worker_count = min(max_concurrency, total)
+    per_worker_yield = (
+        max(1, yield_every // worker_count) if yield_every is not None else None
+    )
+    results: list[R | _Unset] = [_UNSET] * total
+    next_idx = 0
+
+    async def _worker() -> None:
+        nonlocal next_idx
+        processed = 0
+        while True:
+            idx = next_idx
+            if idx >= total:
+                return
+            next_idx += 1
+            results[idx] = await fn(items[idx])
+            processed += 1
+            if per_worker_yield is not None and processed % per_worker_yield == 0:
+                await asyncio.sleep(0)
+
+    first_error: Exception | None = None
+    try:
+        async with asyncio.TaskGroup() as tg:
+            for _ in range(worker_count):
+                tg.create_task(_worker())
+    except ExceptionGroup as exc_group:
+        first_error = exc_group.exceptions[0]
+
+    if first_error is not None:
+        raise first_error
+
+    output: list[R] = []
+    for value in results:
+        if isinstance(value, _Unset):
+            raise RuntimeError("map_bounded completed with an unset result slot")
+        output.append(value)
+    return output
