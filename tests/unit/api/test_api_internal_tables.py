@@ -15,6 +15,7 @@ from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.db.models import Table, TableColumn, Workspace
 from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
+from tracecat.pagination import CursorPaginatedResponse
 from tracecat.query.errors import (
     TracecatQueryOverflowError,
     TracecatQueryTimeoutError,
@@ -343,6 +344,102 @@ async def test_internal_lookup_table_error_returns_detail(
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert response.json()["detail"] == "Table lookup failed"
+
+
+@pytest.mark.anyio
+async def test_internal_lookup_table_paginated_returns_cursor_page(
+    action_gateway_client: TestClient,
+    test_admin_role: Role,
+    mock_table: Table,
+) -> None:
+    expected_page = CursorPaginatedResponse(
+        items=[{"id": str(uuid.uuid4()), "score": 42}],
+        next_cursor="cursor-2",
+        prev_cursor=None,
+        has_more=True,
+        has_previous=False,
+    )
+    with patch.object(internal_tables_router, "TablesService") as MockService:
+        mock_svc = AsyncMock()
+        mock_svc.lookup_rows_page.return_value = expected_page
+        MockService.return_value = mock_svc
+
+        response = action_gateway_client.post(
+            f"/internal/tables/{mock_table.name}/lookup",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={
+                "columns": ["score"],
+                "values": [42],
+                "limit": 1,
+                "cursor": "cursor-1",
+                "paginate": True,
+            },
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == expected_page.model_dump()
+    mock_svc.lookup_rows_page.assert_awaited_once_with(
+        mock_table.name,
+        columns=["score"],
+        values=[42],
+        limit=1,
+        cursor="cursor-1",
+    )
+    mock_svc.lookup_rows.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_internal_lookup_table_cursor_without_paginate_returns_items(
+    action_gateway_client: TestClient,
+    test_admin_role: Role,
+    mock_table: Table,
+) -> None:
+    expected_items = [{"id": str(uuid.uuid4()), "score": 42}]
+    with patch.object(internal_tables_router, "TablesService") as MockService:
+        mock_svc = AsyncMock()
+        mock_svc.lookup_rows_page.return_value = CursorPaginatedResponse(
+            items=expected_items,
+            next_cursor=None,
+            prev_cursor="cursor-1",
+            has_more=False,
+            has_previous=True,
+        )
+        MockService.return_value = mock_svc
+
+        response = action_gateway_client.post(
+            f"/internal/tables/{mock_table.name}/lookup",
+            params={"workspace_id": str(test_admin_role.workspace_id)},
+            json={
+                "columns": ["score"],
+                "values": [42],
+                "limit": 10,
+                "cursor": "cursor-1",
+            },
+        )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == expected_items
+    mock_svc.lookup_rows_page.assert_awaited_once()
+    mock_svc.lookup_rows.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_internal_lookup_table_rejects_limit_above_cursor_max(
+    action_gateway_client: TestClient,
+    test_admin_role: Role,
+    mock_table: Table,
+) -> None:
+    response = action_gateway_client.post(
+        f"/internal/tables/{mock_table.name}/lookup",
+        params={"workspace_id": str(test_admin_role.workspace_id)},
+        json={
+            "columns": ["score"],
+            "values": [42],
+            "limit": config.TRACECAT__LIMIT_CURSOR_MAX + 1,
+        },
+    )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
 @pytest.mark.anyio

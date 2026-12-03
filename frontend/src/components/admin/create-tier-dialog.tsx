@@ -4,7 +4,14 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { PlusIcon } from "lucide-react"
 import { useState } from "react"
 import { useForm } from "react-hook-form"
-import { z } from "zod"
+import type { z } from "zod"
+import {
+  buildTierLimitsFormValue,
+  serializeTierLimitsFormValue,
+  TierEntitlementsFormSection,
+  TierLimitsFormSections,
+  tierBaseFormSchema,
+} from "@/components/admin/tier-form-sections"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -20,7 +27,6 @@ import {
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -29,109 +35,105 @@ import {
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/use-toast"
 import { useAdminTiers } from "@/hooks/use-admin"
-import {
-  TIER_ENTITLEMENTS,
-  tierEntitlementsSchema,
-  withDefaultTierEntitlements,
-} from "@/lib/tier-entitlements"
+import { getApiErrorDetail } from "@/lib/errors"
+import { withDefaultTierEntitlements } from "@/lib/tier-entitlements"
 
-// Preprocessor to convert empty strings to undefined for optional numeric fields
-const emptyToUndefined = z.preprocess(
-  (val) => (val === "" ? undefined : val),
-  z.coerce.number().int().positive().optional()
-)
+type CreateTierFormValues = z.infer<typeof tierBaseFormSchema>
 
-const formSchema = z.object({
-  display_name: z
-    .string()
-    .min(1, "Name is required")
-    .max(50, "Name is too long"),
-  max_concurrent_workflows: emptyToUndefined,
-  max_action_executions_per_workflow: emptyToUndefined,
-  max_concurrent_actions: emptyToUndefined,
-  api_rate_limit: emptyToUndefined,
-  api_burst_capacity: emptyToUndefined,
-  entitlements: tierEntitlementsSchema,
-  is_default: z.boolean().default(false),
-  sort_order: z.coerce.number().int().min(0).default(0),
-})
+function getDefaultCreateValues(): CreateTierFormValues {
+  return {
+    display_name: "",
+    sort_order: 0,
+    is_default: false,
+    limits: buildTierLimitsFormValue(),
+    entitlements: withDefaultTierEntitlements(),
+  }
+}
 
-type FormValues = z.infer<typeof formSchema>
-
+/** Dialog for creating a new subscription tier with resource limits and entitlements. */
 export function CreateTierDialog() {
   const [open, setOpen] = useState(false)
-  const { createTier, createPending } = useAdminTiers()
+  const { createTier, createPending } = useAdminTiers(true, open)
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      display_name: "",
-      entitlements: withDefaultTierEntitlements(),
-      is_default: false,
-      sort_order: 0,
-    },
+  const form = useForm<CreateTierFormValues>({
+    resolver: zodResolver(tierBaseFormSchema),
+    defaultValues: getDefaultCreateValues(),
   })
 
-  const onSubmit = async (values: FormValues) => {
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen)
+    if (!nextOpen) {
+      form.reset(getDefaultCreateValues())
+    }
+  }
+
+  async function onSubmit(values: CreateTierFormValues) {
     try {
+      const limits = serializeTierLimitsFormValue(values.limits)
       await createTier({
         display_name: values.display_name,
-        max_concurrent_workflows: values.max_concurrent_workflows ?? null,
         max_action_executions_per_workflow:
-          values.max_action_executions_per_workflow ?? null,
-        max_concurrent_actions: values.max_concurrent_actions ?? null,
-        api_rate_limit: values.api_rate_limit ?? null,
-        api_burst_capacity: values.api_burst_capacity ?? null,
+          limits.max_action_executions_per_workflow,
+        max_concurrent_actions: limits.max_concurrent_actions,
+        max_concurrent_tool_calls: limits.max_concurrent_tool_calls,
+        max_concurrent_agent_turns: limits.max_concurrent_agent_turns,
+        api_rate_limit: limits.api_rate_limit,
+        api_burst_capacity: limits.api_burst_capacity,
         entitlements: values.entitlements,
         is_default: values.is_default,
         sort_order: values.sort_order,
       })
       toast({
         title: "Tier created",
-        description: `${values.display_name} has been created successfully.`,
+        description: `${values.display_name} has been created.`,
       })
-      form.reset()
+      form.reset(getDefaultCreateValues())
       setOpen(false)
     } catch (error) {
       console.error("Failed to create tier", error)
       toast({
         title: "Failed to create tier",
-        description: "Please try again.",
+        description: getApiErrorDetail(error) ?? "Please try again.",
         variant: "destructive",
       })
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button size="sm">
           <PlusIcon className="mr-2 size-4" />
           Create tier
         </Button>
       </DialogTrigger>
-      <DialogContent size="lg" className="max-w-lg">
+      <DialogContent size="lg" className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Create tier</DialogTitle>
           <DialogDescription>
-            Create a new tier with resource limits and entitlements.
+            Create a tier with concurrency limits and feature entitlements.
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
           <form
+            noValidate
             onSubmit={form.handleSubmit(onSubmit)}
             className="flex min-h-0 flex-1 flex-col"
           >
             <DialogBody>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <FormField
                   control={form.control}
                   name="display_name"
                   render={({ field }) => (
-                    <FormItem className="col-span-2">
-                      <FormLabel>Name</FormLabel>
+                    <FormItem className="sm:col-span-2">
+                      <FormLabel className="text-xs">Name</FormLabel>
                       <FormControl>
-                        <Input placeholder="Pro" {...field} />
+                        <Input
+                          placeholder="Enterprise"
+                          {...field}
+                          className="h-8 text-xs focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -142,9 +144,14 @@ export function CreateTierDialog() {
                   name="sort_order"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Sort order</FormLabel>
+                      <FormLabel className="text-xs">Sort order</FormLabel>
                       <FormControl>
-                        <Input type="number" min={0} {...field} />
+                        <Input
+                          type="number"
+                          min={0}
+                          {...field}
+                          className="h-8 text-xs tabular-nums focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -154,14 +161,16 @@ export function CreateTierDialog() {
                   control={form.control}
                   name="is_default"
                   render={({ field }) => (
-                    <FormItem className="flex items-center gap-2 space-y-0 pt-6">
+                    <FormItem className="flex items-center gap-2 space-y-0 sm:pt-6">
                       <FormControl>
                         <Checkbox
                           checked={field.value}
-                          onCheckedChange={field.onChange}
+                          onCheckedChange={(checked) =>
+                            field.onChange(checked === true)
+                          }
                         />
                       </FormControl>
-                      <FormLabel className="font-normal">
+                      <FormLabel className="cursor-pointer text-xs font-normal">
                         Default tier
                       </FormLabel>
                     </FormItem>
@@ -169,118 +178,11 @@ export function CreateTierDialog() {
                 />
               </div>
 
-              <div className="border-t pt-4">
-                <h4 className="text-sm font-medium mb-3">Resource limits</h4>
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="max_concurrent_workflows"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Max concurrent workflows</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="number"
-                            placeholder="Unlimited"
-                            {...field}
-                            value={field.value ?? ""}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="max_action_executions_per_workflow"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Max actions per workflow</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="number"
-                            placeholder="Unlimited"
-                            {...field}
-                            value={field.value ?? ""}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="max_concurrent_actions"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Max concurrent actions</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="number"
-                            placeholder="Unlimited"
-                            {...field}
-                            value={field.value ?? ""}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="api_rate_limit"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>API rate limit</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="number"
-                            placeholder="Unlimited"
-                            {...field}
-                            value={field.value ?? ""}
-                          />
-                        </FormControl>
-                        <FormDescription>Requests per second</FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-              </div>
-              <div className="border-t pt-4">
-                <h4 className="mb-3 text-sm font-medium">Entitlements</h4>
-                <div className="space-y-3">
-                  {TIER_ENTITLEMENTS.map((entitlement) => (
-                    <FormField
-                      key={entitlement.key}
-                      control={form.control}
-                      name={`entitlements.${entitlement.key}` as const}
-                      render={({ field }) => (
-                        <FormItem className="flex items-start space-x-3 space-y-0">
-                          <FormControl>
-                            <Checkbox
-                              checked={field.value}
-                              onCheckedChange={(checked) =>
-                                field.onChange(checked === true)
-                              }
-                            />
-                          </FormControl>
-                          <div className="space-y-1 leading-none">
-                            <FormLabel className="font-normal">
-                              {entitlement.label}
-                            </FormLabel>
-                            {entitlement.description ? (
-                              <FormDescription>
-                                {entitlement.description}
-                              </FormDescription>
-                            ) : null}
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                  ))}
-                </div>
-              </div>
+              <TierLimitsFormSections
+                control={form.control}
+                idPrefix="create-tier"
+              />
+              <TierEntitlementsFormSection control={form.control} />
             </DialogBody>
             <DialogFooter>
               <Button size="sm" type="submit" disabled={createPending}>

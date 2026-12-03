@@ -41,7 +41,10 @@ interface GitSyncViewProps {
   workspace: WorkspaceRead
   canPush: boolean
   canPull: boolean
-  canManageConnection: boolean
+  canManageConnection?: boolean
+  canReadConnection?: boolean
+  canUpdateConnection?: boolean
+  canDeleteConnection?: boolean
 }
 
 /**
@@ -52,17 +55,30 @@ export function GitSyncView({
   workspace,
   canPush,
   canPull,
-  canManageConnection,
+  canManageConnection = false,
+  canReadConnection = canManageConnection,
+  canUpdateConnection = canManageConnection,
+  canDeleteConnection = canManageConnection,
 }: GitSyncViewProps) {
   const canSync = canPush || canPull
+  const canViewConnection =
+    canReadConnection || canUpdateConnection || canDeleteConnection
   const gitRepoUrl = workspace.settings?.git_repo_url || undefined
   if (!gitRepoUrl || !canSync) {
+    const showConnectionPanel = gitRepoUrl
+      ? canViewConnection
+      : canUpdateConnection
     return (
       <div className="flex h-full flex-col">
         <GitSyncHeader />
         {canSync && <SyncOperationStatus workspaceId={workspace.id} />}
-        {canManageConnection ? (
-          <GitSyncConnectionPanel workspace={workspace} canSync={canSync} />
+        {showConnectionPanel ? (
+          <GitSyncConnectionPanel
+            workspace={workspace}
+            canUpdateConnection={canUpdateConnection}
+            canDeleteConnection={canDeleteConnection}
+            canSync={canSync}
+          />
         ) : (
           <GitSyncConnectionEmptyState />
         )}
@@ -76,7 +92,9 @@ export function GitSyncView({
       provider={workspace.settings?.git_provider ?? "github"}
       canPush={canPush}
       canPull={canPull}
-      canManageConnection={canManageConnection}
+      canViewConnection={canViewConnection}
+      canUpdateConnection={canUpdateConnection}
+      canDeleteConnection={canDeleteConnection}
     />
   )
 }
@@ -87,14 +105,18 @@ function GitSyncConnectedView({
   provider,
   canPush,
   canPull,
-  canManageConnection,
+  canViewConnection,
+  canUpdateConnection,
+  canDeleteConnection,
 }: {
   workspace: WorkspaceRead
   gitRepoUrl: string
   provider: VcsProvider
   canPush: boolean
   canPull: boolean
-  canManageConnection: boolean
+  canViewConnection: boolean
+  canUpdateConnection: boolean
+  canDeleteConnection: boolean
 }) {
   const workspaceId = workspace.id
   const queryClient = useQueryClient()
@@ -158,7 +180,9 @@ function GitSyncConnectedView({
               branchesIsLoading={branchesIsLoading}
               hasBranchesError={Boolean(branchesError)}
               onEditConnection={
-                canManageConnection ? () => setShowConnection(true) : undefined
+                canUpdateConnection || canDeleteConnection
+                  ? () => setShowConnection(true)
+                  : undefined
               }
             />
             <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
@@ -194,6 +218,8 @@ function GitSyncConnectedView({
       {showConnection && (
         <GitSyncConnectionPanel
           workspace={workspace}
+          canUpdateConnection={canUpdateConnection}
+          canDeleteConnection={canDeleteConnection}
           onBack={() => setShowConnection(false)}
           onSaved={() => void invalidateSyncQueries()}
         />

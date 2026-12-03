@@ -2236,6 +2236,38 @@ class TestTableRows:
         assert results[1]["name"] == "Charlie"
         assert results[1]["age"] == 60
 
+    async def test_lookup_rows_page_paginates_all_matches(
+        self, tables_service: TablesService, table: Table
+    ) -> None:
+        """lookup_rows_page traverses all matching rows via next_cursor."""
+        for age in (50, 60, 70):
+            await tables_service.insert_row(
+                table, TableRowInsert(data={"name": "Charlie", "age": age})
+            )
+        await tables_service.insert_row(
+            table, TableRowInsert(data={"name": "Other", "age": 99})
+        )
+
+        page1 = await tables_service.lookup_rows_page(
+            table_name=table.name, columns=["name"], values=["Charlie"], limit=2
+        )
+        assert len(page1.items) == 2
+        assert page1.has_more is True
+        assert page1.next_cursor is not None
+
+        page2 = await tables_service.lookup_rows_page(
+            table_name=table.name,
+            columns=["name"],
+            values=["Charlie"],
+            limit=2,
+            cursor=page1.next_cursor,
+        )
+        assert len(page2.items) == 1
+        assert page2.has_more is False
+        assert page2.next_cursor is None
+        seen_ages = [row["age"] for row in page1.items + page2.items]
+        assert sorted(seen_ages) == [50, 60, 70]
+
 
 @pytest.mark.anyio
 class TestTableDataTypes:

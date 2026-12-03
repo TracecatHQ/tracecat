@@ -107,6 +107,10 @@ interface GitSyncConnectionPanelProps {
   workspace: WorkspaceRead
   /** Shows connect, change and disconnect actions. Defaults to true. */
   canManageConnection?: boolean
+  /** Shows connect and change actions. Defaults to `canManageConnection`. */
+  canUpdateConnection?: boolean
+  /** Shows the disconnect action. Defaults to `canManageConnection`. */
+  canDeleteConnection?: boolean
   /** Loads branches and commits, which need sync access. Defaults to true. */
   canSync?: boolean
   onBack?: () => void
@@ -121,15 +125,17 @@ interface GitSyncConnectionPanelProps {
 export function GitSyncConnectionPanel({
   workspace,
   canManageConnection = true,
+  canUpdateConnection = canManageConnection,
+  canDeleteConnection = canManageConnection,
   canSync = true,
   onBack,
   onSaved,
 }: GitSyncConnectionPanelProps) {
   const isConnected = Boolean(workspace.settings?.git_repo_url)
   const provider = workspace.settings?.git_provider ?? "github"
-  const showRemoteLine = canManageConnection && !isConnected
+  const showRemoteLine = canUpdateConnection && !isConnected
   const providers = useGitSyncProviders({ enabled: showRemoteLine })
-  const canManageOrgSettings = useScopeCheck("org:settings:update") === true
+  const canManageOrgSettings = useScopeCheck("org:vcs:update") === true
 
   let body: ReactNode = null
   if (!showRemoteLine) {
@@ -177,7 +183,8 @@ export function GitSyncConnectionPanel({
         {isConnected && (
           <ConnectedRepository
             workspace={workspace}
-            canManageConnection={canManageConnection}
+            canUpdateConnection={canUpdateConnection}
+            canDeleteConnection={canDeleteConnection}
             canSync={canSync}
             onSaved={onSaved}
           />
@@ -758,12 +765,14 @@ function RepositoryVisibility({ isPrivate }: { isPrivate: boolean }) {
 /** Connection sheet with the repository editable in place, then disconnect. */
 function ConnectedRepository({
   workspace,
-  canManageConnection,
+  canUpdateConnection,
+  canDeleteConnection,
   canSync,
   onSaved,
 }: {
   workspace: WorkspaceRead
-  canManageConnection: boolean
+  canUpdateConnection: boolean
+  canDeleteConnection: boolean
   canSync: boolean
   onSaved?: () => void
 }) {
@@ -794,7 +803,7 @@ function ConnectedRepository({
     <div className="space-y-6">
       <ConnectionSheet
         workspace={workspace}
-        canManageConnection={canManageConnection}
+        canManageConnection={canUpdateConnection}
         canSync={canSync}
         repositoryEditor={
           isEditingRepository ? (
@@ -806,10 +815,10 @@ function ConnectedRepository({
           ) : undefined
         }
         onEditRepository={
-          canManageConnection ? () => setIsEditingRepository(true) : undefined
+          canUpdateConnection ? () => setIsEditingRepository(true) : undefined
         }
       />
-      {canManageConnection && (
+      {canDeleteConnection && (
         <div className="flex items-center gap-3">
           <Button
             type="button"
@@ -868,7 +877,7 @@ function RepositoryEditor({
   const persistedUrl = workspace.settings?.git_repo_url || undefined
   const provider = workspace.settings?.git_provider ?? "github"
   const providers = useGitSyncProviders({ enabled: true })
-  const canManageOrgSettings = useScopeCheck("org:settings:update") === true
+  const canManageOrgSettings = useScopeCheck("org:vcs:update") === true
   const knownProviders =
     providers.kind === "loading" ? ({ kind: "unknown" } as const) : providers
   const candidates = getCandidateProviders(

@@ -1803,6 +1803,78 @@ class BaseTablesService(BaseWorkspaceService):
                 )
                 raise
 
+    async def lookup_rows_page(
+        self,
+        table_name: str,
+        *,
+        columns: Sequence[str],
+        values: Sequence[Any],
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> CursorPaginatedResponse[dict[str, Any]]:
+        """Lookup matching rows with cursor-based pagination."""
+        if len(values) != len(columns):
+            raise ValueError("Values and column names must have the same length")
+
+        page_limit = (
+            limit if limit is not None else config.TRACECAT__LIMIT_TABLE_SEARCH_DEFAULT
+        )
+        schema_name = self._get_schema_name()
+        table = await self.get_table_by_name(table_name)
+        sanitized_table_name = self._sanitize_identifier(table.name)
+
+        visible_columns = self._visible_columns(table)
+        conditions = self._lookup_conditions(table, columns, values)
+        stmt = (
+            sa.select(*visible_columns)
+            .select_from(sa.table(sanitized_table_name, schema=schema_name))
+            .where(sa.and_(*conditions))
+        )
+        ordering = (
+            sa.column("created_at", sa.TIMESTAMP(timezone=True)).desc(),
+            sa.column("id", sa.Uuid()).desc(),
+        )
+        visible_names = tuple(column.name for column in visible_columns)
+
+        def build_row(row_values: tuple[object, ...]) -> dict[str, Any]:
+            return dict(zip(visible_names, row_values, strict=True))
+
+        try:
+            page = await paginate(
+                self.session,
+                stmt,
+                page=PageParams(limit=page_limit, cursor=cursor),
+                order_by=ordering,
+                row_factory=build_row,
+            )
+        except PaginationError:
+            raise
+        except ProgrammingError as e:
+            while (cause := e.__cause__) is not None:
+                e = cause
+            if isinstance(e, UndefinedTableError):
+                raise TracecatNotFoundError(
+                    f"Table '{table_name}' does not exist"
+                ) from e
+            raise
+        except Exception as e:
+            self.logger.error(
+                "Unexpected DB exception occurred during paginated lookup",
+                kind=type(e).__name__,
+                error=str(e),
+                table=table_name,
+                schema=schema_name,
+            )
+            raise
+
+        return CursorPaginatedResponse(
+            items=page.items,
+            next_cursor=page.next_cursor,
+            prev_cursor=page.prev_cursor,
+            has_more=page.has_more,
+            has_previous=page.has_previous,
+        )
+
     @retry(
         retry=retry_if_exception_type(_RETRYABLE_DB_EXCEPTIONS),
         stop=stop_after_attempt(3),

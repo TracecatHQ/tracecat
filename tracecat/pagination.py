@@ -320,6 +320,32 @@ def _validate_page(page: PageParams) -> None:
         )
 
 
+_INT64_MIN = -(1 << 63)
+_INT64_MAX = (1 << 63) - 1
+
+
+def _normalize_fingerprint_value(value: object) -> object:
+    """Recursively normalize values that orjson cannot serialize directly."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value < _INT64_MIN or value > _INT64_MAX:
+            return {"__bigint__": str(value)}
+        return value
+    if isinstance(value, dict):
+        normalized = {k: _normalize_fingerprint_value(v) for k, v in value.items()}
+        if "__bigint__" in normalized or "__escaped_dict__" in normalized:
+            return {"__escaped_dict__": normalized}
+        return normalized
+    if isinstance(value, list):
+        return [_normalize_fingerprint_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_normalize_fingerprint_value(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return type(value)(_normalize_fingerprint_value(item) for item in value)
+    return value
+
+
 def _fingerprint_json_default(value: object) -> object:
     """Return a stable JSON representation for uncommon SQL bind values."""
     if isinstance(value, (set, frozenset)):
@@ -332,7 +358,7 @@ def _fingerprint_json_default(value: object) -> object:
 def _fingerprint_value_sort_key(value: object) -> bytes:
     """Return a deterministic ordering key for an expanding bind value."""
     return orjson.dumps(
-        value,
+        _normalize_fingerprint_value(value),
         default=_fingerprint_json_default,
         option=_FINGERPRINT_JSON_OPTIONS,
     )
@@ -360,7 +386,7 @@ def _query_fingerprint(
     for name, value in sorted(compiled.params.items()):
         if name in expanding_parameter_names:
             value = _normalize_expanding_bind(value)
-        fingerprint_parameters.append((name, value))
+        fingerprint_parameters.append((name, _normalize_fingerprint_value(value)))
 
     parameters_json = orjson.dumps(
         fingerprint_parameters,
@@ -368,7 +394,7 @@ def _query_fingerprint(
         option=_FINGERPRINT_JSON_OPTIONS,
     )
     execution_options_json = orjson.dumps(
-        sorted(statement.get_execution_options().items()),
+        _normalize_fingerprint_value(sorted(statement.get_execution_options().items())),
         default=_fingerprint_json_default,
         option=_FINGERPRINT_JSON_OPTIONS,
     )

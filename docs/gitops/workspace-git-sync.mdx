@@ -25,8 +25,12 @@ Use Git sync to export workspace configuration to a repository you own as a pull
 
 | Task | Built-in roles | Custom role scope |
 | --- | --- | --- |
-| Configure providers | `organization-admin`, `organization-owner` | `org:settings:update` |
-| Connect or change a workspace repository | `workspace-admin` and above | `workspace:update` |
+| View provider credentials | `organization-admin`, `organization-owner` | `org:vcs:read` |
+| Configure provider credentials | `organization-admin`, `organization-owner` | `org:vcs:update` |
+| Delete provider credentials | `organization-admin`, `organization-owner` | `org:vcs:delete` |
+| View workspace repository connection | `workspace-admin` and above | `workspace_sync:read` |
+| Connect or change a workspace repository | `workspace-admin` and above | `workspace_sync:update` |
+| Disconnect a workspace repository | `workspace-admin` and above | `workspace_sync:delete` |
 | Push | `workspace-editor` and above | `workspace_sync:push` |
 | Pull | `workspace-admin` and above | `workspace_sync:pull` |
 

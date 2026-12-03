@@ -237,11 +237,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
   const canViewTriggers = useScopeCheck("trigger:read")
-  // Sync users push/pull; workspace admins manage the repository connection.
+  // Sync users push/pull; Git sync managers read or configure the connection.
   const canOpenGitSync = useScopeCheck(undefined, [
     "workspace_sync:push",
     "workspace_sync:pull",
-    "workspace:update",
+    "workspace_sync:read",
+    "workspace_sync:update",
+    "workspace_sync:delete",
   ])
   const canAccessMissionControl =
     canExecuteAgents === true && canViewAgents === true

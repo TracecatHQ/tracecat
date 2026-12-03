@@ -453,6 +453,7 @@ Notes:
 - `update_table_row(workspace_id, table_id, row_id, row_json)`
 - `update_rows(workspace_id, table_id, row_ids, row_json)`
 - `search_table_rows(workspace_id, table_id, search_term=None, limit=100, cursor=None)`
+- `lookup_table_rows(workspace_id, table_id, column, value, limit=100, cursor=None)`
 - `export_csv(workspace_id, table_id, include_header=True)`
 
 ### Template and CSV file transfer notes
