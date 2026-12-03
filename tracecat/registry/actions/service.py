@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from typing import cast as typing_cast
 
 from cachetools import LRUCache
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, to_jsonable_python
 from sqlalchemy import (
     Boolean,
@@ -62,6 +62,7 @@ from tracecat.registry.actions.schemas import (
     RegistryActionInterface,
     RegistryActionOptions,
     RegistryActionRead,
+    RegistryActionReadMinimal,
     RegistryActionType,
     RegistryActionUpdate,
     RegistryActionValidationErrorInfo,
@@ -117,6 +118,42 @@ _org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUC
     maxsize=ORG_MANIFEST_CACHE_MAX_JSON_BYTES,
     getsizeof=lambda entry: entry.json_size,
 )
+
+# Serialized minimal action lists, shared across requests in this process. The
+# key holds everything the list depends on: the organization, the current
+# version of every repository it reads, the enabled entitlements (custom
+# registry access included) and the locked flag, so a sync or entitlement change misses instead of reading stale data.
+# The builtin registry's list is about 1 MB.
+ACTION_LIST_CACHE_MAX_BYTES = 32 * 1024 * 1024
+_MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
+
+
+@dataclass(frozen=True, slots=True)
+class _ActionListCacheKey:
+    organization_id: uuid.UUID
+    repository_versions: tuple[tuple[uuid.UUID, uuid.UUID | None], ...]
+    entitlements: frozenset[str]
+    custom_registry_enabled: bool
+    include_locked: bool
+
+
+_action_lists: LRUCache[_ActionListCacheKey, bytes] = LRUCache(
+    maxsize=ACTION_LIST_CACHE_MAX_BYTES,
+    getsizeof=len,
+)
+# Concurrent misses for one key wait for the first to fill it.
+_action_list_fill_locks: dict[_ActionListCacheKey, asyncio.Lock] = {}
+
+
+def _serialize_minimal_actions_json(
+    index_entries: list[tuple[IndexEntry, str]],
+) -> bytes:
+    """Build minimal action read models and serialize them to JSON bytes."""
+    models = [
+        RegistryActionReadMinimal.from_index(entry, origin)
+        for entry, origin in index_entries
+    ]
+    return _MINIMAL_ACTIONS_ADAPTER.dump_json(models)
 
 
 # NamedTuple types for UNION ALL query results.
@@ -304,6 +341,55 @@ class RegistryActionsService(BaseOrgService):
                 continue
             filtered.append((entry, origin))
         return filtered
+
+    async def list_minimal_actions_json(self, *, include_locked: bool = False) -> bytes:
+        """Return the browse list of actions as JSON, cached per registry state.
+
+        A hit costs two small queries (repository versions and entitlements)
+        instead of the full index read and about 1 MB of serialization.
+        """
+        key = _ActionListCacheKey(
+            organization_id=self.organization_id,
+            repository_versions=await self._current_repository_versions(),
+            entitlements=frozenset(await self._get_enabled_entitlements()),
+            custom_registry_enabled=await self._is_custom_registry_enabled(),
+            include_locked=include_locked,
+        )
+        if (payload := _action_lists.get(key)) is not None:
+            return payload
+
+        lock = _action_list_fill_locks.setdefault(key, asyncio.Lock())
+        try:
+            async with lock:
+                if (payload := _action_lists.get(key)) is not None:
+                    return payload
+                entries = await self.list_actions_from_index(
+                    include_locked=include_locked
+                )
+                payload = await asyncio.to_thread(
+                    _serialize_minimal_actions_json, entries
+                )
+                _action_lists[key] = payload
+                return payload
+        finally:
+            if not lock.locked() and _action_list_fill_locks.get(key) is lock:
+                del _action_list_fill_locks[key]
+
+    async def _current_repository_versions(
+        self,
+    ) -> tuple[tuple[uuid.UUID, uuid.UUID | None], ...]:
+        """Return (repository ID, current version ID) for every listed repository."""
+        org_statement = select(
+            RegistryRepository.id, RegistryRepository.current_version_id
+        ).where(RegistryRepository.organization_id == self.organization_id)
+        platform_statement = select(
+            PlatformRegistryRepository.id,
+            PlatformRegistryRepository.current_version_id,
+        )
+        result = await self.session.execute(
+            union_all(org_statement, platform_statement)
+        )
+        return tuple(sorted(result.tuples().all()))
 
     async def list_actions_from_index(
         self,
