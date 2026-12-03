@@ -585,3 +585,40 @@ async def test_case_view_helpers_use_exact_gateway_paths(
         ("GET", f"/internal/case-views/{view_id}"),
         ("POST", "/internal/cases/search"),
     ]
+
+
+@pytest.mark.anyio
+async def test_case_type_calls_use_client_internal_prefix_once(
+    cases_client: CasesClient, mock_tracecat_client: MagicMock
+) -> None:
+    definition = {"fields": ["sender_domain"]}
+
+    await cases_client.list_case_types(search="ph", limit=5)
+    mock_tracecat_client.get.assert_awaited_with(
+        "/case-types", params={"limit": 5, "search": "ph"}
+    )
+
+    await cases_client.get_case_type("phishing", version=2)
+    mock_tracecat_client.get.assert_awaited_with(
+        "/case-types/phishing", params={"version": 2}
+    )
+
+    await cases_client.create_case_type(
+        name="phishing", title="Phishing", definition=definition
+    )
+    mock_tracecat_client.post.assert_awaited_with(
+        "/case-types",
+        json={"name": "phishing", "title": "Phishing", "definition": definition},
+    )
+
+    # Only what is given is sent, so a retitle is not a new version
+    await cases_client.update_case_type("phishing", title="Phishing email")
+    mock_tracecat_client.patch.assert_awaited_with(
+        "/case-types/phishing", json={"title": "Phishing email"}
+    )
+
+    case_id = str(uuid4())
+    await cases_client.preview_case_type(name="phishing", case_id=case_id)
+    mock_tracecat_client.post.assert_awaited_with(
+        "/case-types/previews", json={"name": "phishing", "case_id": case_id}
+    )
