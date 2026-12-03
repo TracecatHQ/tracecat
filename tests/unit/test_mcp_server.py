@@ -118,7 +118,13 @@ from tracecat.change_sets.schemas import (
     OverrideRecord,
 )
 from tracecat.change_sets.types import OverrideExportCutOff, OverrideFilters
-from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
+from tracecat.db.models import (
+    CaseTrigger,
+    Schedule,
+    Workflow,
+    WorkflowDefinition,
+    WorkflowEvent,
+)
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ROOT_STREAM, ActionStatement, StreamID
 from tracecat.exceptions import (
@@ -3272,6 +3278,102 @@ async def test_apply_workflow_yaml_update_bumps_graph_version_on_definition(
         await session.execute(select(Workflow).where(Workflow.id == workflow.id))
     ).scalar_one()
     assert refreshed.graph_version == 2
+
+
+async def _workflow_event_sections(
+    session: AsyncSession, workflow_id: uuid.UUID
+) -> list[list[str]]:
+    result = await session.execute(
+        select(WorkflowEvent.data).where(WorkflowEvent.workflow_id == workflow_id)
+    )
+    return [data["changed_sections"] for data in result.scalars().all()]
+
+
+@pytest.mark.anyio
+async def test_apply_workflow_yaml_update_records_declared_sections_for_long_description(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def _validate_dsl(*_args: Any, **_kwargs: Any) -> set[Any]:
+        return set()
+
+    monkeypatch.setattr(mcp_server, "validate_dsl", _validate_dsl)
+    workflow = Workflow(
+        title="Long description workflow",
+        description="Short",
+        status="offline",
+        workspace_id=svc_role.workspace_id,
+    )
+    session.add(workflow)
+    await session.commit()
+
+    service = mcp_server.WorkflowsManagementService(session, role=svc_role)
+    workflow_id = mcp_server.WorkflowUUID.new(workflow.id)
+    loaded = await service.get_workflow(workflow_id, for_update=True)
+    assert loaded is not None
+    long_description = "x" * 1500
+    definition_yaml = (
+        "definition:\n"
+        "  title: Long description workflow\n"
+        f"  description: {long_description}\n"
+        "  entrypoint:\n"
+        "    ref: start\n"
+        "  actions:\n"
+        "    - ref: start\n"
+        "      action: core.transform.reshape\n"
+        "      args:\n"
+        "        value: hello\n"
+        "  config:\n"
+        "    scheduler: static\n"
+    )
+
+    await mcp_server._apply_workflow_yaml_update(
+        role=svc_role,
+        service=service,
+        workflow=loaded,
+        workflow_id=workflow_id,
+        update_params=mcp_server.WorkflowUpdate(),
+        yaml_payload=mcp_server._parse_workflow_yaml_payload(definition_yaml),
+        definition_yaml=definition_yaml,
+        update_mode="replace",
+    )
+
+    refreshed = (
+        await session.execute(select(Workflow).where(Workflow.id == workflow.id))
+    ).scalar_one()
+    assert refreshed.description == long_description
+    assert await _workflow_event_sections(session, workflow.id) == [["definition"]]
+
+
+@pytest.mark.anyio
+async def test_apply_workflow_yaml_update_records_declared_sections_for_short_stored_title(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = Workflow(
+        title="ab",
+        description="Stored title is below the edit bound",
+        status="offline",
+        workspace_id=svc_role.workspace_id,
+    )
+    session.add(workflow)
+    await session.commit()
+
+    service = mcp_server.WorkflowsManagementService(session, role=svc_role)
+    workflow_id = mcp_server.WorkflowUUID.new(workflow.id)
+    loaded = await service.get_workflow(workflow_id, for_update=True)
+    assert loaded is not None
+
+    await mcp_server._apply_workflow_yaml_update(
+        role=svc_role,
+        service=service,
+        workflow=loaded,
+        workflow_id=workflow_id,
+        update_params=mcp_server.WorkflowUpdate(description="Updated"),
+        yaml_payload=None,
+        definition_yaml=None,
+        update_mode="patch",
+    )
+
+    assert await _workflow_event_sections(session, workflow.id) == [["metadata"]]
 
 
 @pytest.mark.anyio

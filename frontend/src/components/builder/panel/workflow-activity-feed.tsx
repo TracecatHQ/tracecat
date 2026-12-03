@@ -76,24 +76,35 @@ function RunLink({
   )
 }
 
+function ActivityActor({
+  userId,
+  users,
+}: {
+  userId: string | null | undefined
+  users: Record<string, User>
+}) {
+  if (!userId) {
+    return <EventActor user={SYSTEM_USER} />
+  }
+  const user = users[userId]
+  if (!user) {
+    return <span className="font-medium">Unknown user</span>
+  }
+  return <EventActor user={user} />
+}
+
 function RunStartedContent({
   event,
   actor,
 }: {
   event: RunStartedActivity
-  actor: User | null
+  actor: React.ReactNode
 }) {
   const status = event.status ?? undefined
   const trigger = formatFieldName(event.trigger_type)
   return (
     <>
-      {actor ? (
-        <>
-          <EventActor user={actor} /> started a{" "}
-        </>
-      ) : (
-        "A "
-      )}
+      {actor ? <>{actor} started a </> : "A "}
       <RunLink wfExecId={event.wf_exec_id} />{" "}
       <span className="text-muted-foreground">via {trigger}</span>
       {status && (
@@ -119,27 +130,21 @@ function WorkflowActivityItem({
   event: WorkflowActivityEvent
   users: Record<string, User>
 }) {
-  const knownActor = event.user_id ? users[event.user_id] : undefined
-  const actor = knownActor ?? SYSTEM_USER
+  const actor = <ActivityActor userId={event.user_id} users={users} />
 
   let icon: LucideIcon
   let content: React.ReactNode
   switch (event.type) {
     case "workflow_created":
       icon = PlusIcon
-      content = (
-        <>
-          <EventActor user={actor} /> created the workflow
-        </>
-      )
+      content = <>{actor} created the workflow</>
       break
     case "workflow_updated": {
-      const sections = (event.changed_sections ?? []).map(formatFieldName)
+      const sections = event.changed_sections.map(formatFieldName)
       icon = PencilIcon
       content = (
         <>
-          <EventActor user={actor} /> updated{" "}
-          {sections.length > 0 ? sections.join(", ") : "the workflow"}
+          {actor} updated {sections.join(", ")}
         </>
       )
       break
@@ -148,8 +153,7 @@ function WorkflowActivityItem({
       icon = GitCommitHorizontalIcon
       content = (
         <>
-          <EventActor user={actor} /> published{" "}
-          {event.version != null ? `version ${event.version}` : "the workflow"}
+          {actor} published version {event.version}
         </>
       )
       break
@@ -157,17 +161,21 @@ function WorkflowActivityItem({
       icon = EyeIcon
       content = (
         <>
-          <EventActor user={actor} /> viewed a{" "}
-          <RunLink wfExecId={event.wf_exec_id} />
+          {actor} viewed a <RunLink wfExecId={event.wf_exec_id} />
         </>
       )
       break
     case "run_started":
       icon = PlayIcon
-      content = <RunStartedContent event={event} actor={knownActor ?? null} />
+      content = (
+        <RunStartedContent event={event} actor={event.user_id ? actor : null} />
+      )
       break
-    default:
+    default: {
+      // Generated discriminants are optional, so only `undefined` may remain.
+      const _exhaustive: undefined = event.type
       return null
+    }
   }
 
   return (

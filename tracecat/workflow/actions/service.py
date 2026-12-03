@@ -174,7 +174,7 @@ class WorkflowActionService(BaseWorkspaceService):
             await WorkflowEventsService(
                 self.session, role=self.role
             ).record_workflow_updated(
-                action.workflow_id, [WorkflowUpdateSection.DEFINITION]
+                WorkflowUUID.new(action.workflow_id), [WorkflowUpdateSection.DEFINITION]
             )
         await self.session.commit()
         await self.session.refresh(action)
@@ -242,7 +242,9 @@ class WorkflowActionService(BaseWorkspaceService):
         await self.session.execute(delete_stmt)
         await WorkflowEventsService(
             self.session, role=self.role
-        ).record_workflow_updated(workflow_id, [WorkflowUpdateSection.DEFINITION])
+        ).record_workflow_updated(
+            WorkflowUUID.new(workflow_id), [WorkflowUpdateSection.DEFINITION]
+        )
         await self.session.commit()
 
     @require_scope("workflow:update")

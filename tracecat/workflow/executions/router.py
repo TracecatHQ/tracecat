@@ -968,12 +968,12 @@ async def _record_run_view(
         event = await WorkflowEventsService(session, role=role).record_run_viewed(
             wf_id, execution_id
         )
+        if event is None:
+            return
         await session.commit()
     except Exception:
         await session.rollback()
         logger.exception("Failed to record run view", wf_exec_id=execution_id)
-        return
-    if event is None:
         return
     await emit_audit_event(
         resource_type="workflow_execution",

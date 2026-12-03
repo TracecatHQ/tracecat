@@ -10,14 +10,20 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.common import TypedSearchAttributes
 
 from tracecat.auth.types import Role
-from tracecat.db.models import WorkflowEvent
+from tracecat.db.models import WorkflowDefinition, WorkflowEvent
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
+from tracecat.workflow.actions.schemas import ActionCreate, ActionUpdate
+from tracecat.workflow.actions.service import WorkflowActionService
 from tracecat.workflow.events import service as events_service
-from tracecat.workflow.events.activity import WorkflowActivityService
+from tracecat.workflow.events.activity import (
+    WorkflowActivityService,
+    _run_started_activity,
+)
 from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 from tracecat.workflow.events.schemas import (
     RunStartedActivity,
@@ -27,8 +33,15 @@ from tracecat.workflow.events.service import (
     WorkflowEventsService,
     workflow_update_sections,
 )
+from tracecat.workflow.executions.enums import TemporalSearchAttr, TriggerType
+from tracecat.workflow.graph.service import WorkflowGraphService
 from tracecat.workflow.management.management import WorkflowsManagementService
-from tracecat.workflow.management.schemas import WorkflowCreate, WorkflowUpdate
+from tracecat.workflow.management.schemas import (
+    GraphOperation,
+    GraphOperationType,
+    WorkflowCreate,
+    WorkflowUpdate,
+)
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -83,6 +96,17 @@ async def test_record_run_viewed_dedupes_within_window(
 
 
 @pytest.mark.anyio
+async def test_record_run_viewed_skips_deleted_workflow(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    wf_id = WorkflowUUID.new_uuid4()
+    service = WorkflowEventsService(session, role=svc_role)
+    assert (
+        await service.record_run_viewed(wf_id, f"{wf_id.short()}:exec-deleted") is None
+    )
+
+
+@pytest.mark.anyio
 async def test_get_activity_merges_runs_newest_first(
     session: AsyncSession, svc_role: Role
 ) -> None:
@@ -96,7 +120,7 @@ async def test_get_activity_merges_runs_newest_first(
         created_at=datetime.now(UTC) + timedelta(minutes=1),
         wf_exec_id=f"{wf_id.short()}:exec-{uuid.uuid4().hex}",
         status="COMPLETED",
-        trigger_type="webhook",  # pyright: ignore[reportArgumentType]
+        trigger_type=TriggerType.WEBHOOK,
     )
     service = WorkflowActivityService(session, role=svc_role)
     with patch.object(
@@ -119,11 +143,6 @@ async def test_get_activity_merges_runs_newest_first(
 
 
 def test_run_started_activity_reads_trigger_user() -> None:
-    from temporalio.common import TypedSearchAttributes
-
-    from tracecat.workflow.events.activity import _run_started_activity
-    from tracecat.workflow.executions.enums import TemporalSearchAttr, TriggerType
-
     user_id = uuid.uuid4()
     execution = SimpleNamespace(
         id="wf-x:exec-y",
@@ -183,12 +202,6 @@ async def test_record_workflow_updated_coalesces_and_skips_layout(
 async def test_graph_edits_record_workflow_updated(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    from tracecat.workflow.graph.service import WorkflowGraphService
-    from tracecat.workflow.management.schemas import (
-        GraphOperation,
-        GraphOperationType,
-    )
-
     mgmt = WorkflowsManagementService(session, role=svc_role)
     workflow = await mgmt.create_workflow(WorkflowCreate(title="Graph test"))
     wf_id = WorkflowUUID.new(workflow.id)
@@ -278,10 +291,6 @@ async def test_get_activity_raises_for_unknown_workflow(
 async def test_action_edits_and_restore_record_definition_update(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    from tracecat.db.models import WorkflowDefinition
-    from tracecat.workflow.actions.schemas import ActionCreate, ActionUpdate
-    from tracecat.workflow.actions.service import WorkflowActionService
-
     mgmt = WorkflowsManagementService(session, role=svc_role)
     workflow = await mgmt.create_workflow(WorkflowCreate(title="Action edit test"))
     wf_id = WorkflowUUID.new(workflow.id)

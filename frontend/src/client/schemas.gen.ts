@@ -58340,14 +58340,7 @@ export const $WorkflowPublishedActivity = {
       default: "workflow_published",
     },
     version: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
+      type: "integer",
       title: "Version",
       description: "The published version.",
     },
@@ -58373,7 +58366,7 @@ export const $WorkflowPublishedActivity = {
     },
   },
   type: "object",
-  required: ["created_at"],
+  required: ["version", "created_at"],
   title: "WorkflowPublishedActivity",
 } as const
 
@@ -59883,7 +59876,7 @@ export const $WorkflowUpdatedActivity = {
     },
   },
   type: "object",
-  required: ["created_at"],
+  required: ["changed_sections", "created_at"],
   title: "WorkflowUpdatedActivity",
 } as const
 

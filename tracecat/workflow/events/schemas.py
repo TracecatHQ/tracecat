@@ -28,7 +28,7 @@ class WorkflowUpdatedEvent(Schema):
         WorkflowEventType.WORKFLOW_UPDATED
     )
     changed_sections: list[WorkflowUpdateSection] = Field(
-        default_factory=list, description="Workflow sections that changed."
+        ..., description="Workflow sections that changed."
     )
 
 
@@ -36,7 +36,7 @@ class WorkflowPublishedEvent(Schema):
     type: Literal[WorkflowEventType.WORKFLOW_PUBLISHED] = (
         WorkflowEventType.WORKFLOW_PUBLISHED
     )
-    version: int | None = Field(default=None, description="The published version.")
+    version: int = Field(..., description="The published version.")
 
 
 class RunViewedEvent(Schema):

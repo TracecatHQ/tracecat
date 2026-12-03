@@ -876,7 +876,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self.session.add(case_trigger)
         workflow.case_trigger = case_trigger
         WorkflowEventsService(self.session, role=self.role).add_event(
-            workflow.id, WorkflowCreatedEvent()
+            WorkflowUUID.new(workflow.id), WorkflowCreatedEvent()
         )
 
         await self.session.commit()
@@ -1046,7 +1046,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self.session.add(workflow)
         self.session.add(defn)
         WorkflowEventsService(self.session, role=self.role).add_event(
-            workflow.id, WorkflowPublishedEvent(version=defn.version)
+            WorkflowUUID.new(workflow.id), WorkflowPublishedEvent(version=defn.version)
         )
         await self.session.commit()
         await self.session.refresh(workflow)
@@ -1451,7 +1451,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         ]
         await WorkflowEventsService(
             self.session, role=self.role
-        ).record_workflow_updated(workflow.id, [WorkflowUpdateSection.DEFINITION])
+        ).record_workflow_updated(
+            WorkflowUUID.new(workflow.id), [WorkflowUpdateSection.DEFINITION]
+        )
         graph_service = WorkflowGraphService(self.session, role=self.role)
         await graph_service.apply_operations_to_locked_workflow(
             workflow,
@@ -1770,7 +1772,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         await self.create_actions_from_dsl(dsl, workflow.id, action_positions)
 
         WorkflowEventsService(self.session, role=self.role).add_event(
-            workflow.id, WorkflowCreatedEvent()
+            WorkflowUUID.new(workflow.id), WorkflowCreatedEvent()
         )
         # Commit the transaction
         if commit:

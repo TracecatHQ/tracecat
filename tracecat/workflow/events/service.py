@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 
-from tracecat.authz.controls import require_scope
 from tracecat.db.models import Workflow, WorkflowEvent
-from tracecat.identifiers.workflow import WorkflowID, WorkflowUUID
+from tracecat.identifiers.workflow import WorkflowID
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 from tracecat.workflow.events.schemas import (
@@ -72,13 +70,13 @@ class WorkflowEventsService(BaseWorkspaceService):
 
     def add_event(
         self,
-        workflow_id: WorkflowID | uuid.UUID,
+        workflow_id: WorkflowID,
         event: WorkflowEventVariant,
     ) -> WorkflowEvent:
         """Add a workflow event to the session without committing."""
         db_event = WorkflowEvent(
             workspace_id=self.workspace_id,
-            workflow_id=WorkflowUUID.new(workflow_id),
+            workflow_id=workflow_id,
             type=event.type,
             data=event.model_dump(exclude={"type"}, mode="json"),
             user_id=self.role.user_id,
@@ -88,7 +86,7 @@ class WorkflowEventsService(BaseWorkspaceService):
 
     async def record_workflow_updated(
         self,
-        workflow_id: WorkflowID | uuid.UUID,
+        workflow_id: WorkflowID,
         changed_sections: Iterable[WorkflowUpdateSection],
     ) -> WorkflowEvent | None:
         """Add a ``workflow_updated`` event to the session without committing.
@@ -118,14 +116,12 @@ class WorkflowEventsService(BaseWorkspaceService):
             workflow_id, WorkflowUpdatedEvent(changed_sections=sorted(sections))
         )
 
-    async def _latest_event(
-        self, workflow_id: WorkflowID | uuid.UUID
-    ) -> WorkflowEvent | None:
+    async def _latest_event(self, workflow_id: WorkflowID) -> WorkflowEvent | None:
         statement = (
             select(WorkflowEvent)
             .where(
                 WorkflowEvent.workspace_id == self.workspace_id,
-                WorkflowEvent.workflow_id == WorkflowUUID.new(workflow_id),
+                WorkflowEvent.workflow_id == workflow_id,
             )
             .order_by(
                 WorkflowEvent.created_at.desc(), WorkflowEvent.surrogate_id.desc()
@@ -134,32 +130,42 @@ class WorkflowEventsService(BaseWorkspaceService):
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
 
-    @require_scope("workflow:read")
     async def record_run_viewed(
         self, workflow_id: WorkflowID, wf_exec_id: str
     ) -> WorkflowEvent | None:
         """Add a ``run_viewed`` event to the session without committing.
 
         Returns:
-            The new event, or ``None`` when the actor is not a user or the same
-            user already viewed this run within the dedupe window.
+            The new event, or ``None`` when the actor is not a user, the
+            workflow was deleted, or the same user already viewed this run
+            within the dedupe window.
         """
         if self.role.user_id is None:
             return None
         cutoff = datetime.now(UTC) - RUN_VIEW_EVENT_DEDUP_WINDOW
-        statement = (
+        workflow_exists = (
+            select(Workflow.id)
+            .where(
+                Workflow.workspace_id == self.workspace_id,
+                Workflow.id == workflow_id,
+            )
+            .exists()
+        )
+        already_viewed = (
             select(WorkflowEvent.id)
             .where(
                 WorkflowEvent.workspace_id == self.workspace_id,
-                WorkflowEvent.workflow_id == WorkflowUUID.new(workflow_id),
+                WorkflowEvent.workflow_id == workflow_id,
                 WorkflowEvent.type == WorkflowEventType.RUN_VIEWED,
                 WorkflowEvent.user_id == self.role.user_id,
                 WorkflowEvent.data["wf_exec_id"].astext == wf_exec_id,
                 WorkflowEvent.created_at >= cutoff,
             )
-            .limit(1)
+            .exists()
         )
-        if (await self.session.execute(statement)).first() is not None:
+        result = await self.session.execute(select(workflow_exists, already_viewed))
+        exists, viewed = result.tuples().one()
+        if not exists or viewed:
             return None
         return self.add_event(workflow_id, RunViewedEvent(wf_exec_id=wf_exec_id))
 
@@ -176,7 +182,7 @@ class WorkflowEventsService(BaseWorkspaceService):
             select(WorkflowEvent)
             .where(
                 WorkflowEvent.workspace_id == self.workspace_id,
-                WorkflowEvent.workflow_id == WorkflowUUID.new(workflow_id),
+                WorkflowEvent.workflow_id == workflow_id,
                 WorkflowEvent.created_at >= since,
             )
             .order_by(

@@ -292,7 +292,9 @@ class WorkflowGraphService(BaseWorkspaceService):
             workflow.graph_version += 1
             await WorkflowEventsService(
                 self.session, role=self.role
-            ).record_workflow_updated(workflow.id, [WorkflowUpdateSection.DEFINITION])
+            ).record_workflow_updated(
+                WorkflowUUID.new(workflow.id), [WorkflowUpdateSection.DEFINITION]
+            )
         await self.session.commit()
 
         # Refresh to get updated actions
