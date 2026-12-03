@@ -184,12 +184,10 @@ export function AdminTierEditDialog({
     )
     const parsedSortOrder = Number(watchedValues.sort_order)
     const legacyEntry = watchedValues.legacy_max_concurrent_workflows
-    const serializedLegacyWorkflows =
-      showLegacyWorkflowLimit && legacyEntry
-        ? legacyEntry.unlimited
-          ? null
-          : parsePositiveInteger(legacyEntry.value ?? "")
-        : undefined
+    let serializedLegacyWorkflows: number | null | undefined
+    if (showLegacyWorkflowLimit && legacyEntry) {
+      serializedLegacyWorkflows = serializeLimitEntry(legacyEntry)
+    }
     const currentSnapshot: TierEditableSnapshot = {
       display_name: (watchedValues.display_name ?? "").trim(),
       sort_order: Number.isNaN(parsedSortOrder)
@@ -209,16 +207,15 @@ export function AdminTierEditDialog({
   async function onSubmit(values: EditTierFormValues) {
     try {
       const limits = serializeTierLimitsFormValue(values.limits)
-      const legacyWorkflowsPayload = showLegacyWorkflowLimit
-        ? {
-            max_concurrent_workflows: values.legacy_max_concurrent_workflows
-              .unlimited
-              ? null
-              : parsePositiveInteger(
-                  values.legacy_max_concurrent_workflows.value
-                ),
-          }
-        : {}
+      let legacyWorkflowsPayload: { max_concurrent_workflows?: number | null } =
+        {}
+      if (showLegacyWorkflowLimit) {
+        legacyWorkflowsPayload = {
+          max_concurrent_workflows: serializeLimitEntry(
+            values.legacy_max_concurrent_workflows
+          ),
+        }
+      }
       await updateTier({
         display_name: values.display_name,
         max_action_executions_per_workflow:
@@ -382,6 +379,16 @@ export function AdminTierEditDialog({
       </DialogContent>
     </Dialog>
   )
+}
+
+function serializeLimitEntry(entry: {
+  unlimited?: boolean
+  value?: string
+}): number | null {
+  if (entry.unlimited) {
+    return null
+  }
+  return parsePositiveInteger(entry.value ?? "")
 }
 
 function renderEditFooterStatus(

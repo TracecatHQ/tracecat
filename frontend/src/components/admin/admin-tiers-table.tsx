@@ -106,8 +106,14 @@ export function AdminTiersTable({
 
   const showConcurrencyOffBanner =
     hasFeatureData && !isFeatureEnabled("workflow-concurrency-limits")
+  const hasOrgCounts = !orgsUnavailable && orgCountByTierId !== undefined
+  const activeSortState =
+    sortState?.key === "orgs" && !hasOrgCounts ? null : sortState
 
   function handleToggleSort(key: TierSortKey) {
+    if (key === "orgs" && !hasOrgCounts) {
+      return
+    }
     setSortState((prev) => {
       if (!prev || prev.key !== key) {
         return { key, direction: "asc" }
@@ -126,14 +132,14 @@ export function AdminTiersTable({
       ? list.filter((tier) => tier.display_name.toLowerCase().includes(query))
       : list
 
-    if (!sortState) {
+    if (!activeSortState) {
       return matching
     }
 
-    const factor = sortState.direction === "asc" ? 1 : -1
+    const factor = activeSortState.direction === "asc" ? 1 : -1
     return [...matching].sort((a, b) => {
       let cmp = 0
-      switch (sortState.key) {
+      switch (activeSortState.key) {
         case "display_name":
           cmp = a.display_name.localeCompare(b.display_name)
           break
@@ -177,7 +183,7 @@ export function AdminTiersTable({
       }
       return cmp * factor
     })
-  }, [tiers, filterText, sortState, orgCountByTierId])
+  }, [tiers, filterText, activeSortState, orgCountByTierId])
 
   async function handleDeleteTier() {
     if (!selectedTier) {
@@ -242,19 +248,32 @@ export function AdminTiersTable({
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead rowSpan={2} className="text-xs whitespace-nowrap">
+                <TableHead
+                  rowSpan={2}
+                  aria-sort={getAriaSort("display_name", activeSortState)}
+                  className="text-xs whitespace-nowrap"
+                >
                   <SortableHeaderButton
                     label="Tier"
                     sortKey="display_name"
-                    sortState={sortState}
+                    sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
-                <TableHead rowSpan={2} className="text-xs whitespace-nowrap">
+                <TableHead
+                  rowSpan={2}
+                  aria-sort={
+                    hasOrgCounts
+                      ? getAriaSort("orgs", activeSortState)
+                      : undefined
+                  }
+                  className="text-xs whitespace-nowrap"
+                >
                   <SortableHeaderButton
                     label="Orgs"
                     sortKey="orgs"
-                    sortState={sortState}
+                    sortState={activeSortState}
+                    disabled={!hasOrgCounts}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
@@ -272,12 +291,13 @@ export function AdminTiersTable({
                 </TableHead>
                 <TableHead
                   rowSpan={2}
+                  aria-sort={getAriaSort("features", activeSortState)}
                   className="border-l border-border text-xs whitespace-nowrap"
                 >
                   <SortableHeaderButton
                     label="Features"
                     sortKey="features"
-                    sortState={sortState}
+                    sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
@@ -286,43 +306,70 @@ export function AdminTiersTable({
                 </TableHead>
               </TableRow>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="border-l border-border text-xs whitespace-nowrap">
+                <TableHead
+                  aria-sort={getAriaSort(
+                    "max_concurrent_actions",
+                    activeSortState
+                  )}
+                  className="border-l border-border text-xs whitespace-nowrap"
+                >
                   <SortableHeaderButton
                     label="Actions"
                     sortKey="max_concurrent_actions"
-                    sortState={sortState}
+                    sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
-                <TableHead className="text-xs whitespace-nowrap">
+                <TableHead
+                  aria-sort={getAriaSort(
+                    "max_concurrent_tool_calls",
+                    activeSortState
+                  )}
+                  className="text-xs whitespace-nowrap"
+                >
                   <SortableHeaderButton
                     label="Tool calls"
                     sortKey="max_concurrent_tool_calls"
-                    sortState={sortState}
+                    sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
-                <TableHead className="text-xs whitespace-nowrap">
+                <TableHead
+                  aria-sort={getAriaSort(
+                    "max_concurrent_agent_turns",
+                    activeSortState
+                  )}
+                  className="text-xs whitespace-nowrap"
+                >
                   <SortableHeaderButton
                     label="Agent turns"
                     sortKey="max_concurrent_agent_turns"
-                    sortState={sortState}
+                    sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
-                <TableHead className="border-l border-border text-xs whitespace-nowrap">
+                <TableHead
+                  aria-sort={getAriaSort(
+                    "max_action_executions_per_workflow",
+                    activeSortState
+                  )}
+                  className="border-l border-border text-xs whitespace-nowrap"
+                >
                   <SortableHeaderButton
                     label="Actions per run"
                     sortKey="max_action_executions_per_workflow"
-                    sortState={sortState}
+                    sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
-                <TableHead className="border-l border-border text-xs whitespace-nowrap">
+                <TableHead
+                  aria-sort={getAriaSort("api_rate_limit", activeSortState)}
+                  className="border-l border-border text-xs whitespace-nowrap"
+                >
                   <SortableHeaderButton
                     label="Requests/s"
                     sortKey="api_rate_limit"
-                    sortState={sortState}
+                    sortState={activeSortState}
                     onSort={handleToggleSort}
                   />
                 </TableHead>
@@ -340,10 +387,8 @@ export function AdminTiersTable({
                 </TableRow>
               ) : (
                 filteredTiers.map((tier) => {
-                  const hasOrgCounts =
-                    !orgsUnavailable && orgCountByTierId !== undefined
                   const orgCount = hasOrgCounts
-                    ? (orgCountByTierId.get(tier.id) ?? 0)
+                    ? (orgCountByTierId?.get(tier.id) ?? 0)
                     : null
                   const overrideOrgCount = hasOrgCounts
                     ? (overrideOrgCountByTierId?.get(tier.id) ?? 0)
@@ -527,30 +572,49 @@ export function AdminTiersTable({
   )
 }
 
+function getAriaSort(
+  sortKey: TierSortKey,
+  sortState: TierSortState
+): "ascending" | "descending" | "none" {
+  if (sortState?.key !== sortKey) {
+    return "none"
+  }
+  return sortState.direction === "asc" ? "ascending" : "descending"
+}
+
 function SortableHeaderButton({
   label,
   sortKey,
   sortState,
+  disabled = false,
   onSort,
 }: {
   label: string
   sortKey: TierSortKey
   sortState: TierSortState
+  disabled?: boolean
   onSort: (key: TierSortKey) => void
 }) {
-  const isActive = sortState?.key === sortKey
+  const isActive = !disabled && sortState?.key === sortKey
   let icon = <CaretSortIcon className="size-3.5 text-muted-foreground/70" />
-  if (isActive && sortState.direction === "asc") {
+  let ariaLabel = `Sort by ${label}`
+  if (disabled) {
+    ariaLabel = `${label}, sorting unavailable until organization counts load`
+  } else if (isActive && sortState.direction === "asc") {
     icon = <ArrowUpIcon className="size-3 text-foreground" />
+    ariaLabel = `${label}, sorted ascending`
   } else if (isActive && sortState.direction === "desc") {
     icon = <ArrowDownIcon className="size-3 text-foreground" />
+    ariaLabel = `${label}, sorted descending`
   }
 
   return (
     <button
       type="button"
+      disabled={disabled}
+      aria-label={ariaLabel}
       onClick={() => onSort(sortKey)}
-      className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 disabled:hover:text-muted-foreground"
     >
       <span>{label}</span>
       {icon}

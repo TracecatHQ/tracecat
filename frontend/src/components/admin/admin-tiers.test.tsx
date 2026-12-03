@@ -217,14 +217,35 @@ describe("AdminTiersTable", () => {
 
     await screen.findByText("Enterprise")
     expect(screen.getAllByText("—")).toHaveLength(2)
+    expect(
+      screen.getByRole("button", { name: /Orgs, sorting unavailable/ })
+    ).toBeDisabled()
 
-    const actionsHeader = screen.getByRole("button", { name: "Actions" })
+    const actionsHeader = screen.getByRole("button", {
+      name: "Sort by Actions",
+    })
     await userEvent.click(actionsHeader)
+    expect(actionsHeader).toHaveAttribute(
+      "aria-label",
+      "Actions, sorted ascending"
+    )
+    expect(actionsHeader.closest("th")).toHaveAttribute(
+      "aria-sort",
+      "ascending"
+    )
     const rowsAsc = screen.getAllByRole("row").slice(2)
     expect(within(rowsAsc[0]).getByText("Starter")).toBeInTheDocument()
     expect(within(rowsAsc[1]).getByText("Enterprise")).toBeInTheDocument()
 
     await userEvent.click(actionsHeader)
+    expect(actionsHeader).toHaveAttribute(
+      "aria-label",
+      "Actions, sorted descending"
+    )
+    expect(actionsHeader.closest("th")).toHaveAttribute(
+      "aria-sort",
+      "descending"
+    )
     const rowsDesc = screen.getAllByRole("row").slice(2)
     expect(within(rowsDesc[0]).getByText("Enterprise")).toBeInTheDocument()
     expect(within(rowsDesc[1]).getByText("Starter")).toBeInTheDocument()
