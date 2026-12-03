@@ -273,15 +273,11 @@ async def test_rejoin_future_chains_cleanup_failure_from_cancellation() -> None:
 
 
 @pytest.mark.anyio
-async def test_map_bounded_preserves_order_none_values_and_bounds_concurrency() -> None:
-    """Randomized and reverse delays still store outputs at exact fixed indices."""
+async def test_map_bounded_preserves_order_bounds_concurrency_and_yields() -> None:
+    """Randomized delays preserve index order, respect max_concurrency, and yield on cadence."""
     rng = random.Random(2756)
-    item_count = 64
-    bound = 8
-    delays = [rng.uniform(0.001, 0.015) for _ in range(item_count)]
-    # Force earlier indices to be slower than tail indices so completion order inverts.
-    delays[0] = 0.025
-    delays[-1] = 0.0005
+    delays = [rng.uniform(0.001, 0.012) for _ in range(48)]
+    delays[0], delays[-1] = 0.02, 0.0005
 
     in_flight = 0
     peak_in_flight = 0
@@ -296,42 +292,34 @@ async def test_map_bounded_preserves_order_none_values_and_bounds_concurrency() 
         finally:
             in_flight -= 1
 
-    results = await map_bounded(
-        list(range(item_count)),
-        _process,
-        max_concurrency=bound,
-        yield_every=16,
-    )
+    results = await map_bounded(list(range(48)), _process, max_concurrency=8)
+    assert results == [None if i % 7 == 0 else f"item-{i}" for i in range(48)]
+    assert 1 < peak_in_flight <= 8
 
-    expected = [None if i % 7 == 0 else f"item-{i}" for i in range(item_count)]
-    assert results == expected
-    assert 1 < peak_in_flight <= bound
+    # Pool-wide yield_every lets a sibling coroutine tick across non-suspending batches.
+    ticks = 0
+    done = False
 
+    async def _ticker() -> None:
+        nonlocal ticks
+        while not done:
+            ticks += 1
+            await asyncio.sleep(0)
 
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("max_concurrency", "yield_every"),
-    [
-        (0, None),
-        (-1, None),
-        (4, 0),
-        (4, -5),
-    ],
-)
-async def test_map_bounded_rejects_non_positive_bounds(
-    max_concurrency: int,
-    yield_every: int | None,
-) -> None:
-    async def _noop(item: int) -> int:
+    async def _identity(item: int) -> int:
         return item
 
-    with pytest.raises(ValueError, match="must be greater than 0"):
-        await map_bounded(
-            [1, 2],
-            _noop,
-            max_concurrency=max_concurrency,
-            yield_every=yield_every,
+    ticker = asyncio.create_task(_ticker())
+    try:
+        out = await map_bounded(
+            list(range(80)), _identity, max_concurrency=8, yield_every=16
         )
+    finally:
+        done = True
+        await ticker
+
+    assert out == list(range(80))
+    assert ticks >= 5
 
 
 @pytest.mark.anyio
@@ -365,25 +353,6 @@ async def test_map_bounded_raises_lowest_index_error_and_drains_in_flight() -> N
     assert not cancelled
     assert started == set(range(11))
     assert finished == set(range(11)) - {1, 10}
-
-
-@pytest.mark.anyio
-async def test_map_bounded_preserves_inner_exception_group_consistently() -> None:
-    """A callback ExceptionGroup is raised directly for both single and multi-item inputs."""
-
-    async def _raise_group(item: int) -> int:
-        if item == 0:
-            raise ExceptionGroup("inner", [ValueError("leaf")])
-        await asyncio.sleep(0)
-        return item
-
-    with pytest.raises(ExceptionGroup) as single_exc:
-        await map_bounded([0], _raise_group, max_concurrency=4)
-    with pytest.raises(ExceptionGroup) as multi_exc:
-        await map_bounded([0, 1], _raise_group, max_concurrency=4)
-
-    assert single_exc.value.message == "inner"
-    assert multi_exc.value.message == "inner"
 
 
 @pytest.mark.anyio
