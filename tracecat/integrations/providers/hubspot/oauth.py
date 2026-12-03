@@ -29,7 +29,8 @@ class HubSpotOAuthProvider(AuthorizationCodeOAuthProvider):
             "crm.objects.companies.write",
             "crm.objects.deals.read",
             "crm.objects.deals.write",
-            "tickets",
+            "crm.objects.tickets.read",
+            "crm.objects.tickets.write",
             "crm.objects.owners.read",
         ]
     )

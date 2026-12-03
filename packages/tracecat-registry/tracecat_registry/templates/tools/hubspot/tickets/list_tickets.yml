@@ -1,7 +1,7 @@
 type: action
 definition:
   title: List tickets
-  description: Read a page of objects of a specified type in your HubSpot account. You can control the data returned by specifying the properties you want to include in the response. This endpoint supports pagination and allows you to retrieve associated object IDs and archived records. Requires the tickets scope.
+  description: Read a page of objects of a specified type in your HubSpot account. You can control the data returned by specifying the properties you want to include in the response. This endpoint supports pagination and allows you to retrieve associated object IDs and archived records. Requires the crm.objects.tickets.read scope.
   display_group: HubSpot
   doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/get-tickets
   namespace: tools.hubspot

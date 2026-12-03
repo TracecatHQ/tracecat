@@ -1497,8 +1497,6 @@
         "auth_type": "OAUTH2",
         "server_uri": "https://mcp.hubspot.com",
         "scopes": [],
-        "oauth_authorization_endpoint": "https://mcp.hubspot.com/oauth/authorize/user",
-        "oauth_token_endpoint": "https://mcp.hubspot.com/oauth/v3/token",
         "credentials": [
           {
             "key": "client_id",

@@ -1,7 +1,7 @@
 type: action
 definition:
   title: Create ticket
-  description: Create a CRM object with the specified properties and return a copy of the object, including its ID. This endpoint is useful for adding new objects to your CRM system, allowing you to define the properties of the object upon creation. Requires the tickets scope.
+  description: Create a CRM object with the specified properties and return a copy of the object, including its ID. This endpoint is useful for adding new objects to your CRM system, allowing you to define the properties of the object upon creation. Requires the crm.objects.tickets.write scope.
   display_group: HubSpot
   doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/create-ticket
   namespace: tools.hubspot

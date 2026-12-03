@@ -1,7 +1,7 @@
 type: action
 definition:
   title: Delete ticket
-  description: Move an object identified by `{objectId}` to the recycling bin. This operation allows you to archive a specific CRM object by its ID, effectively removing it from active use while retaining it in the system for potential future restoration. Deleted records are moved to the recycling bin and can be restored within 90 days. Requires the tickets scope.
+  description: Move an object identified by `{objectId}` to the recycling bin. This operation allows you to archive a specific CRM object by its ID, effectively removing it from active use while retaining it in the system for potential future restoration. Deleted records are moved to the recycling bin and can be restored within 90 days. Requires the crm.objects.tickets.write scope.
   display_group: HubSpot
   doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/delete-ticket
   namespace: tools.hubspot

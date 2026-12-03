@@ -1,7 +1,7 @@
 type: action
 definition:
   title: Update ticket
-  description: Perform a partial update of an Object identified by `{objectId}`. `{objectId}` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query param. Provided property values will be overwritten. Read-only and non-existent properties will be ignored. Properties values can be cleared by passing an empty string. Requires the tickets scope.
+  description: Perform a partial update of an Object identified by `{objectId}`. `{objectId}` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query param. Provided property values will be overwritten. Read-only and non-existent properties will be ignored. Properties values can be cleared by passing an empty string. Requires the crm.objects.tickets.write scope.
   display_group: HubSpot
   doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/update-ticket
   namespace: tools.hubspot

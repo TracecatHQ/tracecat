@@ -415,7 +415,7 @@ Default: `[]`.
 
 Action ID: `tools.hubspot.create_ticket`
 
-Create a CRM object with the specified properties and return a copy of the object, including its ID. This endpoint is useful for adding new objects to your CRM system, allowing you to define the properties of the object upon creation. Requires the tickets scope.
+Create a CRM object with the specified properties and return a copy of the object, including its ID. This endpoint is useful for adding new objects to your CRM system, allowing you to define the properties of the object upon creation. Requires the crm.objects.tickets.write scope.
 
 Reference: [https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/create-ticket](https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/create-ticket)
 
@@ -575,7 +575,7 @@ Optional secrets:
 
 Action ID: `tools.hubspot.delete_ticket`
 
-Move an object identified by `&#123;objectId&#125;` to the recycling bin. This operation allows you to archive a specific CRM object by its ID, effectively removing it from active use while retaining it in the system for potential future restoration. Deleted records are moved to the recycling bin and can be restored within 90 days. Requires the tickets scope.
+Move an object identified by `&#123;objectId&#125;` to the recycling bin. This operation allows you to archive a specific CRM object by its ID, effectively removing it from active use while retaining it in the system for potential future restoration. Deleted records are moved to the recycling bin and can be restored within 90 days. Requires the crm.objects.tickets.write scope.
 
 Reference: [https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/delete-ticket](https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/delete-ticket)
 
@@ -1247,7 +1247,7 @@ Default: `null`.
 
 Action ID: `tools.hubspot.get_ticket`
 
-Read an object identified by `objectId`. The `objectId` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query parameter. You can control what is returned via the `properties` query parameter. This endpoint allows you to retrieve detailed information about a specific CRM object, including its properties, associations, and history. Requires the tickets scope.
+Read an object identified by `objectId`. The `objectId` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query parameter. You can control what is returned via the `properties` query parameter. This endpoint allows you to retrieve detailed information about a specific CRM object, including its properties, associations, and history. Requires the crm.objects.tickets.read scope.
 
 Reference: [https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/get-ticket](https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/get-ticket)
 
@@ -2204,7 +2204,7 @@ Default: `null`.
 
 Action ID: `tools.hubspot.list_tickets`
 
-Read a page of objects of a specified type in your HubSpot account. You can control the data returned by specifying the properties you want to include in the response. This endpoint supports pagination and allows you to retrieve associated object IDs and archived records. Requires the tickets scope.
+Read a page of objects of a specified type in your HubSpot account. You can control the data returned by specifying the properties you want to include in the response. This endpoint supports pagination and allows you to retrieve associated object IDs and archived records. Requires the crm.objects.tickets.read scope.
 
 Reference: [https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/get-tickets](https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/get-tickets)
 
@@ -2899,7 +2899,7 @@ Default: `[]`.
 
 Action ID: `tools.hubspot.search_tickets`
 
-Search for CRM objects of a specified type using various filters and criteria. This endpoint allows you to perform complex searches by specifying filter groups, properties, and sorting options. It is useful for retrieving specific objects based on detailed search parameters. Requires the tickets scope.
+Search for CRM objects of a specified type using various filters and criteria. This endpoint allows you to perform complex searches by specifying filter groups, properties, and sorting options. It is useful for retrieving specific objects based on detailed search parameters. Requires the crm.objects.tickets.read scope.
 
 Reference: [https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/search/search-tickets](https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/search/search-tickets)
 
@@ -3145,7 +3145,7 @@ Default: `null`.
 
 Action ID: `tools.hubspot.update_ticket`
 
-Perform a partial update of an Object identified by `&#123;objectId&#125;`. `&#123;objectId&#125;` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query param. Provided property values will be overwritten. Read-only and non-existent properties will be ignored. Properties values can be cleared by passing an empty string. Requires the tickets scope.
+Perform a partial update of an Object identified by `&#123;objectId&#125;`. `&#123;objectId&#125;` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query param. Provided property values will be overwritten. Read-only and non-existent properties will be ignored. Properties values can be cleared by passing an empty string. Requires the crm.objects.tickets.write scope.
 
 Reference: [https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/update-ticket](https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/update-ticket)
 

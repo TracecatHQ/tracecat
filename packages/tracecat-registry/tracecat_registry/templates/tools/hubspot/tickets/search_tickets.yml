@@ -1,7 +1,7 @@
 type: action
 definition:
   title: Search tickets
-  description: Search for CRM objects of a specified type using various filters and criteria. This endpoint allows you to perform complex searches by specifying filter groups, properties, and sorting options. It is useful for retrieving specific objects based on detailed search parameters. Requires the tickets scope.
+  description: Search for CRM objects of a specified type using various filters and criteria. This endpoint allows you to perform complex searches by specifying filter groups, properties, and sorting options. It is useful for retrieving specific objects based on detailed search parameters. Requires the crm.objects.tickets.read scope.
   display_group: HubSpot
   doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/search/search-tickets
   namespace: tools.hubspot
