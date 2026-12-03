@@ -16642,7 +16642,7 @@ export type WorkflowPublishedActivity = {
   /**
    * The published version.
    */
-  version?: number | null
+  version: number
   /**
    * The user who caused the activity. Null when system generated.
    */
@@ -16976,7 +16976,7 @@ export type WorkflowUpdatedActivity = {
   /**
    * Workflow sections that changed.
    */
-  changed_sections?: Array<WorkflowUpdateSection>
+  changed_sections: Array<WorkflowUpdateSection>
   /**
    * The user who caused the activity. Null when system generated.
    */

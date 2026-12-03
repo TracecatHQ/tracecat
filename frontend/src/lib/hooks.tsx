@@ -1,7 +1,7 @@
 import Cookies from "js-cookie"
 import { AlertTriangleIcon, CircleCheck } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   type ActionLockStatus,
   type ActionRead,
@@ -1224,25 +1224,38 @@ export function useWorkflowExecution(
   }
 }
 
+/**
+ * Fetch a compact workflow execution, polling while it runs.
+ *
+ * With `trackView`, the first fetch per mount and run records a run view;
+ * polls do not.
+ */
 export function useCompactWorkflowExecution(
   workflowExecutionId?: string,
   options?: { trackView?: boolean }
 ) {
   const workspaceId = useWorkspaceId()
   const trackView = options?.trackView ?? false
+  const trackedExecutionIdRef = useRef<string | null>(null)
   const {
     data: execution,
     isLoading: executionIsLoading,
     error: executionError,
+    refetch,
   } = useQuery<WorkflowExecutionReadCompact | null, ApiError>({
     enabled: !!workflowExecutionId,
-    queryKey: ["compact-workflow-execution", workflowExecutionId, trackView],
+    queryKey: ["compact-workflow-execution", workflowExecutionId],
     queryFn: async () => {
       if (!workflowExecutionId) return null
+      const shouldTrackView =
+        trackView && trackedExecutionIdRef.current !== workflowExecutionId
+      if (shouldTrackView) {
+        trackedExecutionIdRef.current = workflowExecutionId
+      }
       return await workflowExecutionsGetWorkflowExecutionCompact({
         workspaceId,
         executionId: workflowExecutionId,
-        trackView,
+        trackView: shouldTrackView,
       })
     },
     // Add retry logic for potential 404s when the execution hasn't been fully registered
@@ -1266,6 +1279,17 @@ export function useCompactWorkflowExecution(
     // Don't cache stale data in this context
     // staleTime: 0,
   })
+
+  // Cached data skips the fetch when tracking turns on, so fetch once to record it.
+  useEffect(() => {
+    if (
+      trackView &&
+      workflowExecutionId &&
+      trackedExecutionIdRef.current !== workflowExecutionId
+    ) {
+      void refetch()
+    }
+  }, [trackView, workflowExecutionId, refetch])
 
   return {
     execution,

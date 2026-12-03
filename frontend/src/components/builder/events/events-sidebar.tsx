@@ -62,6 +62,7 @@ export function BuilderSidebarEvents() {
     <BuilderSidebarEventsList
       activeTab={activeTab}
       executionId={resolved.executionId}
+      open={open}
     />
   )
 }
@@ -69,14 +70,16 @@ export function BuilderSidebarEvents() {
 function BuilderSidebarEventsList({
   activeTab,
   executionId,
+  open,
 }: {
   activeTab: EventsSidebarTabs
   executionId: string
+  open: boolean
 }) {
   const { sidebarRef } = useWorkflowBuilder()
 
   const { execution, executionIsLoading, executionError } =
-    useCompactWorkflowExecution(executionId, { trackView: true })
+    useCompactWorkflowExecution(executionId, { trackView: open })
 
   if (executionIsLoading) {
     return <EventsLoading message="Fetching events..." />
