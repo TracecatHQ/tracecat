@@ -4,9 +4,9 @@ Concurrent cache misses for one organization share a single database read. When
 a usable cached value exists (within two TTLs) and a refresh fails or takes
 longer than ``LOOKUP_TIMEOUT_SECONDS``, ``resolve_limit`` serves the stale
 value; without a usable cached value (cold process or past two TTLs), callers
-wait for the shared read up to ``READ_TIMEOUT_SECONDS`` and defer with
-``LimitUnavailableError`` if it fails. ``get_effective_limits`` never serves a
-stale value.
+wait for the shared read up to ``READ_TIMEOUT_SECONDS + LOOKUP_TIMEOUT_SECONDS``
+and defer with ``LimitUnavailableError`` if it fails. ``get_effective_limits``
+never serves a stale value.
 """
 
 from __future__ import annotations
@@ -14,13 +14,14 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from time import monotonic
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from tracecat import config
 from tracecat.admission.types import ConcurrencyResource
 from tracecat.db.engine import get_async_session_tenant_context_manager
 from tracecat.identifiers import OrganizationID
 from tracecat.logger import logger
+from tracecat.observability.loop_lag import sampler as loop_lag
 from tracecat.tiers.schemas import EffectiveLimits
 from tracecat.tiers.service import TierService
 
@@ -44,6 +45,7 @@ class _CachedLimits:
 
 _cache: dict[OrganizationID, _CachedLimits] = {}
 _in_flight: dict[OrganizationID, asyncio.Task[EffectiveLimits]] = {}
+_in_flight_waiters: dict[asyncio.Task[Any], int] = {}
 _stale_logged: set[OrganizationID] = set()
 """Orgs already warned about serving a stale limit since their last good read."""
 
@@ -70,13 +72,23 @@ async def _read(org_id: OrganizationID) -> EffectiveLimits:
         raise
     finally:
         finished_at = monotonic()
-        logger.info(
+        duration_seconds = finished_at - started_at
+        task = asyncio.current_task()
+        waiters = _in_flight_waiters.get(task, 1) if task is not None else 1
+        log = (
+            logger.info
+            if cold or outcome != "ok" or duration_seconds > LOOKUP_TIMEOUT_SECONDS
+            else logger.debug
+        )
+        log(
             "concurrency.limits_read",
             org_id=str(org_id),
             cold=cold,
             outcome=outcome,
-            duration_seconds=finished_at - started_at,
+            duration_seconds=duration_seconds,
             session_seconds=session_seconds,
+            loop_lag_seconds=loop_lag.max_lag_seconds(),
+            waiters=waiters,
         )
     if config.TRACECAT__TIER_LIMITS_CACHE_TTL_SECONDS > 0:
         _cache[org_id] = _CachedLimits(limits=limits, fetched_at=finished_at)
@@ -87,6 +99,7 @@ async def _read(org_id: OrganizationID) -> EffectiveLimits:
 def _on_read_done(org_id: OrganizationID, task: asyncio.Task[EffectiveLimits]) -> None:
     if _in_flight.get(org_id) is task:
         del _in_flight[org_id]
+    _in_flight_waiters.pop(task, None)
     if not task.cancelled():
         # Mark the error retrieved even if every waiter timed out.
         task.exception()
@@ -102,7 +115,9 @@ async def _load(org_id: OrganizationID) -> EffectiveLimits:
     if task is None or task.get_loop() is not asyncio.get_running_loop():
         task = asyncio.create_task(_read(org_id))
         _in_flight[org_id] = task
+        _in_flight_waiters[task] = 0
         task.add_done_callback(lambda t: _on_read_done(org_id, t))
+    _in_flight_waiters[task] = _in_flight_waiters.get(task, 0) + 1
     return await asyncio.shield(task)
 
 
@@ -152,16 +167,17 @@ async def resolve_limit(
 
     When a usable cached limit will still be within two TTLs after
     ``LOOKUP_TIMEOUT_SECONDS``, waits at most ``LOOKUP_TIMEOUT_SECONDS`` before
-    serving the stale value. Without one (cold process or past the stale
-    allowance), waits for the shared in-flight read up to its
-    ``READ_TIMEOUT_SECONDS`` ceiling.
+    serving the stale value. Without one (cold process, ``TTL=0``, or past the
+    stale allowance), waits for the shared in-flight read up to
+    ``READ_TIMEOUT_SECONDS + LOOKUP_TIMEOUT_SECONDS`` so callers remain bounded
+    even if a shielded session close stalls after the inner read timeout.
 
     Args:
         org_id: Organization whose effective limit is being resolved.
         resource: Concurrency resource to pick from the effective limits.
         timeout_seconds: Optional explicit caller wait cap in seconds. ``None``
             uses ``LOOKUP_TIMEOUT_SECONDS`` when a usable stale fallback exists
-            and otherwise waits up to ``READ_TIMEOUT_SECONDS``.
+            and otherwise uses ``READ_TIMEOUT_SECONDS + LOOKUP_TIMEOUT_SECONDS``.
 
     Raises:
         LimitUnavailableError: The lookup failed or timed out, and the cached
@@ -171,11 +187,13 @@ async def resolve_limit(
     if (cached := _cached(org_id, now)) is not None:
         return limit_for(cached.limits, resource)
     wait_seconds = timeout_seconds
-    if (
-        wait_seconds is None
-        and _cached(org_id, now + LOOKUP_TIMEOUT_SECONDS, allow_stale=True) is not None
-    ):
-        wait_seconds = LOOKUP_TIMEOUT_SECONDS
+    if wait_seconds is None:
+        if _cached(org_id, now + LOOKUP_TIMEOUT_SECONDS, allow_stale=True) is not None:
+            wait_seconds = LOOKUP_TIMEOUT_SECONDS
+        else:
+            # Margin over READ_TIMEOUT_SECONDS lets the inner timeout clean up
+            # first, while still bounding callers if session close hangs.
+            wait_seconds = READ_TIMEOUT_SECONDS + LOOKUP_TIMEOUT_SECONDS
     try:
         async with asyncio.timeout(wait_seconds):
             limits = await _load(org_id)
@@ -206,4 +224,5 @@ def clear_limits_cache() -> None:
         task.cancel()
     _cache.clear()
     _in_flight.clear()
+    _in_flight_waiters.clear()
     _stale_logged.clear()
