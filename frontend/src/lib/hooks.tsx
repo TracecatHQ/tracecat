@@ -1292,6 +1292,7 @@ export function useCompactWorkflowExecution(
 
   // Cached data skips the fetch when tracking turns on, so fetch once to record it.
   // Wait for an in-flight fetch: refetch would join it and it may not track.
+  // Skip after a failed fetch so exhausted retries do not loop.
   useEffect(() => {
     if (!trackView) {
       trackedExecutionIdRef.current = null
@@ -1300,11 +1301,18 @@ export function useCompactWorkflowExecution(
     if (
       workflowExecutionId &&
       !executionIsFetching &&
+      !executionError &&
       trackedExecutionIdRef.current !== workflowExecutionId
     ) {
       void refetch()
     }
-  }, [trackView, workflowExecutionId, executionIsFetching, refetch])
+  }, [
+    trackView,
+    workflowExecutionId,
+    executionIsFetching,
+    executionError,
+    refetch,
+  ])
 
   return {
     execution,
