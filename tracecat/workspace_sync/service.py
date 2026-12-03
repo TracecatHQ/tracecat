@@ -83,7 +83,9 @@ from tracecat.workspace_sync.adapters import (
     AGENT_PRESET_RESOURCE_ADAPTER,
     BUNDLED_RESOURCE_ADAPTERS,
     CASE_TAG_RESOURCE_ADAPTER,
+    CASE_TYPE_RESOURCE_ADAPTER,
     NON_WORKFLOW_RESOURCE_ADAPTERS,
+    POST_WORKFLOW_IMPORT_ADAPTERS,
     RESOURCE_ADAPTERS_BY_TYPE,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     SECRET_METADATA_RESOURCE_ADAPTER,
@@ -1720,6 +1722,9 @@ class WorkspaceSyncService(SyncMappingService):
                 self, snapshot.spec, paths=paths
             )
         )
+        case_type_diagnostics = await CASE_TYPE_RESOURCE_ADAPTER.reference_diagnostics(
+            self, snapshot.spec, paths=paths
+        )
         requested_library_skills = normalize_library_slugs(
             slug
             for spec in correlated_mcp.presets.values()
@@ -1746,6 +1751,7 @@ class WorkspaceSyncService(SyncMappingService):
                 *correlated_stores.diagnostics,
                 *library_diagnostics,
                 *response_action_diagnostics,
+                *case_type_diagnostics,
             ],
             catalog_mapping_requirements=correlated.requirements,
             mcp_integration_mapping_requirements=correlated_mcp.requirements,
@@ -1987,7 +1993,6 @@ class WorkspaceSyncService(SyncMappingService):
                                 mapping_provider=self._mapping_provider,
                                 mapping_namespace=self._mapping_namespace,
                             ).import_non_workflow_resources(import_spec)
-                        imported_before_workflows = len(imported_resources)
                         await workflow_importer.import_workflows(
                             workflows_to_import,
                             sync_schedules=sync_schedules,
@@ -2020,31 +2025,34 @@ class WorkspaceSyncService(SyncMappingService):
                             ]
                         )
                         if has_non_workflow_resources:
-                            # Response actions reference workflows: import them
-                            # once the workflows and their mappings exist.
-                            imported_resources.extend(
-                                await WorkspaceResourceImportService(
-                                    session=self.session,
-                                    role=self.role,
-                                    mapping_provider=self._mapping_provider,
-                                    mapping_namespace=self._mapping_namespace,
-                                ).import_post_workflow_resources(import_spec)
+                            # These reference workflows and each other: import
+                            # each once the mappings before it exist.
+                            importer = WorkspaceResourceImportService(
+                                session=self.session,
+                                role=self.role,
+                                mapping_provider=self._mapping_provider,
+                                mapping_namespace=self._mapping_namespace,
                             )
-                            await self._upsert_mappings(
-                                [
-                                    SyncMappingTarget(
-                                        resource_type=imported.resource_type.value,
-                                        source_id=imported.source_id,
-                                        source_path=paths[imported.resource_type][
-                                            imported.source_id
-                                        ],
-                                        local_id=imported.local_id,
+                            for adapter in POST_WORKFLOW_IMPORT_ADAPTERS:
+                                imported_after = (
+                                    await importer.import_post_workflow_resources(
+                                        import_spec, adapter
                                     )
-                                    for imported in imported_resources[
-                                        imported_before_workflows:
+                                )
+                                imported_resources.extend(imported_after)
+                                await self._upsert_mappings(
+                                    [
+                                        SyncMappingTarget(
+                                            resource_type=imported.resource_type.value,
+                                            source_id=imported.source_id,
+                                            source_path=paths[imported.resource_type][
+                                                imported.source_id
+                                            ],
+                                            local_id=imported.local_id,
+                                        )
+                                        for imported in imported_after
                                     ]
-                                ]
-                            )
+                                )
                 if commit:
                     await self.session.commit()
         except WorkflowImportError as e:

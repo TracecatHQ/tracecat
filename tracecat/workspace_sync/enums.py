@@ -32,3 +32,4 @@ class SyncResourceType(StrEnum):
     VARIABLE = "variable"
     SECRET_METADATA = "secret_metadata"
     RESPONSE_ACTION = "response_action"
+    CASE_TYPE = "case_type"

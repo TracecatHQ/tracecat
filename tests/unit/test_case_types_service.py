@@ -1,0 +1,548 @@
+import uuid
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tracecat.auth.types import Role
+from tracecat.case_types.schemas import (
+    CaseTypeCreate,
+    CaseTypeDefinition,
+    CaseTypePreviewCreate,
+    CaseTypeTask,
+    CaseTypeTaskGroup,
+    CaseTypeUpdate,
+)
+from tracecat.case_types.service import (
+    CaseTypesService,
+    read_case_task_run_texts,
+    read_case_tasks,
+    record_case_task_run,
+)
+from tracecat.case_types.store import read_case_type_ref
+from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus, CaseTaskStatus
+from tracecat.cases.rows.schemas import CaseTableRowInsertCreate
+from tracecat.cases.rows.service import CaseTableRowsService
+from tracecat.cases.schemas import (
+    CaseCreate,
+    CaseFieldCreate,
+    CaseFieldUpdate,
+    CaseTaskCreate,
+    CaseTaskUpdate,
+    CaseUpdate,
+)
+from tracecat.cases.service import CaseFieldsService, CasesService, CaseTasksService
+from tracecat.db.models import Case, CaseTask, ResponseAction
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatNotFoundError,
+    TracecatValidationError,
+)
+from tracecat.pagination import PageParams
+from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.schemas import ResponseActionCreate
+from tracecat.response_actions.service import ResponseActionsService
+from tracecat.tables.enums import SqlType
+from tracecat.tables.schemas import (
+    TableColumnCreate,
+    TableCreate,
+    TableRowInsert,
+    TableUpdate,
+)
+from tracecat.tables.service import TablesService
+
+pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
+
+
+@pytest.fixture
+def service(session: AsyncSession, svc_role: Role) -> CaseTypesService:
+    return CaseTypesService(session=session, role=svc_role)
+
+
+@pytest.fixture
+def cases(session: AsyncSession, svc_role: Role) -> CasesService:
+    return CasesService(session=session, role=svc_role)
+
+
+@pytest.fixture
+def tasks(session: AsyncSession, svc_role: Role) -> CaseTasksService:
+    return CaseTasksService(session=session, role=svc_role)
+
+
+@pytest.fixture
+async def response_action(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> ResponseAction:
+    actions = ResponseActionsService(session=session, role=svc_role)
+
+    async def resolve_lock(action_name: str) -> RegistryLock:
+        return RegistryLock(
+            origins={"tracecat_registry": "test"},
+            actions={action_name: "tracecat_registry"},
+        )
+
+    monkeypatch.setattr(actions, "_resolve_lock", resolve_lock)
+    return await actions.create_response_action(
+        ResponseActionCreate(action_name="core.transform.reshape")
+    )
+
+
+@pytest.fixture
+async def workspace_resources(session: AsyncSession, svc_role: Role) -> None:
+    """Three case fields and an ``iocs`` table."""
+    fields = CaseFieldsService(session=session, role=svc_role)
+    for name in ("sender_domain", "reporter_email", "unrelated"):
+        await fields.create_field(CaseFieldCreate(name=name, type=SqlType.TEXT))
+    tables = TablesService(session=session, role=svc_role)
+    await tables.create_table(
+        TableCreate(
+            name="iocs",
+            columns=[
+                TableColumnCreate(name="indicator", type=SqlType.TEXT),
+                TableColumnCreate(name="kind", type=SqlType.TEXT),
+            ],
+        )
+    )
+
+
+def _definition(response_action_id: uuid.UUID | None = None) -> CaseTypeDefinition:
+    return CaseTypeDefinition(
+        fields=["sender_domain", "reporter_email"],
+        tables=["iocs"],
+        task_groups=[
+            CaseTypeTaskGroup(
+                title="Triage ${{ case.fields.sender_domain }}",
+                tasks=[
+                    CaseTypeTask(
+                        title="Check reputation of ${{ case.fields.sender_domain }}",
+                        description=(
+                            "Reporter: ${{ case.fields.reporter_email }}\n\n"
+                            "${{ case.tables.iocs }}"
+                        ),
+                        priority=CasePriority.HIGH,
+                        response_action=response_action_id,
+                        args={"value": 1} if response_action_id else None,
+                    ),
+                    CaseTypeTask(title="Quarantine the email"),
+                ],
+            )
+        ],
+        tasks=[CaseTypeTask(title="Notify reporter")],
+    )
+
+
+def _case_create(case_type: str | None = None, **fields: str) -> CaseCreate:
+    return CaseCreate(
+        summary="Reported email",
+        description="An email was reported",
+        status=CaseStatus.NEW,
+        priority=CasePriority.MEDIUM,
+        severity=CaseSeverity.LOW,
+        case_type=case_type,
+        fields=fields or None,
+    )
+
+
+@pytest.fixture
+async def phishing(
+    service: CaseTypesService,
+    workspace_resources: None,
+    response_action: ResponseAction,
+) -> None:
+    await service.create_case_type(
+        CaseTypeCreate(
+            name="phishing",
+            title="Phishing",
+            definition=_definition(response_action.id),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        {"title": "${{ FN.concat('a', 'b') }}"},
+        {"title": "${{ SECRETS.api.KEY }}"},
+        {"title": "${{ case.fields.sender_domain.__class__ }}"},
+        {"title": "${{ case.fields.sender_domain | upper }}"},
+        {"title": "${{ case.fields.sender_domain"},
+        {"title": "${{ case.summary }}"},
+        # A table belongs in a description, not a title.
+        {"title": "${{ case.tables.iocs }}"},
+        # A field the type does not list.
+        {"title": "${{ case.fields.unrelated }}"},
+        {"title": "ok", "description": "${{ case.tables.other }}"},
+        {"title": "ok", "args": {"a": 1}},
+    ],
+)
+def test_definition_rejects_unsafe_or_unknown_expressions(task: dict) -> None:
+    with pytest.raises(ValidationError):
+        CaseTypeDefinition.model_validate(
+            {"fields": ["sender_domain"], "tables": ["iocs"], "tasks": [task]}
+        )
+
+
+async def test_create_rejects_references_missing_from_the_workspace(
+    service: CaseTypesService, workspace_resources: None
+) -> None:
+    with pytest.raises(TracecatValidationError) as exc_info:
+        await service.create_case_type(
+            CaseTypeCreate(
+                name="broken",
+                title="Broken",
+                definition=CaseTypeDefinition(
+                    fields=["nope"],
+                    tables=["missing"],
+                    tasks=[CaseTypeTask(title="t", response_action=uuid.uuid4())],
+                ),
+            )
+        )
+    message = str(exc_info.value)
+    assert "Case field 'nope'" in message
+    assert "Table 'missing'" in message
+    assert "Response action" in message
+
+
+async def test_versions_are_immutable_and_cases_keep_theirs(
+    service: CaseTypesService,
+    cases: CasesService,
+    session: AsyncSession,
+    phishing: None,
+) -> None:
+    created = await service.get_case_type("phishing")
+    assert (created.version, created.latest_version) == (1, 1)
+    assert [field.id for field in created.eligible_fields] == [
+        "sender_domain",
+        "reporter_email",
+    ]
+    with pytest.raises(TracecatConflictError):
+        await service.create_case_type(CaseTypeCreate(name="phishing", title="Again"))
+
+    case = await cases.create_case(_case_create("phishing"))
+
+    # A title change alone is not a new version.
+    retitled = await service.update_case_type(
+        "phishing", CaseTypeUpdate(title="Phishing email")
+    )
+    assert retitled.version == 1
+    unchanged = await service.update_case_type(
+        "phishing", CaseTypeUpdate(definition=created.definition)
+    )
+    assert unchanged.version == 1
+
+    changed = await service.update_case_type(
+        "phishing",
+        CaseTypeUpdate(definition=CaseTypeDefinition(fields=["unrelated"])),
+    )
+    assert (changed.version, changed.latest_version) == (2, 2)
+    assert (await service.get_case_type("phishing", 1)).definition == created.definition
+    with pytest.raises(TracecatNotFoundError):
+        await service.get_case_type("phishing", 3)
+
+    ref = await read_case_type_ref(session, case)
+    assert (ref.name, ref.title, ref.version) == ("phishing", "Phishing email", 1)
+    newer = await cases.create_case(_case_create("phishing"))
+    assert (await read_case_type_ref(session, newer)).version == 2
+
+    listed = await service.list_case_types(page=PageParams(limit=10))
+    assert [(item.name, item.version, item.case_count) for item in listed.items] == [
+        ("phishing", 2, 2)
+    ]
+    with pytest.raises(TracecatConflictError):
+        await service.delete_case_type("phishing")
+
+
+async def test_default_type_is_every_field_and_no_row(
+    service: CaseTypesService,
+    cases: CasesService,
+    session: AsyncSession,
+    workspace_resources: None,
+) -> None:
+    default = await service.get_case_type("default")
+    assert default.id is None
+    assert {field.id for field in default.eligible_fields} == {
+        "sender_domain",
+        "reporter_email",
+        "unrelated",
+    }
+    case = await cases.create_case(_case_create(unrelated="x"))
+    assert case.case_type_version_id is None
+    assert (await read_case_type_ref(session, case)).name == "default"
+    with pytest.raises(TracecatNotFoundError):
+        await cases.create_case(_case_create("missing"))
+
+
+async def test_typed_case_tasks_render_live_in_order(
+    cases: CasesService,
+    tasks: CaseTasksService,
+    session: AsyncSession,
+    svc_role: Role,
+    phishing: None,
+    response_action: ResponseAction,
+) -> None:
+    case = await cases.create_case(
+        _case_create("phishing", sender_domain="evil*.example")
+    )
+    listed = await tasks.list_tasks(case.id)
+    reads = await read_case_tasks(session, svc_role, listed)
+
+    assert [read.position for read in reads] == [0, 1, 2]
+    assert [read.title for read in reads] == [
+        "Check reputation of evil*.example",
+        "Quarantine the email",
+        "Notify reporter",
+    ]
+    first = reads[0]
+    assert first.group is not None
+    assert (first.group.index, first.group.title) == (0, "Triage evil*.example")
+    assert reads[2].group is None
+    assert first.response_action_id == response_action.id
+    assert first.default_trigger_values == {"value": 1}
+    assert first.priority == CasePriority.HIGH
+    # Markdown in a value is escaped; an empty field and table read as empty.
+    assert first.description is not None
+    assert first.description.startswith("Reporter: \n\n")
+    # The stored task keeps the expression.
+    assert "${{ case.fields.sender_domain }}" in listed[0].title
+
+    await cases.update_case(case, CaseUpdate(fields={"sender_domain": "good.example"}))
+    rows = CaseTableRowsService(session=session, role=svc_role)
+    table = await TablesService(session=session, role=svc_role).get_table_by_name(
+        "iocs"
+    )
+    await rows.insert_row_to_case(
+        case=case,
+        params=CaseTableRowInsertCreate(
+            table_id=table.id,
+            row=TableRowInsert(data={"indicator": "1.2.3.4|x", "kind": "ip"}),
+        ),
+    )
+    reads = await read_case_tasks(session, svc_role, await tasks.list_tasks(case.id))
+    assert reads[0].title == "Check reputation of good.example"
+    assert reads[0].description is not None
+    assert "| indicator | kind |" in reads[0].description
+    assert "1.2.3.4\\|x" in reads[0].description
+
+
+async def test_typed_case_fields_are_limited_to_the_type(
+    cases: CasesService, phishing: None
+) -> None:
+    with pytest.raises(TracecatValidationError, match="unrelated"):
+        await cases.create_case(_case_create("phishing", unrelated="x"))
+
+    case = await cases.create_case(_case_create("phishing", sender_domain="a.example"))
+    with pytest.raises(TracecatValidationError, match="unrelated"):
+        await cases.update_case(
+            case, CaseUpdate(summary="changed", fields={"unrelated": "x"})
+        )
+    await cases.session.refresh(case)
+    assert case.summary == "Reported email"
+
+    fields = await cases.fields.read_fields(case)
+    custom = [field for field in fields if not field.reserved]
+    assert [(field.id, field.value) for field in custom] == [
+        ("sender_domain", "a.example"),
+        ("reporter_email", None),
+    ]
+
+
+async def test_batch_update_fails_only_cases_whose_type_lacks_the_field(
+    cases: CasesService, phishing: None
+) -> None:
+    typed = await cases.create_case(_case_create("phishing"))
+    default = await cases.create_case(_case_create())
+    typed_id, default_id = typed.id, default.id
+
+    response = await cases.batch_update_cases(
+        [typed_id, default_id],
+        CaseUpdate(priority=CasePriority.HIGH, fields={"unrelated": "x"}),
+    )
+
+    results = {result.case_id: result for result in response.results}
+    assert (response.succeeded, response.failed) == (1, 1)
+    assert results[default_id].success
+    assert not results[typed_id].success
+    assert "unrelated" in (results[typed_id].error or "")
+    priorities = dict(
+        (
+            await cases.session.execute(
+                select(Case.id, Case.priority).where(
+                    Case.id.in_([typed_id, default_id])
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert priorities == {
+        typed_id: CasePriority.MEDIUM,
+        default_id: CasePriority.HIGH,
+    }
+
+
+async def test_typed_case_tasks_cannot_be_added_removed_or_rewritten(
+    cases: CasesService, tasks: CaseTasksService, phishing: None
+) -> None:
+    case = await cases.create_case(_case_create("phishing"))
+    task = (await tasks.list_tasks(case.id))[0]
+
+    with pytest.raises(TracecatValidationError):
+        await tasks.create_task(case.id, CaseTaskCreate(title="Extra"))
+    with pytest.raises(TracecatValidationError):
+        await tasks.delete_task(task.id)
+    for locked in (
+        CaseTaskUpdate(title="Changed"),
+        CaseTaskUpdate(description="Changed"),
+        CaseTaskUpdate(response_action_id=None),
+    ):
+        with pytest.raises(TracecatValidationError):
+            await tasks.update_task(task.id, locked)
+
+    updated = await tasks.update_task(
+        task.id,
+        CaseTaskUpdate(status=CaseTaskStatus.COMPLETED, priority=CasePriority.LOW),
+    )
+    assert updated.status == CaseTaskStatus.COMPLETED
+    assert updated.priority == CasePriority.LOW
+
+    # Default cases are unchanged.
+    default = await cases.create_case(_case_create())
+    plain = await tasks.create_task(
+        default.id, CaseTaskCreate(title="${{ case.fields.sender_domain }}")
+    )
+    assert plain.position is None
+    renamed = await tasks.update_task(plain.id, CaseTaskUpdate(title="Renamed"))
+    assert renamed.title == "Renamed"
+    await tasks.delete_task(plain.id)
+
+
+async def test_default_case_task_text_is_never_rendered(
+    cases: CasesService,
+    tasks: CaseTasksService,
+    session: AsyncSession,
+    svc_role: Role,
+    workspace_resources: None,
+) -> None:
+    case = await cases.create_case(_case_create(sender_domain="a.example"))
+    task = await tasks.create_task(
+        case.id, CaseTaskCreate(title="${{ case.fields.sender_domain }}")
+    )
+    (read,) = await read_case_tasks(session, svc_role, [task])
+    assert read.title == "${{ case.fields.sender_domain }}"
+    assert read.group is None
+
+
+async def test_always_linked_tables_show_with_no_rows(
+    cases: CasesService, session: AsyncSession, svc_role: Role, phishing: None
+) -> None:
+    rows = CaseTableRowsService(session=session, role=svc_role)
+    typed = await cases.create_case(_case_create("phishing"))
+    default = await cases.create_case(_case_create())
+
+    linked = await rows.list_linked_tables(case_id=typed.id)
+    assert [(table.table_name, table.row_count) for table in linked] == [("iocs", 0)]
+    assert [column.name for column in linked[0].columns] == ["indicator", "kind"]
+    assert await rows.list_linked_tables(case_id=default.id) == []
+
+
+async def test_referenced_resources_cannot_be_deleted_or_renamed(
+    service: CaseTypesService,
+    session: AsyncSession,
+    svc_role: Role,
+    phishing: None,
+    response_action: ResponseAction,
+) -> None:
+    fields = CaseFieldsService(session=session, role=svc_role)
+    tables = TablesService(session=session, role=svc_role)
+    actions = ResponseActionsService(session=session, role=svc_role)
+    table = await tables.get_table_by_name("iocs")
+
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await fields.delete_field("sender_domain")
+    assert exc_info.value.detail == {
+        "code": "referenced_by_case_type",
+        "referenced_by": ["phishing"],
+    }
+    with pytest.raises(TracecatConflictError):
+        await fields.update_field("sender_domain", CaseFieldUpdate(name="renamed"))
+    with pytest.raises(TracecatConflictError):
+        await tables.update_table(table, TableUpdate(name="indicators"))
+    with pytest.raises(TracecatConflictError):
+        await tables.delete_table(table)
+    with pytest.raises(TracecatConflictError):
+        await actions.delete_response_action(response_action.id)
+
+    # Once the latest version stops naming them they are free again.
+    await service.update_case_type(
+        "phishing", CaseTypeUpdate(definition=CaseTypeDefinition())
+    )
+    await fields.delete_field("unrelated")
+    await fields.delete_field("sender_domain")
+    await actions.delete_response_action(response_action.id)
+
+
+async def test_preview_with_and_without_a_case(
+    service: CaseTypesService, cases: CasesService, phishing: None
+) -> None:
+    placeholder = await service.preview(CaseTypePreviewCreate(name="phishing"))
+    group = placeholder.task_groups[0]
+    assert group.title.raw == "Triage ${{ case.fields.sender_domain }}"
+    assert group.title.rendered == "Triage {sender_domain}"
+    assert [(e.expression, e.resolved) for e in group.tasks[0].title.expressions] == [
+        ("case.fields.sender_domain", False)
+    ]
+    assert placeholder.problems == []
+    assert [task.position for task in group.tasks] == [0, 1]
+    assert placeholder.tasks[0].position == 2
+
+    case = await cases.create_case(_case_create(sender_domain="a.example"))
+    rendered = await service.preview(
+        CaseTypePreviewCreate(
+            definition=CaseTypeDefinition(
+                fields=["sender_domain", "missing_field"],
+                tasks=[CaseTypeTask(title="Look at ${{ case.fields.sender_domain }}")],
+            ),
+            case_id=case.id,
+        )
+    )
+    assert rendered.tasks[0].title.rendered == "Look at a.example"
+    assert rendered.tasks[0].title.expressions[0].resolved
+    assert rendered.problems == ["Case field 'missing_field' does not exist"]
+
+
+async def test_task_run_keeps_the_text_it_started_with(
+    cases: CasesService,
+    tasks: CaseTasksService,
+    session: AsyncSession,
+    svc_role: Role,
+    phishing: None,
+) -> None:
+    case = await cases.create_case(_case_create("phishing", sender_domain="a.example"))
+    task = (await tasks.list_tasks(case.id))[0]
+
+    await record_case_task_run(session, svc_role, task, "wf_1/exec_1")
+    await cases.update_case(case, CaseUpdate(fields={"sender_domain": "b.example"}))
+    await record_case_task_run(session, svc_role, task, "wf_1/exec_2")
+
+    assert svc_role.workspace_id is not None
+    texts = await read_case_task_run_texts(
+        session, svc_role.workspace_id, ["wf_1/exec_1", "wf_1/exec_2", "other"]
+    )
+    assert {key: run.title for key, run in texts.items()} == {
+        "wf_1/exec_1": "Check reputation of a.example",
+        "wf_1/exec_2": "Check reputation of b.example",
+    }
+    stored = await session.scalar(select(CaseTask).where(CaseTask.id == task.id))
+    assert stored is not None
+    assert "${{" in stored.title
+
+
+async def test_case_type_delete_needs_no_cases(
+    service: CaseTypesService, session: AsyncSession, workspace_resources: None
+) -> None:
+    await service.create_case_type(CaseTypeCreate(name="unused", title="Unused"))
+    await service.delete_case_type("unused")
+    with pytest.raises(TracecatNotFoundError):
+        await service.get_case_type("unused")
+    assert await session.scalar(select(Case.id).limit(1)) is None

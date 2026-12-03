@@ -791,6 +791,7 @@ class CasesClient:
         dropdown_values: list[types.CaseDropdownValueInput] | None | Unset = UNSET,
         create_missing_tags: bool = False,
         parent_case_id: str | Unset = UNSET,
+        case_type: str | Unset = UNSET,
     ) -> types.Case:
         """Create a new case and return simple dict format.
 
@@ -810,6 +811,7 @@ class CasesClient:
             dropdown_values: Dropdown selections to set on the case.
             parent_case_id: UUID or short ID of a top-level case to create
                 this case under as a sub-case.
+            case_type: Name of the case type to create the case with.
 
         Returns:
             Created case data (CaseDict format).
@@ -835,12 +837,88 @@ class CasesClient:
             # Write payloads use `dropdown_values` because they represent persisted
             # per-case selections (definition/option IDs).
             data["dropdown_values"] = self._serialize_dropdown_values(dropdown_values)
+        if is_set(case_type):
+            data["case_type"] = case_type
         if create_missing_tags:
             data["create_missing_tags"] = create_missing_tags
         if is_set(parent_case_id):
             data["parent_case_id"] = parent_case_id
 
         return await self._client.post("/cases/simple", json=data)
+
+    async def list_case_types(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 20,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """List the workspace's case types by name, as a cursor page."""
+        params: dict[str, Any] = {"limit": limit}
+        if search is not None:
+            params["search"] = search
+        if cursor is not None:
+            params["cursor"] = cursor
+        return await self._client.get("/case-types", params=params)
+
+    async def get_case_type(
+        self, name: str, *, version: int | None = None
+    ) -> dict[str, Any]:
+        """Get a case type version with the fields its cases can set."""
+        params = {"version": version} if version is not None else {}
+        return await self._client.get(f"/case-types/{name}", params=params)
+
+    async def create_case_type(
+        self,
+        *,
+        name: str,
+        title: str,
+        definition: dict[str, Any],
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a case type at version 1."""
+        data: dict[str, Any] = {"name": name, "title": title, "definition": definition}
+        if description is not None:
+            data["description"] = description
+        return await self._client.post("/case-types", json=data)
+
+    async def update_case_type(
+        self,
+        name: str,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        definition: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Update a case type; a changed definition becomes a new version."""
+        data: dict[str, Any] = {}
+        if title is not None:
+            data["title"] = title
+        if description is not None:
+            data["description"] = description
+        if definition is not None:
+            data["definition"] = definition
+        return await self._client.patch(f"/case-types/{name}", json=data)
+
+    async def preview_case_type(
+        self,
+        *,
+        name: str | None = None,
+        version: int | None = None,
+        definition: dict[str, Any] | None = None,
+        case_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Render a saved case type or an unsaved definition without saving."""
+        data: dict[str, Any] = {}
+        if name is not None:
+            data["name"] = name
+        if version is not None:
+            data["version"] = version
+        if definition is not None:
+            data["definition"] = definition
+        if case_id is not None:
+            data["case_id"] = case_id
+        return await self._client.post("/case-types/previews", json=data)
 
     async def batch_set_parent(
         self, *, case_ids: list[str], parent_case_id: str

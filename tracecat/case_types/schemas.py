@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from tracecat.case_types.expressions import (
     CaseTypeExpressionError,
@@ -39,6 +39,8 @@ def _check_text(text: str, *, allow_tables: bool) -> str:
 
 class CaseTypeTask(Schema):
     """A task every case of the type is created with."""
+
+    model_config = ConfigDict(extra="forbid")
 
     title: str = Field(
         ...,
@@ -85,6 +87,8 @@ class CaseTypeTask(Schema):
 class CaseTypeTaskGroup(Schema):
     """A titled, ordered group of tasks."""
 
+    model_config = ConfigDict(extra="forbid")
+
     title: str = Field(
         ...,
         min_length=1,
@@ -101,6 +105,8 @@ class CaseTypeTaskGroup(Schema):
 
 class CaseTypeDefinition(Schema):
     """What one version of a case type defines."""
+
+    model_config = ConfigDict(extra="forbid")
 
     fields: list[str] = Field(
         default_factory=list,

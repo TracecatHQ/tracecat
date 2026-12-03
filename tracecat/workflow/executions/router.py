@@ -19,6 +19,10 @@ from tracecat.auth.dependencies import (
 )
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
+from tracecat.case_types.service import (
+    read_case_task_run_texts,
+    record_case_task_run,
+)
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import CaseTask, ResponseAction, Workflow
 from tracecat.dsl.common import (
@@ -565,6 +569,15 @@ async def search_workflow_executions(
         _to_workflow_run_read_minimal(execution, workflow_metadata, action_metadata)
         for execution in page.items
     ]
+    if case_task_id is not None and role.workspace_id is not None:
+        # Runs of a case type task carry the task text they started with.
+        texts = await read_case_task_run_texts(
+            session, role.workspace_id, [item.id for item in items]
+        )
+        for item in items:
+            if (text := texts.get(item.id)) is not None:
+                item.case_task_title = text.title
+                item.case_task_description = text.description
     return CursorPaginatedResponse(
         items=items,
         next_cursor=page.next_cursor,
@@ -1132,18 +1145,19 @@ async def create_workflow_execution(
             status_code=status.HTTP_404_NOT_FOUND, detail="Invalid workflow ID"
         )
     correlation_id: str | None = None
+    task: CaseTask | None = None
     if params.case_task_id is not None:
-        task_id = await session.scalar(
-            select(CaseTask.id).where(
+        task = await session.scalar(
+            select(CaseTask).where(
                 CaseTask.workspace_id == role.workspace_id,
                 CaseTask.id == params.case_task_id,
             )
         )
-        if task_id is None:
+        if task is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Case task not found"
             )
-        correlation_id = build_case_task_correlation_id(task_id)
+        correlation_id = build_case_task_correlation_id(task.id)
     dsl_input = DSLInput(**defn.content)
     try:
         service = await WorkflowExecutionsService.connect(role=role)
@@ -1161,6 +1175,8 @@ async def create_workflow_execution(
             ),
         )
         _annotate_execution_trace(role, response)
+        if task is not None:
+            await record_case_task_run(session, role, task, response["wf_exec_id"])
         return response
     except TracecatValidationError as e:
         raise HTTPException(

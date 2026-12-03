@@ -25,11 +25,13 @@ from tracecat.audit.types import AuditMetadata, AuditMetadataValue
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, require_scope
+from tracecat.case_types.references import (
+    CaseTypeReferenceKind,
+    ensure_not_referenced,
+)
 from tracecat.case_types.schemas import DEFAULT_CASE_TYPE_NAME
 from tracecat.case_types.store import (
-    CaseTypeReferenceKind,
     PinnedCaseType,
-    ensure_not_referenced,
     get_case_type_version,
     get_pinned_case_type,
 )
@@ -849,8 +851,14 @@ class CasesService(BaseWorkspaceService):
                 )
             )
             actions = {action.id: action for action in found}
+        if missing := action_ids - actions.keys():
+            # Deleting a response action a type uses is refused, so this is a
+            # version saved before the action was removed some other way.
+            raise TracecatValidationError(
+                f"Case type '{pinned.case_type.name}' uses response actions "
+                f"that no longer exist: {', '.join(sorted(map(str, missing)))}"
+            )
         for position, spec in enumerate(specs):
-            # A response action deleted since the version was saved is left off.
             action = (
                 actions.get(spec.response_action)
                 if spec.response_action is not None

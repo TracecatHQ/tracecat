@@ -3735,7 +3735,7 @@ export type CaseFilterMetadata = {
 }
 
 /**
- * One table with at least one row linked to a case.
+ * One table linked to a case, or always shown by the case type with no rows.
  *
  * ``row_count`` counts links, including links whose source row was deleted.
  *
@@ -4274,6 +4274,139 @@ export type CaseTriggerUpdate = {
   tag_filters?: Array<string> | null
 }
 
+export type CaseTypeCreate = {
+  /**
+   * Immutable slug used to create cases of this type.
+   */
+  name: string
+  title: string
+  description?: string | null
+  definition?: CaseTypeDefinition_Input
+}
+
+/**
+ * What one version of a case type defines.
+ */
+export type CaseTypeDefinition_Input = {
+  /**
+   * IDs of the custom fields a case of this type has.
+   */
+  fields?: Array<string>
+  /**
+   * Names of the tables always shown on the case, even with no rows.
+   */
+  tables?: Array<string>
+  task_groups?: Array<CaseTypeTaskGroup_Input>
+  /**
+   * Tasks outside any group, after the groups.
+   */
+  tasks?: Array<CaseTypeTask>
+}
+
+/**
+ * What one version of a case type defines.
+ */
+export type CaseTypeDefinition_Output = {
+  /**
+   * IDs of the custom fields a case of this type has.
+   */
+  fields?: Array<string>
+  /**
+   * Names of the tables always shown on the case, even with no rows.
+   */
+  tables?: Array<string>
+  task_groups?: Array<CaseTypeTaskGroup_Output>
+  /**
+   * Tasks outside any group, after the groups.
+   */
+  tasks?: Array<CaseTypeTask>
+}
+
+/**
+ * Render a saved case type or an unsaved definition.
+ *
+ * Give exactly one of ``name`` or ``definition``.
+ */
+export type CaseTypePreviewCreate = {
+  /**
+   * A saved case type to render.
+   */
+  name?: string | null
+  /**
+   * Version of the saved type. Defaults to the latest.
+   */
+  version?: number | null
+  /**
+   * An unsaved definition to render.
+   */
+  definition?: CaseTypeDefinition_Input | null
+  /**
+   * Render with this case's field and linked table values. Without it, each expression renders as a {name} placeholder.
+   */
+  case_id?: string | null
+}
+
+export type CaseTypePreviewRead = {
+  case_id?: string | null
+  fields: Array<string>
+  tables: Array<string>
+  task_groups: Array<CaseTypeTaskGroupPreview>
+  tasks: Array<CaseTypeTaskPreview>
+  /**
+   * References that do not exist in the workspace: unknown fields, tables or response actions. Empty when the type can be saved.
+   */
+  problems: Array<string>
+}
+
+/**
+ * One version of a case type with the field definitions it allows.
+ */
+export type CaseTypeRead = {
+  /**
+   * Null for the default type.
+   */
+  id: string | null
+  name: string
+  title: string
+  description?: string | null
+  /**
+   * The version this definition belongs to.
+   */
+  version: number
+  /**
+   * Cases of this type, across its versions.
+   */
+  case_count?: number | null
+  created_at?: string | null
+  updated_at?: string | null
+  latest_version: number
+  definition: CaseTypeDefinition_Output
+  /**
+   * Definitions of the custom fields a case of this type can set. The default type allows every field.
+   */
+  eligible_fields: Array<CaseFieldReadMinimal>
+}
+
+export type CaseTypeReadMinimal = {
+  /**
+   * Null for the default type.
+   */
+  id: string | null
+  name: string
+  title: string
+  description?: string | null
+  /**
+   * Latest version; new cases are created with it.
+   */
+  version: number
+  /**
+   * Cases of this type, across its versions.
+   */
+  case_count?: number | null
+  created_at?: string | null
+  updated_at?: string | null
+}
+
 /**
  * The type of a case.
  */
@@ -4284,6 +4417,75 @@ export type CaseTypeRef = {
   name: string
   title: string
   version: number
+}
+
+/**
+ * A task every case of the type is created with.
+ */
+export type CaseTypeTask = {
+  /**
+   * May hold ${{ case.fields.<field> }} expressions.
+   */
+  title: string
+  /**
+   * Markdown. May hold ${{ case.fields.<field> }} and ${{ case.tables.<table> }} expressions.
+   */
+  description?: string | null
+  priority?: CasePriority
+  /**
+   * ID of the response action the task runs.
+   */
+  response_action?: string | null
+  /**
+   * Static inputs for the response action. Expressions are not rendered here.
+   */
+  args?: {
+    [key: string]: unknown
+  } | null
+}
+
+/**
+ * A titled, ordered group of tasks.
+ */
+export type CaseTypeTaskGroup_Input = {
+  /**
+   * May hold ${{ case.fields.<field> }} expressions.
+   */
+  title: string
+  tasks?: Array<CaseTypeTask>
+}
+
+/**
+ * A titled, ordered group of tasks.
+ */
+export type CaseTypeTaskGroup_Output = {
+  /**
+   * May hold ${{ case.fields.<field> }} expressions.
+   */
+  title: string
+  tasks?: Array<CaseTypeTask>
+}
+
+export type CaseTypeTaskGroupPreview = {
+  title: PreviewText
+  tasks: Array<CaseTypeTaskPreview>
+}
+
+export type CaseTypeTaskPreview = {
+  position: number
+  title: PreviewText
+  description?: PreviewText | null
+  priority: CasePriority
+  response_action?: string | null
+}
+
+export type CaseTypeUpdate = {
+  title?: string | null
+  description?: string | null
+  /**
+   * A definition that differs from the latest version creates a new version. Existing cases keep the version they were created with.
+   */
+  definition?: CaseTypeDefinition_Input | null
 }
 
 export type CaseUpdate = {
@@ -7064,6 +7266,8 @@ export type ExprValidationResult = {
   expression?: string | null
   expression_type: ExprType
 }
+
+export type ExpressionKind = "fields" | "tables"
 
 export type ExpressionValidationRequest = {
   expression: string
@@ -10112,6 +10316,18 @@ export type PackageResourceEntry = {
 
 export type PackageResourceStatus = "explicit" | "implied" | "excluded"
 
+export type Page_CaseTypeReadMinimal_ = {
+  items: Array<CaseTypeReadMinimal>
+  /**
+   * Next-page cursor
+   */
+  next_cursor?: string | null
+  /**
+   * Previous-page cursor
+   */
+  prev_cursor?: string | null
+}
+
 export type Page_DetachedCopyRead_ = {
   items: Array<DetachedCopyRead>
   /**
@@ -10499,6 +10715,25 @@ export type PresetToolSourceRead = {
   tool_id: string
   skill_id?: string | null
   skill_name?: string | null
+}
+
+export type PreviewExpression = {
+  /**
+   * For example case.fields.sender_domain.
+   */
+  expression: string
+  kind: ExpressionKind
+  name: string
+  /**
+   * False when no case was given or the case has no value for it.
+   */
+  resolved: boolean
+}
+
+export type PreviewText = {
+  raw: string
+  rendered: string
+  expressions: Array<PreviewExpression>
 }
 
 /**
@@ -13707,6 +13942,7 @@ export type SyncResourceType =
   | "variable"
   | "secret_metadata"
   | "response_action"
+  | "case_type"
 
 export type SyncStage =
   | "fetching"
@@ -16738,6 +16974,14 @@ export type WorkflowRunReadMinimal = {
    * Workflow alias from workspace metadata or execution search attributes.
    */
   workflow_alias?: string | null
+  /**
+   * Title of the case type task as it read when this run started. Set when filtering by `case_task_id` on a task that comes from a case type.
+   */
+  case_task_title?: string | null
+  /**
+   * Description of the case type task as it read when this run started.
+   */
+  case_task_description?: string | null
 }
 
 export type WorkflowRunViewOrder = "start_time" | "close_time"
@@ -19580,6 +19824,52 @@ export type CaseTagsDeleteCaseTagData = {
 }
 
 export type CaseTagsDeleteCaseTagResponse = void
+
+export type CaseTypesListCaseTypesData = {
+  cursor?: string | null
+  limit?: number
+  search?: string | null
+  workspaceId: string
+}
+
+export type CaseTypesListCaseTypesResponse = Page_CaseTypeReadMinimal_
+
+export type CaseTypesCreateCaseTypeData = {
+  requestBody: CaseTypeCreate
+  workspaceId: string
+}
+
+export type CaseTypesCreateCaseTypeResponse = CaseTypeRead
+
+export type CaseTypesCreateCaseTypePreviewData = {
+  requestBody: CaseTypePreviewCreate
+  workspaceId: string
+}
+
+export type CaseTypesCreateCaseTypePreviewResponse = CaseTypePreviewRead
+
+export type CaseTypesGetCaseTypeData = {
+  name: string
+  version?: number | null
+  workspaceId: string
+}
+
+export type CaseTypesGetCaseTypeResponse = CaseTypeRead
+
+export type CaseTypesUpdateCaseTypeData = {
+  name: string
+  requestBody: CaseTypeUpdate
+  workspaceId: string
+}
+
+export type CaseTypesUpdateCaseTypeResponse = CaseTypeRead
+
+export type CaseTypesDeleteCaseTypeData = {
+  name: string
+  workspaceId: string
+}
+
+export type CaseTypesDeleteCaseTypeResponse = void
 
 export type CaseViewsListCaseViewsData = {
   /**
@@ -27529,6 +27819,90 @@ export type $OpenApiTs = {
     }
     delete: {
       req: CaseTagsDeleteCaseTagData
+      res: {
+        /**
+         * Successful Response
+         */
+        204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-types": {
+    get: {
+      req: CaseTypesListCaseTypesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: Page_CaseTypeReadMinimal_
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    post: {
+      req: CaseTypesCreateCaseTypeData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: CaseTypeRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-types/previews": {
+    post: {
+      req: CaseTypesCreateCaseTypePreviewData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTypePreviewRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/case-types/{name}": {
+    get: {
+      req: CaseTypesGetCaseTypeData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTypeRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    patch: {
+      req: CaseTypesUpdateCaseTypeData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: CaseTypeRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+    delete: {
+      req: CaseTypesDeleteCaseTypeData
       res: {
         /**
          * Successful Response

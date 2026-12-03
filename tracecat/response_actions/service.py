@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from tracecat.authz.controls import require_scope
+from tracecat.case_types.references import CaseTypeErrorCode, response_action_case_types
 from tracecat.db.models import CaseTask, ResponseAction, Workflow
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionStatement
@@ -350,6 +351,16 @@ class ResponseActionsService(BaseWorkspaceService):
                 detail={
                     "code": ResponseActionErrorCode.IN_USE.value,
                     "referenced_by": [str(task_id) for task_id in task_ids],
+                },
+            )
+        if case_types := await response_action_case_types(
+            self.session, self.workspace_id, response_action.id
+        ):
+            raise TracecatConflictError(
+                f"Response action is used by case types: {', '.join(case_types)}",
+                detail={
+                    "code": CaseTypeErrorCode.REFERENCED.value,
+                    "referenced_by": case_types,
                 },
             )
         await self.session.delete(response_action)

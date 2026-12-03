@@ -314,8 +314,19 @@ async def create_case(
             "this case under as a sub-case."
         ),
     ] = None,
+    case_type: Annotated[
+        str | None,
+        Doc(
+            "Name of the case type to create the case with. The case gets the "
+            "type's latest version and keeps it: only the type's fields can be "
+            "set and its tasks come from the type. Leave unset for the default "
+            "type."
+        ),
+    ] = None,
 ) -> types.Case:
     params: dict[str, Any] = {}
+    if case_type is not None:
+        params["case_type"] = case_type
     if summary is not None:
         params["summary"] = summary
     if description is not None:
@@ -1634,4 +1645,141 @@ async def insert_row(
         case_id,
         table_id=table_id,
         row=row,
+    )
+
+
+_CASE_TYPE_DEFINITION_DOC = (
+    "The case type definition. Keys, all optional: `fields` (IDs of the custom "
+    "fields a case of this type has), `tables` (names of tables always shown "
+    "on the case, even with no rows), `task_groups` (`[{title, tasks}]`) and "
+    "`tasks` (ungrouped, after the groups). A task is `{title, description, "
+    "priority, response_action, args}`: `response_action` is a response "
+    "action ID and `args` its static inputs. Titles may hold "
+    "`${{ case.fields.<field> }}`; task descriptions may also hold "
+    "`${{ case.tables.<table> }}`. Nothing else is allowed inside `${{ }}`. "
+    "In a workflow, write the definition with a `core.transform.reshape` "
+    "raw string or pass it from trigger inputs so the workflow does not "
+    "evaluate these expressions itself."
+)
+
+
+@registry.register(
+    default_title="List case types",
+    display_group="Cases",
+    description="List the workspace's case types by name.",
+    namespace="core.cases",
+    required_entitlements=["case_addons"],
+)
+async def list_case_types(
+    search: Annotated[
+        str | None, Doc("Text matched against the type name and title.")
+    ] = None,
+    limit: Annotated[int, Doc("Maximum number of case types to return.")] = 20,
+    cursor: Annotated[str | None, Doc("`next_cursor` from a previous page.")] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.list_case_types(
+        search=search, limit=limit, cursor=cursor
+    )
+
+
+@registry.register(
+    default_title="Get case type",
+    display_group="Cases",
+    description=(
+        "Get a case type version: its definition and `eligible_fields`, the "
+        "definitions of the custom fields a case of this type can set."
+    ),
+    namespace="core.cases",
+    required_entitlements=["case_addons"],
+)
+async def get_case_type(
+    name: Annotated[
+        str,
+        Doc("The case type name, or `default` for the built-in default type."),
+    ],
+    version: Annotated[
+        int | None, Doc("The version to read. Defaults to the latest.")
+    ] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.get_case_type(name, version=version)
+
+
+@registry.register(
+    default_title="Create case type",
+    display_group="Cases",
+    description="Create a case type at version 1.",
+    namespace="core.cases",
+    required_entitlements=["case_addons"],
+)
+async def create_case_type(
+    name: Annotated[
+        str,
+        Doc("Immutable slug used to create cases of this type, e.g. `phishing`."),
+    ],
+    title: Annotated[str, Doc("The display title.")],
+    definition: Annotated[dict[str, Any], Doc(_CASE_TYPE_DEFINITION_DOC)],
+    description: Annotated[str | None, Doc("A description of the type.")] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.create_case_type(
+        name=name, title=title, definition=definition, description=description
+    )
+
+
+@registry.register(
+    default_title="Update case type",
+    display_group="Cases",
+    description=(
+        "Update a case type. A changed definition is saved as a new version; "
+        "existing cases keep the version they were created with."
+    ),
+    namespace="core.cases",
+    required_entitlements=["case_addons"],
+)
+async def update_case_type(
+    name: Annotated[str, Doc("The case type name.")],
+    title: Annotated[str | None, Doc("A new display title.")] = None,
+    description: Annotated[str | None, Doc("A new description.")] = None,
+    definition: Annotated[
+        dict[str, Any] | None,
+        Doc("Replaces the whole definition. " + _CASE_TYPE_DEFINITION_DOC),
+    ] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.update_case_type(
+        name, title=title, description=description, definition=definition
+    )
+
+
+@registry.register(
+    default_title="Preview case type",
+    display_group="Cases",
+    description=(
+        "Render a saved case type or an unsaved definition without saving "
+        "anything. Returns each title and description as raw and rendered "
+        "text, and the references that do not exist."
+    ),
+    namespace="core.cases",
+    required_entitlements=["case_addons"],
+)
+async def preview_case_type(
+    name: Annotated[
+        str | None, Doc("A saved case type to render. Give this or `definition`.")
+    ] = None,
+    version: Annotated[
+        int | None, Doc("Version of the saved type. Defaults to the latest.")
+    ] = None,
+    definition: Annotated[
+        dict[str, Any] | None,
+        Doc("An unsaved definition to render. Give this or `name`."),
+    ] = None,
+    case_id: Annotated[
+        str | None,
+        Doc(
+            "The ID of a case whose field and linked table values fill the "
+            "expressions. Without it each expression renders as a `{name}` "
+            "placeholder."
+        ),
+    ] = None,
+) -> dict[str, Any]:
+    return await ctx.cases.aio.preview_case_type(
+        name=name, version=version, definition=definition, case_id=case_id
     )

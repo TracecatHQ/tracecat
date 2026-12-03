@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import sqlalchemy as sa
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -22,6 +22,7 @@ from tracecat.case_types.expressions import (
     parse_references,
     render,
 )
+from tracecat.case_types.references import MAX_REFERENCED_BY, CaseTypeErrorCode
 from tracecat.case_types.schemas import (
     DEFAULT_CASE_TYPE_NAME,
     CaseTypeCreate,
@@ -38,8 +39,6 @@ from tracecat.case_types.schemas import (
     PreviewText,
 )
 from tracecat.case_types.store import (
-    MAX_REFERENCED_BY,
-    CaseTypeErrorCode,
     PinnedCaseType,
     get_case_type_version,
     get_pinned_case_type,
@@ -67,6 +66,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.logger import logger
 from tracecat.pagination import Page, PageParams, paginate
 from tracecat.service import BaseWorkspaceService, requires_entitlement
 from tracecat.tiers.enums import Entitlement
@@ -251,23 +251,48 @@ async def record_case_task_run(
     """Keep a case type task's rendered text for the run that just started.
 
     Does nothing for a task of a default-type case, whose text is not rendered.
-    Commits, so a failure here cannot undo the already-started run.
+    The run has already started, so a database failure here is logged and the
+    run is left without its text rather than reported as a failed run.
     """
     if task.position is None:
         return
-    text = (await render_case_tasks(session, role, [task])).get(task.id)
-    if text is None:
-        return
-    session.add(
-        CaseTaskRun(
-            workspace_id=task.workspace_id,
+    try:
+        text = (await render_case_tasks(session, role, [task])).get(task.id)
+        if text is None:
+            return
+        session.add(
+            CaseTaskRun(
+                workspace_id=task.workspace_id,
+                task_id=task.id,
+                wf_exec_id=wf_exec_id,
+                title=text.title,
+                description=text.description,
+            )
+        )
+        await session.commit()
+    except SQLAlchemyError as e:
+        await session.rollback()
+        logger.warning(
+            "Could not keep the case task text of a run",
             task_id=task.id,
             wf_exec_id=wf_exec_id,
-            title=text.title,
-            description=text.description,
+            error=type(e).__name__,
+        )
+
+
+async def read_case_task_run_texts(
+    session: AsyncSession, workspace_id: uuid.UUID, wf_exec_ids: Sequence[str]
+) -> dict[str, CaseTaskRun]:
+    """Return the kept task text of runs, keyed by workflow execution ID."""
+    if not wf_exec_ids:
+        return {}
+    runs = await session.scalars(
+        select(CaseTaskRun).where(
+            CaseTaskRun.workspace_id == workspace_id,
+            CaseTaskRun.wf_exec_id.in_(wf_exec_ids),
         )
     )
-    await session.commit()
+    return {run.wf_exec_id: run for run in runs}
 
 
 class CaseTypesService(BaseWorkspaceService):
@@ -440,16 +465,22 @@ class CaseTypesService(BaseWorkspaceService):
             await get_case_type_version(self.session, self.workspace_id, name, version)
         )
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
-    @require_scope("case:create")
-    async def create_case_type(self, params: CaseTypeCreate) -> CaseTypeRead:
-        """Create a case type at version 1.
+    async def add_case_type(self, params: CaseTypeCreate) -> PinnedCaseType:
+        """Add a case type at version 1 without committing.
 
         Raises:
             TracecatValidationError: If the definition names something missing.
             TracecatConflictError: If the name is taken.
         """
         await self._validate(params.definition)
+        taken = await self.session.scalar(
+            select(CaseType.id).where(
+                CaseType.workspace_id == self.workspace_id,
+                CaseType.name == params.name,
+            )
+        )
+        if taken is not None:
+            raise TracecatConflictError(f"Case type '{params.name}' already exists")
         case_type = CaseType(
             workspace_id=self.workspace_id,
             name=params.name,
@@ -458,13 +489,7 @@ class CaseTypesService(BaseWorkspaceService):
             latest_version=1,
         )
         self.session.add(case_type)
-        try:
-            await self.session.flush()
-        except IntegrityError as e:
-            await self.session.rollback()
-            raise TracecatConflictError(
-                f"Case type '{params.name}' already exists"
-            ) from e
+        await self.session.flush()
         version = CaseTypeVersion(
             workspace_id=self.workspace_id,
             case_type_id=case_type.id,
@@ -472,20 +497,21 @@ class CaseTypesService(BaseWorkspaceService):
             definition=params.definition.model_dump(mode="json"),
         )
         self.session.add(version)
-        await self.session.commit()
-        await self.session.refresh(case_type)
-        return await self._to_read(
-            PinnedCaseType(
-                case_type=case_type, version=version, definition=params.definition
-            )
+        await self.session.flush()
+        return PinnedCaseType(
+            case_type=case_type, version=version, definition=params.definition
         )
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
-    @require_scope("case:update")
-    async def update_case_type(self, name: str, params: CaseTypeUpdate) -> CaseTypeRead:
-        """Update a case type; a changed definition becomes a new version.
+    async def change_case_type(
+        self, name: str, params: CaseTypeUpdate
+    ) -> PinnedCaseType:
+        """Change a case type without committing.
 
-        Existing cases keep the version they were created with.
+        A changed definition is saved as a new version; an unchanged one is not.
+
+        Raises:
+            TracecatNotFoundError: If the type does not exist.
+            TracecatValidationError: If the definition names something missing.
         """
         case_type = await self.session.scalar(
             select(CaseType)
@@ -511,6 +537,38 @@ class CaseTypesService(BaseWorkspaceService):
                         definition=params.definition.model_dump(mode="json"),
                     )
                 )
+        await self.session.flush()
+        return await get_case_type_version(self.session, self.workspace_id, name)
+
+    @requires_entitlement(Entitlement.CASE_ADDONS)
+    @require_scope("case:create")
+    async def create_case_type(self, params: CaseTypeCreate) -> CaseTypeRead:
+        """Create a case type at version 1.
+
+        Raises:
+            TracecatValidationError: If the definition names something missing.
+            TracecatConflictError: If the name is taken.
+        """
+        try:
+            pinned = await self.add_case_type(params)
+            await self.session.commit()
+        except IntegrityError as e:
+            # A concurrent create took the name
+            await self.session.rollback()
+            raise TracecatConflictError(
+                f"Case type '{params.name}' already exists"
+            ) from e
+        await self.session.refresh(pinned.case_type)
+        return await self._to_read(pinned)
+
+    @requires_entitlement(Entitlement.CASE_ADDONS)
+    @require_scope("case:update")
+    async def update_case_type(self, name: str, params: CaseTypeUpdate) -> CaseTypeRead:
+        """Update a case type; a changed definition becomes a new version.
+
+        Existing cases keep the version they were created with.
+        """
+        await self.change_case_type(name, params)
         await self.session.commit()
         return await self._to_read(
             await get_case_type_version(self.session, self.workspace_id, name)

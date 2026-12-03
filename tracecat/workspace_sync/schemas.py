@@ -9,6 +9,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from tracecat.case_types.schemas import (
+    CaseTypeDefinition,
+    CaseTypeTask,
+    CaseTypeTaskGroup,
+)
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
 from tracecat.dsl.common import DSLInput
@@ -52,6 +57,7 @@ CASE_DURATION_ROOT = "case_durations"
 VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
 RESPONSE_ACTION_ROOT = "response_actions"
+CASE_TYPE_ROOT = "case_types"
 WORKFLOW_DEFINITION_FILENAME = "definition.yml"
 
 
@@ -103,6 +109,10 @@ class WorkspaceManifestResources(BaseModel):
     response_actions: str = Field(
         default=f"{RESPONSE_ACTION_ROOT}/",
         description="Repository-relative root directory for response action files.",
+    )
+    case_types: str = Field(
+        default=f"{CASE_TYPE_ROOT}/",
+        description="Repository-relative root directory for case type files.",
     )
 
 
@@ -684,6 +694,64 @@ class ResponseActionResourceSpec(BaseModel):
         return self
 
 
+class CaseTypeResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for a case type.
+
+    The file holds the latest definition only. A pull that changes it saves a
+    new version; cases keep the version they were created with.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["case_type"] = Field(
+        default="case_type", description="Resource type discriminator."
+    )
+    id: str = Field(
+        min_length=1,
+        description="Stable source id. It identifies the case type; its path does not.",
+    )
+    name: str = Field(
+        pattern=r"^[a-z][a-z0-9_]{0,63}$",
+        description="Name cases are created with. It cannot change.",
+    )
+    title: str = Field(min_length=1, max_length=255, description="Display title.")
+    description: str | None = Field(
+        default=None, max_length=5000, description="Optional description."
+    )
+    fields: list[str] = Field(
+        default_factory=list,
+        description="Names of the case fields a case of this type has.",
+    )
+    tables: list[str] = Field(
+        default_factory=list,
+        description="Names of the tables always shown on the case.",
+    )
+    task_groups: list[CaseTypeTaskGroup] = Field(
+        default_factory=list,
+        description="Ordered task groups. A task's `response_action` is the "
+        "`id` in a response action file.",
+    )
+    tasks: list[CaseTypeTask] = Field(
+        default_factory=list, description="Tasks outside any group, after the groups."
+    )
+
+    @model_validator(mode="after")
+    def validate_definition(self) -> CaseTypeResourceSpec:
+        """Apply the checks a case type definition has, such as expressions."""
+        self.definition()
+        return self
+
+    def definition(self) -> CaseTypeDefinition:
+        """Return the definition; response actions are still Git source ids."""
+        return CaseTypeDefinition(
+            fields=self.fields,
+            tables=self.tables,
+            task_groups=self.task_groups,
+            tasks=self.tasks,
+        )
+
+
 class CaseFieldResourceSpec(BaseModel):
     """Canonical Git-owned desired state for a custom case field."""
 
@@ -866,6 +934,7 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.VARIABLE, "variables", "Variable"),
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
     (SyncResourceType.RESPONSE_ACTION, "response_actions", "Response action"),
+    (SyncResourceType.CASE_TYPE, "case_types", "Case type"),
 )
 
 
@@ -909,6 +978,9 @@ class WorkspaceSpec(BaseModel):
     )
     response_actions: dict[str, ResponseActionResourceSpec] = Field(
         default_factory=dict, description="Response action specs keyed by source id."
+    )
+    case_types: dict[str, CaseTypeResourceSpec] = Field(
+        default_factory=dict, description="Case type specs keyed by source id."
     )
 
     @model_validator(mode="after")
