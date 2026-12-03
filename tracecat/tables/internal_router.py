@@ -65,6 +65,8 @@ class TableLookupRequest(BaseModel):
         ge=config.TRACECAT__LIMIT_MIN,
         le=config.TRACECAT__LIMIT_CURSOR_MAX,
     )
+    cursor: str | None = None
+    paginate: bool = False
 
 
 class TableExistsRequest(BaseModel):
@@ -372,17 +374,19 @@ async def lookup_rows(
     session: AsyncDBSession,
     table_name: str,
     params: TableLookupRequest,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | CursorPaginatedResponse[dict[str, Any]]:
     """Lookup rows matching column/value pairs."""
-    if params.limit is not None and params.limit > config.TRACECAT__LIMIT_CURSOR_MAX:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Limit cannot be greater than {config.TRACECAT__LIMIT_CURSOR_MAX}"
-            ),
-        )
     service = TablesService(session, role=role)
     try:
+        if params.paginate or params.cursor is not None:
+            page = await service.lookup_rows_page(
+                table_name,
+                columns=params.columns,
+                values=params.values,
+                limit=params.limit,
+                cursor=params.cursor,
+            )
+            return page if params.paginate else page.items
         return await service.lookup_rows(
             table_name,
             columns=params.columns,

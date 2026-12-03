@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import asyncio
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -82,7 +82,10 @@ from tracecat.registry.loaders import (
 )
 from tracecat.registry.repository import Repository
 from tracecat.registry.sync.service import RegistrySyncService
-from tracecat.registry.versions.schemas import RegistryVersionManifest
+from tracecat.registry.versions.schemas import (
+    RegistryVersionManifest,
+    parse_registry_manifest_json,
+)
 from tracecat.secrets.enums import SecretType
 from tracecat.secrets.schemas import SecretDefinition
 from tracecat.service import BaseOrgService
@@ -105,20 +108,6 @@ ORG_MANIFEST_CACHE_MAX_JSON_BYTES = 16 * 1024 * 1024
 class _CachedOrgManifest:
     manifest: RegistryVersionManifest
     json_size: int
-
-
-def _parse_manifest(manifest_json: str) -> RegistryVersionManifest:
-    """Validate a registry version manifest from its JSONB text.
-
-    Pydantic's JSON parser caps nesting depth, which JSONB does not, so text it
-    rejects is validated again from ``json.loads`` (the driver's former path).
-    Real validation errors raise from there. orjson is not used because it
-    turns integers beyond 64 bits into floats.
-    """
-    try:
-        return RegistryVersionManifest.model_validate_json(manifest_json)
-    except ValidationError:
-        return RegistryVersionManifest.model_validate(json.loads(manifest_json))
 
 
 _platform_manifests: LRUCache[uuid.UUID, RegistryVersionManifest] = LRUCache(
@@ -175,25 +164,6 @@ class _VersionManifestRow(NamedTuple):
     registry_version_id: uuid.UUID
     manifest_json: str
     source: str
-
-
-class _RepoIndexRow(NamedTuple):
-    """Repository index row: list_actions_from_index_by_repository (no source)."""
-
-    id: uuid.UUID
-    namespace: str
-    name: str
-    action_type: str
-    description: str
-    default_title: str | None
-    display_group: str | None
-    options: dict
-    doc_url: str | None
-    author: str | None
-    deprecated: str | None
-    manifest: dict
-    origin: str
-    repo_id: uuid.UUID
 
 
 class _SearchIndexRow(NamedTuple):
@@ -510,9 +480,10 @@ class RegistryActionsService(BaseOrgService):
                 RegistryIndex.doc_url,
                 RegistryIndex.author,
                 RegistryIndex.deprecated,
-                RegistryVersion.manifest,
+                RegistryIndex.registry_version_id,
                 RegistryRepository.origin,
                 RegistryRepository.id.label("repo_id"),
+                literal("org", type_=String).label("source"),
             )
             .join(
                 RegistryVersion,
@@ -543,9 +514,10 @@ class RegistryActionsService(BaseOrgService):
                 PlatformRegistryIndex.doc_url,
                 PlatformRegistryIndex.author,
                 PlatformRegistryIndex.deprecated,
-                PlatformRegistryVersion.manifest,
+                PlatformRegistryIndex.registry_version_id,
                 PlatformRegistryRepository.origin,
                 PlatformRegistryRepository.id.label("repo_id"),
+                literal("platform", type_=String).label("source"),
             )
             .join(
                 PlatformRegistryVersion,
@@ -565,7 +537,7 @@ class RegistryActionsService(BaseOrgService):
         # Single query combining both table sets
         combined = union_all(org_statement, platform_statement)
         result = await self.session.execute(combined)
-        rows = typing_cast(list[_RepoIndexRow], result.all())
+        rows = typing_cast(list[_ActionMetadataRow], result.all())
         allow_custom_origins = await self._allow_custom_origins_for_rows(
             row.origin for row in rows
         )
@@ -579,7 +551,7 @@ class RegistryActionsService(BaseOrgService):
         if required_any:
             enabled_entitlements = await self._get_enabled_entitlements()
 
-        actions: list[RegistryActionRead] = []
+        eligible_rows: list[_ActionMetadataRow] = []
         for row in rows:
             if not allow_custom_origins and self._is_custom_origin(row.origin):
                 continue
@@ -587,7 +559,20 @@ class RegistryActionsService(BaseOrgService):
             if required and enabled_entitlements is not None:
                 if not required.issubset(enabled_entitlements):
                     continue
-            manifest = RegistryVersionManifest.model_validate(row.manifest)
+            eligible_rows.append(row)
+
+        if not eligible_rows:
+            return []
+
+        manifests = await self._load_action_manifests(eligible_rows)
+
+        actions: list[RegistryActionRead] = []
+        for row in eligible_rows:
+            manifest = manifests.get((row.source, row.registry_version_id))
+            if manifest is None:
+                raise RegistryError(
+                    "Manifest missing for a selected registry repository version"
+                )
             action_name = f"{row.namespace}.{row.name}"
             manifest_action = manifest.actions.get(action_name)
             if manifest_action:
@@ -1081,7 +1066,8 @@ class RegistryActionsService(BaseOrgService):
         """Load and validate each registry version manifest once per process.
 
         Only versions missing from the process cache are read, through this
-        service's session. An organization's manifests are cached under its ID.
+        service's session, and parsed off the event loop. An organization's
+        manifests are cached under its ID.
         """
         if not rows:
             return {}
@@ -1124,7 +1110,9 @@ class RegistryActionsService(BaseOrgService):
         )
         manifest_rows = typing_cast(list[_VersionManifestRow], result.all())
         for row in manifest_rows:
-            manifest = _parse_manifest(row.manifest_json)
+            manifest = await asyncio.to_thread(
+                parse_registry_manifest_json, row.manifest_json
+            )
             if row.source == "org":
                 json_size = len(row.manifest_json)
                 # LRUCache rejects an entry larger than its whole bound.

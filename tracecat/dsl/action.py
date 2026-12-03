@@ -4,7 +4,7 @@ import asyncio
 import concurrent.futures
 import os
 import threading
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Never, cast
@@ -12,7 +12,7 @@ from typing import Any, Never, cast
 import dateparser
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from temporalio import activity
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, is_cancelled_exception
 from tracecat_ee.agent.schemas import AgentActionArgs, PresetAgentActionArgs
 from tracecat_registry import secrets as registry_secrets
 from tracecat_registry.integrations.agents.slack import (
@@ -26,7 +26,7 @@ from tracecat.agent.common.types import MCPServerConfig
 from tracecat.agent.preset.service import AgentPresetService
 from tracecat.auth.types import Role
 from tracecat.common import is_iterable
-from tracecat.concurrency import cooperative_every
+from tracecat.concurrency import map_bounded
 from tracecat.contexts import ctx_role
 from tracecat.dsl.common import (
     MAX_LOOP_ITERATIONS,
@@ -84,6 +84,8 @@ from tracecat.runtime.errors import (
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
 from tracecat.storage.collection import (
+    COLLECTION_IO_MAX_CONCURRENCY,
+    COLLECTION_IO_YIELD_EVERY,
     materialize_collection_values,
     store_collection,
 )
@@ -91,6 +93,7 @@ from tracecat.storage.object import (
     CollectionObject,
     ExternalObject,
     InlineObject,
+    ObjectStorage,
     StoredObject,
     StoredObjectValidator,
     collection_item_key,
@@ -110,7 +113,19 @@ from tracecat.validation.schemas import ValidationDetail
 
 _RUN_SYNC_POLL_INTERVAL_SECONDS = 0.5
 _RUN_SYNC_SHUTDOWN_TIMEOUT_SECONDS = 30.0
-_COLLECTION_LOOP_YIELD_EVERY = 64
+
+
+class _CollectionItemStageError(Exception):
+    """Carry a stage classifier out of a bounded worker so failure is logged once."""
+
+    def __init__(
+        self,
+        classify: Callable[[Exception], RuntimeErrorClassification],
+        error: Exception,
+    ) -> None:
+        super().__init__()
+        self.classify = classify
+        self.error = error
 
 
 class SubflowDefinitionNotFoundError(UserError):
@@ -607,13 +622,32 @@ def _dump_chunk_ref(stored: StoredObject) -> dict[str, Any]:
 async def _store_collection_as_refs(prefix: str, items: list[Any]) -> CollectionObject:
     """Store collection items as StoredObject handles and persist refs in chunks."""
     storage = get_object_storage()
-    refs: list[dict[str, Any]] = []
-    async for i, item in cooperative_every(
-        enumerate(items), every=_COLLECTION_LOOP_YIELD_EVERY
-    ):
-        stored = await storage.store(collection_item_key(prefix, i), item)
-        refs.append(_dump_chunk_ref(stored))
+
+    async def _store_item(i: int) -> dict[str, Any]:
+        stored = await storage.store(collection_item_key(prefix, i), items[i])
+        return _dump_chunk_ref(stored)
+
+    refs = await map_bounded(
+        range(len(items)),
+        _store_item,
+        max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+        yield_every=COLLECTION_IO_YIELD_EVERY,
+    )
     return await store_collection(prefix, refs, element_kind="stored_object")
+
+
+async def _retrieve_collection_items(
+    storage: ObjectStorage,
+    collection: Sequence[StoredObject],
+) -> list[Any]:
+    """Retrieve collection items with bounded parallelism under materialization boundary."""
+    with activity_error_boundary(_materialization_error_classification):
+        return await map_bounded(
+            collection,
+            storage.retrieve,
+            max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+            yield_every=COLLECTION_IO_YIELD_EVERY,
+        )
 
 
 async def _store_list_result(key: str, items: list[Any]) -> StoredObject:
@@ -1075,17 +1109,44 @@ class DSLActivities:
         # is enabled. Fall back to inline list for non-externalized deployments.
         storage = get_object_storage()
         if config.TRACECAT__RESULT_EXTERNALIZATION_ENABLED:
-            refs: list[dict[str, Any]] = []
-            async for i, obj in cooperative_every(
-                enumerate(input.collection), every=_COLLECTION_LOOP_YIELD_EVERY
-            ):
-                with activity_error_boundary(_materialization_error_classification):
+
+            async def _sync_item(i: int) -> dict[str, Any]:
+                obj = input.collection[i]
+                try:
                     value = await storage.retrieve(obj)
-                with activity_error_boundary(_result_persistence_error_classification):
+                except Exception as error:
+                    if is_cancelled_exception(error):
+                        raise
+                    raise _CollectionItemStageError(
+                        _materialization_error_classification, error
+                    ) from None
+                try:
                     stored = await storage.store(
                         collection_item_key(input.key, i), value
                     )
-                refs.append(_dump_chunk_ref(stored))
+                except Exception as error:
+                    if is_cancelled_exception(error):
+                        raise
+                    raise _CollectionItemStageError(
+                        _result_persistence_error_classification, error
+                    ) from None
+                return _dump_chunk_ref(stored)
+
+            refs: list[dict[str, Any]] = []
+            stage_error: _CollectionItemStageError | None = None
+            with activity_error_boundary(_result_persistence_error_classification):
+                try:
+                    refs = await map_bounded(
+                        range(len(input.collection)),
+                        _sync_item,
+                        max_concurrency=COLLECTION_IO_MAX_CONCURRENCY,
+                        yield_every=COLLECTION_IO_YIELD_EVERY,
+                    )
+                except _CollectionItemStageError as err:
+                    stage_error = err
+            if stage_error is not None:
+                with activity_error_boundary(stage_error.classify):
+                    raise stage_error.error
             with activity_error_boundary(_result_persistence_error_classification):
                 return await store_collection(
                     input.key,
@@ -1093,12 +1154,7 @@ class DSLActivities:
                     element_kind="stored_object",
                 )
 
-        values: list[Any] = []
-        with activity_error_boundary(_materialization_error_classification):
-            async for obj in cooperative_every(
-                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
-            ):
-                values.append(await storage.retrieve(obj))
+        values = await _retrieve_collection_items(storage, input.collection)
         return InlineObject(data=values, typename="list")
 
     @staticmethod
@@ -1115,12 +1171,7 @@ class DSLActivities:
         Returns the CollectionObject handle and any partitioned errors.
         """
         storage = get_object_storage()
-        values: list[Any] = []
-        with activity_error_boundary(_materialization_error_classification):
-            async for obj in cooperative_every(
-                input.collection, every=_COLLECTION_LOOP_YIELD_EVERY
-            ):
-                values.append(await storage.retrieve(obj))
+        values = await _retrieve_collection_items(storage, input.collection)
 
         if input.drop_nulls:
             values = [v for v in values if v is not None]

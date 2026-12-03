@@ -18,6 +18,8 @@ from tracecat.concurrency import rejoin_future_through_cancellation
 
 _PID_NAMESPACE_AVAILABLE: bool | None = None
 _PID_NAMESPACE_PROBE_ERROR: str | None = None
+_PROCESS_EXIT_FAST_POLL_INTERVAL_SECONDS = 0.001
+_PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS = 0.1
 _PROCESS_EXIT_POLL_INTERVAL_SECONDS = 0.01
 
 
@@ -83,9 +85,11 @@ async def communicate_process_group(
     A background descendant can inherit the leader's output pipes, causing both
     ``communicate()`` and asyncio's ``wait()`` to wait after the leader exits.
     Polling ``returncode`` observes the leader exit independently, letting us
-    terminate the group immediately and close those pipes. Cancellation also
-    terminates the group before it propagates. Callers with a stronger process
-    supervisor can supply its cleanup function as ``terminate``.
+    terminate the group immediately and close those pipes. Polling uses a 1 ms
+    interval for the first 100 ms so fast subprocesses return promptly, then
+    backs off to 10 ms. Cancellation also terminates the group before it
+    propagates. Callers with a stronger process supervisor can supply its
+    cleanup function as ``terminate``.
     """
     terminator = terminate or terminate_process_group
     communicate_task = asyncio.create_task(process.communicate(input=input))
@@ -93,8 +97,14 @@ async def communicate_process_group(
     operation_error: BaseException | None = None
     try:
         async with asyncio.timeout(timeout):
+            loop = asyncio.get_running_loop()
+            fast_deadline = loop.time() + _PROCESS_EXIT_FAST_POLL_WINDOW_SECONDS
             while process.returncode is None:
-                await asyncio.sleep(_PROCESS_EXIT_POLL_INTERVAL_SECONDS)
+                await asyncio.sleep(
+                    _PROCESS_EXIT_FAST_POLL_INTERVAL_SECONDS
+                    if loop.time() < fast_deadline
+                    else _PROCESS_EXIT_POLL_INTERVAL_SECONDS
+                )
             termination_task = asyncio.ensure_future(terminator(process))
             await asyncio.shield(termination_task)
             stdout, stderr = await communicate_task
