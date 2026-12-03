@@ -2,6 +2,7 @@
 
 import {
   BotIcon,
+  CircleHelpIcon,
   type LucideIcon,
   MousePointerClickIcon,
   WorkflowIcon,
@@ -15,7 +16,10 @@ import { getWorkflowExecutionUrl, tryExecutionId } from "@/lib/event-history"
 import { useAppInfo } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-/** An agent, workflow, API key or MCP client that made a case change. */
+/**
+ * An agent, workflow, API key or MCP client that made a case change, or an
+ * older change whose maker was never recorded.
+ */
 export type AutomationActor = {
   id: string
   name: string
@@ -30,11 +34,13 @@ const FALLBACK_NAMES: Partial<Record<ChangeSetRead["actor_type"], string>> = {
   workflow: "Workflow",
   service_account: "API key",
   external_agent: "MCP client",
+  unknown: "Unknown",
 }
 
 /**
  * The actor a feed row leads with. Agents, workflows, API keys and MCP clients
- * are named themselves; people (and older events) by their user, or Tracecat.
+ * are named themselves, as are older events with no recorded maker; people by
+ * their user, and Tracecat's own changes as Tracecat.
  */
 export function getFeedActor(
   event: CaseEventRead,
@@ -66,6 +72,7 @@ const ICONS: Partial<Record<ChangeSetRead["actor_type"], LucideIcon>> = {
   external_agent: MousePointerClickIcon,
   workflow: WorkflowIcon,
   service_account: BotIcon,
+  unknown: CircleHelpIcon,
 }
 
 /**

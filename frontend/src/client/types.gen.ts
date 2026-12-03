@@ -4963,7 +4963,7 @@ export type ChangeSetRead = {
    */
   actor_type: ChangeActorType
   /**
-   * Current display name of an agent (preset or session title), workflow or API key actor. Looked up when read, so it follows renames; null for people and for deleted actors.
+   * Current display name of an agent (preset name, or session title for the session's owner), workflow or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read, workflow:read or service account read access.
    */
   actor_name?: string | null
   /**
