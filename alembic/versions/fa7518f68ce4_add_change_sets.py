@@ -39,7 +39,6 @@ def upgrade() -> None:
         sa.Column("via", sa.String(), nullable=True),
         sa.Column("wf_id", sa.UUID(), nullable=True),
         sa.Column("wf_exec_id", sa.String(), nullable=True),
-        sa.Column("agent_session_id", sa.UUID(), nullable=True),
         sa.Column("agent_preset_id", sa.UUID(), nullable=True),
         sa.Column("agent_preset_version_id", sa.UUID(), nullable=True),
         sa.Column("tool_call_id", sa.String(), nullable=True),
@@ -80,11 +79,11 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_change_set_id"), "change_set", ["id"], unique=True)
     op.create_index(
-        "ix_change_set_agent_session_id",
+        "ix_change_set_actor_id",
         "change_set",
-        ["agent_session_id"],
+        ["actor_id"],
         unique=False,
-        postgresql_where=sa.text("agent_session_id IS NOT NULL"),
+        postgresql_where=sa.text("actor_id IS NOT NULL"),
     )
     op.execute(enable_workspace_table_rls("change_set"))
     op.add_column("case_event", sa.Column("change_set_id", sa.UUID(), nullable=True))

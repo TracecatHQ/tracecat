@@ -33,7 +33,6 @@ from tracecat.db.models import (
     ServiceAccount,
     Workflow,
 )
-from tracecat.dsl.schemas import RunContext
 from tracecat.service import BaseWorkspaceService
 from tracecat.triggers.chain_context import current_trigger_chain
 
@@ -51,15 +50,15 @@ def _resolve_actor(
     provenance: ExecutorProvenance | None,
     agent_session_id: uuid.UUID | None,
     agent_session: AgentSession | None,
-    run_context: RunContext | None,
 ) -> ChangeSet:
     """Build the actor fields of a change set from a request's verified identity.
 
     The actor is always a user, an agent, a service account or Tracecat
     itself. An agent tool call is the agent, acting for the run's user. A
-    workflow action is whoever the run acts as (its user, the service account
-    that started it, or Tracecat for a run with neither), via the workflow.
-    An external MCP client is an agent with no Tracecat session, via MCP.
+    workflow action is whoever the run acts as (the service account that
+    started it, its user, or Tracecat for a run with neither), via the
+    workflow. An external MCP client is an agent with no Tracecat session,
+    via MCP.
     """
     if agent_session_id is not None:
         return ChangeSet(
@@ -69,7 +68,6 @@ def _resolve_actor(
             # The tool call's own run is made up per call; record the run
             # that started the session instead.
             wf_exec_id=agent_session.source_wf_exec_id if agent_session else None,
-            agent_session_id=agent_session_id,
             agent_preset_id=agent_session.agent_preset_id if agent_session else None,
             agent_preset_version_id=(
                 agent_session.agent_preset_version_id if agent_session else None
@@ -77,22 +75,22 @@ def _resolve_actor(
             tool_call_id=provenance.tool_call_id if provenance else None,
         )
     if provenance is not None:
-        change_set = _run_principal(
-            role.user_id if role else None, provenance.service_account_id
+        if provenance.service_account_id is not None:
+            actor_type, actor_id = (
+                ChangeActorType.SERVICE_ACCOUNT,
+                provenance.service_account_id,
+            )
+        elif role is not None and role.user_id is not None:
+            actor_type, actor_id = ChangeActorType.USER, role.user_id
+        else:
+            actor_type, actor_id = ChangeActorType.SYSTEM, None
+        return ChangeSet(
+            actor_type=actor_type,
+            actor_id=actor_id,
+            via=ChangeVia.WORKFLOW,
+            wf_id=_uuid_or_none(provenance.wf_id),
+            wf_exec_id=provenance.wf_exec_id,
         )
-        change_set.via = ChangeVia.WORKFLOW
-        change_set.wf_id = _uuid_or_none(provenance.wf_id)
-        change_set.wf_exec_id = provenance.wf_exec_id
-        return change_set
-    if run_context is not None:
-        change_set = _run_principal(
-            role.user_id if role else None,
-            role.service_account_id if role else None,
-        )
-        change_set.via = ChangeVia.WORKFLOW
-        change_set.wf_id = _uuid_or_none(str(run_context.wf_id))
-        change_set.wf_exec_id = run_context.wf_exec_id
-        return change_set
     match role:
         case Role(type="service_account", service_account_id=service_account_id):
             return ChangeSet(
@@ -108,19 +106,6 @@ def _resolve_actor(
             return ChangeSet(actor_type=ChangeActorType.USER, actor_id=user_id)
         case _:
             return ChangeSet(actor_type=ChangeActorType.SYSTEM)
-
-
-def _run_principal(
-    user_id: uuid.UUID | None, service_account_id: uuid.UUID | None
-) -> ChangeSet:
-    """The actor a workflow run acts as: its service account, its user, or Tracecat."""
-    if service_account_id is not None:
-        return ChangeSet(
-            actor_type=ChangeActorType.SERVICE_ACCOUNT, actor_id=service_account_id
-        )
-    if user_id is not None:
-        return ChangeSet(actor_type=ChangeActorType.USER, actor_id=user_id)
-    return ChangeSet(actor_type=ChangeActorType.SYSTEM)
 
 
 def _uuid_or_none(value: str) -> uuid.UUID | None:
@@ -192,12 +177,20 @@ class ChangeSetService(BaseWorkspaceService):
             if agent_session_id is not None
             else None
         )
+        provenance = ctx_executor_provenance.get()
+        if provenance is None and (run := ctx_run.get()) is not None:
+            # Inside a worker or executor process, the run itself vouches.
+            provenance = ExecutorProvenance(
+                wf_id=str(run.wf_id),
+                wf_exec_id=run.wf_exec_id,
+                service_account_id=self.role.service_account_id,
+                tool_call_id=None,
+            )
         return _resolve_actor(
             self.role,
-            provenance=ctx_executor_provenance.get(),
+            provenance=provenance,
             agent_session_id=agent_session_id,
             agent_session=agent_session,
-            run_context=ctx_run.get(),
         )
 
     async def display_names(

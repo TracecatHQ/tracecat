@@ -4628,10 +4628,6 @@ export type ChangeSetRead = {
    */
   wf_exec_id?: string | null
   /**
-   * Agent session that made the change.
-   */
-  agent_session_id?: string | null
-  /**
    * Agent preset the session used at the time.
    */
   agent_preset_id?: string | null

@@ -67,9 +67,6 @@ class ChangeSetRead(Schema):
             "the run that started its session."
         ),
     )
-    agent_session_id: uuid.UUID | None = Field(
-        default=None, description="Agent session that made the change."
-    )
     agent_preset_id: uuid.UUID | None = Field(
         default=None, description="Agent preset the session used at the time."
     )

@@ -4363,9 +4363,9 @@ class ChangeSet(WorkspaceModel):
         ),
         CheckConstraint("via IN ('workflow', 'mcp')", name="via"),
         Index(
-            "ix_change_set_agent_session_id",
-            "agent_session_id",
-            postgresql_where=text("agent_session_id IS NOT NULL"),
+            "ix_change_set_actor_id",
+            "actor_id",
+            postgresql_where=text("actor_id IS NOT NULL"),
         ),
     )
 
@@ -4386,7 +4386,8 @@ class ChangeSet(WorkspaceModel):
         nullable=True,
         doc=(
             "The actor's ID: user, agent session or service account. Null for "
-            "system and for agents with no Tracecat session (MCP clients)."
+            "system and for agents with no Tracecat session (MCP clients). No "
+            "foreign key, so it outlives a deleted session or account."
         ),
     )
     on_behalf_of_user_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -4411,11 +4412,6 @@ class ChangeSet(WorkspaceModel):
             "Execution of the run behind the changes: the run that made them via "
             "a workflow, or the run that started an agent's session."
         ),
-    )
-    agent_session_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID,
-        nullable=True,
-        doc="Agent session that made the change. No foreign key: it outlives the session.",
     )
     agent_preset_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,

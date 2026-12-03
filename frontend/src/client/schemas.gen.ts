@@ -16402,19 +16402,6 @@ export const $ChangeSetRead = {
       description:
         "Execution of the run the change was made via, or for an agent the run that started its session.",
     },
-    agent_session_id: {
-      anyOf: [
-        {
-          type: "string",
-          format: "uuid",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Agent Session Id",
-      description: "Agent session that made the change.",
-    },
     agent_preset_id: {
       anyOf: [
         {
