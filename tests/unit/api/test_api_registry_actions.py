@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from cachetools import LRUCache
+from cachetools import LRUCache, TTLCache
 from fastapi import status
 from fastapi.testclient import TestClient
 
@@ -17,6 +17,19 @@ from tracecat.auth.types import Role
 from tracecat.exceptions import RegistryError
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
+
+
+@pytest.fixture(autouse=True)
+def empty_registry_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start each test without registry state cached by an earlier one."""
+    monkeypatch.setattr(
+        registry_actions_service,
+        "_registry_states",
+        TTLCache(
+            maxsize=registry_actions_service.REGISTRY_STATE_CACHE_MAX_ORGS,
+            ttl=registry_actions_service.REGISTRY_STATE_CACHE_TTL_SECONDS,
+        ),
+    )
 
 
 @pytest.fixture

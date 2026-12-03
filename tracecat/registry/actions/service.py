@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from typing import cast as typing_cast
 
-from cachetools import LRUCache
+from cachetools import LRUCache, TTLCache
 from pydantic import TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, to_jsonable_python
 from sqlalchemy import (
@@ -123,7 +123,7 @@ _org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUC
 # key holds everything the list depends on: the organization, the origin and
 # current version of every repository it reads, the enabled entitlements
 # (custom registry access included) and the locked flag. A sync, origin change
-# or entitlement change therefore misses instead of reading stale data.
+# or entitlement change therefore misses once the registry state below expires.
 # The builtin registry's list is about 1 MB.
 ACTION_LIST_CACHE_MAX_BYTES = 32 * 1024 * 1024
 _MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
@@ -141,6 +141,26 @@ class _ActionListCacheKey:
 _action_lists: LRUCache[_ActionListCacheKey, bytes] = LRUCache(
     maxsize=ACTION_LIST_CACHE_MAX_BYTES,
     getsizeof=len,
+)
+
+# The registry state an action list key is built from, per organization. A
+# list cache hit reuses it for a few seconds instead of reading it again, so a
+# registry sync or entitlement change reaches the list within this TTL on each
+# API process. Fills always read the state fresh.
+REGISTRY_STATE_CACHE_TTL_SECONDS = 5
+REGISTRY_STATE_CACHE_MAX_ORGS = 4096
+
+
+@dataclass(frozen=True, slots=True)
+class _RegistryState:
+    repositories: tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]
+    entitlements: frozenset[str]
+    custom_registry_enabled: bool
+
+
+_registry_states: TTLCache[uuid.UUID, _RegistryState] = TTLCache(
+    maxsize=REGISTRY_STATE_CACHE_MAX_ORGS,
+    ttl=REGISTRY_STATE_CACHE_TTL_SECONDS,
 )
 
 
@@ -358,16 +378,24 @@ class RegistryActionsService(BaseOrgService):
     async def list_minimal_actions_json(self, *, include_locked: bool = False) -> bytes:
         """Return the browse list of actions as JSON, cached per registry state.
 
-        A hit costs two small queries (repository versions and entitlements)
-        instead of the full index read and about 1 MB of serialization.
+        A hit within the registry state TTL reads nothing from the database.
+        Otherwise it reads the repository versions and entitlements instead of
+        the full index and about 1 MB of serialization.
         """
-        key = _ActionListCacheKey(
-            organization_id=self.organization_id,
+        if (state := _registry_states.get(self.organization_id)) is not None:
+            payload = _action_lists.get(self._action_list_key(state, include_locked))
+            if payload is not None:
+                return payload
+
+        # Read the state fresh, so a list is only cached under the state it is
+        # built from: the reads below also set the entitlements the fill uses.
+        state = _RegistryState(
             repositories=await self._current_repository_states(),
             entitlements=frozenset(await self._get_enabled_entitlements()),
             custom_registry_enabled=await self._is_custom_registry_enabled(),
-            include_locked=include_locked,
         )
+        _registry_states[self.organization_id] = state
+        key = self._action_list_key(state, include_locked)
         if (payload := _action_lists.get(key)) is not None:
             return payload
 
@@ -391,6 +419,17 @@ class RegistryActionsService(BaseOrgService):
             fill.users -= 1
             if fill.users == 0:
                 del _action_list_fills[key]
+
+    def _action_list_key(
+        self, state: _RegistryState, include_locked: bool
+    ) -> _ActionListCacheKey:
+        return _ActionListCacheKey(
+            organization_id=self.organization_id,
+            repositories=state.repositories,
+            entitlements=state.entitlements,
+            custom_registry_enabled=state.custom_registry_enabled,
+            include_locked=include_locked,
+        )
 
     async def _current_repository_states(
         self,
