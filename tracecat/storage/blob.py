@@ -355,12 +355,16 @@ async def ensure_bucket_exists(bucket: str) -> None:
                     await s3_client.create_bucket(Bucket=bucket)
                     logger.info("Created bucket", bucket=bucket)
                 except ClientError as create_error:
-                    logger.error(
-                        "Failed to create bucket",
-                        bucket=bucket,
-                        error=str(create_error),
-                    )
-                    raise
+                    create_code = create_error.response.get("Error", {}).get("Code")
+                    if create_code == "BucketAlreadyOwnedByYou":
+                        logger.debug("Bucket already exists", bucket=bucket)
+                    else:
+                        logger.error(
+                            "Failed to create bucket",
+                            bucket=bucket,
+                            error=str(create_error),
+                        )
+                        raise
             else:
                 logger.error(
                     "Failed to check bucket existence",

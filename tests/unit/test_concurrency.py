@@ -1,4 +1,5 @@
 import asyncio
+import random
 import time
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from tracecat.concurrency import (
     cooperative,
     cooperative_every,
     drain_future_through_cancellation,
+    map_bounded,
     rejoin_future_through_cancellation,
 )
 
@@ -268,3 +270,133 @@ async def test_rejoin_future_chains_cleanup_failure_from_cancellation() -> None:
     with pytest.raises(asyncio.CancelledError) as raised:
         await joining_task
     assert raised.value.__cause__ is cleanup_error
+
+
+@pytest.mark.anyio
+async def test_map_bounded_preserves_order_bounds_concurrency_and_yields() -> None:
+    """Randomized delays preserve index order, respect max_concurrency, and yield on cadence."""
+    rng = random.Random(2756)
+    delays = [rng.uniform(0.001, 0.012) for _ in range(48)]
+    delays[0], delays[-1] = 0.02, 0.0005
+
+    in_flight = 0
+    peak_in_flight = 0
+
+    async def _process(item: int) -> str | None:
+        nonlocal in_flight, peak_in_flight
+        in_flight += 1
+        peak_in_flight = max(peak_in_flight, in_flight)
+        try:
+            await asyncio.sleep(delays[item])
+            return None if item % 7 == 0 else f"item-{item}"
+        finally:
+            in_flight -= 1
+
+    results = await map_bounded(list(range(48)), _process, max_concurrency=8)
+    assert results == [None if i % 7 == 0 else f"item-{i}" for i in range(48)]
+    assert 1 < peak_in_flight <= 8
+
+    # Pool-wide yield_every lets a sibling coroutine tick across non-suspending batches.
+    ticks = 0
+    done = False
+
+    async def _ticker() -> None:
+        nonlocal ticks
+        while not done:
+            ticks += 1
+            await asyncio.sleep(0)
+
+    async def _identity(item: int) -> int:
+        return item
+
+    ticker = asyncio.create_task(_ticker())
+    try:
+        out = await map_bounded(
+            list(range(80)), _identity, max_concurrency=8, yield_every=16
+        )
+    finally:
+        done = True
+        await ticker
+
+    assert out == list(range(80))
+    assert ticks >= 5
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("max_concurrency", "yield_every"),
+    [(0, None), (-1, None), (4, 0), (4, -5)],
+)
+async def test_map_bounded_rejects_non_positive_bounds(
+    max_concurrency: int,
+    yield_every: int | None,
+) -> None:
+    async def _noop(item: int) -> int:
+        return item
+
+    with pytest.raises(ValueError, match="must be greater than 0"):
+        await map_bounded(
+            [1, 2], _noop, max_concurrency=max_concurrency, yield_every=yield_every
+        )
+
+
+@pytest.mark.anyio
+async def test_map_bounded_raises_lowest_index_error_and_drains_in_flight() -> None:
+    """Slow error at item 1 wins over fast error at item 10; in-flight items drain."""
+    item_10_failed = asyncio.Event()
+    started: set[int] = set()
+    finished: set[int] = set()
+    cancelled: set[int] = set()
+
+    async def _work(item: int) -> int:
+        started.add(item)
+        try:
+            if item == 10:
+                item_10_failed.set()
+                raise RuntimeError("fast error B")
+            if item == 1:
+                await item_10_failed.wait()
+                await asyncio.sleep(0.01)
+                raise ValueError("slow error A")
+            await item_10_failed.wait()
+            finished.add(item)
+            return item
+        except asyncio.CancelledError:
+            cancelled.add(item)
+            raise
+
+    with pytest.raises(ValueError, match="slow error A"):
+        await map_bounded(list(range(24)), _work, max_concurrency=12)
+
+    assert not cancelled
+    assert started == set(range(11))
+    assert finished == set(range(11)) - {1, 10}
+
+
+@pytest.mark.anyio
+async def test_map_bounded_propagates_caller_cancellation_to_workers() -> None:
+    """Cancelling the outer task propagates CancelledError and stops all workers."""
+    all_running = asyncio.Event()
+    running = 0
+    cancelled = 0
+
+    async def _wait(_item: int) -> int:
+        nonlocal running, cancelled
+        running += 1
+        if running == 4:
+            all_running.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled += 1
+            raise
+        return 0
+
+    task = asyncio.create_task(map_bounded(list(range(10)), _wait, max_concurrency=4))
+    await all_running.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert cancelled == 4
