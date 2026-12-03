@@ -33,7 +33,9 @@ _PERIODIC_INTERVAL_SECONDS = 300.0
 _RECONCILE_TIMEOUT_SECONDS = 30
 _RETRY_DELAY_SECONDS = 30
 _ENSURE_INTERVAL_SECONDS = 600
-_HEARTBEAT_TIMEOUT = timedelta(seconds=60)
+# Longer than worst-case single AWS call (2 attempts x 20s + backoff ~= 42s)
+# so a slow AWS call cannot outlast the heartbeat timeout and spawn an overlap.
+_HEARTBEAT_TIMEOUT = timedelta(seconds=120)
 _THROTTLE_BACKOFF_INITIAL_SECONDS = 30
 _THROTTLE_BACKOFF_MAX_SECONDS = 300
 _ACTIVITY_RETRY_POLICY = RetryPolicy(

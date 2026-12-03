@@ -536,15 +536,15 @@ async def test_managed_source_ingest_confirms_signed_and_verifies_topic_and_offl
 @pytest.mark.parametrize(
     ("provisioning_status", "deleted", "expected_http", "expected_code"),
     [
-        # Online source with an existing topic_arn in PENDING (e.g. policy
-        # re-apply after an edit) returns retryable 503 so SNS retries instead
-        # of dropping events with a final 4xx.
+        # Online source with an existing topic_arn in PENDING or FAILED (e.g.
+        # policy re-apply after an edit) returns retryable 503 so SNS retries
+        # instead of dropping events with a final 4xx.
         (ProvisioningStatus.PENDING, False, 503, "unavailable"),
-        (ProvisioningStatus.FAILED, False, 409, "source_offline"),
+        (ProvisioningStatus.FAILED, False, 503, "unavailable"),
         (ProvisioningStatus.DELETING, False, 404, "source_not_found"),
         (ProvisioningStatus.READY, True, 404, "source_not_found"),
     ],
-    ids=["pending-with-topic", "failed", "deleting", "soft-deleted"],
+    ids=["pending-with-topic", "failed-with-topic", "deleting", "soft-deleted"],
 )
 async def test_notification_refused_for_unready_or_deleting_source(
     client: httpx.AsyncClient,

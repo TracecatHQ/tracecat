@@ -9,6 +9,7 @@ after ``Unsubscribe`` and ``DeleteTopic`` succeed.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -55,7 +56,8 @@ from tracecat.triggers.types import event_source_endpoint_url
 DEFAULT_WORK_BATCH_SIZE = 50
 DEFAULT_CONVERGE_BATCH_SIZE = 100
 DEFAULT_RETRY_BACKOFF = timedelta(seconds=30)
-_DISABLED_REGION_ERROR_CODES = frozenset({"OptInRequired", "RegionDisabledException"})
+_MISSING_DELETE_MAX_ATTEMPTS = 3
+_MISSING_DELETE_INITIAL_DELAY_SECONDS = 0.5
 type _PersistTopicState = Literal["live", "deleting", "missing"]
 
 
@@ -101,12 +103,14 @@ class ManagedSnsProvisioner:
         work_batch_size: int = DEFAULT_WORK_BATCH_SIZE,
         converge_batch_size: int = DEFAULT_CONVERGE_BATCH_SIZE,
         retry_backoff: timedelta = DEFAULT_RETRY_BACKOFF,
+        missing_delete_delay_seconds: float = _MISSING_DELETE_INITIAL_DELAY_SECONDS,
     ) -> None:
         self.client = client
         self._heartbeat = heartbeat
         self.work_batch_size = work_batch_size
         self.converge_batch_size = converge_batch_size
         self.retry_backoff = retry_backoff
+        self._missing_delete_delay_seconds = missing_delete_delay_seconds
         self._throttled_in_batch = False
 
     def _beat(self) -> None:
@@ -395,9 +399,10 @@ class ManagedSnsProvisioner:
             if isinstance(configured_region, str) and configured_region
             else "unknown"
         )
-        topic_arn: str | None = (
+        persisted_topic_arn: str | None = (
             raw_topic_arn if isinstance(raw_topic_arn, str) and raw_topic_arn else None
         )
+        topic_arn: str | None = persisted_topic_arn
         if (
             topic_arn is None
             and isinstance(configured_region, str)
@@ -405,50 +410,33 @@ class ManagedSnsProvisioner:
         ):
             # Crash recovery: CreateTopic may have succeeded in AWS before the
             # worker crashed prior to persisting topic_arn. Derive the exact
-            # deterministic ARN via sts:GetCallerIdentity (no IAM permission
-            # required) and clean up idempotently (NotFound is a no-op).
+            # deterministic ARN via sts:GetCallerIdentity in the worker's own
+            # region (no IAM permission required) and clean up idempotently.
             try:
                 self._beat()
-                partition, account_id = await self.client.get_caller_identity(
-                    region=configured_region
-                )
+                partition, account_id = await self.client.get_caller_identity()
             except ManagedSnsClientError as exc:
-                if exc.code in _DISABLED_REGION_ERROR_CODES:
-                    logger.warning(
-                        "Managed SNS region is not enabled during teardown;"
-                        " treating topic as nonexistent and removing row",
-                        source_id=str(source.id),
-                        workspace_id=str(source.workspace_id),
-                        region=configured_region,
-                        action=exc.action,
-                        code=exc.code,
-                    )
-                    topic_arn = None
-                else:
-                    if exc.is_throttling:
-                        self._throttled_in_batch = True
-                    error_text = format_provisioning_error(
-                        exc, region=configured_region
-                    )
-                    logger.warning(
-                        "Managed SNS teardown could not resolve caller identity;"
-                        " keeping row for retry",
-                        source_id=str(source.id),
-                        workspace_id=str(source.workspace_id),
-                        region=configured_region,
-                        action=exc.action,
-                        code=exc.code,
-                        retryable=exc.retryable,
-                    )
-                    await self._record_teardown_error(
-                        source.id, source.workspace_id, error_text
-                    )
-                    return TeardownOutcome.RETRYING
-            else:
-                topic_arn = (
-                    f"arn:{partition}:sns:{configured_region}:{account_id}:"
-                    f"{managed_topic_name(source.id)}"
+                if exc.is_throttling:
+                    self._throttled_in_batch = True
+                error_text = format_provisioning_error(exc, region=configured_region)
+                logger.warning(
+                    "Managed SNS teardown could not resolve caller identity;"
+                    " keeping row for retry",
+                    source_id=str(source.id),
+                    workspace_id=str(source.workspace_id),
+                    region=configured_region,
+                    action=exc.action,
+                    code=exc.code,
+                    retryable=exc.retryable,
                 )
+                await self._record_teardown_error(
+                    source.id, source.workspace_id, error_text
+                )
+                return TeardownOutcome.RETRYING
+            topic_arn = (
+                f"arn:{partition}:sns:{configured_region}:{account_id}:"
+                f"{managed_topic_name(source.id)}"
+            )
 
         if topic_arn is not None:
             expected_region = (
@@ -490,48 +478,48 @@ class ManagedSnsProvisioner:
                 self._beat()
                 await self.client.delete_topic(region=topic.region, topic_arn=topic.arn)
             except ManagedSnsClientError as exc:
-                if exc.code in _DISABLED_REGION_ERROR_CODES:
-                    logger.warning(
-                        "Managed SNS region is not enabled during teardown;"
-                        " treating topic as nonexistent and removing row",
-                        source_id=str(source.id),
-                        workspace_id=str(source.workspace_id),
-                        region=region_hint,
-                        topic_arn=topic.arn,
-                        action=exc.action,
-                        code=exc.code,
-                    )
-                else:
-                    if exc.is_throttling:
-                        self._throttled_in_batch = True
-                    error_text = format_provisioning_error(exc, region=region_hint)
-                    logger.warning(
-                        "Managed SNS teardown failed; keeping row for retry",
-                        source_id=str(source.id),
-                        workspace_id=str(source.workspace_id),
-                        region=region_hint,
-                        topic_arn=topic.arn,
-                        action=exc.action,
-                        code=exc.code,
-                        retryable=exc.retryable,
-                    )
-                    await self._record_teardown_error(
-                        source.id, source.workspace_id, error_text
-                    )
-                    return TeardownOutcome.RETRYING
+                if exc.is_throttling:
+                    self._throttled_in_batch = True
+                error_text = format_provisioning_error(exc, region=region_hint)
+                # Keep the deleting row on all teardown errors (including
+                # OptInRequired, which AWS SNS also emits for account-level
+                # subscription issues and cannot be distinguished reliably from
+                # a disabled opt-in region by error code alone).
+                log_fn = logger.error if exc.code == "OptInRequired" else logger.warning
+                log_fn(
+                    "Managed SNS teardown failed; keeping row for retry",
+                    source_id=str(source.id),
+                    workspace_id=str(source.workspace_id),
+                    region=region_hint,
+                    topic_arn=topic.arn,
+                    action=exc.action,
+                    code=exc.code,
+                    retryable=exc.retryable,
+                )
+                await self._record_teardown_error(
+                    source.id, source.workspace_id, error_text
+                )
+                return TeardownOutcome.RETRYING
 
-        # Only remove the soft-deleted row after AWS teardown succeeded.
+        # Only remove the soft-deleted row after AWS teardown succeeded, and
+        # require config->>'topic_arn' to still match what teardown loaded so a
+        # concurrent CreateTopic that persisted a topic ARN onto this deleting
+        # row cannot be orphaned.
+        delete_filters = [
+            EventSource.id == source.id,
+            EventSource.workspace_id == source.workspace_id,
+            EventSource.provisioning_status == ProvisioningStatus.DELETING.value,
+            EventSource.deleted_at.is_not(None),
+        ]
+        if persisted_topic_arn is None:
+            delete_filters.append(EventSource.config[TOPIC_ARN_KEY].astext.is_(None))
+        else:
+            delete_filters.append(
+                EventSource.config[TOPIC_ARN_KEY].astext == persisted_topic_arn
+            )
         async with get_async_session_bypass_rls_context_manager() as session:
             removed = await session.scalar(
-                delete(EventSource)
-                .where(
-                    EventSource.id == source.id,
-                    EventSource.workspace_id == source.workspace_id,
-                    EventSource.provisioning_status
-                    == ProvisioningStatus.DELETING.value,
-                    EventSource.deleted_at.is_not(None),
-                )
-                .returning(EventSource.id)
+                delete(EventSource).where(*delete_filters).returning(EventSource.id)
             )
             await session.commit()
         if removed is None:
@@ -928,30 +916,57 @@ class ManagedSnsProvisioner:
             topic_arn=topic_arn,
         )
         if persist_state == "missing":
+            await self._delete_orphaned_topic_with_retries(
+                source_id=source.id,
+                workspace_id=source.workspace_id,
+                region=region,
+                topic_arn=topic_arn,
+            )
+            return None
+        return topic_arn if persist_state == "live" else None
+
+    async def _delete_orphaned_topic_with_retries(
+        self,
+        *,
+        source_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        region: str,
+        topic_arn: str,
+    ) -> None:
+        """Retry DeleteTopic when the source row was already hard-deleted."""
+        delay = self._missing_delete_delay_seconds
+        for attempt in range(1, _MISSING_DELETE_MAX_ATTEMPTS + 1):
             try:
                 self._beat()
                 await self.client.delete_topic(region=region, topic_arn=topic_arn)
             except ManagedSnsClientError as exc:
                 if exc.is_throttling:
                     self._throttled_in_batch = True
+                if exc.retryable and attempt < _MISSING_DELETE_MAX_ATTEMPTS:
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    delay *= 2
+                    continue
                 logger.error(
                     "Failed to delete SNS topic created after source row was removed",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
+                    source_id=str(source_id),
+                    workspace_id=str(workspace_id),
                     region=region,
                     topic_arn=topic_arn,
                     code=exc.code,
+                    attempts=attempt,
                 )
+                return
             else:
                 logger.info(
                     "Deleted SNS topic created after source row was already removed",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
+                    source_id=str(source_id),
+                    workspace_id=str(workspace_id),
                     region=region,
                     topic_arn=topic_arn,
+                    attempts=attempt,
                 )
-            return None
-        return topic_arn if persist_state == "live" else None
+                return
 
     async def _load_source(self, source_id: uuid.UUID) -> EventSource | None:
         stmt = with_deleted(select(EventSource).where(EventSource.id == source_id))

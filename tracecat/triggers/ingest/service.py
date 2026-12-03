@@ -128,7 +128,8 @@ def require_online(source: IngestSource) -> None:
         # retrying it for an hour.
         raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
     if (
-        source.provisioning_status == ProvisioningStatus.PENDING
+        source.provisioning_status
+        in (ProvisioningStatus.PENDING, ProvisioningStatus.FAILED)
         and source.pin_value is not None
     ):
         raise IngestError(
@@ -241,7 +242,10 @@ async def _queue_events(source: IngestSource, events: list[ParsedObjectEvent]) -
         status, provisioning_status, same_config = row
         if status != TriggerStatus.ONLINE.value:
             raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
-        if provisioning_status == ProvisioningStatus.PENDING.value:
+        if provisioning_status in (
+            ProvisioningStatus.PENDING.value,
+            ProvisioningStatus.FAILED.value,
+        ):
             raise IngestError(
                 IngestErrorCode.UNAVAILABLE, "Event source configuration is updating"
             )

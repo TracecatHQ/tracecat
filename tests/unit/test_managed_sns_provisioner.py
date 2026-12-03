@@ -113,6 +113,7 @@ class FakeManagedSnsClient:
         self.auto_confirm_subscriptions: bool = False
         self.on_create_topic: Any = None
         self.on_subscribe: Any = None
+        self.on_delete_topic: Any = None
 
     def _maybe_fail(self, action: str) -> None:
         if exc := self.fail_next.pop(action, None):
@@ -243,9 +244,11 @@ class FakeManagedSnsClient:
         self.calls.append(("DeleteTopic", {"region": region, "topic_arn": topic_arn}))
         self._maybe_fail("DeleteTopic")
         self.topics.pop(topic_arn, None)
+        if self.on_delete_topic is not None:
+            await self.on_delete_topic(topic_arn)
 
-    async def get_caller_identity(self, *, region: str) -> tuple[str, str]:
-        self.calls.append(("GetCallerIdentity", {"region": region}))
+    async def get_caller_identity(self) -> tuple[str, str]:
+        self.calls.append(("GetCallerIdentity", {}))
         self._maybe_fail("GetCallerIdentity")
         return (self.partition, self.account_id)
 
@@ -1270,15 +1273,20 @@ async def test_aioboto3_client_uses_only_permitted_actions_and_paginates() -> No
             }
 
     class _FakeSession:
+        region_name = "eu-west-1"
+
         def client(
             self, service_name: str, *, region_name: str, config: Any
         ) -> _FakeSnsApi | _FakeStsApi:
             assert service_name in {"sns", "sts"}
+            if service_name == "sts":
+                assert region_name == "eu-west-1"
+                return _FakeStsApi()
             assert region_name == "us-east-1"
-            return _FakeStsApi() if service_name == "sts" else _FakeSnsApi()
+            return _FakeSnsApi()
 
     client = Aioboto3ManagedSnsClient(session=_FakeSession())  # type: ignore[arg-type]
-    assert await client.get_caller_identity(region="us-east-1") == (
+    assert await client.get_caller_identity() == (
         "aws",
         PLATFORM_ACCOUNT,
     )
@@ -1645,6 +1653,23 @@ async def test_edit_ready_source_returns_retryable_unavailable_not_final_offline
         ingest_service.require_online(pending_with_topic)
     assert exc_info.value.code is IngestErrorCode.UNAVAILABLE
 
+    # FAILED with an existing topic_arn also answers retryable UNAVAILABLE (503)
+    # so a working topic does not silently drop events with a final 409.
+    failed_with_topic = IngestSource(
+        id=updated.id,
+        workspace_id=updated.workspace_id,
+        organization_id=uuid.uuid4(),
+        kind=EventSourceKind.AWS_SNS_MANAGED,
+        status=TriggerStatus.ONLINE,
+        provisioning_status=ProvisioningStatus.FAILED,
+        pin_key="topic_arn",
+        pin_value=updated.config["topic_arn"],
+        config=updated.config,
+    )
+    with pytest.raises(IngestError) as failed_exc:
+        ingest_service.require_online(failed_with_topic)
+    assert failed_exc.value.code is IngestErrorCode.UNAVAILABLE
+
     # Explicitly offline source still drops with final SOURCE_OFFLINE (409).
     offline_source = IngestSource(
         id=updated.id,
@@ -1662,32 +1687,33 @@ async def test_edit_ready_source_returns_retryable_unavailable_not_final_offline
     assert offline_exc.value.code is IngestErrorCode.SOURCE_OFFLINE
 
 
-async def test_teardown_opt_in_required_completes_while_access_denied_and_flag_off_keep_row(
+async def test_teardown_keeps_row_on_sts_region_disabled_opt_in_access_denied_and_flag_off(
     service: TriggersService,
     session: AsyncSession,
     managed_sns_enabled: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Disabled region (OptInRequired) finishes teardown; AccessDenied and flag-off keep row."""
-    # 1. OptInRequired on GetCallerIdentity (no topic_arn yet) -> row removed.
+    """STS RegionDisabledException, SNS OptInRequired, AccessDenied, and flag-off all keep the deleting row."""
+    # 1. RegionDisabledException from STS -> never drop the deleting row.
     s1 = await service.create_event_source(
-        EventSourceCreate(name="OptIn STS", config=_managed(bucket="b-optin-sts"))
+        EventSourceCreate(name="STS RegionDisabled", config=_managed(bucket="b-sts-rd"))
     )
     await service.delete_event_source(s1.id)
     fake = FakeManagedSnsClient()
     fake.fail_next["GetCallerIdentity"] = ManagedSnsClientError(
-        action="GetCallerIdentity", code="OptInRequired", retryable=False
+        action="GetCallerIdentity", code="RegionDisabledException", retryable=False
     )
     provisioner = ManagedSnsProvisioner(fake)
-    assert await provisioner.teardown_source(s1.id) is TeardownOutcome.TORN_DOWN
+    assert await provisioner.teardown_source(s1.id) is TeardownOutcome.RETRYING
     assert (
         await session.scalar(
             with_deleted(select(EventSource).where(EventSource.id == s1.id))
         )
-        is None
+        is not None
     )
 
-    # 2. OptInRequired on SNS teardown call (topic_arn persisted) -> row removed.
+    # 2. OptInRequired from SNS -> cannot distinguish account-level from region-level,
+    # so keep the deleting row for retry instead of risking an orphan topic.
     s2 = await service.create_event_source(
         EventSourceCreate(name="OptIn SNS", config=_managed(bucket="b-optin-sns"))
     )
@@ -1696,12 +1722,12 @@ async def test_teardown_opt_in_required_completes_while_access_denied_and_flag_o
     fake.fail_next["ListSubscriptionsByTopic"] = ManagedSnsClientError(
         action="ListSubscriptionsByTopic", code="OptInRequired", retryable=False
     )
-    assert await provisioner.teardown_source(s2.id) is TeardownOutcome.TORN_DOWN
+    assert await provisioner.teardown_source(s2.id) is TeardownOutcome.RETRYING
     assert (
         await session.scalar(
             with_deleted(select(EventSource).where(EventSource.id == s2.id))
         )
-        is None
+        is not None
     )
 
     # 3. AccessDenied -> row MUST remain in deleting for retry.
@@ -1733,6 +1759,85 @@ async def test_teardown_opt_in_required_completes_while_access_denied_and_flag_o
         )
         is not None
     )
+
+
+async def test_teardown_conditional_delete_retries_when_concurrent_create_persists_topic_arn(
+    service: TriggersService, session: AsyncSession, managed_sns_enabled: None
+) -> None:
+    """If attempt A persists a newly created topic_arn onto a deleting row before attempt B's
+    final DELETE commits, B's conditional DELETE misses and the next pass cleans up the topic."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Teardown CAS race", config=_managed())
+    )
+    await service.delete_event_source(source.id)
+    assert source.config.get("topic_arn") is None
+
+    fake = FakeManagedSnsClient()
+    provisioner = ManagedSnsProvisioner(fake, missing_delete_delay_seconds=0)
+
+    async def _stale_create_lands_before_final_delete(_deleted_arn: str) -> None:
+        # Simulate stale attempt A creating the topic and calling _persist_topic_arn
+        # on the deleting row right before attempt B executes its final SQL DELETE.
+        fake.on_delete_topic = None
+        recreated_arn = await fake.create_topic(
+            region="us-east-1",
+            name=managed_topic_name(source.id),
+            tags=managed_topic_tags(
+                source_id=source.id, workspace_id=source.workspace_id
+            ),
+        )
+        persist_state = await provisioner._persist_topic_arn(
+            source_id=source.id,
+            workspace_id=source.workspace_id,
+            topic_arn=recreated_arn,
+        )
+        assert persist_state == "deleting"
+
+    fake.on_delete_topic = _stale_create_lands_before_final_delete
+
+    # Attempt B's conditional DELETE (config->>'topic_arn' IS NULL) misses because
+    # attempt A persisted topic_arn onto the deleting row.
+    assert await provisioner.teardown_source(source.id) is TeardownOutcome.SKIPPED
+    row = await session.scalar(
+        with_deleted(select(EventSource).where(EventSource.id == source.id))
+    )
+    assert row is not None
+    assert row.provisioning_status == ProvisioningStatus.DELETING.value
+    assert row.config["topic_arn"] in fake.topics
+
+    # Next teardown pass loads the persisted topic_arn, deletes the topic, and removes the row.
+    assert await provisioner.teardown_source(source.id) is TeardownOutcome.TORN_DOWN
+    assert fake.topics == {}
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == source.id))
+        )
+        is None
+    )
+
+
+async def test_overlapping_provision_retries_transient_delete_topic_when_row_missing(
+    service: TriggersService, session: AsyncSession, managed_sns_enabled: None
+) -> None:
+    """Transient DeleteTopic failure on the 'missing' row path retries and cleans up the topic."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Missing delete retry", config=_managed())
+    )
+    fake = FakeManagedSnsClient()
+
+    async def _hard_delete_mid_create(_arn: str) -> None:
+        await session.execute(delete(EventSource).where(EventSource.id == source.id))
+        await session.commit()
+        fake.fail_next["DeleteTopic"] = ManagedSnsClientError(
+            action="DeleteTopic", code="ServiceUnavailable", retryable=True
+        )
+
+    fake.on_create_topic = _hard_delete_mid_create
+    provisioner = ManagedSnsProvisioner(fake, missing_delete_delay_seconds=0)
+
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.SKIPPED
+    assert fake.topics == {}
+    assert len([c for c in fake.calls if c[0] == "DeleteTopic"]) == 2
 
 
 async def test_throttling_stops_batch_early_and_skips_periodic_converge(

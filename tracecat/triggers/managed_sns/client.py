@@ -65,7 +65,7 @@ THROTTLING_ERROR_CODES = frozenset(
 _WORKER_SNS_CLIENT_CONFIG = AioConfig(
     connect_timeout=5,
     read_timeout=15,
-    retries={"max_attempts": 3, "mode": "standard"},
+    retries={"max_attempts": 2, "mode": "standard"},
 )
 
 
@@ -151,12 +151,12 @@ class ManagedSnsClient(Protocol):
         """Delete a topic, treating ``NotFound`` as already deleted."""
         ...
 
-    async def get_caller_identity(self, *, region: str) -> tuple[str, str]:
+    async def get_caller_identity(self) -> tuple[str, str]:
         """Return ``(partition, account_id)`` for the worker's AWS identity.
 
-        Uses ``sts:GetCallerIdentity`` in ``region`` (avoiding ``NoRegionError``
-        when ``AWS_REGION`` is unset), which requires no IAM permissions in
-        AWS, so teardown can reconstruct a deterministic topic ARN if a crash
+        Calls ``sts:GetCallerIdentity`` in the worker's own region (never the
+        source's configured region), which requires no IAM permissions in AWS,
+        so teardown can reconstruct a deterministic topic ARN if a crash
         occurred between ``CreateTopic`` and persisting ``topic_arn``.
         """
         ...
@@ -330,10 +330,14 @@ class Aioboto3ManagedSnsClient:
         except BotoCoreError as exc:
             raise _wrap_botocore_error("DeleteTopic", exc) from None
 
-    async def get_caller_identity(self, *, region: str) -> tuple[str, str]:
+    async def get_caller_identity(self) -> tuple[str, str]:
+        # Call STS in the worker's own region (falling back to us-east-1 if
+        # AWS_REGION is unset) so an un-opted-in source region never causes
+        # RegionDisabledException on STS or NoRegionError.
+        worker_region = getattr(self._session, "region_name", None) or "us-east-1"
         try:
             async with self._session.client(
-                "sts", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
+                "sts", region_name=worker_region, config=_WORKER_SNS_CLIENT_CONFIG
             ) as sts:
                 response = await sts.get_caller_identity()
         except ClientError as exc:
