@@ -39,15 +39,22 @@ def get_d3fend_catalog() -> D3FENDCatalog:
     return D3FENDCatalog(version=document["version"], techniques=techniques)
 
 
-def normalize_d3fend_technique_ids(technique_ids: Iterable[str] | None) -> list[str]:
+def normalize_d3fend_technique_ids(
+    technique_ids: Iterable[str] | None, *, saved: Iterable[str] = ()
+) -> list[str]:
     """Sort and deduplicate technique IDs, rejecting IDs not in the catalog.
 
+    Args:
+        technique_ids: The requested IDs.
+        saved: IDs already stored, which stay accepted. Git sync may store IDs
+            from a newer catalog, and resaving them must not fail.
+
     Raises:
-        TracecatValidationError: An ID is not in the bundled catalog.
+        TracecatValidationError: A new ID is not in the bundled catalog.
     """
     ids = sorted(set(technique_ids or ()))
-    known = get_d3fend_catalog().techniques
-    if unknown := [technique_id for technique_id in ids if technique_id not in known]:
+    allowed = get_d3fend_catalog().techniques.keys() | set(saved)
+    if unknown := [technique_id for technique_id in ids if technique_id not in allowed]:
         raise TracecatValidationError(
             f"Unknown D3FEND technique IDs: {', '.join(unknown)}",
             detail={"unknown_d3fend_techniques": unknown},

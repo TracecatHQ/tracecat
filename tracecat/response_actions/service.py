@@ -322,7 +322,7 @@ class ResponseActionsService(BaseWorkspaceService):
             response_action.args = params.args
         if "d3fend_techniques" in fields:
             response_action.d3fend_techniques = normalize_d3fend_technique_ids(
-                params.d3fend_techniques
+                params.d3fend_techniques, saved=response_action.d3fend_techniques
             )
         if "icon" in fields:
             if is_action and params.icon is not None:

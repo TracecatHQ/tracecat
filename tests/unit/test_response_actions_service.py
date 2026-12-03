@@ -407,3 +407,25 @@ async def test_d3fend_techniques_are_validated_resolved_and_filterable(
         isolate.id, ResponseActionUpdate(d3fend_techniques=[])
     )
     assert cleared.d3fend_techniques == []
+
+
+async def test_d3fend_ids_from_a_newer_catalog_survive_other_edits(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    response_action = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    # Git sync stores IDs it cannot resolve
+    response_action.d3fend_techniques = ["D3-NEWER"]
+    await session.commit()
+
+    updated = await service.update_response_action(
+        response_action.id,
+        ResponseActionUpdate(title="Reshape", d3fend_techniques=["D3-NEWER", "D3-NI"]),
+    )
+    assert updated.d3fend_techniques == ["D3-NEWER", "D3-NI"]
+    with pytest.raises(TracecatValidationError, match="D3-OTHER"):
+        await service.update_response_action(
+            response_action.id,
+            ResponseActionUpdate(d3fend_techniques=["D3-NEWER", "D3-OTHER"]),
+        )
