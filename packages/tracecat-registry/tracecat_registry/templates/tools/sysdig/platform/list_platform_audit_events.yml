@@ -12,11 +12,13 @@ definition:
     - SYSDIG_API_TOKEN
   expects:
     from:
-      type: int
+      type: int | None
       description: From, expressed in Unix nanoseconds timestamp. The difference between `from` and `to` cannot be greater than 2 weeks. If defined, `cursor` cannot be used.
+      default: null
     to:
-      type: int
+      type: int | None
       description: To, expressed in Unix nanoseconds timestamp. The difference between `from` and `to` cannot be greater than 2 weeks. If defined, `cursor` cannot be used.
+      default: null
     cursor:
       type: str | None
       description: Cursor is a string used to retrieve paginated data. It acts as a pointer to the next page of data. When a cursor is defined, the `from` and `to` parameters must not be used.
@@ -31,13 +33,13 @@ definition:
       default: null
     base_url:
       type: str | None
-      description: Sysdig API base URL for your region, for example https://api.us2.sysdig.com or https://api.eu1.sysdig.com. Defaults to https://api.us1.sysdig.com.
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
       default: null
   steps:
   - ref: request
     action: core.http_request
     args:
-      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://api.us1.sysdig.com" }}/platform/v1/platform-audit-events
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/platform/v1/platform-audit-events
       method: GET
       params:
         from: ${{ inputs.from }}

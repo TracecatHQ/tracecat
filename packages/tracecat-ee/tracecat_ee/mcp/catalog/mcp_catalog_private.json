@@ -2904,7 +2904,7 @@
           "connection_spec": {
             "server_type": "http",
             "auth_type": "CUSTOM",
-            "server_uri": null,
+            "server_uri": "https://app.sysdigcloud.com/mcp/monitor",
             "credentials": [
               {
                 "key": "SYSDIG_MCP_ENDPOINT",
