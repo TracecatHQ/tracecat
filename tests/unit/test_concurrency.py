@@ -323,6 +323,24 @@ async def test_map_bounded_preserves_order_bounds_concurrency_and_yields() -> No
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("max_concurrency", "yield_every"),
+    [(0, None), (-1, None), (4, 0), (4, -5)],
+)
+async def test_map_bounded_rejects_non_positive_bounds(
+    max_concurrency: int,
+    yield_every: int | None,
+) -> None:
+    async def _noop(item: int) -> int:
+        return item
+
+    with pytest.raises(ValueError, match="must be greater than 0"):
+        await map_bounded(
+            [1, 2], _noop, max_concurrency=max_concurrency, yield_every=yield_every
+        )
+
+
+@pytest.mark.anyio
 async def test_map_bounded_raises_lowest_index_error_and_drains_in_flight() -> None:
     """Slow error at item 1 wins over fast error at item 10; in-flight items drain."""
     item_10_failed = asyncio.Event()
