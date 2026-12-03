@@ -60,11 +60,9 @@ from tracecat.workflow.schedules.schemas import check_cron, check_schedule_spec
 
 # Commercial, GovCloud and China partitions. FIFO topics cannot deliver to
 # HTTPS endpoints, so the name allows no ".fifo" suffix.
-SNS_TOPIC_ARN_PATTERN = (
-    r"^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-\d:\d{12}:[A-Za-z0-9_-]{1,256}$"
-)
-AWS_ACCOUNT_ID_PATTERN = r"^\d{12}$"
-AWS_REGION_PATTERN = r"^[a-z]{2}(?:-[a-z]+)+-\d$"
+SNS_TOPIC_ARN_PATTERN = r"^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-[0-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$"
+AWS_ACCOUNT_ID_PATTERN = r"^[0-9]{12}$"
+AWS_REGION_PATTERN = r"^[a-z]{2}(?:-[a-z]+)+-[0-9]$"
 
 TopicArn = Annotated[
     str,
@@ -110,7 +108,7 @@ Instruction = Annotated[
 # General purpose bucket names. Older buckets in us-east-1 may break these
 # rules; they cannot be pinned.
 _S3_BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
-_IP_ADDRESS = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
+_IP_ADDRESS = re.compile(r"[0-9]{1,3}(\.[0-9]{1,3}){3}")
 # Prefixes and suffixes S3 reserves for other resource types.
 _S3_RESERVED_PREFIXES = ("xn--", "sthree-", "amzn-s3-demo-")
 _S3_RESERVED_SUFFIXES = ("-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3")

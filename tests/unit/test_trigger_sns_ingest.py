@@ -374,9 +374,6 @@ async def test_valid_notification_queues_one_row(
     [
         (EventSourceKind.AWS_SNS_MANAGED, "999988887777", "999988887777"),
         (EventSourceKind.AWS_SNS_MANAGED, "  999988887777  ", "999988887777"),
-        (EventSourceKind.AWS_SNS_MANAGED, "", "123456789012"),
-        (EventSourceKind.AWS_SNS_MANAGED, "   ", "123456789012"),
-        (EventSourceKind.AWS_SNS_MANAGED, None, "123456789012"),
         # Bring-your-own aws_sns must ignore config['aws_account_id'] so a
         # customer-owned topic cannot claim another AWS account.
         (EventSourceKind.AWS_SNS, "999988887777", "123456789012"),
@@ -385,9 +382,6 @@ async def test_valid_notification_queues_one_row(
     ids=[
         "managed-configured",
         "managed-configured-trimmed",
-        "managed-empty",
-        "managed-blank",
-        "managed-none",
         "byo-ignores-configured-account",
         "byo-default",
     ],
@@ -423,6 +417,40 @@ async def test_notification_account_prefers_source_config_over_topic_account(
     rows = await _outbox(session, source)
     assert len(rows) == 1
     assert rows[0].payload["account"] == expected_account
+
+
+@pytest.mark.parametrize(
+    "configured_account",
+    ["", "   ", None],
+    ids=["managed-empty", "managed-blank", "managed-none"],
+)
+async def test_managed_notification_fails_closed_without_aws_account_id(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    configured_account: str | None,
+) -> None:
+    """Managed sources without aws_account_id fail closed instead of emitting the platform account."""
+    config_data: dict[str, Any] = {
+        "topic_arn": TOPIC,
+        "bucket": "synthetic-bucket",
+        "region": "us-east-1",
+    }
+    if configured_account is not None:
+        config_data["aws_account_id"] = configured_account
+    source.kind = EventSourceKind.AWS_SNS_MANAGED.value
+    source.config = config_data
+    await session.commit()
+
+    response = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+
+    assert response.status_code == 409
+    assert _code(response) == "source_offline"
+    assert await _outbox(session, source) == []
 
 
 async def test_managed_source_ingest_confirms_signed_and_verifies_topic_and_offline(
@@ -508,12 +536,15 @@ async def test_managed_source_ingest_confirms_signed_and_verifies_topic_and_offl
 @pytest.mark.parametrize(
     ("provisioning_status", "deleted", "expected_http", "expected_code"),
     [
-        (ProvisioningStatus.PENDING, False, 409, "source_offline"),
+        # Online source with an existing topic_arn in PENDING (e.g. policy
+        # re-apply after an edit) returns retryable 503 so SNS retries instead
+        # of dropping events with a final 4xx.
+        (ProvisioningStatus.PENDING, False, 503, "unavailable"),
         (ProvisioningStatus.FAILED, False, 409, "source_offline"),
         (ProvisioningStatus.DELETING, False, 404, "source_not_found"),
         (ProvisioningStatus.READY, True, 404, "source_not_found"),
     ],
-    ids=["pending", "failed", "deleting", "soft-deleted"],
+    ids=["pending-with-topic", "failed", "deleting", "soft-deleted"],
 )
 async def test_notification_refused_for_unready_or_deleting_source(
     client: httpx.AsyncClient,

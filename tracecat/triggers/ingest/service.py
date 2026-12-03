@@ -116,15 +116,26 @@ def require_online(source: IngestSource) -> None:
     """Refuse events for a source that is offline or not yet provisioned.
 
     Raises:
-        IngestError: ``SOURCE_OFFLINE``.
+        IngestError: ``SOURCE_OFFLINE`` (409, final) when offline, failed, or
+            not yet provisioned with a topic, or ``UNAVAILABLE`` (503,
+            retryable) when a source with an existing topic is ``pending``
+            during a policy/config update so SNS retries instead of dropping
+            events.
     """
-    if source.provisioning_status != ProvisioningStatus.READY:
-        raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready")
     if source.status != TriggerStatus.ONLINE:
         # Refused with a 4xx, which the provider treats as final: SNS moves
         # the message to the subscription's dead-letter queue instead of
         # retrying it for an hour.
         raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
+    if (
+        source.provisioning_status == ProvisioningStatus.PENDING
+        and source.pin_value is not None
+    ):
+        raise IngestError(
+            IngestErrorCode.UNAVAILABLE, "Event source configuration is updating"
+        )
+    if source.provisioning_status != ProvisioningStatus.READY:
+        raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready")
 
 
 async def ingest_events(source: IngestSource, parsed: ParsedMessage) -> IngestResult:
@@ -228,12 +239,16 @@ async def _queue_events(source: IngestSource, events: list[ParsedObjectEvent]) -
                 IngestErrorCode.TOPIC_MISMATCH, "Source no longer accepts this topic"
             )
         status, provisioning_status, same_config = row
+        if status != TriggerStatus.ONLINE.value:
+            raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
+        if provisioning_status == ProvisioningStatus.PENDING.value:
+            raise IngestError(
+                IngestErrorCode.UNAVAILABLE, "Event source configuration is updating"
+            )
         if provisioning_status != ProvisioningStatus.READY.value:
             raise IngestError(
                 IngestErrorCode.SOURCE_OFFLINE, "Event source is not ready"
             )
-        if status != TriggerStatus.ONLINE.value:
-            raise IngestError(IngestErrorCode.SOURCE_OFFLINE, "Event source is offline")
         if not same_config:
             raise IngestError(
                 IngestErrorCode.UNAVAILABLE,

@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 from sqlalchemy import delete, func, or_, select, update
@@ -55,6 +55,8 @@ from tracecat.triggers.types import event_source_endpoint_url
 DEFAULT_WORK_BATCH_SIZE = 50
 DEFAULT_CONVERGE_BATCH_SIZE = 100
 DEFAULT_RETRY_BACKOFF = timedelta(seconds=30)
+_DISABLED_REGION_ERROR_CODES = frozenset({"OptInRequired", "RegionDisabledException"})
+type _PersistTopicState = Literal["live", "deleting", "missing"]
 
 
 def _find_matching_subscription(
@@ -105,6 +107,7 @@ class ManagedSnsProvisioner:
         self.work_batch_size = work_batch_size
         self.converge_batch_size = converge_batch_size
         self.retry_backoff = retry_backoff
+        self._throttled_in_batch = False
 
     def _beat(self) -> None:
         if self._heartbeat is not None:
@@ -162,6 +165,7 @@ class ManagedSnsProvisioner:
         async with get_async_session_bypass_rls_context_manager() as session:
             rows = (await session.execute(stmt)).tuples().all()
 
+        self._throttled_in_batch = False
         provisioned = failed = retrying = torn_down = skipped = 0
         for source_id, status_value in rows:
             self._beat()
@@ -183,12 +187,18 @@ class ManagedSnsProvisioner:
                         retrying += 1
                     case ProvisionOutcome.SKIPPED:
                         skipped += 1
+            if self._throttled_in_batch:
+                logger.warning(
+                    "Stopping managed SNS work batch early after AWS throttling"
+                )
+                break
         return ManagedSnsReconcileSummary(
             provisioned=provisioned,
             failed=failed,
             retrying=retrying,
             torn_down=torn_down,
             skipped=skipped,
+            throttled=self._throttled_in_batch,
         )
 
     async def reconcile_converge_batch(
@@ -233,6 +243,7 @@ class ManagedSnsProvisioner:
         ready_ids = fetched_ready_ids[: self.converge_batch_size]
         next_ready_cursor = str(ready_ids[-1]) if has_more_ready and ready_ids else None
 
+        self._throttled_in_batch = False
         provisioned = failed = retrying = repaired = skipped = 0
         for source_id in failed_ids:
             self._beat()
@@ -245,20 +256,31 @@ class ManagedSnsProvisioner:
                     retrying += 1
                 case ProvisionOutcome.SKIPPED:
                     skipped += 1
+            if self._throttled_in_batch:
+                logger.warning(
+                    "Stopping managed SNS converge batch early after AWS throttling"
+                )
+                break
 
-        for source_id in ready_ids:
-            self._beat()
-            match await self.reconcile_ready_source(source_id):
-                case ReconcileReadyOutcome.REPAIRED:
-                    repaired += 1
-                case ReconcileReadyOutcome.FAILED:
-                    failed += 1
-                case ReconcileReadyOutcome.RETRYING:
-                    retrying += 1
-                case ReconcileReadyOutcome.SKIPPED:
-                    skipped += 1
-                case ReconcileReadyOutcome.OK:
-                    pass
+        if not self._throttled_in_batch:
+            for source_id in ready_ids:
+                self._beat()
+                match await self.reconcile_ready_source(source_id):
+                    case ReconcileReadyOutcome.REPAIRED:
+                        repaired += 1
+                    case ReconcileReadyOutcome.FAILED:
+                        failed += 1
+                    case ReconcileReadyOutcome.RETRYING:
+                        retrying += 1
+                    case ReconcileReadyOutcome.SKIPPED:
+                        skipped += 1
+                    case ReconcileReadyOutcome.OK:
+                        pass
+                if self._throttled_in_batch:
+                    logger.warning(
+                        "Stopping managed SNS ready-source batch early after AWS throttling"
+                    )
+                    break
 
         return ManagedSnsReconcileSummary(
             provisioned=provisioned,
@@ -266,7 +288,8 @@ class ManagedSnsProvisioner:
             retrying=retrying,
             repaired=repaired,
             skipped=skipped,
-            next_ready_cursor=next_ready_cursor,
+            next_ready_cursor=None if self._throttled_in_batch else next_ready_cursor,
+            throttled=self._throttled_in_batch,
         )
 
     async def provision_source(self, source_id: uuid.UUID) -> ProvisionOutcome:
@@ -302,6 +325,8 @@ class ManagedSnsProvisioner:
             if confirmed_arn == _SUBSCRIPTION_BLOCKED:
                 return ProvisionOutcome.FAILED
         except ManagedSnsClientError as exc:
+            if exc.is_throttling:
+                self._throttled_in_batch = True
             error_text = format_provisioning_error(exc, region=cfg.region)
             logger.warning(
                 "Managed SNS provisioning failed",
@@ -372,27 +397,47 @@ class ManagedSnsProvisioner:
             # deterministic ARN via sts:GetCallerIdentity (no IAM permission
             # required) and clean up idempotently (NotFound is a no-op).
             try:
-                partition, account_id = await self.client.get_caller_identity()
+                self._beat()
+                partition, account_id = await self.client.get_caller_identity(
+                    region=configured_region
+                )
             except ManagedSnsClientError as exc:
-                error_text = format_provisioning_error(exc, region=configured_region)
-                logger.warning(
-                    "Managed SNS teardown could not resolve caller identity;"
-                    " keeping row for retry",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
-                    region=configured_region,
-                    action=exc.action,
-                    code=exc.code,
-                    retryable=exc.retryable,
+                if exc.code in _DISABLED_REGION_ERROR_CODES:
+                    logger.warning(
+                        "Managed SNS region is not enabled during teardown;"
+                        " treating topic as nonexistent and removing row",
+                        source_id=str(source.id),
+                        workspace_id=str(source.workspace_id),
+                        region=configured_region,
+                        action=exc.action,
+                        code=exc.code,
+                    )
+                    topic_arn = None
+                else:
+                    if exc.is_throttling:
+                        self._throttled_in_batch = True
+                    error_text = format_provisioning_error(
+                        exc, region=configured_region
+                    )
+                    logger.warning(
+                        "Managed SNS teardown could not resolve caller identity;"
+                        " keeping row for retry",
+                        source_id=str(source.id),
+                        workspace_id=str(source.workspace_id),
+                        region=configured_region,
+                        action=exc.action,
+                        code=exc.code,
+                        retryable=exc.retryable,
+                    )
+                    await self._record_teardown_error(
+                        source.id, source.workspace_id, error_text
+                    )
+                    return TeardownOutcome.RETRYING
+            else:
+                topic_arn = (
+                    f"arn:{partition}:sns:{configured_region}:{account_id}:"
+                    f"{managed_topic_name(source.id)}"
                 )
-                await self._record_teardown_error(
-                    source.id, source.workspace_id, error_text
-                )
-                return TeardownOutcome.RETRYING
-            topic_arn = (
-                f"arn:{partition}:sns:{configured_region}:{account_id}:"
-                f"{managed_topic_name(source.id)}"
-            )
 
         if topic_arn is not None:
             if not is_managed_topic_arn(topic_arn, source_id=source.id):
@@ -412,33 +457,50 @@ class ManagedSnsProvisioner:
             topic = SnsTopic.parse(topic_arn)
             region_hint = topic.region
             try:
+                self._beat()
                 subscriptions = await self.client.list_subscriptions_by_topic(
                     region=topic.region, topic_arn=topic.arn
                 )
                 if subscriptions is not None:
                     for sub in subscriptions:
                         if _is_confirmed_arn(sub.subscription_arn):
+                            self._beat()
                             await self.client.unsubscribe(
                                 region=topic.region,
                                 subscription_arn=sub.subscription_arn,
                             )
+                self._beat()
                 await self.client.delete_topic(region=topic.region, topic_arn=topic.arn)
             except ManagedSnsClientError as exc:
-                error_text = format_provisioning_error(exc, region=region_hint)
-                logger.warning(
-                    "Managed SNS teardown failed; keeping row for retry",
-                    source_id=str(source.id),
-                    workspace_id=str(source.workspace_id),
-                    region=region_hint,
-                    topic_arn=topic.arn,
-                    action=exc.action,
-                    code=exc.code,
-                    retryable=exc.retryable,
-                )
-                await self._record_teardown_error(
-                    source.id, source.workspace_id, error_text
-                )
-                return TeardownOutcome.RETRYING
+                if exc.code in _DISABLED_REGION_ERROR_CODES:
+                    logger.warning(
+                        "Managed SNS region is not enabled during teardown;"
+                        " treating topic as nonexistent and removing row",
+                        source_id=str(source.id),
+                        workspace_id=str(source.workspace_id),
+                        region=region_hint,
+                        topic_arn=topic.arn,
+                        action=exc.action,
+                        code=exc.code,
+                    )
+                else:
+                    if exc.is_throttling:
+                        self._throttled_in_batch = True
+                    error_text = format_provisioning_error(exc, region=region_hint)
+                    logger.warning(
+                        "Managed SNS teardown failed; keeping row for retry",
+                        source_id=str(source.id),
+                        workspace_id=str(source.workspace_id),
+                        region=region_hint,
+                        topic_arn=topic.arn,
+                        action=exc.action,
+                        code=exc.code,
+                        retryable=exc.retryable,
+                    )
+                    await self._record_teardown_error(
+                        source.id, source.workspace_id, error_text
+                    )
+                    return TeardownOutcome.RETRYING
 
         # Only remove the soft-deleted row after AWS teardown succeeded.
         async with get_async_session_bypass_rls_context_manager() as session:
@@ -503,6 +565,7 @@ class ManagedSnsProvisioner:
         )
         repaired = False
         try:
+            self._beat()
             attrs = await self.client.get_topic_attributes(
                 region=topic.region, topic_arn=topic.arn
             )
@@ -516,6 +579,7 @@ class ManagedSnsProvisioner:
                 partition=topic.partition,
             )
             if not policies_match(attrs.policy, expected_policy):
+                self._beat()
                 await self.client.set_topic_attributes(
                     region=topic.region,
                     topic_arn=topic.arn,
@@ -529,6 +593,7 @@ class ManagedSnsProvisioner:
                 )
                 repaired = True
 
+            self._beat()
             subscriptions = await self.client.list_subscriptions_by_topic(
                 region=topic.region, topic_arn=topic.arn
             )
@@ -545,6 +610,8 @@ class ManagedSnsProvisioner:
                 or repaired
             )
         except ManagedSnsClientError as exc:
+            if exc.is_throttling:
+                self._throttled_in_batch = True
             logger.warning(
                 "Managed SNS ready-source reconciliation failed",
                 source_id=str(source.id),
@@ -636,6 +703,7 @@ class ManagedSnsProvisioner:
             partition=topic.partition,
         )
         try:
+            self._beat()
             await self.client.set_topic_attributes(
                 region=topic.region,
                 topic_arn=topic.arn,
@@ -656,6 +724,7 @@ class ManagedSnsProvisioner:
             if recreated_arn is None:
                 return None
             topic = SnsTopic.parse(recreated_arn)
+            self._beat()
             await self.client.set_topic_attributes(
                 region=topic.region,
                 topic_arn=topic.arn,
@@ -677,6 +746,7 @@ class ManagedSnsProvisioner:
         topic: SnsTopic,
         endpoint_url: str,
     ) -> str | None:
+        self._beat()
         subscriptions = await self.client.list_subscriptions_by_topic(
             region=topic.region, topic_arn=topic.arn
         )
@@ -701,6 +771,7 @@ class ManagedSnsProvisioner:
         # is still PendingConfirmation. Never mark confirmed here: only the API
         # ConfirmSubscription handler (or a confirmed entry in
         # ListSubscriptionsByTopic) transitions subscription_status to confirmed.
+        self._beat()
         await self.client.subscribe(
             region=topic.region,
             topic_arn=topic.arn,
@@ -751,6 +822,7 @@ class ManagedSnsProvisioner:
                     status=SubscriptionStatus.PENDING,
                     subscription_ref=None,
                 )
+            self._beat()
             await self.client.subscribe(
                 region=topic.region,
                 topic_arn=topic.arn,
@@ -795,6 +867,7 @@ class ManagedSnsProvisioner:
     ) -> str | None:
         topic_name = managed_topic_name(source.id)
         tags = managed_topic_tags(source_id=source.id, workspace_id=source.workspace_id)
+        self._beat()
         topic_arn = await self.client.create_topic(
             region=region, name=topic_name, tags=tags
         )
@@ -816,12 +889,36 @@ class ManagedSnsProvisioner:
 
         # Persist topic_arn immediately (even if delete_event_source raced with
         # CreateTopic) so teardown always knows the ARN and never leaves an orphan.
-        still_live = await self._persist_topic_arn(
+        # If the row was already hard-deleted by an overlapping teardown attempt,
+        # delete the just-created topic immediately before returning.
+        persist_state = await self._persist_topic_arn(
             source_id=source.id,
             workspace_id=source.workspace_id,
             topic_arn=topic_arn,
         )
-        return topic_arn if still_live else None
+        if persist_state == "missing":
+            try:
+                self._beat()
+                await self.client.delete_topic(region=region, topic_arn=topic_arn)
+            except ManagedSnsClientError as exc:
+                logger.error(
+                    "Failed to delete SNS topic created after source row was removed",
+                    source_id=str(source.id),
+                    workspace_id=str(source.workspace_id),
+                    region=region,
+                    topic_arn=topic_arn,
+                    code=exc.code,
+                )
+            else:
+                logger.info(
+                    "Deleted SNS topic created after source row was already removed",
+                    source_id=str(source.id),
+                    workspace_id=str(source.workspace_id),
+                    region=region,
+                    topic_arn=topic_arn,
+                )
+            return None
+        return topic_arn if persist_state == "live" else None
 
     async def _load_source(self, source_id: uuid.UUID) -> EventSource | None:
         stmt = with_deleted(select(EventSource).where(EventSource.id == source_id))
@@ -834,8 +931,8 @@ class ManagedSnsProvisioner:
         source_id: uuid.UUID,
         workspace_id: uuid.UUID,
         topic_arn: str,
-    ) -> bool:
-        """Save ``topic_arn`` into ``event_source.config``; return True if still live."""
+    ) -> _PersistTopicState:
+        """Save ``topic_arn`` into ``event_source.config``; return live/deleting/missing."""
         async with get_async_session_bypass_rls_context_manager() as session:
             # Same lock order as TriggersService.update_event_source and
             # delete_event_source so a concurrent config update cannot overwrite
@@ -852,7 +949,7 @@ class ManagedSnsProvisioner:
                 )
             )
             if source is None:
-                return False
+                return "missing"
             source.config = {**source.config, TOPIC_ARN_KEY: topic_arn}
             source.updated_at = datetime.now(UTC)
             still_live = (
@@ -860,7 +957,7 @@ class ManagedSnsProvisioner:
                 and source.provisioning_status != ProvisioningStatus.DELETING.value
             )
             await session.commit()
-            return still_live
+            return "live" if still_live else "deleting"
 
     async def _mark_ready(
         self,

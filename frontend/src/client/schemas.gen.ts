@@ -8662,14 +8662,14 @@ export const $AwsSnsManagedSourceConfig = {
     },
     aws_account_id: {
       type: "string",
-      pattern: "^\\d{12}$",
+      pattern: "^[0-9]{12}$",
       title: "Aws Account Id",
       description: "12-digit AWS account ID that owns the S3 bucket.",
       examples: ["123456789012"],
     },
     region: {
       type: "string",
-      pattern: "^[a-z]{2}(?:-[a-z]+)+-\\d$",
+      pattern: "^[a-z]{2}(?:-[a-z]+)+-[0-9]$",
       title: "Region",
       description: "AWS region of the S3 bucket and managed SNS topic.",
       examples: ["us-east-1"],
@@ -8702,14 +8702,14 @@ export const $AwsSnsManagedSourceConfigRead = {
     },
     aws_account_id: {
       type: "string",
-      pattern: "^\\d{12}$",
+      pattern: "^[0-9]{12}$",
       title: "Aws Account Id",
       description: "12-digit AWS account ID that owns the S3 bucket.",
       examples: ["123456789012"],
     },
     region: {
       type: "string",
-      pattern: "^[a-z]{2}(?:-[a-z]+)+-\\d$",
+      pattern: "^[a-z]{2}(?:-[a-z]+)+-[0-9]$",
       title: "Region",
       description: "AWS region of the S3 bucket and managed SNS topic.",
       examples: ["us-east-1"],
@@ -8748,7 +8748,7 @@ export const $AwsSnsSourceConfig = {
     topic_arn: {
       type: "string",
       pattern:
-        "^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-\\d:\\d{12}:[A-Za-z0-9_-]{1,256}$",
+        "^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-[0-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$",
       title: "Topic Arn",
       description:
         "ARN of the customer's SNS topic. The source accepts no other.",

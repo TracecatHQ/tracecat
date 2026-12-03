@@ -34,6 +34,8 @@ _RECONCILE_TIMEOUT_SECONDS = 30
 _RETRY_DELAY_SECONDS = 30
 _ENSURE_INTERVAL_SECONDS = 600
 _HEARTBEAT_TIMEOUT = timedelta(seconds=60)
+_THROTTLE_BACKOFF_INITIAL_SECONDS = 30
+_THROTTLE_BACKOFF_MAX_SECONDS = 300
 _ACTIVITY_RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
     maximum_interval=timedelta(seconds=60),
@@ -83,7 +85,7 @@ async def reconcile_managed_sns_batch(
         heartbeat=activity.heartbeat,
     )
     summary = await provisioner.reconcile_work_batch()
-    if req.include_periodic:
+    if req.include_periodic and not summary.throttled:
         summary = summary.merged(
             await provisioner.reconcile_converge_batch(ready_after_id=ready_after_id)
         )
@@ -96,6 +98,7 @@ async def reconcile_managed_sns_batch(
             torn_down=summary.torn_down,
             repaired=summary.repaired,
             skipped=summary.skipped,
+            throttled=summary.throttled,
             include_periodic=req.include_periodic,
         )
     return summary
@@ -108,6 +111,7 @@ class ManagedSnsReconciler:
     @workflow.run
     async def run(self, ready_cursor: str | None = None) -> None:
         last_periodic_at = workflow.time()
+        throttle_backoff_seconds = _THROTTLE_BACKOFF_INITIAL_SECONDS
         while not workflow.info().is_continue_as_new_suggested():
             if ready_cursor is not None:
                 trigger: ReconcileTrigger = "periodic"
@@ -137,10 +141,17 @@ class ManagedSnsReconciler:
                 heartbeat_timeout=_HEARTBEAT_TIMEOUT,
                 retry_policy=_ACTIVITY_RETRY_POLICY,
             )
-            if run_periodic:
-                ready_cursor = summary.next_ready_cursor
-                if ready_cursor is None:
-                    last_periodic_at = workflow.time()
+            if summary.throttled:
+                await workflow.sleep(timedelta(seconds=throttle_backoff_seconds))
+                throttle_backoff_seconds = min(
+                    throttle_backoff_seconds * 2, _THROTTLE_BACKOFF_MAX_SECONDS
+                )
+            else:
+                throttle_backoff_seconds = _THROTTLE_BACKOFF_INITIAL_SECONDS
+                if run_periodic:
+                    ready_cursor = summary.next_ready_cursor
+                    if ready_cursor is None:
+                        last_periodic_at = workflow.time()
         workflow.continue_as_new(ready_cursor)
 
 

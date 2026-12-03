@@ -75,6 +75,7 @@ class ManagedSnsReconcileSummary:
     repaired: int = 0
     skipped: int = 0
     next_ready_cursor: str | None = None
+    throttled: bool = False
 
     @property
     def total_handled(self) -> int:
@@ -100,6 +101,7 @@ class ManagedSnsReconcileSummary:
                 if other.next_ready_cursor is not None
                 else self.next_ready_cursor
             ),
+            throttled=self.throttled or other.throttled,
         )
 
 

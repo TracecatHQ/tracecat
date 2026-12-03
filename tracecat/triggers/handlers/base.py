@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes
-from tracecat.db.locks import lock_trigger_config as lock_trigger_config
 from tracecat.db.models import (
     EventOutbox,
     EventSource,

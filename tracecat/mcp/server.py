@@ -353,7 +353,12 @@ from tracecat.tiers.enums import Entitlement
 from tracecat.tiers.schemas import OrganizationLimitsRead
 from tracecat.tiers.service import OrgLimitsService
 from tracecat.triggers.dependencies import TRIGGERS_ENTITLEMENT
-from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    TriggerKind,
+    TriggerStatus,
+    TriggerTargetType,
+)
 from tracecat.triggers.exceptions import TriggerError
 from tracecat.triggers.runs.schemas import (
     TriggerRunOrigin,
@@ -7122,6 +7127,11 @@ async def create_event_source(
 
     Returns the new source as JSON, in the same shape as `get_event_source`.
     """
+    if config.kind == EventSourceKind.AWS_SNS_MANAGED:
+        raise ToolError(
+            "Managed SNS event sources (`aws_sns_managed`) are not yet supported"
+            " via MCP. Use the Tracecat API or wait for the next release."
+        )
     async with _triggers_service(
         workspace_id, "create event source", "trigger:create", event_sources=True
     ) as svc:
@@ -7160,6 +7170,11 @@ async def update_event_source(
 
     Returns the saved source as JSON.
     """
+    if config is not None and config.kind == EventSourceKind.AWS_SNS_MANAGED:
+        raise ToolError(
+            "Managed SNS event sources (`aws_sns_managed`) are not yet supported"
+            " via MCP. Use the Tracecat API or wait for the next release."
+        )
     async with _triggers_service(
         workspace_id, "update event source", "trigger:update", event_sources=True
     ) as svc:

@@ -45,12 +45,21 @@ _PERMANENT_ERROR_CODES = frozenset(
         "InvalidParameterValue",
         "InvalidSecurity",
         "OptInRequired",
+        "RegionDisabledException",
         "SubscriptionLimitExceeded",
         "TopicLimitExceeded",
         "UnrecognizedClientException",
     }
 )
 _NOT_FOUND_CODES = frozenset({"NotFound", "NotFoundException"})
+THROTTLING_ERROR_CODES = frozenset(
+    {
+        "Throttling",
+        "ThrottlingException",
+        "TooManyRequestsException",
+        "RequestLimitExceeded",
+    }
+)
 
 _WORKER_SNS_CLIENT_CONFIG = AioConfig(
     connect_timeout=5,
@@ -83,6 +92,11 @@ class ManagedSnsClientError(TracecatException):
         self.action = action
         self.code = code
         self.retryable = retryable
+
+    @property
+    def is_throttling(self) -> bool:
+        """Whether this error indicates AWS API throttling."""
+        return self.code in THROTTLING_ERROR_CODES
 
 
 class ManagedSnsClient(Protocol):
@@ -136,10 +150,11 @@ class ManagedSnsClient(Protocol):
         """Delete a topic, treating ``NotFound`` as already deleted."""
         ...
 
-    async def get_caller_identity(self) -> tuple[str, str]:
+    async def get_caller_identity(self, *, region: str) -> tuple[str, str]:
         """Return ``(partition, account_id)`` for the worker's AWS identity.
 
-        Uses ``sts:GetCallerIdentity``, which requires no IAM permissions in
+        Uses ``sts:GetCallerIdentity`` in ``region`` (avoiding ``NoRegionError``
+        when ``AWS_REGION`` is unset), which requires no IAM permissions in
         AWS, so teardown can reconstruct a deterministic topic ARN if a crash
         occurred between ``CreateTopic`` and persisting ``topic_arn``.
         """
@@ -314,10 +329,10 @@ class Aioboto3ManagedSnsClient:
         except BotoCoreError as exc:
             raise _wrap_botocore_error("DeleteTopic", exc) from None
 
-    async def get_caller_identity(self) -> tuple[str, str]:
+    async def get_caller_identity(self, *, region: str) -> tuple[str, str]:
         try:
             async with self._session.client(
-                "sts", config=_WORKER_SNS_CLIENT_CONFIG
+                "sts", region_name=region, config=_WORKER_SNS_CLIENT_CONFIG
             ) as sts:
                 response = await sts.get_caller_identity()
         except ClientError as exc:

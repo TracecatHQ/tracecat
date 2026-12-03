@@ -34,6 +34,7 @@ from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.db.errors import is_foreign_key_violation, is_unique_violation
+from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import (
     AgentPreset,
     EventOutbox,
@@ -66,7 +67,6 @@ from tracecat.triggers.handlers.base import (
 from tracecat.triggers.handlers.base import (
     get_trigger_row as _get_trigger_row,
 )
-from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.triggers.handlers.base import (
     not_found as _not_found,
 )

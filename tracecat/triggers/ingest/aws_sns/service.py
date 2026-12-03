@@ -61,14 +61,20 @@ def _event_account(source: IngestSource, topic: SnsTopic) -> str:
     """Return the customer's AWS account ID for emitted events.
 
     Platform-owned topics (``aws_sns_managed``) live in Tracecat's AWS account
-    and store the customer's 12-digit account ID in ``config["aws_account_id"]``.
-    Bring-your-own ``aws_sns`` sources always use the SNS topic's account so a
-    customer-owned topic cannot claim another account.
+    and store the customer's 12-digit account ID in ``config["aws_account_id"]``;
+    missing account IDs fail closed so events are never attributed to the
+    platform's own AWS account. Bring-your-own ``aws_sns`` sources always use
+    the SNS topic's account so a customer-owned topic cannot claim another
+    account.
     """
     if source.kind == EventSourceKind.AWS_SNS_MANAGED:
         configured = source.config.get(AWS_ACCOUNT_ID_KEY)
         if isinstance(configured, str) and (cleaned := configured.strip()):
             return cleaned
+        raise IngestError(
+            IngestErrorCode.SOURCE_OFFLINE,
+            "Managed SNS event source is missing aws_account_id",
+        )
     return topic.account
 
 

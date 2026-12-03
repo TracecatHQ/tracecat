@@ -172,7 +172,7 @@ These settings control the [tunnel gateways](/self-hosting/kubernetes#tunnels) t
 
 ### Managed SNS topics (operator setup)
 
-Not yet active: Tracecat parses these variables at startup, and runtime provisioning for platform-owned SNS topics ships in a follow-up release. Leave `TRACECAT__MANAGED_SNS_ENABLED` set to `false` until then.
+When `TRACECAT__MANAGED_SNS_ENABLED=true`, the background worker provisions, reconciles, and tears down platform-owned AWS SNS topics for `aws_sns_managed` event sources created through the API (UI and MCP support follow in the next release). Leave `TRACECAT__MANAGED_SNS_ENABLED` set to `false` unless your deployment is configured for managed SNS.
 
 Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) (`aws_sns`) use none of these settings and need no platform AWS credentials or SNS IAM permissions. Customer-owned topics must not use the managed topic prefix.
 
@@ -186,3 +186,5 @@ Set these variables on `api`, `background-worker`, and `mcp`. The bundled Docker
 | `TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE` | `25` | Positive integer capping how many managed SNS event sources one workspace may hold at once. Override through `extra_environment` on Fargate or a Compose override. |
 
 The `api` and `background-worker` services need AWS credentials allowed to call `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:Unsubscribe`, `sns:ListSubscriptionsByTopic`, `sns:TagResource`, `sns:ConfirmSubscription`, and `sns:Subscribe` (restricted to `sns:Protocol = https` and `sns:Endpoint` under the effective `TRACECAT__PUBLIC_API_URL` followed by `/ingest/sns/*`) on `arn:<partition>:sns:*:<account-id>:<prefix>*`. AWS ECS Fargate attaches this policy automatically when `managed_sns_enabled = true`; Docker Compose operators supply credentials for those two services themselves.
+
+**Draining and recovery:** Tracecat refuses workspace and organization deletion while any `aws_sns_managed` event source row exists (including rows in `deleting` state) so AWS SNS topics are never orphaned. Before setting `TRACECAT__MANAGED_SNS_ENABLED=false` or changing `TRACECAT__MANAGED_SNS_TOPIC_PREFIX`, delete all managed SNS event sources through the API and wait until the background worker finishes tearing them down (no `deleting` rows remain). If the flag was turned off or the prefix was rotated while managed sources were still in `deleting`, temporarily restore the previous `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and `TRACECAT__MANAGED_SNS_ENABLED=true` with the worker IAM policy attached until every `deleting` row drains, then apply the new configuration.

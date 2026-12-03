@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -15,12 +16,13 @@ import pytest
 from botocore import UNSIGNED
 from botocore.exceptions import ClientError
 from pydantic import ValidationError
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import ADMIN_SCOPES
+from tracecat.db.engine import get_async_engine
 from tracecat.db.models import EventOutbox, EventSource, Organization, Workspace
 from tracecat.db.rls import set_rls_context, temporary_rls_bypass
 from tracecat.db.soft_delete import with_deleted
@@ -33,10 +35,14 @@ from tracecat.triggers.enums import (
     SubscriptionStatus,
     TriggerErrorCode,
     TriggerKind,
+    TriggerStatus,
 )
 from tracecat.triggers.exceptions import TriggerError
+from tracecat.triggers.ingest import service as ingest_service
 from tracecat.triggers.ingest.aws_sns import confirm as sns_confirm
 from tracecat.triggers.ingest.aws_sns.types import SnsTopic
+from tracecat.triggers.ingest.types import IngestError, IngestErrorCode, IngestSource
+from tracecat.triggers.managed_sns import reconciler as managed_sns_reconciler
 from tracecat.triggers.managed_sns import service as managed_sns_service
 from tracecat.triggers.managed_sns.client import (
     Aioboto3ManagedSnsClient,
@@ -238,8 +244,8 @@ class FakeManagedSnsClient:
         self._maybe_fail("DeleteTopic")
         self.topics.pop(topic_arn, None)
 
-    async def get_caller_identity(self) -> tuple[str, str]:
-        self.calls.append(("GetCallerIdentity", {}))
+    async def get_caller_identity(self, *, region: str) -> tuple[str, str]:
+        self.calls.append(("GetCallerIdentity", {"region": region}))
         self._maybe_fail("GetCallerIdentity")
         return (self.partition, self.account_id)
 
@@ -325,8 +331,10 @@ def test_managed_config_normalizes_bucket_and_region_and_ignores_topic_arn() -> 
         ("bucket", "UPPERCASE-INVALID"),
         ("aws_account_id", "12345"),
         ("aws_account_id", "12345678901a"),
+        ("aws_account_id", "١٢٣٤٥٦٧٨٩٠١٢"),
         ("region", "not-a-region"),
         ("region", "us-east-1;drop"),
+        ("region", "us-east-١"),
     ],
 )
 def test_managed_config_rejects_invalid_fields(field_name: str, value: str) -> None:
@@ -1241,13 +1249,17 @@ async def test_aioboto3_client_uses_only_permitted_actions_and_paginates() -> No
 
     class _FakeSession:
         def client(
-            self, service_name: str, *, region_name: str | None = None, config: Any
+            self, service_name: str, *, region_name: str, config: Any
         ) -> _FakeSnsApi | _FakeStsApi:
             assert service_name in {"sns", "sts"}
+            assert region_name == "us-east-1"
             return _FakeStsApi() if service_name == "sts" else _FakeSnsApi()
 
     client = Aioboto3ManagedSnsClient(session=_FakeSession())  # type: ignore[arg-type]
-    assert await client.get_caller_identity() == ("aws", PLATFORM_ACCOUNT)
+    assert await client.get_caller_identity(region="us-east-1") == (
+        "aws",
+        PLATFORM_ACCOUNT,
+    )
     arn = await client.create_topic(
         region="us-east-1",
         name=f"{TOPIC_PREFIX}abc",
@@ -1531,3 +1543,283 @@ async def test_subscription_repair_does_not_overwrite_concurrent_confirmation(
     await session.refresh(source)
     assert source.subscription_status == SubscriptionStatus.CONFIRMED.value
     assert source.subscription_ref == new_confirmed_arn
+
+
+async def test_overlapping_provision_deletes_topic_when_row_removed_and_heartbeats(
+    service: TriggersService, session: AsyncSession, managed_sns_enabled: None
+) -> None:
+    """Overlapping attempt A creating a topic after attempt B deleted the row must delete it."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Overlap race", config=_managed())
+    )
+    fake = FakeManagedSnsClient()
+    heartbeats = 0
+
+    def _beat() -> None:
+        nonlocal heartbeats
+        heartbeats += 1
+
+    async def _hard_delete_mid_create(_arn: str) -> None:
+        # Simulate attempt B tearing down and hard-deleting the row while
+        # attempt A's CreateTopic call was in flight.
+        await session.execute(delete(EventSource).where(EventSource.id == source.id))
+        await session.commit()
+
+    fake.on_create_topic = _hard_delete_mid_create
+    provisioner = ManagedSnsProvisioner(fake, heartbeat=_beat)
+
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.SKIPPED
+    # Attempt A immediately deleted the just-created topic so no orphan remains.
+    assert fake.topics == {}
+    assert [c[0] for c in fake.calls] == ["CreateTopic", "DeleteTopic"]
+    # Heartbeat ran before both AWS calls.
+    assert heartbeats >= 2
+
+    # Happy-path provisioning also heartbeats between every AWS call.
+    source2 = await service.create_event_source(
+        EventSourceCreate(name="Heartbeat check", config=_managed(bucket="hb-bucket"))
+    )
+    fake.on_create_topic = None
+    heartbeats = 0
+    assert (
+        await provisioner.provision_source(source2.id) is ProvisionOutcome.PROVISIONED
+    )
+    assert heartbeats >= 4
+
+
+async def test_edit_ready_source_returns_retryable_unavailable_not_final_offline(
+    service: TriggersService, session: AsyncSession, managed_sns_enabled: None
+) -> None:
+    """Editing an online READY source returns retryable 503 while PENDING with topic_arn set."""
+    source = await service.create_event_source(
+        EventSourceCreate(
+            name="Online source",
+            config=_managed(),
+            status=TriggerStatus.ONLINE,
+        )
+    )
+    fake = FakeManagedSnsClient()
+    provisioner = ManagedSnsProvisioner(fake)
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
+
+    updated = await service.update_event_source(
+        source.id, EventSourceUpdate(config=_managed(bucket="edited-bucket"))
+    )
+    assert updated.provisioning_status == ProvisioningStatus.PENDING.value
+    assert updated.config["topic_arn"] is not None
+
+    pending_with_topic = IngestSource(
+        id=updated.id,
+        workspace_id=updated.workspace_id,
+        organization_id=uuid.uuid4(),
+        kind=EventSourceKind.AWS_SNS_MANAGED,
+        status=TriggerStatus.ONLINE,
+        provisioning_status=ProvisioningStatus.PENDING,
+        pin_key="topic_arn",
+        pin_value=updated.config["topic_arn"],
+        config=updated.config,
+    )
+    with pytest.raises(IngestError) as exc_info:
+        ingest_service.require_online(pending_with_topic)
+    assert exc_info.value.code is IngestErrorCode.UNAVAILABLE
+
+    # Explicitly offline source still drops with final SOURCE_OFFLINE (409).
+    offline_source = IngestSource(
+        id=updated.id,
+        workspace_id=updated.workspace_id,
+        organization_id=uuid.uuid4(),
+        kind=EventSourceKind.AWS_SNS_MANAGED,
+        status=TriggerStatus.OFFLINE,
+        provisioning_status=ProvisioningStatus.PENDING,
+        pin_key="topic_arn",
+        pin_value=updated.config["topic_arn"],
+        config=updated.config,
+    )
+    with pytest.raises(IngestError) as offline_exc:
+        ingest_service.require_online(offline_source)
+    assert offline_exc.value.code is IngestErrorCode.SOURCE_OFFLINE
+
+
+async def test_teardown_opt_in_required_completes_while_access_denied_and_flag_off_keep_row(
+    service: TriggersService,
+    session: AsyncSession,
+    managed_sns_enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disabled region (OptInRequired) finishes teardown; AccessDenied and flag-off keep row."""
+    # 1. OptInRequired on GetCallerIdentity (no topic_arn yet) -> row removed.
+    s1 = await service.create_event_source(
+        EventSourceCreate(name="OptIn STS", config=_managed(bucket="b-optin-sts"))
+    )
+    await service.delete_event_source(s1.id)
+    fake = FakeManagedSnsClient()
+    fake.fail_next["GetCallerIdentity"] = ManagedSnsClientError(
+        action="GetCallerIdentity", code="OptInRequired", retryable=False
+    )
+    provisioner = ManagedSnsProvisioner(fake)
+    assert await provisioner.teardown_source(s1.id) is TeardownOutcome.TORN_DOWN
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == s1.id))
+        )
+        is None
+    )
+
+    # 2. OptInRequired on SNS teardown call (topic_arn persisted) -> row removed.
+    s2 = await service.create_event_source(
+        EventSourceCreate(name="OptIn SNS", config=_managed(bucket="b-optin-sns"))
+    )
+    assert await provisioner.provision_source(s2.id) is ProvisionOutcome.PROVISIONED
+    await service.delete_event_source(s2.id)
+    fake.fail_next["ListSubscriptionsByTopic"] = ManagedSnsClientError(
+        action="ListSubscriptionsByTopic", code="OptInRequired", retryable=False
+    )
+    assert await provisioner.teardown_source(s2.id) is TeardownOutcome.TORN_DOWN
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == s2.id))
+        )
+        is None
+    )
+
+    # 3. AccessDenied -> row MUST remain in deleting for retry.
+    s3 = await service.create_event_source(
+        EventSourceCreate(name="AccessDenied", config=_managed(bucket="b-denied"))
+    )
+    assert await provisioner.provision_source(s3.id) is ProvisionOutcome.PROVISIONED
+    await service.delete_event_source(s3.id)
+    fake.fail_next["ListSubscriptionsByTopic"] = ManagedSnsClientError(
+        action="ListSubscriptionsByTopic", code="AccessDenied", retryable=False
+    )
+    assert await provisioner.teardown_source(s3.id) is TeardownOutcome.RETRYING
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == s3.id))
+        )
+        is not None
+    )
+
+    # 4. Feature flag off -> reconciler activity is a no-op and keeps deleting row.
+    monkeypatch.setattr(config, "TRACECAT__MANAGED_SNS_ENABLED", False)
+    summary = await reconcile_managed_sns_batch(
+        ReconcileBatchRequest(include_periodic=True)
+    )
+    assert summary.total_handled == 0
+    assert (
+        await session.scalar(
+            with_deleted(select(EventSource).where(EventSource.id == s3.id))
+        )
+        is not None
+    )
+
+
+async def test_throttling_stops_batch_early_and_skips_periodic_converge(
+    service: TriggersService,
+    managed_sns_enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AWS throttling stops the work batch immediately and skips periodic convergence."""
+    for idx in range(3):
+        await service.create_event_source(
+            EventSourceCreate(
+                name=f"Throttle-{idx}", config=_managed(bucket=f"throttle-b-{idx}")
+            )
+        )
+
+    fake = FakeManagedSnsClient()
+    fake.fail_next["CreateTopic"] = ManagedSnsClientError(
+        action="CreateTopic", code="Throttling", retryable=True
+    )
+    provisioner = ManagedSnsProvisioner(fake)
+
+    summary = await provisioner.reconcile_work_batch()
+    assert summary.throttled is True
+    assert summary.retrying == 1
+    assert summary.provisioned == 0
+    # Stopped after the first throttled source instead of hammering AWS for all 3.
+    assert len([c for c in fake.calls if c[0] == "CreateTopic"]) == 1
+
+    # Also verify reconcile_managed_sns_batch skips reconcile_converge_batch when throttled.
+    converge_called = False
+
+    class _ThrottlingProvisioner(ManagedSnsProvisioner):
+        async def reconcile_work_batch(self) -> Any:
+            return summary
+
+        async def reconcile_converge_batch(self, *, ready_after_id: Any = None) -> Any:
+            nonlocal converge_called
+            converge_called = True
+            return summary
+
+    monkeypatch.setattr(
+        managed_sns_reconciler, "ManagedSnsProvisioner", _ThrottlingProvisioner
+    )
+    activity_summary = await reconcile_managed_sns_batch(
+        ReconcileBatchRequest(include_periodic=True)
+    )
+    assert activity_summary.throttled is True
+    assert converge_called is False
+
+
+async def test_two_concurrent_sessions_at_workspace_cap_allow_only_one(
+    managed_sns_enabled: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two real concurrent DB sessions racing at cap=1 allow exactly one managed source."""
+    monkeypatch.setattr(config, "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", 1)
+    engine = get_async_engine()
+    org_id = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    org = Organization(
+        id=org_id,
+        name=f"CapRace-{uuid.uuid4().hex[:8]}",
+        slug=f"cap-{uuid.uuid4().hex[:8]}",
+    )
+    ws = Workspace(id=ws_id, name="cap-ws", organization_id=org_id)
+    async with AsyncSession(engine, expire_on_commit=False) as setup_sess:
+        setup_sess.add(org)
+        setup_sess.add(ws)
+        await setup_sess.commit()
+
+    role = Role(
+        type="service",
+        service_id="tracecat-service",
+        organization_id=org.id,
+        workspace_id=ws.id,
+        scopes=ADMIN_SCOPES,
+    )
+    barrier = asyncio.Event()
+    entered = 0
+
+    async def _create_one(idx: int) -> str:
+        nonlocal entered
+        async with AsyncSession(engine, expire_on_commit=False) as sess:
+            svc = TriggersService(sess, role)
+            entered += 1
+            if entered == 2:
+                barrier.set()
+            await barrier.wait()
+            try:
+                await svc.create_event_source(
+                    EventSourceCreate(
+                        name=f"Race-{idx}", config=_managed(bucket=f"race-b-{idx}")
+                    )
+                )
+                return "created"
+            except TriggerError as exc:
+                assert exc.code is TriggerErrorCode.CONFLICT
+                return "conflict"
+
+    try:
+        results = await asyncio.gather(_create_one(1), _create_one(2))
+        assert sorted(results) == ["conflict", "created"]
+    finally:
+        async with AsyncSession(engine, expire_on_commit=False) as cleanup_sess:
+            await cleanup_sess.execute(
+                delete(EventSource).where(EventSource.workspace_id == ws.id)
+            )
+            await cleanup_sess.execute(delete(Workspace).where(Workspace.id == ws.id))
+            await cleanup_sess.execute(
+                delete(Organization).where(Organization.id == org.id)
+            )
+            await cleanup_sess.commit()

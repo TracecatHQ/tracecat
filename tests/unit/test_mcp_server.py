@@ -10862,6 +10862,33 @@ async def test_event_source_tools_set_show_and_clear_the_bucket_pin(
     assert saved[-1].config.bucket is None
     assert len(saved) == 2
 
+    # Managed SNS event sources are refused over MCP until the next PR.
+    managed_config = {
+        "kind": "aws_sns_managed",
+        "bucket": "uploads-bucket",
+        "aws_account_id": "123456789012",
+        "region": "us-east-1",
+    }
+    with pytest.raises(ToolError, match="not yet supported via MCP"):
+        await mcp_server.mcp.call_tool(
+            "create_event_source",
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "name": "managed-bucket",
+                "config": managed_config,
+            },
+        )
+    with pytest.raises(ToolError, match="not yet supported via MCP"):
+        await mcp_server.mcp.call_tool(
+            "update_event_source",
+            {
+                "workspace_id": str(uuid.uuid4()),
+                "source_id": str(source_id),
+                "config": managed_config,
+            },
+        )
+    assert len(saved) == 2
+
 
 @pytest.mark.anyio
 async def test_trigger_tools_leave_the_entitlement_to_the_service(
