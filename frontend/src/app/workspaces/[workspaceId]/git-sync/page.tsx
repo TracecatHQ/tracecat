@@ -27,15 +27,18 @@ export default function WorkspaceGitSyncPage() {
   } = useEntitlements()
   const canPush = useScopeCheck("workspace_sync:push")
   const canPull = useScopeCheck("workspace_sync:pull")
-  // Matches the connection's former settings gate and the workspace update API.
-  const canManageConnection = useScopeCheck("workspace:update")
+  const canReadConnection = useScopeCheck("workspace_sync:read")
+  const canUpdateConnection = useScopeCheck("workspace_sync:update")
+  const canDeleteConnection = useScopeCheck("workspace_sync:delete")
 
   if (
     workspaceLoading ||
     entitlementsLoading ||
     canPush === undefined ||
     canPull === undefined ||
-    canManageConnection === undefined
+    canReadConnection === undefined ||
+    canUpdateConnection === undefined ||
+    canDeleteConnection === undefined
   ) {
     return <CenteredSpinner />
   }
@@ -100,7 +103,13 @@ export default function WorkspaceGitSyncPage() {
       </div>
     )
   }
-  if (!canPush && !canPull && !canManageConnection) {
+  if (
+    !canPush &&
+    !canPull &&
+    !canReadConnection &&
+    !canUpdateConnection &&
+    !canDeleteConnection
+  ) {
     return (
       <div className="flex h-full flex-col">
         <GitSyncHeader />
@@ -115,7 +124,9 @@ export default function WorkspaceGitSyncPage() {
       workspace={workspace}
       canPush={canPush}
       canPull={canPull}
-      canManageConnection={canManageConnection}
+      canReadConnection={canReadConnection}
+      canUpdateConnection={canUpdateConnection}
+      canDeleteConnection={canDeleteConnection}
     />
   )
 }

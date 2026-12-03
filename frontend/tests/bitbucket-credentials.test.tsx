@@ -6,6 +6,11 @@ const mockSave = jest.fn()
 const mockDelete = jest.fn()
 const mockRefetch = jest.fn()
 const mockStatus = jest.fn()
+const mockUseScopeCheck = jest.fn()
+
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: (scope?: string) => mockUseScopeCheck(scope),
+}))
 
 jest.mock("@/hooks/use-bitbucket-credentials", () => ({
   useBitbucketTokenCredentialsStatus: () => mockStatus(),
@@ -23,6 +28,7 @@ jest.mock("@/components/ui/use-toast", () => ({
 describe("Bitbucket Cloud credentials", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockUseScopeCheck.mockReturnValue(true)
     mockSave.mockResolvedValue(undefined)
     mockStatus.mockReturnValue({
       credentialsStatus: { exists: false },
@@ -78,6 +84,25 @@ describe("Bitbucket Cloud credentials", () => {
     ).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Connect" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("hides connect, update, and delete buttons for read-only VCS roles", () => {
+    mockUseScopeCheck.mockReturnValue(false)
+    mockStatus.mockReturnValue({
+      credentialsStatus: { exists: true, email: "example@example.com" },
+      credentialsStatusIsLoading: false,
+      refetchCredentialsStatus: mockRefetch,
+    })
+    render(<BitbucketTokenSetup />)
+    expect(
+      screen.getByText(/Account email: example@example.com/)
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Update" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByLabelText("Delete Bitbucket credentials")
     ).not.toBeInTheDocument()
   })
 })

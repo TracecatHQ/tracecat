@@ -281,7 +281,7 @@ describe("AppSidebar", () => {
   })
 
   it("keeps Git sync visible with a lock when the plan lacks it", () => {
-    mockScopes = { "workspace:update": true }
+    mockScopes = { "workspace_sync:update": true }
 
     render(<AppSidebar />)
 

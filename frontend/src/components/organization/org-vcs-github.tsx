@@ -12,6 +12,7 @@ import { useEffect, useState } from "react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
 import type { GitHubAppManifestResponse } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CopyField } from "@/components/copy-field"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { GitHubAppManualForm } from "@/components/organization/org-vcs-github-manual-form"
@@ -85,6 +86,8 @@ const gitHubAppFormSchema = z.object({
 type GitHubAppFormData = z.infer<typeof gitHubAppFormSchema>
 
 export function GitHubAppSetup() {
+  const canUpdate = useScopeCheck("org:vcs:update") === true
+  const canDelete = useScopeCheck("org:vcs:delete") === true
   const { manifest } = useGitHubAppManifest()
   const {
     credentialsStatus,
@@ -176,30 +179,38 @@ export function GitHubAppSetup() {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {isConfigured ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDialogOpen(true)}
-              >
-                {isCorrupted ? "Reconnect" : "Update"}
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => setDeleteDialogOpen(true)}
-              >
-                <Trash2Icon className="size-3.5" />
-              </Button>
-            </>
-          ) : (
-            <Button size="sm" onClick={() => setDialogOpen(true)}>
-              Connect
-            </Button>
-          )}
-        </div>
+        {(canUpdate || (isConfigured && canDelete)) && (
+          <div className="flex items-center gap-2">
+            {isConfigured ? (
+              <>
+                {canUpdate && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDialogOpen(true)}
+                  >
+                    {isCorrupted ? "Reconnect" : "Update"}
+                  </Button>
+                )}
+                {canDelete && (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => setDeleteDialogOpen(true)}
+                  >
+                    <Trash2Icon className="size-3.5" />
+                  </Button>
+                )}
+              </>
+            ) : (
+              canUpdate && (
+                <Button size="sm" onClick={() => setDialogOpen(true)}>
+                  Connect
+                </Button>
+              )
+            )}
+          </div>
+        )}
       </div>
 
       <GitHubConnectionDialog

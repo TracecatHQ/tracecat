@@ -60,7 +60,7 @@ async def test_gitlab_credentials_endpoints_reraise_entitlement_required(
                 case "save":
                     await vcs_router.save_gitlab_token_credentials(
                         session=AsyncMock(),
-                        role=_org_settings_role("org:settings:update"),
+                        role=_org_settings_role("org:vcs:update"),
                         request=GitLabTokenCredentialsRequest(
                             base_url="https://gitlab.example.test",
                             token=SecretStr("test-token"),
@@ -69,10 +69,10 @@ async def test_gitlab_credentials_endpoints_reraise_entitlement_required(
                 case "delete":
                     await vcs_router.delete_gitlab_token_credentials(
                         session=AsyncMock(),
-                        role=_org_settings_role("org:settings:delete"),
+                        role=_org_settings_role("org:vcs:delete"),
                     )
                 case "status":
                     await vcs_router.get_gitlab_token_credentials_status(
                         session=AsyncMock(),
-                        role=_org_settings_role("org:settings:read"),
+                        role=_org_settings_role("org:vcs:read"),
                     )
