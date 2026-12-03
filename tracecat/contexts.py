@@ -54,8 +54,9 @@ class RequestAuditContext:
 class ExecutorProvenance:
     """Verified claims of the executor token that authenticated this request.
 
-    Set only after the token's signature is checked, so code can trust it to
-    say which workflow run or agent tool call made the request.
+    Set only after the token's signature is checked, so code can trust the
+    workflow run it names. The tool call ID is only a label reported by the
+    agent runtime (see ``tool_call_id``).
     """
 
     wf_id: str

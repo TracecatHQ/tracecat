@@ -119,18 +119,22 @@ function AgentSource({ sessionId }: { sessionId: string | null | undefined }) {
   )
 }
 
-/** Links "via workflow" to the run when `wfExecId` is a full execution ID. */
+/**
+ * Links "via workflow" to the run for viewers with `workflow:read`, when
+ * `wfExecId` is a full execution ID; otherwise shows a plain label.
+ */
 function WorkflowExecutionLink({
   wfExecId,
 }: {
   wfExecId: string | null | undefined
 }) {
+  const canViewRuns = useScopeCheck("workflow:read")
   const workspaceId = useWorkspaceId()
   const { appInfo } = useAppInfo()
   const baseUrl = appInfo?.public_app_url
   const parts = wfExecId ? tryExecutionId(wfExecId) : null
   const url =
-    baseUrl && parts
+    canViewRuns && baseUrl && parts
       ? getWorkflowExecutionUrl(baseUrl, workspaceId, parts.wf, parts.exec)
       : null
   if (!url) {
