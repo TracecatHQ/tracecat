@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: List associations
+  description: 'Batch read associations for objects to specific object type. The ''after'' field in a returned paging object can be added alongside the ''id'' to retrieve the next page of associations from that objectId. The ''link'' field is deprecated and should be ignored. Note: The ''paging'' field will only be present if there are more pages and absent otherwise.'
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/associations/associate-records/batch/get-associations
+  namespace: tools.hubspot
+  name: list_associations
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    fromObjectType:
+      type: str
+      description: The type of the source object from which associations are being read.
+    toObjectType:
+      type: str
+      description: The type of the target object to which associations are being read.
+    inputs:
+      type: list[dict[str, Any]]
+      description: An array of PublicFetchAssociationsBatchRequest objects, each specifying the details for fetching associations for a particular object. This property is required.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/associations/2026-09/${{ FN.url_encode(inputs.fromObjectType) }}/${{ FN.url_encode(inputs.toObjectType) }}/batch/read
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        inputs: ${{ inputs.inputs }}
+  returns: ${{ steps.request.result }}

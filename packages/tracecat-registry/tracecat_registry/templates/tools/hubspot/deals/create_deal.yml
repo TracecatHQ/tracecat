@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Create deal
+  description: Create a deal with the given properties and return a copy of the object, including the ID. Documentation and examples for creating standard deals is provided. Requires the crm.objects.deals.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/deals/create-deal
+  namespace: tools.hubspot
+  name: create_deal
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    associations:
+      type: list[dict[str, Any]]
+      description: An array of associations that link this object to other objects. Each association is defined by a PublicAssociationsForObject schema.
+      default: []
+    properties:
+      type: dict[str, Any]
+      description: Key-value pairs for setting properties for the new object. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/0-3
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        associations: ${{ inputs.associations }}
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

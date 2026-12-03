@@ -1,0 +1,38 @@
+type: action
+definition:
+  title: List marketing events
+  description: Retrieve a list of marketing events for the specified API version. This endpoint supports pagination to navigate through large sets of data. Use this to access marketing event details in a paginated format. Requires the crm.objects.marketing_events.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/marketing/marketing-events/get-marketing-events
+  namespace: tools.hubspot
+  name: list_marketing_events
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    after:
+      type: str | None
+      description: The cursor indicating the position of the last retrieved item.
+      default: null
+    limit:
+      type: int | None
+      description: The limit for response size. The default value is 10, the max number is 100
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/marketing/marketing-events/2026-09
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        after: ${{ inputs.after }}
+        limit: ${{ inputs.limit }}
+  returns: ${{ steps.request.result }}

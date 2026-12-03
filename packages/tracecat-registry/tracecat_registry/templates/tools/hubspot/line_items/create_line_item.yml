@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Create line item
+  description: Create a CRM object with the specified properties and return a copy of the object, including its ID. This endpoint allows you to create standard objects in your HubSpot account, and provides documentation and examples for the process. Requires the crm.objects.line_items.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/line-items/create-line-item
+  namespace: tools.hubspot
+  name: create_line_item
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    associations:
+      type: list[dict[str, Any]]
+      description: An array of associations that define relationships between the object being created and other objects. Each association is represented by a PublicAssociationsForObject object.
+      default: []
+    properties:
+      type: dict[str, Any]
+      description: An object containing key-value pairs where keys are property names and values are the corresponding property values for the CRM object. Each property is represented as a string. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/line_items
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        associations: ${{ inputs.associations }}
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,39 @@
+type: action
+definition:
+  title: Get list by name
+  description: Retrieve a specific list by its name and object type ID in your HubSpot account. This endpoint allows you to access the details of a list, which can be useful for managing and analyzing your CRM data. You can also choose to include filters in the response. Requires the crm.lists.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/lists/get-list
+  namespace: tools.hubspot
+  name: get_list_by_name
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    listName:
+      type: str
+      description: The name of the list to retrieve.
+    objectTypeId:
+      type: str
+      description: The unique identifier of the object type associated with the list.
+    includeFilters:
+      type: bool | None
+      description: A boolean indicating whether to include filters in the response. Defaults to false.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/lists/2026-09/object-type-id/${{ FN.url_encode(inputs.objectTypeId) }}/name/${{ FN.url_encode(inputs.listName) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        includeFilters: ${{ inputs.includeFilters }}
+  returns: ${{ steps.request.result }}

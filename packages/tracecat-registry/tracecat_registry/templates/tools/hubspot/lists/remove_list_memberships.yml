@@ -1,0 +1,34 @@
+type: action
+definition:
+  title: Remove list memberships
+  description: Remove memberships from a specific list in your HubSpot account. This operation is useful for managing list memberships by removing specified records from the list. The request requires a list of record IDs to be removed from the specified list. Requires the crm.lists.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/lists/memberships/remove-from-list
+  namespace: tools.hubspot
+  name: remove_list_memberships
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    listId:
+      type: str
+      description: The unique identifier of the list from which memberships will be removed.
+    recordIds:
+      type: list[str]
+      description: IDs of the records to remove from the list.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/lists/2026-09/${{ FN.url_encode(inputs.listId) }}/memberships/remove
+      method: PUT
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload: ${{ inputs.recordIds }}
+  returns: ${{ steps.request.result }}
