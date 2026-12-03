@@ -1,7 +1,7 @@
 """add workflow event
 
 Revision ID: c7e2a9d41b58
-Revises: a13ab93d3aee
+Revises: 7afda51e6af7
 Create Date: 2026-12-02 00:00:00.000000
 
 Additive only: creates ``workflow_event`` (who created, updated or published a
@@ -23,7 +23,7 @@ from tracecat.db.tenant_rls import (
 
 # revision identifiers, used by Alembic.
 revision: str = "c7e2a9d41b58"
-down_revision: str | None = "a13ab93d3aee"
+down_revision: str | None = "7afda51e6af7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
