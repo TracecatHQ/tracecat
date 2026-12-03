@@ -1,16 +1,21 @@
 """HTTP-level tests for registry actions endpoints."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Awaitable, Callable, Generator, Iterator
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from cachetools import LRUCache
 from fastapi import status
 from fastapi.testclient import TestClient
 
 import tracecat.auth.credentials as auth_credentials_module
-import tracecat.registry.actions.router as registry_actions_router
+import tracecat.registry.actions.service as registry_actions_service
 from tracecat.auth.types import Role
+from tracecat.exceptions import RegistryError
+from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
 
 
@@ -34,28 +39,49 @@ async def test_list_registry_actions_include_locked_returns_availability_metadat
 ) -> None:
     """Test GET /registry/actions supports include_locked."""
 
-    with patch.object(
-        registry_actions_router, "RegistryActionsService"
-    ) as mock_service_cls:
-        mock_service = AsyncMock()
-        mock_service.list_actions_from_index.return_value = [
-            (
-                IndexEntry(
-                    id=uuid4(),
-                    namespace="core.cases",
-                    name="create_task",
-                    action_type="udf",
-                    description="Create a task",
-                    default_title="Create task",
-                    display_group="Cases",
-                    options={"required_entitlements": ["case_addons"]},
-                    missing_entitlements=("case_addons",),
-                ),
-                "tracecat_registry",
-            )
-        ]
-        mock_service_cls.return_value = mock_service
-
+    entries = [
+        (
+            IndexEntry(
+                id=uuid4(),
+                namespace="core.cases",
+                name="create_task",
+                action_type="udf",
+                description="Create a task",
+                default_title="Create task",
+                display_group="Cases",
+                options={"required_entitlements": ["case_addons"]},
+                missing_entitlements=("case_addons",),
+            ),
+            "tracecat_registry",
+        )
+    ]
+    with (
+        patch.object(
+            registry_actions_service,
+            "_action_lists",
+            LRUCache(maxsize=1024 * 1024, getsizeof=len),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_current_repository_states",
+            new=AsyncMock(return_value=((uuid4(), "tracecat_registry", uuid4()),)),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_get_enabled_entitlements",
+            new=AsyncMock(return_value=set()),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_is_custom_registry_enabled",
+            new=AsyncMock(return_value=False),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "list_actions_from_index",
+            new=AsyncMock(return_value=entries),
+        ) as mock_list,
+    ):
         response = client.get("/registry/actions", params={"include_locked": "true"})
 
     assert response.status_code == status.HTTP_200_OK
@@ -64,4 +90,137 @@ async def test_list_registry_actions_include_locked_returns_availability_metadat
         "locked": True,
         "missing_entitlements": ["case_addons"],
     }
-    mock_service.list_actions_from_index.assert_awaited_once_with(include_locked=True)
+    mock_list.assert_awaited_once_with(include_locked=True)
+
+
+@contextmanager
+def _uncached_list_service(
+    list_actions: Callable[..., Awaitable[list]],
+    *,
+    cache_bytes: int = 1024 * 1024,
+) -> Iterator[AsyncMock]:
+    """Run against an empty list cache, with the index read replaced."""
+    with (
+        patch.object(
+            registry_actions_service,
+            "_action_lists",
+            LRUCache(maxsize=cache_bytes, getsizeof=len),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_current_repository_states",
+            new=AsyncMock(return_value=((uuid4(), "tracecat_registry", uuid4()),)),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_get_enabled_entitlements",
+            new=AsyncMock(return_value=set()),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "_is_custom_registry_enabled",
+            new=AsyncMock(return_value=False),
+        ),
+        patch.object(
+            RegistryActionsService,
+            "list_actions_from_index",
+            new=AsyncMock(side_effect=list_actions),
+        ) as mock_list,
+    ):
+        yield mock_list
+
+
+def _list_task(role: Role) -> asyncio.Task[bytes]:
+    return asyncio.create_task(
+        RegistryActionsService(AsyncMock(), role=role).list_minimal_actions_json()
+    )
+
+
+@pytest.mark.anyio
+async def test_concurrent_list_misses_build_the_list_once(
+    test_admin_role: Role,
+) -> None:
+    """A storm on a cold cache reads the index once, not once per request."""
+    release = asyncio.Event()
+
+    async def slow_list(*, include_locked: bool) -> list:
+        await release.wait()
+        return []
+
+    with _uncached_list_service(slow_list) as mock_list:
+        tasks = [_list_task(test_admin_role) for _ in range(10)]
+        await asyncio.sleep(0)
+        release.set()
+        payloads = await asyncio.gather(*tasks)
+
+    assert payloads == [b"[]"] * 10
+    mock_list.assert_awaited_once()
+    assert registry_actions_service._action_list_fills == {}
+
+
+@pytest.mark.anyio
+async def test_failed_fill_hands_over_to_one_waiter(
+    test_admin_role: Role,
+) -> None:
+    """After a failed fill, callers that arrive later still share one fill."""
+    fail_first = asyncio.Event()
+    waiter_filling = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def list_actions(*, include_locked: bool) -> list:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await fail_first.wait()
+            raise RegistryError("index read failed")
+        waiter_filling.set()
+        await release.wait()
+        return []
+
+    with _uncached_list_service(list_actions) as mock_list:
+        first = _list_task(test_admin_role)
+        waiter = _list_task(test_admin_role)
+        for _ in range(10):
+            await asyncio.sleep(0)
+        # The first fill fails while the waiter is queued on its lock.
+        fail_first.set()
+        await waiter_filling.wait()
+        late = _list_task(test_admin_role)
+        for _ in range(10):
+            await asyncio.sleep(0)
+        release.set()
+        results = await asyncio.gather(first, waiter, late, return_exceptions=True)
+
+    assert isinstance(results[0], RegistryError)
+    assert results[1:] == [b"[]", b"[]"]
+    assert mock_list.await_count == 2
+    assert registry_actions_service._action_list_fills == {}
+
+
+@pytest.mark.anyio
+async def test_list_larger_than_the_cache_is_served_uncached(
+    test_admin_role: Role,
+) -> None:
+    entry = IndexEntry(
+        id=uuid4(),
+        namespace="core.cases",
+        name="create_case",
+        action_type="udf",
+        description="Create a case",
+        default_title="Create case",
+        display_group="Cases",
+        options={},
+    )
+
+    async def list_actions(*, include_locked: bool) -> list:
+        return [(entry, "tracecat_registry")]
+
+    with _uncached_list_service(list_actions, cache_bytes=16) as mock_list:
+        first = await _list_task(test_admin_role)
+        second = await _list_task(test_admin_role)
+        assert len(registry_actions_service._action_lists) == 0
+
+    assert first == second
+    assert len(first) > 16
+    assert mock_list.await_count == 2
