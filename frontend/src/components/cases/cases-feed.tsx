@@ -4,6 +4,7 @@ import { AlertCircle, Clock, Link2, PlusIcon, Unlink2 } from "lucide-react"
 import { useMemo } from "react"
 import type { CaseEventRead, CaseFieldRead } from "@/client"
 import {
+  ActorVia,
   getFeedActor,
   getOnBehalfOf,
 } from "@/components/cases/case-event-actor"
@@ -295,6 +296,7 @@ function CaseFeedEvent({
               for <EventActor user={onBehalfOf} />
             </span>
           )}
+          <ActorVia actor={event.actor} />
         </div>
       </div>
     </div>

@@ -63,6 +63,8 @@ class ExecutorProvenance:
     """Workflow of the run whose action made the request."""
     wf_exec_id: str
     """Execution of the run whose action made the request."""
+    service_account_id: uuid.UUID | None
+    """The service account the run acts as, if its API key started the run."""
     tool_call_id: str | None
     """The agent's tool call, for an agent's request (see ``ctx_agent_session_id``).
 

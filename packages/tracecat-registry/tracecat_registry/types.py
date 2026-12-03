@@ -391,12 +391,15 @@ class FieldDiff(TypedDict):
 
 
 class ChangeSetActor(TypedDict, total=False):
-    """Who made a case event: what chose the value, and on whose behalf."""
+    """Who made a case event (user, agent, service_account or system), and how."""
 
     actor_type: str
-    actor_name: str | None
     actor_id: UUID | None
+    actor_name: str | None
     on_behalf_of_user_id: UUID | None
+    via: str | None
+    wf_id: UUID | None
+    wf_title: str | None
     wf_exec_id: str | None
     agent_session_id: UUID | None
     agent_preset_id: UUID | None

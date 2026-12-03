@@ -4,19 +4,28 @@ from enum import StrEnum
 
 
 class ChangeActorType(StrEnum):
-    """What made a change: the nearest thing that chose the new value."""
+    """Who made a change. Every change has one of these actors.
+
+    Workflows and MCP clients are not actors: they are how an actor made the
+    change (see ``ChangeVia``).
+    """
 
     USER = "user"
-    """A person in the Tracecat app."""
+    """A person, directly or through a workflow run as them."""
     AGENT = "agent"
-    """A Tracecat agent session, through one of its tool calls."""
-    EXTERNAL_AGENT = "external_agent"
-    """An external MCP client (for example Claude Desktop) acting as a user."""
-    WORKFLOW = "workflow"
-    """A workflow action."""
+    """An AI agent: a Tracecat agent session, or an external MCP client."""
     SERVICE_ACCOUNT = "service_account"
-    """A script or integration using a service account API key."""
+    """A service account's API key, directly or through a workflow it started."""
     SYSTEM = "system"
-    """Tracecat itself, for example an internal service."""
+    """Tracecat itself, for example a webhook or case trigger with no person behind it."""
     UNKNOWN = "unknown"
     """Read-only: a change recorded before change sets existed, with no user."""
+
+
+class ChangeVia(StrEnum):
+    """How the actor made a change, when not directly."""
+
+    WORKFLOW = "workflow"
+    """A workflow action, running as the actor."""
+    MCP = "mcp"
+    """An external MCP client (for example Claude Desktop), signed in as a user."""

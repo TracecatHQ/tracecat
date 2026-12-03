@@ -45,6 +45,8 @@ class ExecutorTokenPayload(BaseModel):
 
     workspace_id: WorkspaceID
     user_id: UserID | None = None
+    service_account_id: uuid.UUID | None = None
+    """The service account the run acts as, for a run its API key started."""
     service_id: InternalServiceID | None = None
     execution_origin: ExecutionOrigin | None = None
     root_action: str | None = None
@@ -73,6 +75,7 @@ def mint_executor_token(
     *,
     workspace_id: WorkspaceID,
     user_id: UserID | None,
+    service_account_id: uuid.UUID | None = None,
     service_id: InternalServiceID = "tracecat-executor",
     execution_origin: ExecutionOrigin | None = None,
     root_action: str | None = None,
@@ -119,6 +122,8 @@ def mint_executor_token(
         payload["execution_origin"] = execution_origin
     if root_action is not None:
         payload["root_action"] = root_action
+    if service_account_id is not None:
+        payload["service_account_id"] = str(service_account_id)
     if agent_session_id is not None:
         payload["agent_session_id"] = str(agent_session_id)
     if tool_call_id:

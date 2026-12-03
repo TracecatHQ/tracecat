@@ -1,16 +1,17 @@
 """Change sets: one receipt per transaction that records who made its changes.
 
 Every change line (today a case event) carries the ID of a change set. The
-change set says what chose the new values (a person, an agent, a workflow, an
-API key, an external MCP client or Tracecat itself), whose authority it ran
-under, and which run, session or trigger led to it.
+change set names its actor, always a user, an agent, a service account or
+Tracecat itself, and how the actor made the change (directly, via a workflow
+or via an MCP client). It also records the person an agent acted for and the
+run, session or triggers that led to it.
 """
 
 from __future__ import annotations
 
 import uuid
 import weakref
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import SessionTransaction
@@ -18,7 +19,7 @@ from sqlalchemy.orm import SessionTransaction
 from tracecat.agent.session.types import is_session_owner
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
-from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.contexts import (
     ExecutorProvenance,
     ctx_agent_session_id,
@@ -51,23 +52,20 @@ def _resolve_actor(
     agent_session_id: uuid.UUID | None,
     agent_session: AgentSession | None,
     run_context: RunContext | None,
-    trigger_chain: Sequence[uuid.UUID],
 ) -> ChangeSet:
     """Build the actor fields of a change set from a request's verified identity.
 
-    The actor is the nearest thing that chose the new value, checked in this
-    order: an agent tool call, a workflow action, a service account key, an
-    external MCP client, a signed-in user, then Tracecat itself. A run that a
-    trigger started (non-empty ``trigger_chain``), such as a scheduled run,
-    acts on behalf of nobody: the chain explains why it ran.
+    The actor is always a user, an agent, a service account or Tracecat
+    itself. An agent tool call is the agent, acting for the run's user. A
+    workflow action is whoever the run acts as (its user, the service account
+    that started it, or Tracecat for a run with neither), via the workflow.
+    An external MCP client is an agent with no Tracecat session, via MCP.
     """
-    run_user_id = None if trigger_chain else role.user_id if role else None
-
     if agent_session_id is not None:
         return ChangeSet(
             actor_type=ChangeActorType.AGENT,
             actor_id=agent_session_id,
-            on_behalf_of_user_id=run_user_id,
+            on_behalf_of_user_id=role.user_id if role else None,
             # The tool call's own run is made up per call; record the run
             # that started the session instead.
             wf_exec_id=agent_session.source_wf_exec_id if agent_session else None,
@@ -79,19 +77,22 @@ def _resolve_actor(
             tool_call_id=provenance.tool_call_id if provenance else None,
         )
     if provenance is not None:
-        return ChangeSet(
-            actor_type=ChangeActorType.WORKFLOW,
-            actor_id=_uuid_or_none(provenance.wf_id),
-            on_behalf_of_user_id=run_user_id,
-            wf_exec_id=provenance.wf_exec_id,
+        change_set = _run_principal(
+            role.user_id if role else None, provenance.service_account_id
         )
+        change_set.via = ChangeVia.WORKFLOW
+        change_set.wf_id = _uuid_or_none(provenance.wf_id)
+        change_set.wf_exec_id = provenance.wf_exec_id
+        return change_set
     if run_context is not None:
-        return ChangeSet(
-            actor_type=ChangeActorType.WORKFLOW,
-            actor_id=_uuid_or_none(str(run_context.wf_id)),
-            on_behalf_of_user_id=run_user_id,
-            wf_exec_id=run_context.wf_exec_id,
+        change_set = _run_principal(
+            role.user_id if role else None,
+            role.service_account_id if role else None,
         )
+        change_set.via = ChangeVia.WORKFLOW
+        change_set.wf_id = _uuid_or_none(str(run_context.wf_id))
+        change_set.wf_exec_id = run_context.wf_exec_id
+        return change_set
     match role:
         case Role(type="service_account", service_account_id=service_account_id):
             return ChangeSet(
@@ -99,17 +100,27 @@ def _resolve_actor(
             )
         case Role(type="user", service_id="tracecat-mcp", user_id=user_id):
             return ChangeSet(
-                actor_type=ChangeActorType.EXTERNAL_AGENT,
+                actor_type=ChangeActorType.AGENT,
                 on_behalf_of_user_id=user_id,
+                via=ChangeVia.MCP,
             )
         case Role(type="user", user_id=user_id) if user_id is not None:
-            return ChangeSet(
-                actor_type=ChangeActorType.USER,
-                actor_id=user_id,
-                on_behalf_of_user_id=user_id,
-            )
+            return ChangeSet(actor_type=ChangeActorType.USER, actor_id=user_id)
         case _:
             return ChangeSet(actor_type=ChangeActorType.SYSTEM)
+
+
+def _run_principal(
+    user_id: uuid.UUID | None, service_account_id: uuid.UUID | None
+) -> ChangeSet:
+    """The actor a workflow run acts as: its service account, its user, or Tracecat."""
+    if service_account_id is not None:
+        return ChangeSet(
+            actor_type=ChangeActorType.SERVICE_ACCOUNT, actor_id=service_account_id
+        )
+    if user_id is not None:
+        return ChangeSet(actor_type=ChangeActorType.USER, actor_id=user_id)
+    return ChangeSet(actor_type=ChangeActorType.SYSTEM)
 
 
 def _uuid_or_none(value: str) -> uuid.UUID | None:
@@ -156,9 +167,11 @@ class ChangeSetService(BaseWorkspaceService):
             transaction = transaction.parent
 
         if system:
-            change_set, trigger_chain = ChangeSet(actor_type=ChangeActorType.SYSTEM), ()
+            change_set = ChangeSet(actor_type=ChangeActorType.SYSTEM)
+            trigger_chain: tuple[uuid.UUID, ...] = ()
         else:
-            change_set, trigger_chain = await self._resolve_request_actor()
+            change_set = await self._resolve_request_actor()
+            trigger_chain = await current_trigger_chain(self.session, self.workspace_id)
         change_set.id = uuid.uuid4()
         change_set.workspace_id = self.workspace_id
         change_set.trigger_chain = list(trigger_chain)
@@ -167,7 +180,7 @@ class ChangeSetService(BaseWorkspaceService):
             cache.setdefault(current, {})[key] = change_set.id
         return change_set.id
 
-    async def _resolve_request_actor(self) -> tuple[ChangeSet, tuple[uuid.UUID, ...]]:
+    async def _resolve_request_actor(self) -> ChangeSet:
         agent_session_id = ctx_agent_session_id.get()
         agent_session = (
             await self.session.scalar(
@@ -179,33 +192,33 @@ class ChangeSetService(BaseWorkspaceService):
             if agent_session_id is not None
             else None
         )
-        trigger_chain = await current_trigger_chain(self.session, self.workspace_id)
-        change_set = _resolve_actor(
+        return _resolve_actor(
             self.role,
             provenance=ctx_executor_provenance.get(),
             agent_session_id=agent_session_id,
             agent_session=agent_session,
             run_context=ctx_run.get(),
-            trigger_chain=trigger_chain,
         )
-        return change_set, trigger_chain
 
-    async def actor_names(
+    async def display_names(
         self, change_sets: Iterable[ChangeSet]
     ) -> dict[uuid.UUID, str]:
-        """Current display names of the agent, workflow and API key actors the viewer may see.
+        """Current names of the agents, service accounts and workflows the viewer may see, by ID.
 
         Read when events are listed, not stored: the agent's preset name (or
-        its session title, for the session's owner), the workflow title, or
-        the service account name. Each needs the scope that reads that
-        resource (``agent:read``, ``workflow:read`` or service account read),
-        so a viewer with only ``case:read`` gets no names. A renamed actor
-        shows its new name; a deleted one has no entry.
+        its session title, for the session's owner), the service account
+        name, and the title of the workflow a change was made via. Each needs
+        the scope that reads that resource (``agent:read``, service account
+        read or ``workflow:read``), so a viewer with only ``case:read`` gets
+        no names. A renamed one shows its new name; a deleted one has no entry.
         """
         ids: dict[ChangeActorType, set[uuid.UUID]] = {}
+        workflow_ids: set[uuid.UUID] = set()
         for change_set in change_sets:
             if change_set.actor_id is not None:
                 ids.setdefault(change_set.actor_type, set()).add(change_set.actor_id)
+            if change_set.wf_id is not None:
+                workflow_ids.add(change_set.wf_id)
 
         names: dict[uuid.UUID, str] = {}
         agent_ids = ids.get(ChangeActorType.AGENT)
@@ -229,7 +242,6 @@ class ChangeSetService(BaseWorkspaceService):
                     title if is_session_owner(self.role, created_by) else None
                 ):
                     names[session_id] = name
-        workflow_ids = ids.get(ChangeActorType.WORKFLOW)
         if workflow_ids and self._can_read("workflow:read"):
             rows = await self.session.execute(
                 select(Workflow.id, Workflow.title).where(

@@ -105,13 +105,13 @@ class CaseEventsService(BaseWorkspaceService):
             .order_by(CaseEvent.created_at.desc(), CaseEvent.surrogate_id.desc())
         )
         rows = (await self.session.execute(statement)).tuples().all()
-        actor_names = await self.change_sets.actor_names(
+        names = await self.change_sets.display_names(
             change_set for _, change_set in rows if change_set is not None
         )
         user_ids: set[uuid.UUID] = set()
         events: list[CaseEventRead] = []
         for db_evt, change_set in rows:
-            actor = _event_actor(db_evt, change_set, actor_names)
+            actor = _event_actor(db_evt, change_set, names)
             evt = CaseEventRead.model_validate(
                 {
                     "type": db_evt.type,
@@ -122,6 +122,8 @@ class CaseEventsService(BaseWorkspaceService):
                 }
             )
             user_ids.update(_referenced_user_ids(evt))
+            if actor.actor_type == ChangeActorType.USER and actor.actor_id:
+                user_ids.add(actor.actor_id)
             if actor.on_behalf_of_user_id is not None:
                 user_ids.add(actor.on_behalf_of_user_id)
             events.append(evt)
@@ -294,13 +296,18 @@ class CaseEventsService(BaseWorkspaceService):
 def _event_actor(
     event: CaseEvent,
     change_set: ChangeSet | None,
-    actor_names: dict[uuid.UUID, str],
+    names: dict[uuid.UUID, str],
 ) -> ChangeSetRead:
     """The actor of an event, from its change set or, for older events, its user."""
     if change_set is not None:
         actor = ChangeSetRead.model_validate(change_set)
-        if change_set.actor_id is not None:
-            actor.actor_name = actor_names.get(change_set.actor_id)
+        if change_set.actor_type in (
+            ChangeActorType.AGENT,
+            ChangeActorType.SERVICE_ACCOUNT,
+        ) and (change_set.actor_id is not None):
+            actor.actor_name = names.get(change_set.actor_id)
+        if change_set.wf_id is not None:
+            actor.wf_title = names.get(change_set.wf_id)
         return actor
     return ChangeSetRead(
         actor_type=(
@@ -309,7 +316,6 @@ def _event_actor(
             else ChangeActorType.UNKNOWN
         ),
         actor_id=event.user_id,
-        on_behalf_of_user_id=event.user_id,
     )
 
 

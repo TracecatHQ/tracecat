@@ -9658,19 +9658,21 @@ async def list_case_events(
         workspace_id: The workspace ID.
         case_id: Case UUID.
 
-    Each event has an ``actor`` that says what made it. ``actor_type`` is one
-    of ``user``, ``agent`` (a Tracecat agent session), ``external_agent`` (an
-    MCP client acting as a user), ``workflow``, ``service_account``,
-    ``system``, or ``unknown`` for older events recorded without a user. It
-    also has ``actor_id``, ``actor_name`` (current name of the agent,
-    workflow or service account, when you may read it), ``on_behalf_of_user_id`` (the person whose
-    authority it ran under, if any), and where known ``wf_exec_id`` (the run
-    that made the change, or for an agent the run that started its session),
-    ``agent_session_id``, ``agent_preset_id``, ``agent_preset_version_id`` and
-    ``tool_call_id``. Needs ``case:read``.
+    Each event has an ``actor`` that says who made it. ``actor_type`` is
+    ``user``, ``agent`` (a Tracecat agent session, or an MCP client like this
+    one), ``service_account`` or ``system``, or ``unknown`` for older events
+    recorded without a user. ``via`` says how: ``workflow`` (a workflow action
+    running as the actor), ``mcp`` (an MCP client), or null for directly. It
+    also has ``actor_id``, ``actor_name`` (current name of the agent or
+    service account, when you may read it), ``on_behalf_of_user_id`` (the
+    person an agent acted for), and where known ``wf_id``, ``wf_title``,
+    ``wf_exec_id`` (the run the change was made via, or for an agent the run
+    that started its session), ``agent_session_id``, ``agent_preset_id``,
+    ``agent_preset_version_id`` and ``tool_call_id``. Needs ``case:read``.
 
     Returns JSON with ``events`` (array of event objects) and ``users``
-    (array of user objects referenced by events, including on-behalf-of users).
+    (array of user objects referenced by events, including user actors and
+    the people agents acted for).
     """
 
     try:

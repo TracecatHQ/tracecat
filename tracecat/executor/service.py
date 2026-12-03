@@ -165,6 +165,7 @@ def _mint_action_executor_token(input: RunActionInput, role: Role) -> str:
     return mint_executor_token(
         workspace_id=role.workspace_id,
         user_id=role.user_id,
+        service_account_id=role.service_account_id,
         service_id=role.service_id,
         execution_origin=execution_origin,
         root_action=input.task.action,
