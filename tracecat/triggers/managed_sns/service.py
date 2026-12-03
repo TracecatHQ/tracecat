@@ -27,7 +27,17 @@ from typing import Any, Literal
 
 import orjson
 from pydantic import ValidationError
-from sqlalchemy import delete, func, or_, select, text, true, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    func,
+    or_,
+    select,
+    text,
+    true,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
@@ -78,6 +88,15 @@ _DELETING = ProvisioningStatus.DELETING.value
 
 class _Refused(Exception):
     """A problem no retry can fix, with a message safe to show the user."""
+
+
+def _config_is(cfg: AwsSnsManagedSourceConfigRead) -> ColumnElement[bool]:
+    """Whether the row still has the bucket, account, and region in ``cfg``."""
+    return and_(
+        EventSource.config["bucket"].astext == cfg.bucket,
+        EventSource.config["aws_account_id"].astext == cfg.aws_account_id,
+        EventSource.config["region"].astext == cfg.region,
+    )
 
 
 def _read_config(source: EventSource) -> AwsSnsManagedSourceConfigRead:
@@ -266,6 +285,7 @@ class ManagedSnsProvisioner:
         ):
             return
         region = str(source.config.get("region", ""))
+        cfg: AwsSnsManagedSourceConfigRead | None = None
         try:
             cfg = _read_config(source)
             endpoint_url = _endpoint_url(source)
@@ -280,18 +300,12 @@ class ManagedSnsProvisioner:
             confirmed_arn = await self._ensure_subscription(topic, endpoint_url)
         except (_Refused, ManagedSnsClientError) as exc:
             await self._record_failure(source, exc, region=region)
+            if cfg is not None:
+                await self._requeue_if_edited(source, cfg)
             return
 
         if not await self._mark_ready(source, cfg, confirmed_arn):
-            # Edited meanwhile. A newer attempt may already be ready, and this
-            # attempt's policy may have landed after its policy, so provision
-            # again with the current config.
-            await self._update(
-                source,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status != _DELETING,
-                values={"provisioning_status": _PENDING, "provisioning_error": None},
-            )
+            await self._requeue_if_edited(source, cfg)
             return
         logger.info(
             "Provisioned managed SNS event source",
@@ -703,10 +717,25 @@ class ManagedSnsProvisioner:
             source,
             EventSource.deleted_at.is_(None),
             EventSource.provisioning_status != _DELETING,
-            EventSource.config["bucket"].astext == cfg.bucket,
-            EventSource.config["aws_account_id"].astext == cfg.aws_account_id,
-            EventSource.config["region"].astext == cfg.region,
+            _config_is(cfg),
             values=values,
+        )
+
+    async def _requeue_if_edited(
+        self, source: EventSource, cfg: AwsSnsManagedSourceConfigRead
+    ) -> None:
+        """Send the row back to ``pending`` if it was edited and is already ``ready``.
+
+        A newer attempt made it ready, but this stale attempt may have written
+        its policy after the newer one did, and ``ready`` sources do not repair
+        the policy. Provisioning again rewrites it from the current config.
+        """
+        await self._update(
+            source,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status == _READY,
+            ~_config_is(cfg),
+            values={"provisioning_status": _PENDING, "provisioning_error": None},
         )
 
     async def _set_subscription_state(
