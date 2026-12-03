@@ -1232,24 +1232,31 @@ export function useWorkflowExecution(
  */
 export function useCompactWorkflowExecution(
   workflowExecutionId?: string,
-  runId?: string
+  options?: { runId?: string; trackView?: boolean }
 ) {
   const workspaceId = useWorkspaceId()
+  const trackView = options?.trackView ?? false
   const {
     data: execution,
     isLoading: executionIsLoading,
     error: executionError,
   } = useQuery<WorkflowExecutionReadCompact | null, ApiError>({
     enabled: !!workflowExecutionId,
-    queryKey: runId
-      ? ["compact-workflow-execution", workflowExecutionId, runId]
-      : ["compact-workflow-execution", workflowExecutionId],
+    queryKey: options?.runId
+      ? [
+          "compact-workflow-execution",
+          workflowExecutionId,
+          options.runId,
+          trackView,
+        ]
+      : ["compact-workflow-execution", workflowExecutionId, trackView],
     queryFn: async () => {
       if (!workflowExecutionId) return null
       return await workflowExecutionsGetWorkflowExecutionCompact({
         workspaceId,
         executionId: workflowExecutionId,
-        runId,
+        runId: options?.runId,
+        trackView,
       })
     },
     // Add retry logic for potential 404s when the execution hasn't been fully registered

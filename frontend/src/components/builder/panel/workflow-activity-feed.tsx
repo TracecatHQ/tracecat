@@ -15,6 +15,7 @@ import { useMemo } from "react"
 import type { RunStartedActivity, WorkflowActivity } from "@/client"
 import { EventActor, EventIcon } from "@/components/cases/cases-feed-event"
 import { InlineDotSeparator } from "@/components/separator"
+import { RUN_STATUS_OPTIONS } from "@/components/triggers/trigger-runs"
 import {
   Empty,
   EmptyDescription,
@@ -34,15 +35,9 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 type WorkflowActivityEvent = WorkflowActivity["events"][number]
 
-const RUN_STATUS_LABELS: Record<string, string> = {
-  RUNNING: "Running",
-  COMPLETED: "Completed",
-  FAILED: "Failed",
-  CANCELED: "Canceled",
-  TERMINATED: "Terminated",
-  CONTINUED_AS_NEW: "Continued as new",
-  TIMED_OUT: "Timed out",
-}
+const RUN_STATUS_LABELS = new Map(
+  RUN_STATUS_OPTIONS.map(({ value, label }) => [value, label])
+)
 
 const FAILED_RUN_STATUSES = new Set(["FAILED", "TERMINATED", "TIMED_OUT"])
 
@@ -110,7 +105,7 @@ function RunStartedContent({
               : "text-muted-foreground"
           )}
         >
-          ({RUN_STATUS_LABELS[status] ?? status.toLowerCase()})
+          ({RUN_STATUS_LABELS.get(status) ?? status.toLowerCase()})
         </span>
       )}
     </>
@@ -139,12 +134,12 @@ function WorkflowActivityItem({
       )
       break
     case "workflow_updated": {
-      const fields = (event.changed_fields ?? []).map(formatFieldName)
+      const sections = (event.changed_sections ?? []).map(formatFieldName)
       icon = PencilIcon
       content = (
         <>
           <EventActor user={actor} /> updated{" "}
-          {fields.length > 0 ? fields.join(", ") : "the workflow"}
+          {sections.length > 0 ? sections.join(", ") : "the workflow"}
         </>
       )
       break
@@ -294,9 +289,9 @@ export function WorkflowActivityFeed({ workflowId }: { workflowId: string }) {
           </div>
         </div>
       ))}
-      {activity?.runs_truncated && (
+      {(activity?.events_truncated || activity?.runs_truncated) && (
         <p className="text-xs text-muted-foreground">
-          Showing the most recent runs only.
+          Showing the most recent activity only.
         </p>
       )}
     </div>

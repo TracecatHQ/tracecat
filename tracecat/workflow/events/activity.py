@@ -7,14 +7,18 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from pydantic import TypeAdapter
+from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import WorkflowExecution
 
 from tracecat.auth.schemas import UserRead
+from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
 from tracecat.authz.controls import require_scope
 from tracecat.dsl.common import get_trigger_type_from_search_attr
+from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowID
 from tracecat.pagination import CursorPaginationParams
+from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.events.schemas import (
     RunStartedActivity,
     StoredWorkflowActivity,
@@ -24,6 +28,7 @@ from tracecat.workflow.events.schemas import (
 from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workflow.executions.enums import TemporalSearchAttr
 from tracecat.workflow.executions.service import WorkflowExecutionsService
+from tracecat.workflow.management.management import WorkflowsManagementService
 
 WORKFLOW_ACTIVITY_WINDOW = timedelta(days=7)
 MAX_ACTIVITY_RUNS = 500
@@ -43,24 +48,24 @@ def _run_started_activity(execution: WorkflowExecution) -> RunStartedActivity:
             user_id = uuid.UUID(raw_user_id)
         except ValueError:
             user_id = None
-    return RunStartedActivity.model_validate(
-        {
-            "user_id": user_id,
-            "created_at": execution.start_time,
-            "wf_exec_id": execution.id,
-            "status": execution.status.name if execution.status else None,
-            "trigger_type": get_trigger_type_from_search_attr(
-                search_attributes, execution.id
-            ),
-            "close_time": execution.close_time,
-        }
+    return RunStartedActivity(
+        user_id=user_id,
+        created_at=execution.start_time,
+        wf_exec_id=execution.id,
+        status=execution.status.name if execution.status else None,
+        trigger_type=get_trigger_type_from_search_attr(search_attributes, execution.id),
+        close_time=execution.close_time,
     )
 
 
-class WorkflowActivityService(WorkflowEventsService):
+class WorkflowActivityService(BaseWorkspaceService):
     """Read a workflow's stored events merged with its recent runs."""
 
     service_name = "workflow_activity"
+
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
 
     async def _list_recent_runs(
         self, workflow_id: WorkflowID, *, since: datetime
@@ -81,16 +86,18 @@ class WorkflowActivityService(WorkflowEventsService):
         return runs[:MAX_ACTIVITY_RUNS], True
 
     @require_scope("workflow:read")
-    async def get_activity(
-        self,
-        workflow_id: WorkflowID,
-        *,
-        window: timedelta = WORKFLOW_ACTIVITY_WINDOW,
-    ) -> WorkflowActivity:
-        """Return a workflow's stored events and runs within ``window``."""
-        since = datetime.now(UTC) - window
-        db_events, (runs, runs_truncated) = await asyncio.gather(
-            self.list_events(workflow_id, since=since),
+    async def get_activity(self, workflow_id: WorkflowID) -> WorkflowActivity:
+        """Return a workflow's stored events and runs from the activity window.
+
+        Raises:
+            TracecatNotFoundError: If the workflow is not in this workspace.
+        """
+        workflows = WorkflowsManagementService(self.session, role=self.role)
+        if not await workflows.workflow_exists(workflow_id):
+            raise TracecatNotFoundError(f"Workflow {workflow_id} not found")
+        since = datetime.now(UTC) - WORKFLOW_ACTIVITY_WINDOW
+        (db_events, events_truncated), (runs, runs_truncated) = await asyncio.gather(
+            self.events.list_events(workflow_id, since=since),
             self._list_recent_runs(workflow_id, since=since),
         )
         events: list[WorkflowActivityRead] = [
@@ -120,5 +127,6 @@ class WorkflowActivityService(WorkflowEventsService):
             events=events,
             users=users,
             since=since,
+            events_truncated=events_truncated,
             runs_truncated=runs_truncated,
         )

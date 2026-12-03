@@ -41125,6 +41125,17 @@ export const $RunUsage = {
 
 export const $RunViewedActivity = {
   properties: {
+    type: {
+      type: "string",
+      const: "run_viewed",
+      title: "Type",
+      default: "run_viewed",
+    },
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description: "The workflow execution that was viewed.",
+    },
     user_id: {
       anyOf: [
         {
@@ -41145,20 +41156,9 @@ export const $RunViewedActivity = {
       title: "Created At",
       description: "When the activity happened.",
     },
-    type: {
-      type: "string",
-      const: "run_viewed",
-      title: "Type",
-      default: "run_viewed",
-    },
-    wf_exec_id: {
-      type: "string",
-      title: "Wf Exec Id",
-      description: "The workflow execution that was viewed.",
-    },
   },
   type: "object",
-  required: ["created_at", "wf_exec_id"],
+  required: ["wf_exec_id", "created_at"],
   title: "RunViewedActivity",
 } as const
 
@@ -55977,6 +55977,13 @@ export const $WorkflowActivity = {
       title: "Since",
       description: "Start of the activity window.",
     },
+    events_truncated: {
+      type: "boolean",
+      title: "Events Truncated",
+      description:
+        "Whether more stored events happened in the window than were returned.",
+      default: false,
+    },
     runs_truncated: {
       type: "boolean",
       title: "Runs Truncated",
@@ -56132,6 +56139,12 @@ export const $WorkflowCommitResponse = {
 
 export const $WorkflowCreatedActivity = {
   properties: {
+    type: {
+      type: "string",
+      const: "workflow_created",
+      title: "Type",
+      default: "workflow_created",
+    },
     user_id: {
       anyOf: [
         {
@@ -56151,12 +56164,6 @@ export const $WorkflowCreatedActivity = {
       format: "date-time",
       title: "Created At",
       description: "When the activity happened.",
-    },
-    type: {
-      type: "string",
-      const: "workflow_created",
-      title: "Type",
-      default: "workflow_created",
     },
   },
   type: "object",
@@ -58326,6 +58333,24 @@ export const $WorkflowMoveToFolder = {
 
 export const $WorkflowPublishedActivity = {
   properties: {
+    type: {
+      type: "string",
+      const: "workflow_published",
+      title: "Type",
+      default: "workflow_published",
+    },
+    version: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Version",
+      description: "The published version.",
+    },
     user_id: {
       anyOf: [
         {
@@ -58345,24 +58370,6 @@ export const $WorkflowPublishedActivity = {
       format: "date-time",
       title: "Created At",
       description: "When the activity happened.",
-    },
-    type: {
-      type: "string",
-      const: "workflow_published",
-      title: "Type",
-      default: "workflow_published",
-    },
-    version: {
-      anyOf: [
-        {
-          type: "integer",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Version",
-      description: "The published version.",
     },
   },
   type: "object",
@@ -59830,8 +59837,30 @@ export const $WorkflowUpdate = {
   title: "WorkflowUpdate",
 } as const
 
+export const $WorkflowUpdateSection = {
+  type: "string",
+  enum: ["metadata", "definition", "layout", "schedules", "case_trigger"],
+  title: "WorkflowUpdateSection",
+  description:
+    "Canonical workflow sections reported in audit logs and activity events.",
+} as const
+
 export const $WorkflowUpdatedActivity = {
   properties: {
+    type: {
+      type: "string",
+      const: "workflow_updated",
+      title: "Type",
+      default: "workflow_updated",
+    },
+    changed_sections: {
+      items: {
+        $ref: "#/components/schemas/WorkflowUpdateSection",
+      },
+      type: "array",
+      title: "Changed Sections",
+      description: "Workflow sections that changed.",
+    },
     user_id: {
       anyOf: [
         {
@@ -59851,20 +59880,6 @@ export const $WorkflowUpdatedActivity = {
       format: "date-time",
       title: "Created At",
       description: "When the activity happened.",
-    },
-    type: {
-      type: "string",
-      const: "workflow_updated",
-      title: "Type",
-      default: "workflow_updated",
-    },
-    changed_fields: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Changed Fields",
-      description: "Workflow settings that changed.",
     },
   },
   type: "object",

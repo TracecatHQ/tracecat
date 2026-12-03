@@ -959,6 +959,31 @@ async def get_workflow_execution(
     )
 
 
+async def _record_run_view(
+    *, role: Role, session: AsyncSession, execution_id: str
+) -> None:
+    """Record a deduped run view and its audit event; failures never fail the read."""
+    try:
+        wf_id, _ = exec_id_to_parts(execution_id)
+        event = await WorkflowEventsService(session, role=role).record_run_viewed(
+            wf_id, execution_id
+        )
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        logger.exception("Failed to record run view", wf_exec_id=execution_id)
+        return
+    if event is None:
+        return
+    await emit_audit_event(
+        resource_type="workflow_execution",
+        action="read",
+        data={"workflow_id": str(wf_id), "wf_exec_id": execution_id},
+        role=role,
+        session=session,
+    )
+
+
 @router.get("/{execution_id:path}/compact")
 @require_scope("workflow:read")
 async def get_workflow_execution_compact(
@@ -972,6 +997,9 @@ async def get_workflow_execution_compact(
             "When omitted, reads the latest run of the execution."
         ),
     ),
+    track_view: bool = Query(
+        default=False, description="Record that the current user viewed this run."
+    ),
 ) -> WorkflowExecutionReadCompact[Any, AgentOutput | Any, Any]:
     """Get a workflow execution."""
     selected_run_id = str(run_id) if run_id is not None else None
@@ -982,6 +1010,8 @@ async def get_workflow_execution_compact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Workflow execution not found",
         )
+    if track_view:
+        await _record_run_view(role=role, session=session, execution_id=execution_id)
 
     compact_events = await service.list_workflow_execution_events_compact(
         execution_id, run_id=selected_run_id
@@ -1033,52 +1063,6 @@ async def get_workflow_execution_compact(
         execution_type=get_execution_type_from_search_attr(
             execution.typed_search_attributes
         ),
-    )
-
-
-@router.post(
-    "/{execution_id:path}/views",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-@require_scope("workflow:read")
-async def create_workflow_execution_view(
-    role: WorkspaceActorRouteRole,
-    execution_id: UnquotedExecutionID,
-    session: AsyncDBSession,
-) -> None:
-    """Record that the current user viewed a workflow execution.
-
-    Repeat views by the same user within a few minutes are not recorded again.
-    """
-    try:
-        wf_id, _ = exec_id_to_parts(execution_id)
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Workflow execution not found",
-        ) from e
-    if not await WorkflowsManagementService(session, role=role).workflow_exists(wf_id):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Workflow execution not found",
-        )
-    exec_service = await WorkflowExecutionsService.connect(role=role)
-    if await exec_service.get_execution(execution_id) is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Workflow execution not found",
-        )
-    event = await WorkflowEventsService(session, role=role).record_run_viewed(
-        wf_id, execution_id
-    )
-    if event is None:
-        return
-    await emit_audit_event(
-        resource_type="workflow_execution",
-        action="read",
-        data={"workflow_id": str(wf_id), "wf_exec_id": execution_id},
-        role=role,
-        session=session,
     )
 
 

@@ -14,10 +14,17 @@ from tracecat.db.models import Workflow, WorkflowEvent
 from tracecat.identifiers.workflow import WorkflowID, WorkflowUUID
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
+from tracecat.workflow.events.schemas import (
+    RunViewedEvent,
+    WorkflowEventVariant,
+    WorkflowUpdatedEvent,
+)
 
 RUN_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
 WORKFLOW_UPDATE_COALESCE_WINDOW = timedelta(minutes=5)
+MAX_ACTIVITY_EVENTS = 500
 
+# Keys are WorkflowUpdate fields and WorkflowEditDocument sections.
 _WORKFLOW_FIELD_TO_SECTION: dict[str, WorkflowUpdateSection] = {
     "metadata": WorkflowUpdateSection.METADATA,
     "title": WorkflowUpdateSection.METADATA,
@@ -33,28 +40,19 @@ _WORKFLOW_FIELD_TO_SECTION: dict[str, WorkflowUpdateSection] = {
     "expects_order": WorkflowUpdateSection.DEFINITION,
     "returns": WorkflowUpdateSection.DEFINITION,
     "config": WorkflowUpdateSection.DEFINITION,
-    "object": WorkflowUpdateSection.DEFINITION,
     "layout": WorkflowUpdateSection.LAYOUT,
     "schedules": WorkflowUpdateSection.SCHEDULES,
     "case_trigger": WorkflowUpdateSection.CASE_TRIGGER,
 }
 
 
-def workflow_update_sections(
-    fields_or_sections: Iterable[str],
-    *,
-    include_layout: bool = True,
-) -> list[str]:
-    """Normalize workflow field or section names into canonical section names."""
-    sections: set[WorkflowUpdateSection] = set()
-    for name in fields_or_sections:
-        section = _WORKFLOW_FIELD_TO_SECTION.get(name)
-        if section is None:
-            continue
-        if not include_layout and section == WorkflowUpdateSection.LAYOUT:
-            continue
-        sections.add(section)
-    return sorted(section.value for section in sections)
+def workflow_update_sections(fields: Iterable[str]) -> set[WorkflowUpdateSection]:
+    """Map workflow field or edit document section names to their sections.
+
+    Raises:
+        KeyError: If a name has no section, so new fields cannot go unrecorded.
+    """
+    return {_WORKFLOW_FIELD_TO_SECTION[field] for field in fields}
 
 
 def changed_workflow_fields(
@@ -75,50 +73,49 @@ class WorkflowEventsService(BaseWorkspaceService):
     def add_event(
         self,
         workflow_id: WorkflowID | uuid.UUID,
-        event_type: WorkflowEventType,
-        data: Mapping[str, Any] | None = None,
+        event: WorkflowEventVariant,
     ) -> WorkflowEvent:
         """Add a workflow event to the session without committing."""
-        event = WorkflowEvent(
+        db_event = WorkflowEvent(
             workspace_id=self.workspace_id,
             workflow_id=WorkflowUUID.new(workflow_id),
-            type=event_type.value,
-            data=dict(data or {}),
+            type=event.type,
+            data=event.model_dump(exclude={"type"}, mode="json"),
             user_id=self.role.user_id,
         )
-        self.session.add(event)
-        return event
+        self.session.add(db_event)
+        return db_event
 
     async def record_workflow_updated(
         self,
         workflow_id: WorkflowID | uuid.UUID,
-        changed_fields: Iterable[str],
-        *,
-        coalesce_window: timedelta = WORKFLOW_UPDATE_COALESCE_WINDOW,
+        changed_sections: Iterable[WorkflowUpdateSection],
     ) -> WorkflowEvent | None:
         """Add a ``workflow_updated`` event to the session without committing.
 
-        Folds into the workflow's latest event when that is the same user's
-        update within ``coalesce_window``, so a burst of edits is one entry.
+        Layout-only changes are not recorded. Folds into the workflow's latest
+        event when that is the same user's update within the coalesce window.
         """
-        fields = set(workflow_update_sections(changed_fields, include_layout=False))
-        if not fields:
+        sections = set(changed_sections) - {WorkflowUpdateSection.LAYOUT}
+        if not sections:
             return None
         if self.role.user_id is not None:
             latest = await self._latest_event(workflow_id)
             if (
                 latest is not None
-                and latest.type == WorkflowEventType.WORKFLOW_UPDATED.value
+                and latest.type == WorkflowEventType.WORKFLOW_UPDATED
                 and latest.user_id == self.role.user_id
-                and latest.created_at >= datetime.now(UTC) - coalesce_window
+                and latest.created_at
+                >= datetime.now(UTC) - WORKFLOW_UPDATE_COALESCE_WINDOW
             ):
-                merged = fields | set(latest.data.get("changed_fields", []))
-                latest.data = {**latest.data, "changed_fields": sorted(merged)}
+                previous = WorkflowUpdatedEvent.model_validate(latest.data)
+                merged = WorkflowUpdatedEvent(
+                    changed_sections=sorted(sections | set(previous.changed_sections))
+                )
+                latest.data = merged.model_dump(exclude={"type"}, mode="json")
                 return latest
         return self.add_event(
-            workflow_id,
-            WorkflowEventType.WORKFLOW_UPDATED,
-            {"changed_fields": sorted(fields)},
+            workflow_id, WorkflowUpdatedEvent(changed_sections=sorted(sections))
         )
 
     async def _latest_event(
@@ -139,27 +136,23 @@ class WorkflowEventsService(BaseWorkspaceService):
 
     @require_scope("workflow:read")
     async def record_run_viewed(
-        self,
-        workflow_id: WorkflowID,
-        wf_exec_id: str,
-        *,
-        dedupe_window: timedelta = RUN_VIEW_EVENT_DEDUP_WINDOW,
+        self, workflow_id: WorkflowID, wf_exec_id: str
     ) -> WorkflowEvent | None:
-        """Record that the current user viewed a run, at most once per window.
+        """Add a ``run_viewed`` event to the session without committing.
 
         Returns:
             The new event, or ``None`` when the actor is not a user or the same
-            user already viewed this run within ``dedupe_window``.
+            user already viewed this run within the dedupe window.
         """
         if self.role.user_id is None:
             return None
-        cutoff = datetime.now(UTC) - dedupe_window
+        cutoff = datetime.now(UTC) - RUN_VIEW_EVENT_DEDUP_WINDOW
         statement = (
             select(WorkflowEvent.id)
             .where(
                 WorkflowEvent.workspace_id == self.workspace_id,
                 WorkflowEvent.workflow_id == WorkflowUUID.new(workflow_id),
-                WorkflowEvent.type == WorkflowEventType.RUN_VIEWED.value,
+                WorkflowEvent.type == WorkflowEventType.RUN_VIEWED,
                 WorkflowEvent.user_id == self.role.user_id,
                 WorkflowEvent.data["wf_exec_id"].astext == wf_exec_id,
                 WorkflowEvent.created_at >= cutoff,
@@ -168,16 +161,17 @@ class WorkflowEventsService(BaseWorkspaceService):
         )
         if (await self.session.execute(statement)).first() is not None:
             return None
-        event = self.add_event(
-            workflow_id, WorkflowEventType.RUN_VIEWED, {"wf_exec_id": wf_exec_id}
-        )
-        await self.session.commit()
-        return event
+        return self.add_event(workflow_id, RunViewedEvent(wf_exec_id=wf_exec_id))
 
     async def list_events(
         self, workflow_id: WorkflowID, *, since: datetime
-    ) -> Sequence[WorkflowEvent]:
-        """List stored events for a workflow since ``since``, newest first."""
+    ) -> tuple[Sequence[WorkflowEvent], bool]:
+        """List a workflow's newest stored events since ``since``.
+
+        Returns:
+            Up to ``MAX_ACTIVITY_EVENTS`` events, newest first, and whether
+            older events in the window were left out.
+        """
         statement = (
             select(WorkflowEvent)
             .where(
@@ -188,6 +182,7 @@ class WorkflowEventsService(BaseWorkspaceService):
             .order_by(
                 WorkflowEvent.created_at.desc(), WorkflowEvent.surrogate_id.desc()
             )
+            .limit(MAX_ACTIVITY_EVENTS + 1)
         )
-        result = await self.session.execute(statement)
-        return result.scalars().all()
+        events = (await self.session.execute(statement)).scalars().all()
+        return events[:MAX_ACTIVITY_EVENTS], len(events) > MAX_ACTIVITY_EVENTS

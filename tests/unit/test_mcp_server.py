@@ -1452,27 +1452,17 @@ async def test_list_workflow_activity_returns_service_activity(monkeypatch):
     async def _resolve(_workspace_id):
         return uuid.uuid4(), SimpleNamespace()
 
-    class _WorkflowService:
-        session = SimpleNamespace()
-
-        async def workflow_exists(self, _wf_id):
-            return True
-
     class _ActivityService:
-        def __init__(self, _session, *, role):
-            self.role = role
-
         async def get_activity(self, workflow_id):
             assert workflow_id == wf_id
             return activity
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
-        mcp_server.WorkflowsManagementService,
+        mcp_server.WorkflowActivityService,
         "with_session",
-        lambda role: _AsyncContext(_WorkflowService()),
+        lambda role: _AsyncContext(_ActivityService()),
     )
-    monkeypatch.setattr(mcp_server, "WorkflowActivityService", _ActivityService)
 
     result = _payload(
         await _tool(mcp_server.list_workflow_activity)(

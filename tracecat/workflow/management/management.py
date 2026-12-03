@@ -101,7 +101,11 @@ from tracecat.workflow.actions.schemas import (
     validate_control_flows,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
-from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
+from tracecat.workflow.events.enums import WorkflowUpdateSection
+from tracecat.workflow.events.schemas import (
+    WorkflowCreatedEvent,
+    WorkflowPublishedEvent,
+)
 from tracecat.workflow.events.service import (
     WorkflowEventsService,
     changed_workflow_fields,
@@ -180,7 +184,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self, workflow_id: WorkflowID, params: WorkflowUpdate
     ) -> AuditEventDetails:
         return AuditEventDetails(
-            data={"changed_fields": workflow_update_sections(params.model_fields_set)}
+            data={"changed_fields": sorted(params.model_fields_set)}
         )
 
     @staticmethod
@@ -690,7 +694,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self.session.add(workflow)
         await WorkflowEventsService(
             self.session, role=self.role
-        ).record_workflow_updated(workflow_uuid, changed)
+        ).record_workflow_updated(workflow_uuid, workflow_update_sections(changed))
         await self.session.commit()
         await self.session.refresh(workflow)
         return workflow
@@ -872,7 +876,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self.session.add(case_trigger)
         workflow.case_trigger = case_trigger
         WorkflowEventsService(self.session, role=self.role).add_event(
-            workflow.id, WorkflowEventType.WORKFLOW_CREATED
+            workflow.id, WorkflowCreatedEvent()
         )
 
         await self.session.commit()
@@ -1042,9 +1046,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         self.session.add(workflow)
         self.session.add(defn)
         WorkflowEventsService(self.session, role=self.role).add_event(
-            workflow.id,
-            WorkflowEventType.WORKFLOW_PUBLISHED,
-            {"version": defn.version},
+            workflow.id, WorkflowPublishedEvent(version=defn.version)
         )
         await self.session.commit()
         await self.session.refresh(workflow)
@@ -1768,7 +1770,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         await self.create_actions_from_dsl(dsl, workflow.id, action_positions)
 
         WorkflowEventsService(self.session, role=self.role).add_event(
-            workflow.id, WorkflowEventType.WORKFLOW_CREATED
+            workflow.id, WorkflowCreatedEvent()
         )
         # Commit the transaction
         if commit:

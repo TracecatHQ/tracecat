@@ -1355,8 +1355,6 @@ import type {
   WorkflowExecutionsCreateDraftWorkflowExecutionResponse,
   WorkflowExecutionsCreateWorkflowExecutionData,
   WorkflowExecutionsCreateWorkflowExecutionResponse,
-  WorkflowExecutionsCreateWorkflowExecutionViewData,
-  WorkflowExecutionsCreateWorkflowExecutionViewResponse,
   WorkflowExecutionsGetWorkflowExecutionByWorkflowIdData,
   WorkflowExecutionsGetWorkflowExecutionByWorkflowIdResponse,
   WorkflowExecutionsGetWorkflowExecutionCollectionPageData,
@@ -20090,6 +20088,7 @@ export const workflowExecutionsGetWorkflowExecution = (
  * @param data.workspaceId
  * @param data.executionId
  * @param data.runId Temporal run ID of the attempt to read after a reset. When omitted, reads the latest run of the execution.
+ * @param data.trackView Record that the current user viewed this run.
  * @returns WorkflowExecutionReadCompact_Any_Union_AgentOutput__Any__Any_ Successful Response
  * @throws ApiError
  */
@@ -20105,33 +20104,7 @@ export const workflowExecutionsGetWorkflowExecutionCompact = (
     },
     query: {
       run_id: data.runId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Create Workflow Execution View
- * Record that the current user viewed a workflow execution.
- *
- * Repeat views by the same user within a few minutes are not recorded again.
- * @param data The data for the request.
- * @param data.workspaceId
- * @param data.executionId
- * @returns void Successful Response
- * @throws ApiError
- */
-export const workflowExecutionsCreateWorkflowExecutionView = (
-  data: WorkflowExecutionsCreateWorkflowExecutionViewData
-): CancelablePromise<WorkflowExecutionsCreateWorkflowExecutionViewResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/workflow-executions/{execution_id}/views",
-    path: {
-      workspace_id: data.workspaceId,
-      execution_id: data.executionId,
+      track_view: data.trackView,
     },
     errors: {
       422: "Validation Error",
