@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
 from tracecat.case_types.schemas import (
+    MAX_FIELDS,
     CaseTypeCreate,
     CaseTypeDefinition,
     CaseTypePreviewCreate,
@@ -19,26 +20,36 @@ from tracecat.case_types.service import (
     read_case_task_run_texts,
     read_case_tasks,
     record_case_task_run,
+    render_case_task_run_text,
 )
 from tracecat.case_types.store import read_case_type_ref
-from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus, CaseTaskStatus
+from tracecat.cases.enums import (
+    CaseEventType,
+    CaseFieldReadType,
+    CasePriority,
+    CaseSeverity,
+    CaseStatus,
+    CaseTaskStatus,
+)
 from tracecat.cases.rows.schemas import CaseTableRowInsertCreate
 from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.schemas import (
     CaseCreate,
     CaseFieldCreate,
+    CaseFieldReadMinimal,
     CaseFieldUpdate,
     CaseTaskCreate,
     CaseTaskUpdate,
     CaseUpdate,
 )
 from tracecat.cases.service import CaseFieldsService, CasesService, CaseTasksService
-from tracecat.db.models import Case, CaseTask, ResponseAction
+from tracecat.db.models import Case, CaseEvent, CaseTask, ResponseAction, Workflow
 from tracecat.exceptions import (
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.schemas import ResponseActionCreate
@@ -51,6 +62,7 @@ from tracecat.tables.schemas import (
     TableUpdate,
 )
 from tracecat.tables.service import TablesService
+from tracecat.workflow.management.management import WorkflowsManagementService
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -521,9 +533,12 @@ async def test_task_run_keeps_the_text_it_started_with(
     case = await cases.create_case(_case_create("phishing", sender_domain="a.example"))
     task = (await tasks.list_tasks(case.id))[0]
 
-    await record_case_task_run(session, svc_role, task, "wf_1/exec_1")
+    # Rendered before the run starts, so the run's own update does not reach it
+    text = await render_case_task_run_text(session, svc_role, task)
     await cases.update_case(case, CaseUpdate(fields={"sender_domain": "b.example"}))
-    await record_case_task_run(session, svc_role, task, "wf_1/exec_2")
+    await record_case_task_run(session, task, "wf_1/exec_1", text)
+    text = await render_case_task_run_text(session, svc_role, task)
+    await record_case_task_run(session, task, "wf_1/exec_2", text)
 
     assert svc_role.workspace_id is not None
     texts = await read_case_task_run_texts(
@@ -546,3 +561,119 @@ async def test_case_type_delete_needs_no_cases(
     with pytest.raises(TracecatNotFoundError):
         await service.get_case_type("unused")
     assert await session.scalar(select(Case.id).limit(1)) is None
+
+
+async def test_case_type_tasks_record_created_events(
+    cases: CasesService, tasks: CaseTasksService, session: AsyncSession, phishing: None
+) -> None:
+    case = await cases.create_case(_case_create("phishing", sender_domain="a.example"))
+
+    events = (
+        await session.scalars(
+            select(CaseEvent).where(
+                CaseEvent.case_id == case.id,
+                CaseEvent.type == CaseEventType.TASK_CREATED,
+            )
+        )
+    ).all()
+    task_ids = {str(task.id) for task in await tasks.list_tasks(case.id)}
+    assert {event.data["task_id"] for event in events} == task_ids
+    # The event carries the title rendered from the case's fields
+    assert "Check reputation of a.example" in {e.data["title"] for e in events}
+
+
+async def test_closing_typed_parent_keeps_sub_case_requirements(
+    service: CaseTypesService,
+    cases: CasesService,
+    session: AsyncSession,
+    svc_role: Role,
+    workspace_resources: None,
+) -> None:
+    fields = CaseFieldsService(session=session, role=svc_role)
+    await fields.create_field(
+        CaseFieldCreate(name="root_cause", type=SqlType.TEXT, required_on_closure=True)
+    )
+    # The parent's type has no root_cause, so the parent may close without it
+    await service.create_case_type(
+        CaseTypeCreate(
+            name="plain",
+            title="Plain",
+            definition=CaseTypeDefinition(fields=["sender_domain"]),
+        )
+    )
+    parent = await cases.create_case(_case_create("plain"))
+    sub_case = await cases.create_case(
+        _case_create().model_copy(update={"parent_id": parent.id})
+    )
+
+    with pytest.raises(TracecatValidationError, match="root_cause"):
+        await cases.update_case(parent, CaseUpdate(status=CaseStatus.CLOSED))
+    await session.rollback()
+
+    await session.refresh(parent)
+    await session.refresh(sub_case)
+    assert sub_case.status == CaseStatus.NEW
+    await cases.update_case(sub_case, CaseUpdate(fields={"root_cause": "spam"}))
+    await cases.update_case(parent, CaseUpdate(status=CaseStatus.CLOSED))
+    await session.refresh(sub_case)
+    assert sub_case.status == CaseStatus.CLOSED
+
+
+async def test_default_type_lists_more_fields_than_a_type_may_hold(
+    service: CaseTypesService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = [f"field_{index}" for index in range(MAX_FIELDS + 1)]
+
+    async def list_fields() -> list[CaseFieldReadMinimal]:
+        return [
+            CaseFieldReadMinimal(
+                id=name,
+                display_name=name,
+                type=CaseFieldReadType.TEXT,
+                description="",
+                nullable=True,
+                default=None,
+                reserved=False,
+            )
+            for name in names
+        ]
+
+    monkeypatch.setattr(service, "_field_definitions", list_fields)
+
+    default = await service.get_case_type("default")
+
+    assert default.definition.fields == names
+    # It still serializes, as the API, UDF and MCP responses do
+    assert len(default.model_dump(mode="json")["definition"]["fields"]) == len(names)
+
+
+async def test_workflow_delete_is_refused_while_a_case_type_runs_it(
+    service: CaseTypesService,
+    session: AsyncSession,
+    svc_role: Role,
+    workspace_resources: None,
+) -> None:
+    workflow = Workflow(
+        title="Isolate endpoint",
+        description="",
+        status="offline",
+        alias=None,
+        workspace_id=svc_role.workspace_id,
+    )
+    session.add(workflow)
+    await session.commit()
+    action = await ResponseActionsService(
+        session=session, role=svc_role
+    ).create_response_action(
+        ResponseActionCreate(workflow_id=WorkflowUUID.new(workflow.id))
+    )
+    await service.create_case_type(
+        CaseTypeCreate(
+            name="phishing", title="Phishing", definition=_definition(action.id)
+        )
+    )
+
+    with pytest.raises(TracecatConflictError, match="phishing"):
+        await WorkflowsManagementService(session, role=svc_role).delete_workflow(
+            WorkflowUUID.new(workflow.id)
+        )

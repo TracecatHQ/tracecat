@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from typing import cast as typing_cast
 
+import orjson
 import sqlalchemy as sa
 from asyncpg import UndefinedColumnError
 from pydantic import ValidationError
@@ -25,6 +26,7 @@ from tracecat.audit.types import AuditMetadata, AuditMetadataValue
 from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.authz.controls import get_missing_scopes, require_scope
+from tracecat.case_types.expressions import RenderValues, render
 from tracecat.case_types.references import (
     CaseTypeReferenceKind,
     ensure_not_referenced,
@@ -776,8 +778,11 @@ class CasesService(BaseWorkspaceService):
             # Generate the case ID without locking the workspace counter.
             await self.session.flush()
 
-            if pinned is not None:
+            type_tasks = (
                 await self._add_case_type_tasks(case, pinned)
+                if pinned is not None
+                else []
+            )
 
             await self.versions.create_initial_versions(
                 case_id=case.id,
@@ -794,6 +799,10 @@ class CasesService(BaseWorkspaceService):
                 case=case,
                 event=CreatedEvent(wf_exec_id=run_ctx.wf_exec_id if run_ctx else None),
             )
+            if pinned is not None and type_tasks:
+                await self._record_case_type_tasks_created(
+                    case, pinned, type_tasks, run_ctx.wf_exec_id if run_ctx else None
+                )
 
             for tag in resolved_tags:
                 await self.tags.link_tag(case, tag)
@@ -831,7 +840,9 @@ class CasesService(BaseWorkspaceService):
             await self.session.rollback()
             raise
 
-    async def _add_case_type_tasks(self, case: Case, pinned: PinnedCaseType) -> None:
+    async def _add_case_type_tasks(
+        self, case: Case, pinned: PinnedCaseType
+    ) -> list[CaseTask]:
         """Create the tasks of a new case's type, in the type's order.
 
         A task stores the type's raw title and description; reads render them
@@ -840,7 +851,7 @@ class CasesService(BaseWorkspaceService):
         """
         specs = pinned.definition.ordered_tasks()
         if not specs:
-            return
+            return []
         action_ids = pinned.definition.response_action_ids()
         actions: dict[uuid.UUID, ResponseAction] = {}
         if action_ids:
@@ -858,13 +869,14 @@ class CasesService(BaseWorkspaceService):
                 f"Case type '{pinned.case_type.name}' uses response actions "
                 f"that no longer exist: {', '.join(sorted(map(str, missing)))}"
             )
+        tasks: list[CaseTask] = []
         for position, spec in enumerate(specs):
             action = (
                 actions.get(spec.response_action)
                 if spec.response_action is not None
                 else None
             )
-            self.session.add(
+            tasks.append(
                 CaseTask(
                     workspace_id=self.workspace_id,
                     case_id=case.id,
@@ -877,6 +889,66 @@ class CasesService(BaseWorkspaceService):
                     position=position,
                 )
             )
+        self.session.add_all(tasks)
+        return tasks
+
+    async def _record_case_type_tasks_created(
+        self,
+        case: Case,
+        pinned: PinnedCaseType,
+        tasks: Sequence[CaseTask],
+        wf_exec_id: str | None,
+    ) -> None:
+        """Record a task created event for each task a case got from its type.
+
+        Same event as a task added by hand, so the activity feed and case
+        triggers see these tasks too. Called once the case's fields are saved:
+        the event carries the title as rendered from them.
+        """
+        await self.session.flush()
+        allowed = set(pinned.definition.fields)
+        field_values = await self.fields.get_fields(case) or {}
+        values = RenderValues(
+            fields={k: v for k, v in field_values.items() if k in allowed},
+            tables={},
+        )
+        await self.events.create_events(
+            [
+                (
+                    case,
+                    TaskCreatedEvent(
+                        task_id=task.id,
+                        title=render(task.title, values, markdown=False),
+                        wf_exec_id=wf_exec_id,
+                    ),
+                )
+                for task in tasks
+            ]
+        )
+
+    async def _missing_closure_fields(
+        self, case: Case, pending_fields: dict[str, Any] | None
+    ) -> list[str]:
+        """Return the required-on-closure fields of a case's type that are empty."""
+        field_schema = await self.fields.get_field_schema()
+        required_field_names = [
+            name
+            for name, meta in field_schema.items()
+            if meta.get("required_on_closure")
+        ]
+        if (allowed := await self.fields.allowed_field_names(case)) is not None:
+            required_field_names = [
+                name for name in required_field_names if name in allowed
+            ]
+        if not required_field_names:
+            return []
+        current_fields = await self.fields.get_fields(case) or {}
+        merged_fields = {**current_fields, **(pending_fields or {})}
+        return [
+            name
+            for name in required_field_names
+            if _is_field_value_empty(merged_fields.get(name))
+        ]
 
     async def _validate_closure_requirements(
         self,
@@ -900,27 +972,8 @@ class CasesService(BaseWorkspaceService):
         if not await self.has_entitlement(Entitlement.CASE_ADDONS):
             return
 
-        missing_fields: list[str] = []
+        missing_fields = await self._missing_closure_fields(case, pending_fields)
         missing_dropdowns: list[str] = []
-
-        # --- Custom fields ---
-        field_schema = await self.fields.get_field_schema()
-        required_field_names = [
-            name
-            for name, meta in field_schema.items()
-            if meta.get("required_on_closure")
-        ]
-        if (allowed := await self.fields.allowed_field_names(case)) is not None:
-            required_field_names = [
-                name for name in required_field_names if name in allowed
-            ]
-        if required_field_names:
-            current_fields = await self.fields.get_fields(case) or {}
-            merged_fields = {**current_fields, **(pending_fields or {})}
-            for name in required_field_names:
-                value = merged_fields.get(name)
-                if _is_field_value_empty(value):
-                    missing_fields.append(name)
 
         # --- Dropdown definitions ---
         stmt = select(CaseDropdownDefinition).where(
@@ -962,8 +1015,6 @@ class CasesService(BaseWorkspaceService):
                     missing_dropdowns.append(defn.name)
 
         if missing_fields or missing_dropdowns:
-            import orjson
-
             detail = orjson.dumps(
                 {
                     "code": "closure_requirements_not_met",
@@ -1254,6 +1305,22 @@ class CasesService(BaseWorkspaceService):
                     parent, sub_cases, wf_exec_id
                 )
             )
+            # The parent's check covers only its own type's fields. A sub-case
+            # of another type can require fields the parent could not supply.
+            for sub_case in sub_cases:
+                if sub_case.case_type_version_id == parent.case_type_version_id:
+                    continue
+                if missing := await self._missing_closure_fields(sub_case, None):
+                    raise TracecatValidationError(
+                        orjson.dumps(
+                            {
+                                "code": "closure_requirements_not_met",
+                                "case_id": str(sub_case.id),
+                                "missing_fields": missing,
+                                "missing_dropdowns": [],
+                            }
+                        ).decode()
+                    )
         for sub_case in sub_cases:
             old_status = sub_case.status
             sub_case.status = status

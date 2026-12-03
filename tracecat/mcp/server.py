@@ -156,6 +156,7 @@ from tracecat.case_types.service import (
     CaseTypesService,
     RenderedTask,
     record_case_task_run,
+    render_case_task_run_text,
     render_case_tasks,
 )
 from tracecat.case_types.store import read_case_type_ref
@@ -9364,6 +9365,7 @@ async def list_case_tasks(
     try:
         case_id = _coerce_uuid_arg(case_id, "case_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CaseTasksService.with_session(role=role) as svc:
             tasks = await svc.list_tasks(case_id)
             return await _case_task_payloads(svc.session, role, tasks)
@@ -9391,6 +9393,7 @@ async def get_case_task(
     try:
         task_id = _coerce_uuid_arg(task_id, "task_id")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "case:read")
         async with CaseTasksService.with_session(role=role) as svc:
             task = await svc.get_task(task_id)
             return (await _case_task_payloads(svc.session, role, [task]))[0]
@@ -9606,6 +9609,7 @@ async def run_case_task(
                 target = await ResponseActionsService(
                     svc.session, role=role
                 ).build_run_target(response_action)
+                run_text = await render_case_task_run_text(svc.session, role, task)
                 exec_service = await WorkflowExecutionsService.connect(role=role)
                 response = await exec_service.create_workflow_execution_wait_for_start(
                     dsl=target.dsl,
@@ -9619,7 +9623,7 @@ async def run_case_task(
                     correlation_id=build_case_task_correlation_id(task_id),
                 )
                 await record_case_task_run(
-                    svc.session, role, task, response["wf_exec_id"]
+                    svc.session, task, response["wf_exec_id"], run_text
                 )
                 return CaseTaskRunStartedResponse(
                     workflow_id=WorkflowUUID.new(response["wf_id"]),
@@ -9675,6 +9679,8 @@ async def run_case_task(
             dsl_input, merged if merged else None
         )
 
+        async with get_async_session_context_manager() as session:
+            run_text = await render_case_task_run_text(session, role, task)
         exec_service = await WorkflowExecutionsService.connect(role=role)
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl_input,
@@ -9684,7 +9690,7 @@ async def run_case_task(
             correlation_id=build_case_task_correlation_id(task_id),
         )
         async with get_async_session_context_manager() as session:
-            await record_case_task_run(session, role, task, response["wf_exec_id"])
+            await record_case_task_run(session, task, response["wf_exec_id"], run_text)
         response_workflow_id = WorkflowUUID.new(response["wf_id"])
         return CaseTaskRunStartedResponse(
             workflow_id=response_workflow_id,

@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.db.models import CaseType, CaseTypeVersion
+from tracecat.db.models import CaseType, CaseTypeVersion, ResponseAction
 from tracecat.exceptions import TracecatConflictError
 
 MAX_REFERENCED_BY = 20
@@ -106,3 +106,19 @@ async def response_action_case_types(
             )
         ).all()
     )
+
+
+async def workflow_case_types(
+    session: AsyncSession, workspace_id: uuid.UUID, workflow_id: uuid.UUID
+) -> list[str]:
+    """Names of the case types whose latest version runs a workflow's response action."""
+    action_ids = await session.scalars(
+        select(ResponseAction.id).where(
+            ResponseAction.workspace_id == workspace_id,
+            ResponseAction.workflow_id == workflow_id,
+        )
+    )
+    names: set[str] = set()
+    for action_id in action_ids.all():
+        names.update(await response_action_case_types(session, workspace_id, action_id))
+    return sorted(names)

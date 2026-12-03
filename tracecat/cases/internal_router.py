@@ -28,6 +28,7 @@ from tracecat.case_types.service import (
     read_case_task,
     read_case_tasks,
     record_case_task_run,
+    render_case_task_run_text,
 )
 from tracecat.case_types.store import read_case_type_ref
 from tracecat.cases.dependencies import (
@@ -1150,6 +1151,7 @@ async def _run_response_action(
 ) -> CaseTaskRunResponse:
     """Run a task's registry action as a one-step workflow run."""
     inputs = {**(task.default_trigger_values or {}), **(inputs or {})}
+    run_text = await render_case_task_run_text(session, role, task)
     try:
         target = await ResponseActionsService(session, role=role).build_run_target(
             response_action
@@ -1167,7 +1169,7 @@ async def _run_response_action(
         )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    await record_case_task_run(session, role, task, response["wf_exec_id"])
+    await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     return CaseTaskRunResponse(
         task_id=task.id,
         workflow_id=WorkflowUUID.new(response["wf_id"]).short(),
@@ -1242,6 +1244,7 @@ async def run_task(
             ) from e
 
     exec_service = await WorkflowExecutionsService.connect(role=role, session=session)
+    run_text = await render_case_task_run_text(session, role, task)
     try:
         response = await exec_service.create_workflow_execution_wait_for_start(
             dsl=dsl,
@@ -1258,7 +1261,7 @@ async def run_task(
         )
     except TracecatValidationError as e:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    await record_case_task_run(session, role, task, response["wf_exec_id"])
+    await record_case_task_run(session, task, response["wf_exec_id"], run_text)
     logger.info(
         "Case task workflow run started via internal API",
         task_id=task_id,

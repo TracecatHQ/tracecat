@@ -245,21 +245,33 @@ async def read_case_task(
     return (await read_case_tasks(session, role, [task]))[0]
 
 
-async def record_case_task_run(
-    session: AsyncSession, role: Role | None, task: CaseTask, wf_exec_id: str
-) -> None:
-    """Keep a case type task's rendered text for the run that just started.
+async def render_case_task_run_text(
+    session: AsyncSession, role: Role | None, task: CaseTask
+) -> RenderedTask | None:
+    """Render a case type task's text for a run that is about to start.
 
-    Does nothing for a task of a default-type case, whose text is not rendered.
+    Called before the run starts, so the run's own case updates cannot reach
+    the text kept for it. Returns None for a task of a default-type case.
+    """
+    if task.position is None:
+        return None
+    return (await render_case_tasks(session, role, [task])).get(task.id)
+
+
+async def record_case_task_run(
+    session: AsyncSession,
+    task: CaseTask,
+    wf_exec_id: str,
+    text: RenderedTask | None,
+) -> None:
+    """Keep the task text rendered for the run that just started.
+
     The run has already started, so a database failure here is logged and the
     run is left without its text rather than reported as a failed run.
     """
-    if task.position is None:
+    if text is None:
         return
     try:
-        text = (await render_case_tasks(session, role, [task])).get(task.id)
-        if text is None:
-            return
         session.add(
             CaseTaskRun(
                 workspace_id=task.workspace_id,
@@ -387,7 +399,10 @@ class CaseTypesService(BaseWorkspaceService):
             description="Every custom field, no predefined tasks.",
             version=DEFAULT_CASE_TYPE.version,
             latest_version=DEFAULT_CASE_TYPE.version,
-            definition=CaseTypeDefinition(fields=[field.id for field in fields]),
+            # Not an authored definition, so its size limits do not apply
+            definition=CaseTypeDefinition.model_construct(
+                fields=[field.id for field in fields]
+            ),
             eligible_fields=fields,
         )
 

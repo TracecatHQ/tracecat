@@ -12997,3 +12997,23 @@ async def test_lookup_table_rows_requires_table_read_scope(
             column="status",
             value="open",
         )
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+@pytest.mark.parametrize("tool_name", ["list_case_tasks", "get_case_task"])
+async def test_case_task_reads_need_case_read(
+    monkeypatch: pytest.MonkeyPatch, tool_name: str
+) -> None:
+    """Task text can hold case field and table values, so it needs case:read."""
+
+    def _deny(_role: Any, scope: str) -> None:
+        raise ScopeDeniedError(required_scopes=[scope], missing_scopes=[scope])
+
+    monkeypatch.setattr(mcp_server, "check_scopes", _deny)
+    arg = "case_id" if tool_name == "list_case_tasks" else "task_id"
+
+    with pytest.raises(ToolError, match="permission"):
+        await _tool(mcp_server.__dict__[tool_name])(
+            workspace_id=str(uuid.uuid4()), **{arg: str(uuid.uuid4())}
+        )
