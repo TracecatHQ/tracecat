@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests._route_utils import EffectiveRoute, iter_effective_api_routes
+from tracecat import config
 from tracecat.api.app import app as api_app
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import VIEWER_SCOPES
@@ -41,6 +42,7 @@ def test_the_api_serves_the_trigger_routes() -> None:
     assert served == {
         ("GET", sources),
         ("POST", sources),
+        ("GET", f"{sources}/managed-sns"),
         ("GET", f"{sources}/{{source_id}}"),
         ("PATCH", f"{sources}/{{source_id}}"),
         ("DELETE", f"{sources}/{{source_id}}"),
@@ -192,6 +194,29 @@ async def test_event_source_api_saves_and_shows_the_bucket_pin(
     assert saved[0].config.bucket == "uploads-bucket"
     assert refused.status_code == 422
     assert len(saved) == 1
+
+
+@pytest.mark.anyio
+async def test_managed_sns_settings_route_reports_the_deployment_settings(
+    client: TestClient, test_admin_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The route answers before the `{source_id}` route can claim its path."""
+    monkeypatch.setattr(config, "TRACECAT__MANAGED_SNS_ENABLED", True)
+    monkeypatch.setattr(
+        config, "TRACECAT__MANAGED_SNS_ALLOWED_REGIONS", ("us-east-1", "eu-west-1")
+    )
+    path = f"/workspaces/{test_admin_role.workspace_id}/event-sources/managed-sns"
+
+    with patch(
+        "tracecat.tiers.access.is_org_entitled", new=AsyncMock(return_value=True)
+    ):
+        response = client.get(path)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "enabled": True,
+        "allowed_regions": ["us-east-1", "eu-west-1"],
+    }
 
 
 @pytest.mark.anyio

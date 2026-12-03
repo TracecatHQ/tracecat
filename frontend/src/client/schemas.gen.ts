@@ -30136,6 +30136,31 @@ export const $ManagedRolloutStatus = {
   description: "Lifecycle of one rollout record for one target workspace.",
 } as const
 
+export const $ManagedSnsSettingsRead = {
+  properties: {
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+      description: "Whether `aws_sns_managed` sources can be created here.",
+    },
+    allowed_regions: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Allowed Regions",
+      description:
+        "AWS regions a managed source's bucket may be in. Empty when none are enabled.",
+      examples: [["us-east-1"]],
+    },
+  },
+  type: "object",
+  required: ["enabled", "allowed_regions"],
+  title: "ManagedSnsSettingsRead",
+  description:
+    "Whether this deployment can create managed SNS sources, and where.",
+} as const
+
 export const $ManagedSourceRead = {
   properties: {
     workspace_id: {

@@ -9387,6 +9387,20 @@ export type ManagedRolloutStatus =
   | "stale"
 
 /**
+ * Whether this deployment can create managed SNS sources, and where.
+ */
+export type ManagedSnsSettingsRead = {
+  /**
+   * Whether `aws_sns_managed` sources can be created here.
+   */
+  enabled: boolean
+  /**
+   * AWS regions a managed source's bucket may be in. Empty when none are enabled.
+   */
+  allowed_regions: Array<string>
+}
+
+/**
  * The workspace managed resources are published from, and its Git binding.
  */
 export type ManagedSourceRead = {
@@ -22513,6 +22527,12 @@ export type TriggersCreateEventSourceData = {
 
 export type TriggersCreateEventSourceResponse = EventSourceRead
 
+export type TriggersGetManagedSnsSettingsData = {
+  workspaceId: string
+}
+
+export type TriggersGetManagedSnsSettingsResponse = ManagedSnsSettingsRead
+
 export type TriggersGetEventSourceData = {
   sourceId: string
   workspaceId: string
@@ -32790,6 +32810,21 @@ export type $OpenApiTs = {
          * See detail.code
          */
         409: unknown
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/event-sources/managed-sns": {
+    get: {
+      req: TriggersGetManagedSnsSettingsData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ManagedSnsSettingsRead
         /**
          * Validation Error
          */

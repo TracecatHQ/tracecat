@@ -151,7 +151,7 @@ With the Deny off, every workspace user can assume any role in that account whos
 
 ## Managed SNS topics (operator setup)
 
-When `managed_sns_enabled = true`, this Terraform configuration wires the environment variables and scoped IAM policy for platform-owned SNS topics, and the background worker provisions, reconciles, and tears down `aws_sns_managed` event sources created through the API (UI and MCP support follow in the next release).
+When `managed_sns_enabled = true`, this Terraform configuration wires the environment variables and scoped IAM policy for platform-owned SNS topics, and the background worker provisions, reconciles, and tears down `aws_sns_managed` event sources created in the UI, the API or the MCP server.
 
 Leave `managed_sns_enabled` set to `false` (the default) unless you are enabling managed SNS. With the switch off, Terraform adds no managed SNS resources or environment variables. Bring-your-own-topic [object storage triggers](/automations/triggers/object-storage) need none of these variables, and customer-owned topics must not use the managed prefix.
 

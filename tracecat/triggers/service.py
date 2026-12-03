@@ -85,6 +85,7 @@ from tracecat.triggers.schemas import (
     EventSourceRead,
     EventSourceUpdate,
     LockedTriggerCount,
+    ManagedSnsSettingsRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
@@ -231,6 +232,14 @@ def _stored_source_config(config: EventSourceConfig) -> dict[str, Any]:
     """The ``event_source.config`` JSON: unset optional fields are left out,
     so a source without a pin stores what it did before pins existed."""
     return config.model_dump(mode="json", exclude={"kind"}, exclude_none=True)
+
+
+def managed_sns_settings() -> ManagedSnsSettingsRead:
+    """Whether this deployment can create managed SNS sources, and where."""
+    return ManagedSnsSettingsRead(
+        enabled=config.TRACECAT__MANAGED_SNS_ENABLED,
+        allowed_regions=list(config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS),
+    )
 
 
 def read_event_source(source: EventSource, role: Role) -> EventSourceRead:

@@ -9,6 +9,7 @@ import {
   triggersCreateTriggerBinding,
   triggersDeleteEventSource,
   triggersGetEventSource,
+  triggersGetManagedSnsSettings,
   triggersGetTrigger,
   triggersGetWebhook,
   triggersListEventSources,
@@ -45,6 +46,11 @@ jest.mock("@/client", () => ({
   triggersCreateTriggerBinding: jest.fn(),
   triggersDeleteEventSource: jest.fn(),
   triggersGetEventSource: jest.fn(),
+  // Managed SNS is off unless a test turns it on.
+  triggersGetManagedSnsSettings: jest.fn(async () => ({
+    enabled: false,
+    allowed_regions: [],
+  })),
   triggersGetTrigger: jest.fn(),
   triggersGetWebhook: jest.fn(),
   triggersListEventSources: jest.fn(),
@@ -119,6 +125,25 @@ const SOURCE = {
   endpoint_url: "https://tracecat.example.com/api/ingest/sns/token",
   created_at: "2026-11-27T00:00:00Z",
   updated_at: "2026-11-27T00:00:00Z",
+} satisfies EventSourceRead
+
+const MANAGED_TOPIC_ARN =
+  "arn:aws:sns:us-east-1:987654321098:tracecat-ingest-0123456789abcdef"
+
+const MANAGED_SOURCE = {
+  ...SOURCE,
+  id: "source-2",
+  kind: "aws_sns_managed",
+  name: "Managed uploads",
+  config: {
+    kind: "aws_sns_managed",
+    bucket: "uploads-bucket",
+    aws_account_id: "123456789012",
+    region: "us-east-1",
+    topic_arn: MANAGED_TOPIC_ARN,
+  },
+  subscription_status: "confirmed",
+  endpoint_url: null,
 } satisfies EventSourceRead
 
 const TRIGGER: TriggerRead = {
@@ -1251,7 +1276,7 @@ describe("event source providers", () => {
   it("offers Amazon S3 via SNS, and names an unknown kind by its raw name", () => {
     expect(
       EVENT_SOURCE_PROVIDER_LIST.map((provider) => provider.label)
-    ).toEqual(["Amazon S3 (via SNS)"])
+    ).toEqual(["Amazon S3 (via SNS)", "Amazon S3 (Tracecat-managed SNS topic)"])
     expect(getEventSourceProvider("aws_sns")?.sender).toBe("SNS")
     expect(describeEventSource(SOURCE)).toBe(SOURCE.config.topic_arn)
     // A kind from a newer API, and a name that would hit the prototype.
@@ -1283,6 +1308,226 @@ describe("event source providers", () => {
       topic_arn: SOURCE.config.topic_arn,
       bucket: "arn:aws:s3:::uploads-bucket",
     })
+  })
+})
+
+describe("managed SNS provider", () => {
+  it("checks the bucket, account ID and region before creating a source", () => {
+    const managed = getEventSourceProvider("aws_sns_managed")
+    expect(managed).toBeDefined()
+    const draft = {
+      bucket: " uploads-bucket ",
+      awsAccountId: "123456789012",
+      region: "us-east-1",
+    }
+    expect(managed?.buildConfig({ ...draft, bucket: " " })).toBe(
+      "Enter the S3 bucket."
+    )
+    expect(managed?.buildConfig({ ...draft, awsAccountId: "1234" })).toBe(
+      "Enter the 12-digit AWS account ID that owns the bucket."
+    )
+    expect(managed?.buildConfig({ ...draft, region: "" })).toBe(
+      "Choose the bucket's AWS region."
+    )
+    expect(managed?.buildConfig(draft)).toEqual({
+      kind: "aws_sns_managed",
+      bucket: "uploads-bucket",
+      aws_account_id: "123456789012",
+      region: "us-east-1",
+    })
+    expect(managed?.sender).toBeNull()
+    expect(describeEventSource(MANAGED_SOURCE)).toBe(
+      "uploads-bucket · us-east-1"
+    )
+  })
+
+  it("hides the managed provider when the deployment has it off", async () => {
+    const user = userEvent.setup()
+    jest
+      .mocked(triggersListEventSources)
+      .mockResolvedValue({ items: [], has_more: false })
+
+    renderWithClient(<CreateTriggerDialog open onOpenChange={jest.fn()} />)
+
+    await user.click(screen.getByRole("button", { name: /Object storage/ }))
+    await waitFor(() =>
+      expect(triggersGetManagedSnsSettings).toHaveBeenCalled()
+    )
+    await user.click(await screen.findByRole("combobox", { name: "Provider" }))
+
+    expect(
+      await screen.findByRole("option", { name: "Amazon S3 (via SNS)" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("option", {
+        name: "Amazon S3 (Tracecat-managed SNS topic)",
+      })
+    ).not.toBeInTheDocument()
+  })
+
+  it("creates a managed source in an allowed region, then the trigger", async () => {
+    const user = userEvent.setup()
+    jest.mocked(triggersGetManagedSnsSettings).mockResolvedValueOnce({
+      enabled: true,
+      allowed_regions: ["us-east-1", "eu-west-1"],
+    })
+    jest
+      .mocked(triggersListEventSources)
+      .mockResolvedValue({ items: [], has_more: false })
+    jest.mocked(triggersCreateEventSource).mockResolvedValue({
+      ...MANAGED_SOURCE,
+      provisioning_status: "pending",
+    })
+    jest.mocked(triggersCreateTrigger).mockResolvedValue(TRIGGER)
+
+    renderWithClient(<CreateTriggerDialog open onOpenChange={jest.fn()} />)
+
+    await user.click(screen.getByRole("button", { name: /Object storage/ }))
+    await user.type(screen.getByLabelText("Name"), "New uploads")
+    await user.click(await screen.findByRole("combobox", { name: "Provider" }))
+    await user.click(
+      await screen.findByRole("option", {
+        name: "Amazon S3 (Tracecat-managed SNS topic)",
+      })
+    )
+    await user.type(screen.getByLabelText("Event source name"), "Uploads")
+    await user.type(screen.getByLabelText("S3 bucket"), "uploads-bucket")
+    await user.type(screen.getByLabelText("AWS account ID"), "123456789012")
+    await user.click(screen.getByRole("combobox", { name: "AWS region" }))
+    await user.click(await screen.findByRole("option", { name: "eu-west-1" }))
+    await user.click(screen.getByRole("button", { name: "Create trigger" }))
+
+    await waitFor(() => expect(triggersCreateTrigger).toHaveBeenCalled())
+    expect(triggersCreateEventSource).toHaveBeenCalledWith({
+      workspaceId: "workspace-1",
+      requestBody: {
+        name: "Uploads",
+        config: {
+          kind: "aws_sns_managed",
+          bucket: "uploads-bucket",
+          aws_account_id: "123456789012",
+          region: "eu-west-1",
+        },
+        status: "online",
+      },
+    })
+  })
+})
+
+describe("EventSourcePanel for a managed SNS source", () => {
+  it("shows the topic ARN and the one bucket step, with no endpoint URL", async () => {
+    jest.mocked(triggersGetEventSource).mockResolvedValue(MANAGED_SOURCE)
+
+    renderWithClient(
+      <EventSourcePanel
+        workspaceId="workspace-1"
+        sourceId={MANAGED_SOURCE.id}
+      />
+    )
+
+    expect(await screen.findByText(MANAGED_TOPIC_ARN)).toBeInTheDocument()
+    expect(screen.queryByText("Endpoint URL")).not.toBeInTheDocument()
+    expect(screen.getByText(/done by the bucket's owner/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /aws s3api put-bucket-notification-configuration --bucket 'uploads-bucket'/
+      )
+    ).toHaveTextContent(MANAGED_TOPIC_ARN)
+    expect(screen.getByText(/ignores the bucket's uploads/)).toBeInTheDocument()
+    expect(screen.getByLabelText("AWS region")).toBeDisabled()
+  })
+
+  it("waits for the topic while provisioning is pending", async () => {
+    jest.mocked(triggersGetEventSource).mockResolvedValue({
+      ...MANAGED_SOURCE,
+      config: { ...MANAGED_SOURCE.config, topic_arn: null },
+      provisioning_status: "pending",
+      subscription_status: "pending",
+    })
+
+    renderWithClient(
+      <EventSourcePanel
+        workspaceId="workspace-1"
+        sourceId={MANAGED_SOURCE.id}
+      />
+    )
+
+    expect(
+      await screen.findByText(/Tracecat is creating the topic/)
+    ).toBeInTheDocument()
+    expect(screen.getByText("Provisioning pending")).toBeInTheDocument()
+    expect(screen.queryByText(/Connect the bucket/)).not.toBeInTheDocument()
+  })
+
+  it("saves a new account ID with the same region, and retries a failed source", async () => {
+    const user = userEvent.setup()
+    jest.mocked(triggersGetEventSource).mockResolvedValue({
+      ...MANAGED_SOURCE,
+      provisioning_status: "failed",
+      provisioning_error: "Access denied",
+    })
+    jest.mocked(triggersUpdateEventSource).mockResolvedValue(MANAGED_SOURCE)
+
+    renderWithClient(
+      <EventSourcePanel
+        workspaceId="workspace-1"
+        sourceId={MANAGED_SOURCE.id}
+      />
+    )
+
+    await user.click(await screen.findByRole("button", { name: "Retry" }))
+    await waitFor(() =>
+      expect(triggersUpdateEventSource).toHaveBeenCalledWith({
+        workspaceId: "workspace-1",
+        sourceId: MANAGED_SOURCE.id,
+        requestBody: {
+          config: {
+            kind: "aws_sns_managed",
+            bucket: "uploads-bucket",
+            aws_account_id: "123456789012",
+            region: "us-east-1",
+          },
+        },
+      })
+    )
+
+    const account = screen.getByLabelText("AWS account ID")
+    await user.clear(account)
+    await user.type(account, "210987654321")
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() =>
+      expect(triggersUpdateEventSource).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          requestBody: {
+            config: expect.objectContaining({
+              aws_account_id: "210987654321",
+              region: "us-east-1",
+            }),
+          },
+        })
+      )
+    )
+  })
+
+  it("says deleting removes the topic", async () => {
+    const user = userEvent.setup()
+    jest.mocked(triggersGetEventSource).mockResolvedValue(MANAGED_SOURCE)
+
+    renderWithClient(
+      <EventSourcePanel
+        workspaceId="workspace-1"
+        sourceId={MANAGED_SOURCE.id}
+      />
+    )
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: `Delete ${MANAGED_SOURCE.name}`,
+      })
+    )
+    expect(
+      await screen.findByText(/also deletes the source's SNS topic/)
+    ).toBeInTheDocument()
   })
 })
 

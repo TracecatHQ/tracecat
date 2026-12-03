@@ -4,6 +4,7 @@ import {
   type EventSourceCreate,
   type EventSourceRead,
   type EventSourceUpdate,
+  type ManagedSnsSettingsRead,
   type TriggerBindingCreate,
   type TriggerBindingRead,
   type TriggerBindingUpdate,
@@ -20,6 +21,7 @@ import {
   triggersDeleteTrigger,
   triggersDeleteTriggerBinding,
   triggersGetEventSource,
+  triggersGetManagedSnsSettings,
   triggersGetTrigger,
   triggersListEventSources,
   triggersListTriggers,
@@ -245,7 +247,14 @@ export function useEventSources(
   return { sources: data ?? [], isLoading, error }
 }
 
-/** Reads one event source, with its endpoint URL and subscription state. */
+// How often an open source is read again while Tracecat provisions it.
+const PROVISIONING_POLL_MS = 5_000
+
+/**
+ * Reads one event source, with its endpoint URL and subscription state.
+ * Reads it again every few seconds while its provisioning is pending, so a
+ * managed source's topic ARN shows up once the topic exists.
+ */
 export function useEventSource(
   workspaceId: string,
   sourceId: string | undefined,
@@ -256,6 +265,27 @@ export function useEventSource(
     queryFn: async () =>
       await triggersGetEventSource({ workspaceId, sourceId: sourceId ?? "" }),
     enabled: enabled && Boolean(workspaceId && sourceId),
+    refetchInterval: (query) =>
+      query.state.data?.provisioning_status === "pending"
+        ? PROVISIONING_POLL_MS
+        : false,
+    retry: retryHandler,
+  })
+}
+
+/**
+ * Whether this deployment can create managed SNS sources, and in which
+ * regions. Rarely changes, so it is read once per session.
+ */
+export function useManagedSnsSettings(
+  workspaceId: string,
+  { enabled = true }: { enabled?: boolean } = {}
+) {
+  return useQuery<ManagedSnsSettingsRead, TracecatApiError>({
+    queryKey: [...eventSourcesQueryKey(workspaceId), "managed-sns-settings"],
+    queryFn: async () => await triggersGetManagedSnsSettings({ workspaceId }),
+    enabled: enabled && Boolean(workspaceId),
+    staleTime: Number.POSITIVE_INFINITY,
     retry: retryHandler,
   })
 }
