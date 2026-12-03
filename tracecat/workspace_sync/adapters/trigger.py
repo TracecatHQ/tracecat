@@ -32,6 +32,7 @@ from tracecat.pagination import PageParams
 from tracecat.sync import PullDiagnostic
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind, TriggerTargetType
+from tracecat.triggers.handlers import get_handler
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     TableTriggerConfig,
@@ -102,9 +103,20 @@ class TriggerAdapter(FlatManifestAdapter):
     async def project(
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
-        """Project every table trigger the caller can read into specs."""
+        """Project every table trigger into specs.
+
+        Raises:
+            ScopeDeniedError: Without each synced kind's read scope. The
+                service leaves out triggers the caller cannot read, and a
+                push would delete their files.
+            TracecatValidationError: If a trigger's filter no longer fits its
+                table, which a pull would refuse.
+        """
         if workspace_service.is_managed_rollout:
             return ResourceProjection(specs={}, resources=[])
+        for kind in _SYNCED_KINDS:
+            if (scope := get_handler(kind).read_scope) is not None:
+                check_scopes(workspace_service.role, scope)
         triggers = await _list_triggers(_service(workspace_service))
         if not triggers:
             return ResourceProjection(specs={}, resources=[])
@@ -115,6 +127,12 @@ class TriggerAdapter(FlatManifestAdapter):
         resources: list[ProjectedResource] = []
         for trigger in triggers:
             config = cast(TableTriggerConfigRead, trigger.config)
+            if config.filter_error is not None:
+                raise TracecatValidationError(
+                    f"Trigger {trigger.name!r} has a filter that no longer fits "
+                    f"table {config.table_name!r} ({config.filter_error}). "
+                    "Fix its filter before pushing."
+                )
             source_id = mapped.get(trigger.id) or str(trigger.id)
             specs[source_id] = TriggerResourceSpec(
                 id=source_id,
@@ -187,7 +205,7 @@ class TriggerAdapter(FlatManifestAdapter):
                 )
             for binding in trigger.bindings:
                 if not _target_in_commit(spec, binding):
-                    warnings.append(_skipped_binding(path, trigger, binding))
+                    warnings.append(_skipped_binding(path, source_id, trigger, binding))
         return TriggerReferenceCheck(errors=errors, warnings=warnings)
 
     async def import_specs(
@@ -379,13 +397,11 @@ async def _reconcile_bindings(
     spec: TriggerResourceSpec,
     commit: WorkspaceSpec,
 ) -> None:
-    """Make the trigger's bindings match the file, skipping missing targets.
+    """Make the trigger's bindings exactly the file's targets in the commit.
 
-    A binding whose target is not in the commit is never created, but an
-    existing binding to that target is left as it is: a pull adds and
-    updates, it does not disarm what the commit cannot describe. A binding
-    the file no longer lists is deleted, which needs ``trigger:delete`` as on
-    the route.
+    A binding whose target is not in the commit is skipped, and any other
+    binding is deleted, which needs ``trigger:delete`` as on the route. The
+    outcome depends on the commit alone, so the preview can state it.
     """
     by_target = {
         (TriggerTargetType(binding.target_type), binding.target_id): binding
@@ -395,8 +411,6 @@ async def _reconcile_bindings(
     for binding in spec.bindings:
         target = await _local_target(workspace_service, commit, binding)
         if target is None:
-            if kept := await _existing_target(workspace_service, binding):
-                wanted.add(kept)
             continue
         wanted.add(target)
         target_type, target_id = target
@@ -451,7 +465,10 @@ def _binding_target(
 
 
 def _skipped_binding(
-    path: str, trigger: TriggerResourceSpec, binding: TriggerBindingSpec
+    path: str,
+    source_id: str,
+    trigger: TriggerResourceSpec,
+    binding: TriggerBindingSpec,
 ) -> PullDiagnostic:
     target_type, target = binding.target_key()
     noun = "workflow" if target_type == "workflow" else "agent"
@@ -461,11 +478,13 @@ def _skipped_binding(
         error_type="dependency",
         message=(
             f"Trigger {trigger.name!r} names {noun} {target!r}, which is not in "
-            "this commit. The pull adds no binding to it and leaves an existing "
-            "one as it is; push the target with the trigger to bind it."
+            "this commit. After the pull the trigger does not start it: no "
+            "binding is created, and an existing one is removed. Push the "
+            "target with the trigger to keep it."
         ),
         details={
             "code": "trigger_binding_target_not_found",
+            "trigger": source_id,
             "target_type": target_type,
             "target": target,
         },
@@ -504,37 +523,6 @@ async def _local_target(
         if preset_id is None:
             return None
         return (TriggerTargetType.AGENT, preset_id)
-    return None
-
-
-async def _existing_target(
-    workspace_service: SyncMappingService, binding: TriggerBindingSpec
-) -> tuple[TriggerTargetType, uuid.UUID] | None:
-    """Resolve a target outside the commit, only to keep a binding it has.
-
-    Never used to create a binding. A workflow resolves through its mapping
-    or its own short id, an agent through its slug, in this workspace only.
-    """
-    session = workspace_service.session
-    workspace_id = workspace_service.workspace_id
-    if binding.workflow is not None:
-        candidate = await _WORKFLOWS.local_id_for_source_id(
-            workspace_service, binding.workflow
-        )
-        if candidate is None:
-            try:
-                candidate = WorkflowUUID.new(binding.workflow)
-            except ValueError:
-                return None
-        found = await session.scalar(
-            select(Workflow.id).where(
-                Workflow.workspace_id == workspace_id, Workflow.id == candidate
-            )
-        )
-        return (TriggerTargetType.WORKFLOW, found) if found else None
-    if binding.agent is not None:
-        preset_id = await _local_preset_id(workspace_service, binding.agent)
-        return (TriggerTargetType.AGENT, preset_id) if preset_id else None
     return None
 
 

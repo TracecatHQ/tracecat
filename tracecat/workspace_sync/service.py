@@ -986,7 +986,8 @@ class WorkspaceSyncService(SyncMappingService):
                 library_skill_installs=prepared.library_skill_installs,
             )
             return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
-        changed_count = len(first_diff_per_resource(resource_diffs))
+        changed = first_diff_per_resource(resource_diffs)
+        changed_count = len(changed)
         preview = PullResult(
             success=True,
             commit_sha=snapshot.commit_sha,
@@ -1005,7 +1006,17 @@ class WorkspaceSyncService(SyncMappingService):
             secret_store_mapping_requirements=prepared.secret_store_mapping_requirements,
             library_skill_installs=prepared.library_skill_installs,
             skipped_managed=skipped_managed,
-            warnings=prepared.warnings,
+            # The apply writes only changed resources: a skipped binding on an
+            # unchanged trigger changes nothing, so it is not listed.
+            warnings=[
+                warning
+                for warning in prepared.warnings
+                if (
+                    SyncResourceType.TRIGGER.value,
+                    warning.details.get("trigger"),
+                )
+                in changed
+            ],
         )
         return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
 

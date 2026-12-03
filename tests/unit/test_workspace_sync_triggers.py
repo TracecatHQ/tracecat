@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -26,7 +26,11 @@ from tracecat.db.models import (
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionStatement
-from tracecat.exceptions import EntitlementRequired, TracecatValidationError
+from tracecat.exceptions import (
+    EntitlementRequired,
+    ScopeDeniedError,
+    TracecatValidationError,
+)
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.rollout import (
     _without_triggers,  # pyright: ignore[reportPrivateUsage]
@@ -828,10 +832,10 @@ async def test_pull_of_only_changed_resources_keeps_unchanged_targets(
     assert {b.id for b in await _bindings(session, pulled.id)} == before
 
 
-async def test_pull_keeps_a_binding_whose_target_left_the_commit(
+async def test_pull_removes_a_binding_whose_target_left_the_commit(
     session: AsyncSession, svc_role: Role
 ) -> None:
-    """A pull never creates a binding outside the commit, nor removes one."""
+    """A trigger's bindings after a pull are its file's targets in the commit."""
     table = await _table(session, svc_role)
     workflow = await _workflow(session, svc_role, "Enrich alert")
     trigger = _trigger_spec(
@@ -861,7 +865,95 @@ async def test_pull_keeps_a_binding_whose_target_left_the_commit(
         select(Trigger).where(Trigger.workspace_id == svc_role.workspace_id)
     )
     assert pulled is not None
-    assert [b.workflow_id for b in await _bindings(session, pulled.id)] == [workflow.id]
+    assert await _bindings(session, pulled.id) == []
+
+
+async def test_preview_lists_skipped_bindings_only_for_triggers_it_writes(
+    session: AsyncSession, svc_role: Role, dest_role: Role
+) -> None:
+    """An unchanged trigger file is not applied, so nothing is skipped on it."""
+    table = await _table(session, svc_role)
+    workflow = await _workflow(session, svc_role, "Enrich alert")
+    trigger = _trigger_spec(
+        table=table.name,
+        bindings=[TriggerBindingSpec(workflow=WorkflowUUID.new(workflow.id).short())],
+    )
+    first = await _pull(
+        session,
+        dest_role,
+        await _commit_files(
+            session, svc_role, workflows=[workflow], triggers=[trigger]
+        ),
+    )
+    assert first.success, first.diagnostics
+
+    sync = WorkspaceSyncService(session, dest_role)
+
+    async def preview_warnings(spec: TriggerResourceSpec) -> list[str]:
+        files = await _commit_files(session, svc_role, workflows=[], triggers=[spec])
+        snapshot, diagnostics = await sync.parse_files(files, commit_sha="e" * 40)
+        assert diagnostics == []
+        prepared = await sync.prepare_pull_preview(snapshot, sync_schedules=False)
+        assert isinstance(prepared.preview, PullResult)
+        assert prepared.preview.success, prepared.preview.diagnostics
+        return [w.details["trigger"] for w in prepared.preview.warnings]
+
+    assert await preview_warnings(trigger) == []
+    renamed = trigger.model_copy(update={"name": "Renamed alerts"})
+    assert await preview_warnings(renamed) == [trigger.id]
+
+
+async def test_push_without_table_read_is_refused(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """The listing hides table triggers without ``table:read``; a push from it
+    would delete their files."""
+    table = await _table(session, svc_role)
+    await TriggersService(session, svc_role).create_trigger(
+        TriggerCreate(
+            name="New alerts",
+            config=TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table.id,
+                operations=[TableTriggerOperation.INSERT],
+            ),
+        )
+    )
+    # Any ``table:`` scope implies ``table:read``.
+    scopes = frozenset(s for s in ADMIN_SCOPES if not s.startswith("table:"))
+    role = svc_role.model_copy(update={"scopes": scopes})
+
+    with pytest.raises(ScopeDeniedError):
+        await TRIGGER_RESOURCE_ADAPTER.project(_SyncService(session=session, role=role))
+
+
+async def test_push_refuses_a_filter_that_no_longer_fits_its_table(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A destination pull would reject the deleted column, so the push does."""
+    table = await _table(session, svc_role)
+    await TriggersService(session, svc_role).create_trigger(
+        TriggerCreate(
+            name="New alerts",
+            config=TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table.id,
+                operations=[TableTriggerOperation.INSERT],
+                filter=Condition(field="severity", op=FilterOp.EQ, value="high"),
+            ),
+        )
+    )
+    await session.execute(
+        delete(TableColumn).where(
+            TableColumn.table_id == table.id, TableColumn.name == "severity"
+        )
+    )
+    await session.commit()
+
+    with pytest.raises(TracecatValidationError, match="no longer fits"):
+        await TRIGGER_RESOURCE_ADAPTER.project(
+            _SyncService(session=session, role=svc_role)
+        )
 
 
 async def test_push_names_the_workflow_id_the_export_assigns(
