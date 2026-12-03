@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from tracecat.db.models import Workflow, WorkflowEvent
 from tracecat.identifiers.workflow import WorkflowID
@@ -19,8 +19,6 @@ from tracecat.workflow.events.schemas import (
 
 RUN_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
 WORKFLOW_UPDATE_COALESCE_WINDOW = timedelta(minutes=5)
-MAX_ACTIVITY_ITEMS = 500
-"""Cap on stored events, and separately on runs, in one activity read."""
 
 # Keys are WorkflowUpdate fields and WorkflowEditDocument sections.
 # Layout-only edits are not activity, so layout maps to no section.
@@ -165,25 +163,32 @@ class WorkflowEventsService(BaseWorkspaceService):
         return self.add_event(workflow_id, RunViewedEvent(wf_exec_id=wf_exec_id))
 
     async def list_events(
-        self, workflow_id: WorkflowID, *, since: datetime
-    ) -> tuple[Sequence[WorkflowEvent], bool]:
-        """List a workflow's newest stored events since ``since``.
+        self,
+        workflow_id: WorkflowID,
+        *,
+        since: datetime,
+        before: tuple[datetime, int] | None,
+        limit: int,
+    ) -> Sequence[WorkflowEvent]:
+        """List a workflow's stored events since ``since``, newest first.
 
-        Returns:
-            Up to ``MAX_ACTIVITY_ITEMS`` events, newest first, and whether
-            older events in the window were left out.
+        Args:
+            workflow_id: The workflow.
+            since: Oldest ``created_at`` to include.
+            before: Only events strictly older than this
+                ``(created_at, surrogate_id)`` position.
+            limit: Maximum events to return.
         """
-        statement = (
-            select(WorkflowEvent)
-            .where(
-                WorkflowEvent.workspace_id == self.workspace_id,
-                WorkflowEvent.workflow_id == workflow_id,
-                WorkflowEvent.created_at >= since,
-            )
-            .order_by(
-                WorkflowEvent.created_at.desc(), WorkflowEvent.surrogate_id.desc()
-            )
-            .limit(MAX_ACTIVITY_ITEMS + 1)
+        statement = select(WorkflowEvent).where(
+            WorkflowEvent.workspace_id == self.workspace_id,
+            WorkflowEvent.workflow_id == workflow_id,
+            WorkflowEvent.created_at >= since,
         )
-        events = (await self.session.execute(statement)).scalars().all()
-        return events[:MAX_ACTIVITY_ITEMS], len(events) > MAX_ACTIVITY_ITEMS
+        if before is not None:
+            statement = statement.where(
+                tuple_(WorkflowEvent.created_at, WorkflowEvent.surrogate_id) < before
+            )
+        statement = statement.order_by(
+            WorkflowEvent.created_at.desc(), WorkflowEvent.surrogate_id.desc()
+        ).limit(limit)
+        return (await self.session.execute(statement)).scalars().all()

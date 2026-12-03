@@ -1421,14 +1421,17 @@ def _patch_workflow_read(monkeypatch, workflow: SimpleNamespace) -> None:
 @pytest.mark.anyio
 async def test_list_workflow_activity_returns_service_activity(monkeypatch):
     wf_id = mcp_server.WorkflowUUID.new(uuid.uuid4())
-    activity = mcp_server.WorkflowActivity(events=[], users=[], since=datetime.now(UTC))
+    activity = mcp_server.WorkflowActivityPage(
+        items=[], users=[], since=datetime.now(UTC), next_cursor="next", has_more=True
+    )
 
     async def _resolve(_workspace_id):
         return uuid.uuid4(), SimpleNamespace()
 
     class _ActivityService:
-        async def get_activity(self, workflow_id):
+        async def list_activity(self, workflow_id, page):
             assert workflow_id == wf_id
+            assert page == mcp_server.PageParams(limit=5, cursor="previous")
             return activity
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
@@ -1440,11 +1443,15 @@ async def test_list_workflow_activity_returns_service_activity(monkeypatch):
 
     result = _payload(
         await _tool(mcp_server.list_workflow_activity)(
-            workspace_id=str(uuid.uuid4()), workflow_id=wf_id.short()
+            workspace_id=str(uuid.uuid4()),
+            workflow_id=wf_id.short(),
+            limit=5,
+            cursor="previous",
         )
     )
-    assert result["events"] == []
-    assert result["runs_truncated"] is False
+    assert result["items"] == []
+    assert result["next_cursor"] == "next"
+    assert result["has_more"] is True
 
 
 @pytest.mark.anyio

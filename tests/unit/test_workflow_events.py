@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import select
@@ -17,8 +16,10 @@ from tracecat.db.models import WorkflowDefinition, WorkflowEvent
 from tracecat.exceptions import TracecatNotFoundError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.mcp.schemas import WorkflowEditDocument
+from tracecat.pagination import PageParams, PaginationError
 from tracecat.workflow.actions.schemas import ActionCreate, ActionUpdate
 from tracecat.workflow.actions.service import WorkflowActionService
+from tracecat.workflow.events import activity as activity_module
 from tracecat.workflow.events import service as events_service
 from tracecat.workflow.events.activity import (
     WorkflowActivityService,
@@ -27,13 +28,15 @@ from tracecat.workflow.events.activity import (
 from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 from tracecat.workflow.events.schemas import (
     RunStartedActivity,
-    WorkflowUpdatedActivity,
+    WorkflowActivityRead,
+    WorkflowPublishedActivity,
 )
 from tracecat.workflow.events.service import (
     WorkflowEventsService,
     workflow_update_sections,
 )
 from tracecat.workflow.executions.enums import TemporalSearchAttr, TriggerType
+from tracecat.workflow.executions.service import WorkflowExecutionsPage
 from tracecat.workflow.graph.service import WorkflowGraphService
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.management.schemas import (
@@ -104,42 +107,6 @@ async def test_record_run_viewed_skips_deleted_workflow(
     assert (
         await service.record_run_viewed(wf_id, f"{wf_id.short()}:exec-deleted") is None
     )
-
-
-@pytest.mark.anyio
-async def test_get_activity_merges_runs_newest_first(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    mgmt = WorkflowsManagementService(session, role=svc_role)
-    workflow = await mgmt.create_workflow(WorkflowCreate(title="Merge test"))
-    wf_id = WorkflowUUID.new(workflow.id)
-    await mgmt.update_workflow(wf_id, WorkflowUpdate(description="New"))
-
-    run = RunStartedActivity(
-        user_id=None,
-        created_at=datetime.now(UTC) + timedelta(minutes=1),
-        wf_exec_id=f"{wf_id.short()}:exec-{uuid.uuid4().hex}",
-        status="COMPLETED",
-        trigger_type=TriggerType.WEBHOOK,
-    )
-    service = WorkflowActivityService(session, role=svc_role)
-    with patch.object(
-        WorkflowActivityService,
-        "_list_recent_runs",
-        AsyncMock(return_value=([run], False)),
-    ):
-        activity = await service.get_activity(wf_id)
-
-    assert [event.type for event in activity.events] == [
-        "run_started",
-        WorkflowEventType.WORKFLOW_UPDATED,
-        WorkflowEventType.WORKFLOW_CREATED,
-    ]
-    updated = activity.events[1]
-    assert isinstance(updated, WorkflowUpdatedActivity)
-    assert updated.changed_sections == [WorkflowUpdateSection.METADATA]
-    assert activity.events_truncated is False
-    assert {user.id for user in activity.users} <= {svc_role.user_id}
 
 
 def test_run_started_activity_reads_trigger_user() -> None:
@@ -256,39 +223,6 @@ def test_every_workflow_field_maps_to_a_section(field: str) -> None:
 
 
 @pytest.mark.anyio
-async def test_get_activity_bounds_stored_events(
-    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mgmt = WorkflowsManagementService(session, role=svc_role)
-    workflow = await mgmt.create_workflow(WorkflowCreate(title="Bound test"))
-    wf_id = WorkflowUUID.new(workflow.id)
-    await mgmt.update_workflow(wf_id, WorkflowUpdate(description="New"))
-    monkeypatch.setattr(events_service, "MAX_ACTIVITY_ITEMS", 1)
-
-    service = WorkflowActivityService(session, role=svc_role)
-    with patch.object(
-        WorkflowActivityService,
-        "_list_recent_runs",
-        AsyncMock(return_value=([], False)),
-    ):
-        activity = await service.get_activity(wf_id)
-
-    assert [event.type for event in activity.events] == [
-        WorkflowEventType.WORKFLOW_UPDATED
-    ]
-    assert activity.events_truncated is True
-
-
-@pytest.mark.anyio
-async def test_get_activity_raises_for_unknown_workflow(
-    session: AsyncSession, svc_role: Role
-) -> None:
-    service = WorkflowActivityService(session, role=svc_role)
-    with pytest.raises(TracecatNotFoundError):
-        await service.get_activity(WorkflowUUID.new_uuid4())
-
-
-@pytest.mark.anyio
 async def test_action_edits_and_restore_record_definition_update(
     session: AsyncSession, svc_role: Role
 ) -> None:
@@ -353,3 +287,247 @@ async def test_action_edits_and_restore_record_definition_update(
     events = await _events(session, workflow.id)
     assert events[-1].type == WorkflowEventType.WORKFLOW_UPDATED
     assert events[-1].data == {"changed_sections": ["definition"]}
+
+
+def _run(
+    start_time: datetime, close_time: datetime | None, run_id: str
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=f"wf-x:exec-{run_id}",
+        run_id=run_id,
+        start_time=start_time,
+        close_time=close_time,
+        status=None,
+        typed_search_attributes=TypedSearchAttributes(
+            [TriggerType.WEBHOOK.to_temporal_search_attr_pair()]
+        ),
+    )
+
+
+class _FakeExecutions:
+    """Temporal visibility: open runs first, then close time descending."""
+
+    def __init__(self) -> None:
+        self.runs: list[SimpleNamespace] = []
+        self.pages_read = 0
+
+    def set_runs(self, runs: list[SimpleNamespace]) -> None:
+        self.runs = sorted(
+            runs,
+            key=lambda run: (
+                run.close_time is None,
+                run.close_time or datetime.min.replace(tzinfo=UTC),
+                run.start_time,
+            ),
+            reverse=True,
+        )
+
+    async def list_executions_paginated(
+        self,
+        *,
+        pagination,
+        workflow_id,
+        start_time_from: datetime | None = None,
+        start_time_to: datetime | None = None,
+    ) -> WorkflowExecutionsPage:
+        # Visibility queries compare against whole seconds.
+        matching = [
+            run
+            for run in self.runs
+            if (
+                start_time_from is None
+                or run.start_time >= start_time_from.replace(microsecond=0)
+            )
+            and (
+                start_time_to is None
+                or run.start_time <= start_time_to.replace(microsecond=0)
+            )
+        ]
+        offset = int(pagination.cursor or 0)
+        page = matching[offset : offset + 1]
+        self.pages_read += 1
+        has_more = offset + 1 < len(matching)
+        return WorkflowExecutionsPage(
+            items=page,  # pyright: ignore[reportArgumentType]
+            next_cursor=str(offset + 1) if has_more else None,
+            prev_cursor=None,
+            has_more=has_more,
+            has_previous=False,
+        )
+
+
+@pytest.fixture
+def fake_executions(monkeypatch: pytest.MonkeyPatch):
+    fake = _FakeExecutions()
+
+    async def _connect(*, role):
+        return fake
+
+    monkeypatch.setattr(
+        activity_module.WorkflowExecutionsService, "connect", staticmethod(_connect)
+    )
+    return fake
+
+
+async def _new_workflow(session: AsyncSession, role: Role) -> WorkflowUUID:
+    """A workflow whose created event is moved out of the activity window."""
+    mgmt = WorkflowsManagementService(session, role=role)
+    workflow = await mgmt.create_workflow(WorkflowCreate(title="Paging test"))
+    for event in await _events(session, workflow.id):
+        event.created_at = datetime.now(UTC) - timedelta(days=30)
+    await session.commit()
+    return WorkflowUUID.new(workflow.id)
+
+
+def _add_published(
+    session: AsyncSession,
+    role: Role,
+    workflow_id: WorkflowUUID,
+    version: int,
+    created_at: datetime,
+) -> None:
+    session.add(
+        WorkflowEvent(
+            workspace_id=role.workspace_id,
+            workflow_id=workflow_id,
+            type=WorkflowEventType.WORKFLOW_PUBLISHED,
+            data={"version": version},
+            created_at=created_at,
+        )
+    )
+
+
+def _label(item: WorkflowActivityRead) -> str:
+    if isinstance(item, WorkflowPublishedActivity):
+        return f"v{item.version}"
+    assert isinstance(item, RunStartedActivity)
+    return item.wf_exec_id.removeprefix("wf-x:exec-")
+
+
+async def _read_all(
+    service: WorkflowActivityService, workflow_id: WorkflowUUID, limit: int
+) -> list[str]:
+    labels: list[str] = []
+    cursor: str | None = None
+    while True:
+        page = await service.list_activity(
+            workflow_id, PageParams(limit=limit, cursor=cursor)
+        )
+        assert len(page.items) <= limit
+        labels.extend(_label(item) for item in page.items)
+        if not page.has_more:
+            assert page.next_cursor is None
+            return labels
+        cursor = page.next_cursor
+
+
+@pytest.mark.anyio
+async def test_list_activity_pages_merged_feed_with_ties(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    wf_id = await _new_workflow(session, svc_role)
+    base = datetime.now(UTC).replace(microsecond=500_000) - timedelta(hours=1)
+    # Two events and a run share one instant; events sort first, then by id.
+    _add_published(session, svc_role, wf_id, 1, base)
+    _add_published(session, svc_role, wf_id, 2, base)
+    _add_published(session, svc_role, wf_id, 3, base - timedelta(minutes=5))
+    await session.commit()
+    fake_executions.set_runs(
+        [
+            _run(base, base + timedelta(seconds=1), "tie"),
+            # Closed last but started first: Temporal lists it first.
+            _run(base - timedelta(minutes=10), base + timedelta(hours=1), "long"),
+            _run(base - timedelta(minutes=2), None, "open"),
+            # Same whole second as the "tie" cursor, so it needs the rounded bound.
+            _run(base - timedelta(milliseconds=300), base, "same-second"),
+        ]
+    )
+
+    expected = ["v2", "v1", "tie", "same-second", "open", "v3", "long"]
+    service = WorkflowActivityService(session, role=svc_role)
+    for limit in (1, 2, 3, len(expected)):
+        assert await _read_all(service, wf_id, limit) == expected
+
+
+@pytest.mark.anyio
+async def test_list_activity_stops_scanning_older_runs(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    wf_id = await _new_workflow(session, svc_role)
+    now = datetime.now(UTC)
+    fake_executions.set_runs(
+        [
+            _run(now - timedelta(hours=hour), now - timedelta(hours=hour), str(hour))
+            for hour in range(1, 21)
+        ]
+    )
+
+    service = WorkflowActivityService(session, role=svc_role)
+    page = await service.list_activity(wf_id, PageParams(limit=2))
+
+    assert [_label(item) for item in page.items] == ["1", "2"]
+    assert page.has_more is True
+    assert fake_executions.pages_read == 4
+
+
+@pytest.mark.anyio
+async def test_list_activity_ends_at_window(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    wf_id = await _new_workflow(session, svc_role)
+    now = datetime.now(UTC)
+    _add_published(session, svc_role, wf_id, 1, now - timedelta(days=1))
+    _add_published(session, svc_role, wf_id, 2, now - timedelta(days=8))
+    await session.commit()
+    fake_executions.set_runs(
+        [
+            _run(now - timedelta(days=2), now - timedelta(days=2), "recent"),
+            _run(now - timedelta(days=9), now - timedelta(days=9), "old"),
+        ]
+    )
+
+    service = WorkflowActivityService(session, role=svc_role)
+    assert await _read_all(service, wf_id, 1) == ["v1", "recent"]
+
+
+@pytest.mark.anyio
+async def test_list_activity_empty(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    wf_id = await _new_workflow(session, svc_role)
+
+    service = WorkflowActivityService(session, role=svc_role)
+    page = await service.list_activity(wf_id, PageParams())
+
+    assert page.items == []
+    assert page.users == []
+    assert page.has_more is False
+    assert page.next_cursor is None
+
+
+@pytest.mark.anyio
+async def test_list_activity_rejects_bad_cursors(
+    session: AsyncSession, svc_role: Role, fake_executions: _FakeExecutions
+) -> None:
+    wf_id = await _new_workflow(session, svc_role)
+    other_id = await _new_workflow(session, svc_role)
+    now = datetime.now(UTC)
+    _add_published(session, svc_role, other_id, 1, now - timedelta(minutes=2))
+    _add_published(session, svc_role, other_id, 2, now - timedelta(minutes=1))
+    await session.commit()
+    service = WorkflowActivityService(session, role=svc_role)
+    other_page = await service.list_activity(other_id, PageParams(limit=1))
+    assert other_page.next_cursor is not None
+
+    for cursor in ("not-a-cursor", other_page.next_cursor):
+        with pytest.raises(PaginationError):
+            await service.list_activity(wf_id, PageParams(cursor=cursor))
+
+
+@pytest.mark.anyio
+async def test_list_activity_raises_for_unknown_workflow(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    service = WorkflowActivityService(session, role=svc_role)
+    with pytest.raises(TracecatNotFoundError):
+        await service.list_activity(WorkflowUUID.new_uuid4(), PageParams())

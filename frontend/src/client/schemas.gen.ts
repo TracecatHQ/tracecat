@@ -51459,9 +51459,9 @@ export const $WebhookWaitFailureDetail = {
   description: "Public metadata for a user-owned workflow failure.",
 } as const
 
-export const $WorkflowActivity = {
+export const $WorkflowActivityPage = {
   properties: {
-    events: {
+    items: {
       items: {
         oneOf: [
           {
@@ -51493,8 +51493,55 @@ export const $WorkflowActivity = {
         },
       },
       type: "array",
-      title: "Events",
-      description: "Workflow activity, newest first.",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+      description: "Cursor for next page",
+    },
+    prev_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Prev Cursor",
+      description: "Cursor for previous page",
+    },
+    has_more: {
+      type: "boolean",
+      title: "Has More",
+      description: "Whether more items exist",
+      default: false,
+    },
+    has_previous: {
+      type: "boolean",
+      title: "Has Previous",
+      description: "Whether previous items exist",
+      default: false,
+    },
+    total_estimate: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Total Estimate",
+      description: "Estimated total count from table statistics",
     },
     users: {
       items: {
@@ -51502,7 +51549,7 @@ export const $WorkflowActivity = {
       },
       type: "array",
       title: "Users",
-      description: "Users referenced by the activity.",
+      description: "Users referenced by this page's activity.",
     },
     since: {
       type: "string",
@@ -51510,26 +51557,12 @@ export const $WorkflowActivity = {
       title: "Since",
       description: "Start of the activity window.",
     },
-    events_truncated: {
-      type: "boolean",
-      title: "Events Truncated",
-      description:
-        "Whether more stored events happened in the window than were returned.",
-      default: false,
-    },
-    runs_truncated: {
-      type: "boolean",
-      title: "Runs Truncated",
-      description:
-        "Whether more runs started in the window than were returned.",
-      default: false,
-    },
   },
   type: "object",
-  required: ["events", "users", "since"],
-  title: "WorkflowActivity",
+  required: ["items", "users", "since"],
+  title: "WorkflowActivityPage",
   description:
-    "Workflow activity in a time window, newest first, with the users involved.",
+    "A page of workflow activity in the window, newest first, with its users.",
 } as const
 
 export const $WorkflowAlias = {
