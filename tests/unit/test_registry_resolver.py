@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -41,11 +41,11 @@ def _make_manifest(
     return RegistryVersionManifest(actions=manifest_actions)
 
 
-class TestBuildImplIndex:
-    """Tests for _build_impl_index function."""
+class TestBuildActionImpl:
+    """Tests for lazy per-action _build_action_impl function."""
 
     def test_build_udf_impl(self):
-        """Test building impl index for UDF actions."""
+        """Test building impl for a UDF action."""
         manifest = _make_manifest(
             {
                 "core.transform.reshape": {
@@ -57,17 +57,19 @@ class TestBuildImplIndex:
             }
         )
 
-        index = registry_resolver._build_impl_index(manifest, "tracecat_registry")
+        impl = registry_resolver._build_action_impl(
+            "core.transform.reshape",
+            manifest.actions["core.transform.reshape"],
+            "tracecat_registry",
+        )
 
-        assert "core.transform.reshape" in index
-        impl = index["core.transform.reshape"]
         assert impl.type == "udf"
         assert impl.module == "tracecat_registry.integrations.core.transform"
         assert impl.name == "reshape"
         assert impl.origin == "tracecat_registry"
 
     def test_build_template_impl(self):
-        """Test building impl index for template actions."""
+        """Test building impl for a template action."""
         manifest = _make_manifest(
             {
                 "tools.zendesk.get_ticket": {
@@ -94,29 +96,39 @@ class TestBuildImplIndex:
             }
         )
 
-        index = registry_resolver._build_impl_index(manifest, "custom_registry")
+        impl = registry_resolver._build_action_impl(
+            "tools.zendesk.get_ticket",
+            manifest.actions["tools.zendesk.get_ticket"],
+            "custom_registry",
+        )
 
-        assert "tools.zendesk.get_ticket" in index
-        impl = index["tools.zendesk.get_ticket"]
         assert impl.type == "template"
         assert impl.template_definition is not None
         assert impl.origin == "custom_registry"
 
 
 class TestManifestCache:
-    """Tests for cache scoping, coalescing, and retry behavior."""
+    """Tests for cache scoping, two-tier version-ID lookup, coalescing, and retries."""
 
     @pytest.mark.anyio
     async def test_platform_manifest_is_shared_across_organizations(self):
-        manifest = _make_manifest({})
-        entry = registry_resolver.ManifestCacheEntry(manifest=manifest, impl_index={})
+        version_id = uuid.uuid4()
+        entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
 
-        with patch.object(
-            registry_resolver,
-            "_load_manifest_entry",
-            new_callable=AsyncMock,
-            return_value=entry,
-        ) as mock_load:
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                return_value=version_id,
+            ) as mock_resolve_id,
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                return_value=entry,
+            ) as mock_load,
+        ):
             first = await registry_resolver._get_manifest_entry(
                 "tracecat_registry", "v1", uuid.uuid4()
             )
@@ -125,21 +137,31 @@ class TestManifestCache:
             )
 
         assert first is second
-        mock_load.assert_awaited_once_with("tracecat_registry", "v1", None)
+        mock_resolve_id.assert_awaited_once_with("tracecat_registry", "v1", None)
+        mock_load.assert_awaited_once_with(version_id, None)
 
     @pytest.mark.anyio
     async def test_org_manifest_remains_scoped_to_organization(self):
-        manifest = _make_manifest({})
-        entry = registry_resolver.ManifestCacheEntry(manifest=manifest, impl_index={})
+        version_a = uuid.uuid4()
+        version_b = uuid.uuid4()
+        entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
         first_org = uuid.uuid4()
         second_org = uuid.uuid4()
 
-        with patch.object(
-            registry_resolver,
-            "_load_manifest_entry",
-            new_callable=AsyncMock,
-            return_value=entry,
-        ) as mock_load:
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                side_effect=[version_a, version_b],
+            ) as mock_resolve_id,
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                return_value=entry,
+            ) as mock_load,
+        ):
             await registry_resolver._get_manifest_entry(
                 "custom_registry", "v1", first_org
             )
@@ -147,14 +169,160 @@ class TestManifestCache:
                 "custom_registry", "v1", second_org
             )
 
+        assert mock_resolve_id.await_count == 2
+        mock_resolve_id.assert_any_await("custom_registry", "v1", first_org)
+        mock_resolve_id.assert_any_await("custom_registry", "v1", second_org)
         assert mock_load.await_count == 2
-        mock_load.assert_any_await("custom_registry", "v1", first_org)
-        mock_load.assert_any_await("custom_registry", "v1", second_org)
+        mock_load.assert_any_await(version_a, first_org)
+        mock_load.assert_any_await(version_b, second_org)
+
+    @pytest.mark.anyio
+    async def test_version_id_lookup_has_ttl_and_manifest_cache_has_no_ttl(self):
+        platform_vid = uuid.uuid4()
+        org_vid = uuid.uuid4()
+        entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
+        loop = asyncio.get_running_loop()
+        real_call_later = loop.call_later
+        scheduled_ttls: list[float] = []
+
+        def tracking_call_later(delay, callback, *args, **kwargs):
+            scheduled_ttls.append(delay)
+            return real_call_later(delay, callback, *args, **kwargs)
+
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                side_effect=[platform_vid, org_vid, platform_vid],
+            ) as mock_resolve_id,
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                return_value=entry,
+            ) as mock_load,
+            patch.object(loop, "call_later", side_effect=tracking_call_later),
+        ):
+            await registry_resolver._get_manifest_entry(
+                "tracecat_registry", "1.0.0", uuid.uuid4()
+            )
+            await registry_resolver._get_manifest_entry(
+                "custom_registry", "1.0.0", uuid.uuid4()
+            )
+            # Only the 2 version-ID lookups schedule the 60 s TTL timer;
+            # the 2 manifest-by-version-ID caches carry no TTL.
+            assert scheduled_ttls == [
+                registry_resolver.MANIFEST_CACHE_TTL_SECONDS,
+                registry_resolver.MANIFEST_CACHE_TTL_SECONDS,
+            ]
+            assert mock_load.await_count == 2
+
+            # Simulating 60 s expiry of the version-ID lookup with the same row ID
+            # re-checks only the version ID and hits the permanent manifest cache.
+            registry_resolver._get_platform_version_id.cache_clear()
+            await registry_resolver._get_manifest_entry(
+                "tracecat_registry", "1.0.0", uuid.uuid4()
+            )
+            assert mock_resolve_id.await_count == 3
+            assert mock_load.await_count == 2
+
+    @pytest.mark.anyio
+    async def test_concurrent_orgs_resolve_action_same_origin_version_get_own_manifests(
+        self,
+    ):
+        """Two orgs calling resolve_action concurrently for the same origin/version get isolated impls."""
+        org_a = uuid.uuid4()
+        org_b = uuid.uuid4()
+        vid_a = uuid.uuid4()
+        vid_b = uuid.uuid4()
+        custom_origin = "git+ssh://git@github.com/shared/custom.git"
+        action_name = "acme.custom.run"
+
+        entry_a = registry_resolver.ManifestCacheEntry(
+            manifest=_make_manifest(
+                {
+                    action_name: {
+                        "type": "udf",
+                        "url": custom_origin,
+                        "module": "tenant_a.mod",
+                        "name": "run_a",
+                    }
+                }
+            )
+        )
+        entry_b = registry_resolver.ManifestCacheEntry(
+            manifest=_make_manifest(
+                {
+                    action_name: {
+                        "type": "udf",
+                        "url": custom_origin,
+                        "module": "tenant_b.mod",
+                        "name": "run_b",
+                    }
+                }
+            )
+        )
+
+        barrier = asyncio.Event()
+        arrived = 0
+
+        async def resolve_id_for_org(
+            _origin: str, _version: str, organization_id: uuid.UUID | None
+        ) -> uuid.UUID:
+            return vid_a if organization_id == org_a else vid_b
+
+        async def load_for_org(
+            _version_id: uuid.UUID, organization_id: uuid.UUID | None
+        ) -> registry_resolver.ManifestCacheEntry:
+            nonlocal arrived
+            arrived += 1
+            if arrived == 2:
+                barrier.set()
+            await barrier.wait()
+            return entry_a if organization_id == org_a else entry_b
+
+        lock = RegistryLock(
+            origins={custom_origin: "v1"},
+            actions={action_name: custom_origin},
+        )
+
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                side_effect=resolve_id_for_org,
+            ),
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                side_effect=load_for_org,
+            ) as mock_load,
+        ):
+            async with asyncio.timeout(5):
+                impl_a, impl_b = await asyncio.gather(
+                    registry_resolver.resolve_action(action_name, lock, org_a),
+                    registry_resolver.resolve_action(action_name, lock, org_b),
+                )
+                impl_a_cached, impl_b_cached = await asyncio.gather(
+                    registry_resolver.resolve_action(action_name, lock, org_a),
+                    registry_resolver.resolve_action(action_name, lock, org_b),
+                )
+
+        assert impl_a.module == "tenant_a.mod"
+        assert impl_a.name == "run_a"
+        assert impl_a_cached is impl_a
+        assert impl_b.module == "tenant_b.mod"
+        assert impl_b.name == "run_b"
+        assert impl_b_cached is impl_b
+        assert mock_load.await_count == 2
 
     @pytest.mark.anyio
     async def test_concurrent_platform_misses_are_coalesced(self):
-        manifest = _make_manifest({})
-        entry = registry_resolver.ManifestCacheEntry(manifest=manifest, impl_index={})
+        version_id = uuid.uuid4()
+        entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
         load_started = asyncio.Event()
         release_load = asyncio.Event()
         load_count = 0
@@ -167,10 +335,18 @@ class TestManifestCache:
             return entry
 
         organization_ids = [uuid.uuid4() for _ in range(20)]
-        with patch.object(
-            registry_resolver,
-            "_load_manifest_entry",
-            side_effect=load_once,
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                return_value=version_id,
+            ),
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                side_effect=load_once,
+            ),
         ):
             tasks = [
                 asyncio.create_task(
@@ -189,15 +365,23 @@ class TestManifestCache:
 
     @pytest.mark.anyio
     async def test_failed_manifest_load_can_retry(self):
-        manifest = _make_manifest({})
-        entry = registry_resolver.ManifestCacheEntry(manifest=manifest, impl_index={})
+        version_id = uuid.uuid4()
+        entry = registry_resolver.ManifestCacheEntry(manifest=_make_manifest({}))
 
-        with patch.object(
-            registry_resolver,
-            "_load_manifest_entry",
-            new_callable=AsyncMock,
-            side_effect=[RegistryError("temporary failure"), entry],
-        ) as mock_load:
+        with (
+            patch.object(
+                registry_resolver,
+                "_resolve_version_id",
+                new_callable=AsyncMock,
+                return_value=version_id,
+            ),
+            patch.object(
+                registry_resolver,
+                "_load_manifest_entry",
+                new_callable=AsyncMock,
+                side_effect=[RegistryError("temporary failure"), entry],
+            ) as mock_load,
+        ):
             with pytest.raises(RegistryError, match="temporary failure"):
                 await registry_resolver._get_manifest_entry(
                     "tracecat_registry", "v1", uuid.uuid4()
@@ -209,13 +393,8 @@ class TestManifestCache:
         assert result is entry
         assert mock_load.await_count == 2
 
-
-class TestResolveAction:
-    """Tests for resolve_action function."""
-
     @pytest.mark.anyio
-    async def test_resolve_action_success(self):
-        """Test successful action resolution with mocked cache."""
+    async def test_load_manifest_entry_closes_session_before_off_loop_parse(self):
         manifest = _make_manifest(
             {
                 "core.transform.reshape": {
@@ -226,32 +405,103 @@ class TestResolveAction:
                 }
             }
         )
-        impl_index = registry_resolver._build_impl_index(manifest, "tracecat_registry")
+        raw_json = manifest.model_dump_json()
+        events: list[str] = []
+
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = raw_json
+        mock_session = AsyncMock()
+        mock_session.execute.return_value = mock_result
+
+        class _TrackingCM:
+            async def __aenter__(self) -> AsyncMock:
+                events.append("session_enter")
+                return mock_session
+
+            async def __aexit__(self, *_args: object) -> bool:
+                events.append("session_exit")
+                return False
+
+        real_to_thread = asyncio.to_thread
+
+        async def tracking_to_thread(fn, *args, **kwargs):
+            events.append("to_thread")
+            return await real_to_thread(fn, *args, **kwargs)
+
+        with (
+            patch.object(
+                registry_resolver,
+                "get_async_session_context_manager",
+                return_value=_TrackingCM(),
+            ),
+            patch.object(
+                registry_resolver.asyncio,
+                "to_thread",
+                side_effect=tracking_to_thread,
+            ),
+        ):
+            entry = await registry_resolver._load_manifest_entry(uuid.uuid4(), None)
+
+        assert "core.transform.reshape" in entry.manifest.actions
+        assert entry.impl_index == {}
+        assert events == ["session_enter", "session_exit", "to_thread"]
+
+
+class TestResolveAction:
+    """Tests for resolve_action function."""
+
+    @pytest.mark.anyio
+    async def test_resolve_action_success_and_lazy_impl_caching(self):
+        """Test lazy per-action resolution skips untouched actions and caches hits."""
+        manifest = _make_manifest(
+            {
+                "core.transform.reshape": {
+                    "type": "udf",
+                    "url": "tracecat_registry",
+                    "module": "tracecat_registry.integrations.core.transform",
+                    "name": "reshape",
+                },
+                "core.unused.broken": {
+                    "type": "invalid_not_validated_until_used",
+                },
+            }
+        )
+        entry = registry_resolver.ManifestCacheEntry(manifest=manifest)
 
         lock = RegistryLock(
             origins={"tracecat_registry": "2024.12.10"},
             actions={"core.transform.reshape": "tracecat_registry"},
         )
 
-        # Mock _get_manifest_entry to return our test data
-        with patch.object(
-            registry_resolver,
-            "_get_manifest_entry",
-            new_callable=AsyncMock,
-            return_value=registry_resolver.ManifestCacheEntry(
-                manifest=manifest,
-                impl_index=impl_index,
+        with (
+            patch.object(
+                registry_resolver,
+                "_get_manifest_entry",
+                new_callable=AsyncMock,
+                return_value=entry,
             ),
+            patch.object(
+                registry_resolver,
+                "_build_action_impl",
+                wraps=registry_resolver._build_action_impl,
+            ) as mock_build,
         ):
-            action_impl = await registry_resolver.resolve_action(
+            first = await registry_resolver.resolve_action(
+                "core.transform.reshape",
+                lock,
+                organization_id=uuid.uuid4(),
+            )
+            second = await registry_resolver.resolve_action(
                 "core.transform.reshape",
                 lock,
                 organization_id=uuid.uuid4(),
             )
 
-        assert action_impl.type == "udf"
-        assert action_impl.module == "tracecat_registry.integrations.core.transform"
-        assert action_impl.origin == "tracecat_registry"
+        assert first is second
+        assert first.type == "udf"
+        assert first.module == "tracecat_registry.integrations.core.transform"
+        assert first.origin == "tracecat_registry"
+        mock_build.assert_called_once()
 
     @pytest.mark.anyio
     async def test_resolve_action_not_bound_error(self):
@@ -319,10 +569,7 @@ class TestPrefetchLock:
                 registry_resolver,
                 "_get_manifest_entry",
                 new_callable=AsyncMock,
-                return_value=registry_resolver.ManifestCacheEntry(
-                    manifest=manifest,
-                    impl_index={},
-                ),
+                return_value=registry_resolver.ManifestCacheEntry(manifest=manifest),
             ) as mock_get_manifest_entry,
         ):
             await registry_resolver.prefetch_lock(lock, organization_id=uuid.uuid4())
@@ -354,10 +601,7 @@ class TestPrefetchLock:
                 registry_resolver,
                 "_get_manifest_entry",
                 new_callable=AsyncMock,
-                return_value=registry_resolver.ManifestCacheEntry(
-                    manifest=manifest,
-                    impl_index={},
-                ),
+                return_value=registry_resolver.ManifestCacheEntry(manifest=manifest),
             ) as mock_get_manifest_entry,
         ):
             await registry_resolver.prefetch_lock(lock, organization_id=organization_id)
@@ -434,10 +678,7 @@ class TestPrefetchLock:
                 registry_resolver,
                 "_get_manifest_entry",
                 new_callable=AsyncMock,
-                return_value=registry_resolver.ManifestCacheEntry(
-                    manifest=manifest,
-                    impl_index={},
-                ),
+                return_value=registry_resolver.ManifestCacheEntry(manifest=manifest),
             ) as mock_get_manifest_entry,
         ):
             await registry_resolver.prefetch_lock(lock, organization_id=uuid.uuid4())
@@ -464,27 +705,20 @@ class TestCollectActionSecretsFromManifest:
                 }
             }
         )
-        # Add secrets to the manifest action using proper RegistrySecret type
         manifest.actions["tools.api.call"].secrets = [
             RegistrySecret(name="api_key", keys=["API_KEY"])
         ]
-
-        impl_index = registry_resolver._build_impl_index(manifest, "tracecat_registry")
 
         lock = RegistryLock(
             origins={"tracecat_registry": "2024.12.10"},
             actions={"tools.api.call": "tracecat_registry"},
         )
 
-        # Mock _get_manifest_entry to return our test data
         with patch.object(
             registry_resolver,
             "_get_manifest_entry",
             new_callable=AsyncMock,
-            return_value=registry_resolver.ManifestCacheEntry(
-                manifest=manifest,
-                impl_index=impl_index,
-            ),
+            return_value=registry_resolver.ManifestCacheEntry(manifest=manifest),
         ):
             secrets = await registry_resolver.collect_action_secrets_from_manifest(
                 "tools.api.call",
