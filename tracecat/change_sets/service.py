@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import uuid
 import weakref
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import SessionTransaction
@@ -23,7 +23,13 @@ from tracecat.contexts import (
     ctx_executor_provenance,
     ctx_run,
 )
-from tracecat.db.models import AgentSession, ChangeSet
+from tracecat.db.models import (
+    AgentPreset,
+    AgentSession,
+    ChangeSet,
+    ServiceAccount,
+    Workflow,
+)
 from tracecat.dsl.schemas import RunContext
 from tracecat.service import BaseWorkspaceService
 from tracecat.triggers.chain_context import current_trigger_chain
@@ -181,3 +187,48 @@ class ChangeSetService(BaseWorkspaceService):
             trigger_chain=trigger_chain,
         )
         return change_set, trigger_chain
+
+    async def actor_names(
+        self, change_sets: Iterable[ChangeSet]
+    ) -> dict[uuid.UUID, str]:
+        """Current display names of agent, workflow and API key actors.
+
+        Read when events are listed, not stored: the agent's preset name (or
+        its session title), the workflow title, or the service account name.
+        A renamed actor shows its new name; a deleted one has no entry.
+        """
+        ids: dict[ChangeActorType, set[uuid.UUID]] = {}
+        for change_set in change_sets:
+            if change_set.actor_id is not None:
+                ids.setdefault(change_set.actor_type, set()).add(change_set.actor_id)
+
+        names: dict[uuid.UUID, str] = {}
+        if agent_ids := ids.get(ChangeActorType.AGENT):
+            rows = await self.session.execute(
+                select(AgentSession.id, AgentPreset.name, AgentSession.title)
+                .outerjoin(AgentPreset, AgentPreset.id == AgentSession.agent_preset_id)
+                .where(
+                    AgentSession.workspace_id == self.workspace_id,
+                    AgentSession.id.in_(agent_ids),
+                )
+            )
+            names.update(
+                {session_id: preset or title for session_id, preset, title in rows}
+            )
+        if workflow_ids := ids.get(ChangeActorType.WORKFLOW):
+            rows = await self.session.execute(
+                select(Workflow.id, Workflow.title).where(
+                    Workflow.workspace_id == self.workspace_id,
+                    Workflow.id.in_(workflow_ids),
+                )
+            )
+            names.update(dict(rows.tuples().all()))
+        if account_ids := ids.get(ChangeActorType.SERVICE_ACCOUNT):
+            rows = await self.session.execute(
+                select(ServiceAccount.id, ServiceAccount.name).where(
+                    ServiceAccount.organization_id == self.role.organization_id,
+                    ServiceAccount.id.in_(account_ids),
+                )
+            )
+            names.update(dict(rows.tuples().all()))
+        return names

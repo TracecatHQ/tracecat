@@ -394,6 +394,7 @@ class ChangeSetActor(TypedDict, total=False):
     """Who made a case event: what chose the value, and on whose behalf."""
 
     actor_type: str
+    actor_name: str | None
     actor_id: UUID | None
     on_behalf_of_user_id: UUID | None
     wf_exec_id: str | None

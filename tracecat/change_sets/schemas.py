@@ -22,6 +22,14 @@ class ChangeSetRead(Schema):
             "or agent made them), otherwise unknown."
         ),
     )
+    actor_name: str | None = Field(
+        default=None,
+        description=(
+            "Current display name of an agent (preset or session title), "
+            "workflow or API key actor. Looked up when read, so it follows "
+            "renames; null for people and for deleted actors."
+        ),
+    )
     actor_id: uuid.UUID | None = Field(
         default=None,
         description="User, agent session, workflow or service account ID.",
