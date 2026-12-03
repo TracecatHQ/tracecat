@@ -1,4 +1,4 @@
-// The legacy channel token path's scopes; matches SLACK_OAUTH_SCOPES in tracecat/agent/channels/service.py. Frozen.
+// The legacy channel token path's scopes; matches SLACK_OAUTH_SCOPES in tracecat/agent/channels/legacy/service.py. Frozen.
 const LEGACY_BOT_SCOPES = [
   "app_mentions:read",
   "channels:history",

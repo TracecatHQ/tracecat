@@ -8,12 +8,12 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi import HTTPException
 
-from tracecat.agent.channels.management_router import (
+from tracecat.agent.channels.legacy.management_router import (
     start_slack_oauth,
     update_channel_token,
 )
-from tracecat.agent.channels.router import handle_slack_oauth_callback
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.router import handle_slack_oauth_callback
+from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenUpdate,
     SlackChannelTokenConfig,
     SlackOAuthStartRequest,
@@ -59,7 +59,7 @@ async def _start_oauth_error(
     params: SlackOAuthStartRequest, service: object
 ) -> HTTPException:
     with patch(
-        "tracecat.agent.channels.management_router.AgentChannelService",
+        "tracecat.agent.channels.legacy.management_router.AgentChannelService",
         return_value=service,
     ):
         with pytest.raises(HTTPException) as exc_info:
@@ -185,19 +185,19 @@ async def test_slack_oauth_callback_rejects_soft_deleted_preset_before_exchange(
 
     with (
         patch(
-            "tracecat.agent.channels.router.AgentChannelService",
+            "tracecat.agent.channels.legacy.router.AgentChannelService",
             FakeAgentChannelService,
         ),
         patch(
-            "tracecat.agent.channels.router.get_async_session_context_manager",
+            "tracecat.agent.channels.legacy.router.get_async_session_context_manager",
             return_value=_AsyncContext(AsyncMock()),
         ),
         patch(
-            "tracecat.agent.channels.router._resolve_service_role_for_workspace",
+            "tracecat.agent.channels.legacy.router._resolve_service_role_for_workspace",
             AsyncMock(return_value=role),
         ),
         patch(
-            "tracecat.agent.channels.router.config.TRACECAT__PUBLIC_APP_URL",
+            "tracecat.agent.channels.legacy.router.config.TRACECAT__PUBLIC_APP_URL",
             "https://app.tracecat.com",
         ),
     ):
@@ -234,7 +234,7 @@ async def test_update_channel_token_returns_404_for_soft_deleted_preset() -> Non
     )
 
     with patch(
-        "tracecat.agent.channels.management_router.AgentChannelService",
+        "tracecat.agent.channels.legacy.management_router.AgentChannelService",
         return_value=mock_service,
     ):
         with pytest.raises(HTTPException) as exc_info:
@@ -254,8 +254,11 @@ async def test_update_channel_token_returns_404_for_soft_deleted_preset() -> Non
 
 @pytest.mark.anyio
 async def test_handle_channel_event_ignores_events_without_agent_channels() -> None:
-    from tracecat.agent.channels.router import handle_channel_event
-    from tracecat.agent.channels.schemas import ChannelType, ValidatedChannelToken
+    from tracecat.agent.channels.legacy.router import handle_channel_event
+    from tracecat.agent.channels.legacy.schemas import (
+        ChannelType,
+        ValidatedChannelToken,
+    )
 
     validated_token = MagicMock(spec=ValidatedChannelToken)
     validated_token.workspace_id = uuid.uuid4()
@@ -263,11 +266,11 @@ async def test_handle_channel_event_ignores_events_without_agent_channels() -> N
 
     with (
         patch(
-            "tracecat.agent.channels.router.validate_channel_token",
+            "tracecat.agent.channels.legacy.router.validate_channel_token",
             AsyncMock(return_value=validated_token),
         ),
         patch(
-            "tracecat.agent.channels.router._is_workspace_on_legacy_channels",
+            "tracecat.agent.channels.legacy.router._is_workspace_on_legacy_channels",
             AsyncMock(return_value=False),
         ),
     ):
@@ -297,7 +300,7 @@ async def test_handle_channel_event_ignores_events_without_agent_channels() -> N
 async def test_legacy_channels_serve_only_without_the_preview(
     granted: set[Entitlement], on_legacy: bool
 ) -> None:
-    from tracecat.agent.channels.router import _is_workspace_on_legacy_channels
+    from tracecat.agent.channels.legacy.router import _is_workspace_on_legacy_channels
 
     async def is_org_entitled(
         _session: object, _org: uuid.UUID, entitlement: Entitlement
@@ -308,7 +311,9 @@ async def test_legacy_channels_serve_only_without_the_preview(
     session.execute.return_value = MagicMock(
         scalar_one_or_none=MagicMock(return_value=uuid.uuid4())
     )
-    with patch("tracecat.agent.channels.router.is_org_entitled", is_org_entitled):
+    with patch(
+        "tracecat.agent.channels.legacy.router.is_org_entitled", is_org_entitled
+    ):
         assert (
             await _is_workspace_on_legacy_channels(session, workspace_id=uuid.uuid4())
             is on_legacy

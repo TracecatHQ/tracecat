@@ -26,11 +26,6 @@ from typing import Any, Literal, NotRequired, TypedDict, cast
 import orjson
 from sqlalchemy import select
 
-from tracecat.agent.channels.sinks.session import (
-    FanoutStreamSink,
-    SessionEventSink,
-    open_session_event_sink,
-)
 from tracecat.agent.common.protocol import RuntimeEventEnvelope
 from tracecat.agent.common.socket_io import MessageType, read_message
 from tracecat.agent.common.stream_types import (
@@ -42,11 +37,13 @@ from tracecat.agent.error_policy import (
     agent_executor_protocol_failed,
     agent_executor_unclassified,
 )
+from tracecat.agent.executor.sinks import open_session_event_sink
 from tracecat.agent.metrics import FIRST_TOKEN_EVENT_TYPES
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.history import prepare_session_history
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.stream.artifacts import artifact_stream_event
+from tracecat.agent.stream.sinks import FanoutStreamSink, SessionEventSink
 from tracecat.artifacts.bindings import (
     ArtifactSideEffect,
     artifact_side_effects_for_tool_result,

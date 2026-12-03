@@ -10,11 +10,9 @@ from pydantic import JsonValue
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.channel_bots.provider import get_channel_bot_admin
-from tracecat.agent.channel_bots.schemas import (
-    ChannelBotProvider,
-    SessionChannelThread,
-)
+from tracecat.agent.channels.bots.provider import get_channel_bot_admin
+from tracecat.agent.channels.enums import ChannelBotProvider
+from tracecat.agent.channels.schemas import SessionChannelThread
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope

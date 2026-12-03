@@ -14,8 +14,7 @@ import pytest
 from sqlalchemy.exc import SQLAlchemyError
 
 import tracecat.agent.executor.loopback as loopback_module
-from tracecat.agent.channels.sinks.session import AgentStreamSink, FanoutStreamSink
-from tracecat.agent.channels.sinks.slack import SlackStreamSink
+from tracecat.agent.channels.legacy.sinks.slack import SlackStreamSink
 from tracecat.agent.common.protocol import RuntimeEventEnvelope
 from tracecat.agent.common.socket_io import MAX_PAYLOAD_SIZE, MessageType, build_message
 from tracecat.agent.common.stream_types import (
@@ -36,6 +35,7 @@ from tracecat.agent.executor.loopback import (
 )
 from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.stream.connector import AgentStream
+from tracecat.agent.stream.sinks import AgentStreamSink, FanoutStreamSink
 from tracecat.agent.types import AgentConfig
 from tracecat.artifacts.bindings import ArtifactSideEffect
 from tracecat.artifacts.schemas import CaseArtifact
@@ -118,15 +118,13 @@ async def test_terminal_error_falls_back_to_redis_on_external_lookup_error(
     handler = LoopbackHandler(input=loopback_input)
     external_lookup = AsyncMock(side_effect=SQLAlchemyError("database unavailable"))
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session._build_external_channel_sink",
+        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
         external_lookup,
     )
 
     fake_stream = _FakeStream()
     stream_new = AsyncMock(return_value=fake_stream)
-    monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.AgentStream.new", stream_new
-    )
+    monkeypatch.setattr("tracecat.agent.stream.sinks.AgentStream.new", stream_new)
 
     emitted = await handler.emit_terminal_error(
         "runtime exited before connect",
@@ -154,15 +152,13 @@ async def test_emit_terminal_error_emits_failed_compaction_when_pending(
 ) -> None:
     handler = LoopbackHandler(input=loopback_input)
     monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session._build_external_channel_sink",
+        "tracecat.agent.executor.sinks.build_legacy_channel_sink",
         AsyncMock(side_effect=SQLAlchemyError("database unavailable")),
     )
 
     fake_stream = _FakeStream()
     stream_new = AsyncMock(return_value=fake_stream)
-    monkeypatch.setattr(
-        "tracecat.agent.channels.sinks.session.AgentStream.new", stream_new
-    )
+    monkeypatch.setattr("tracecat.agent.stream.sinks.AgentStream.new", stream_new)
 
     handler._started_compaction_event = True
 

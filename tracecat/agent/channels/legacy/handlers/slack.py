@@ -19,19 +19,19 @@ from tracecat.agent.approvals.policy import (
     ensure_decider_allowed,
 )
 from tracecat.agent.backends.access import SESSION_BACKEND_NOT_ENTITLED_MESSAGE
-from tracecat.agent.channels.handlers.slack_helpers import (
+from tracecat.agent.channels.legacy.handlers.slack_helpers import (
     SlackAlreadyAcknowledgedError,
     ack_event,
     notify_error,
     set_error,
     set_in_progress,
 )
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.schemas import (
     ChannelType,
     SlackChannelContext,
     ValidatedChannelToken,
 )
-from tracecat.agent.channels.service import AgentChannelService
+from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.agent.session.schemas import AgentSessionCreate
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.agent.session.types import AgentSessionEntity

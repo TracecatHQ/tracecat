@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from tracecat.agent.channel_bots.schemas import SessionChannelThread
+from tracecat.agent.channels.schemas import SessionChannelThread
 from tracecat.agent.session.types import (
     AgentSessionItemStatus,
     AgentSessionItemType,

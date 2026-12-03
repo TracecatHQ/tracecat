@@ -13,19 +13,19 @@ from slack_sdk.errors import SlackApiError
 from tracecat import config
 from tracecat.agent.approvals.policy import UNLINKED_APPROVER_MESSAGE
 from tracecat.agent.backends.access import SESSION_BACKEND_NOT_ENTITLED_MESSAGE
-from tracecat.agent.channels.handlers.slack import (
+from tracecat.agent.channels.legacy.handlers.slack import (
     BOT_LINKED_THREAD_MESSAGE,
     SLACK_EVENT_DEDUP_TTL_SECONDS,
     SlackApprovalActionContext,
     SlackChannelHandler,
     SlackMentioningUserProfile,
 )
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy.schemas import (
     ChannelType,
     SlackChannelTokenConfig,
     ValidatedChannelToken,
 )
-from tracecat.agent.channels.service import AgentChannelService
+from tracecat.agent.channels.legacy.service import AgentChannelService
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import BasicChatRequest
 from tracecat.exceptions import EntitlementRequired, TracecatValidationError
@@ -67,7 +67,7 @@ class _FakeSlackClient:
         return _FakeSlackResponse(self.responses.get(api_method))
 
 
-_SLACK = "tracecat.agent.channels.handlers.slack"
+_SLACK = "tracecat.agent.channels.legacy.handlers.slack"
 _APP_MENTION_EVENT = {
     "type": "app_mention",
     "ts": "1700000000.123",

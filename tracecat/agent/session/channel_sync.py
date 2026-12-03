@@ -10,13 +10,13 @@ import uuid
 
 from sqlalchemy import select, update
 
-from tracecat.agent.channel_bots.channel_threads import channel_threads
 from tracecat.agent.channel_notifier import (
     ChannelDestinationRef,
     can_open_channel_thread,
     notify_sync_stopped,
     open_channel_thread,
 )
+from tracecat.agent.channels.threads import channel_threads
 from tracecat.agent.session.schemas import AgentSessionChannelSyncRead
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.db.models import AgentSessionThread
