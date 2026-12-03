@@ -64,7 +64,10 @@ from tracecat.workflow.case_triggers.schemas import (
     is_case_trigger_configured,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
-from tracecat.workflow.events.service import WorkflowEventsService
+from tracecat.workflow.events.service import (
+    WorkflowEventsService,
+    workflow_update_sections,
+)
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.management.schemas import WorkflowUpdate
 from tracecat.workflow.schedules.schemas import ScheduleCreate, ScheduleRead
@@ -881,7 +884,7 @@ def _workflow_edit_audit_details(
         )
     return AuditEventDetails(
         resource_id=WorkflowUUID.new(workflow.id),
-        data={"changed_fields": sorted(changed_sections)},
+        data={"changed_fields": workflow_update_sections(changed_sections)},
         emit=bool(changed_sections),
     )
 
@@ -1014,10 +1017,10 @@ async def persist_workflow_edit_document(
         except (TracecatValidationError, TracecatNotFoundError) as exc:
             raise WorkflowEditError(f"Invalid case trigger: {exc}") from exc
 
-    await WorkflowEventsService(service.session, role=role).record_workflow_updated(
-        workflow_id, changed_sections
-    )
     try:
+        await WorkflowEventsService(service.session, role=role).record_workflow_updated(
+            workflow_id, changed_sections
+        )
         await service.session.commit()
     except IntegrityError as exc:
         # Pre-validation catches alias conflicts under normal conditions, but a

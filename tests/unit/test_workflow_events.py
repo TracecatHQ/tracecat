@@ -54,7 +54,7 @@ async def test_create_and_update_record_workflow_events(
         WorkflowEventType.WORKFLOW_CREATED,
         WorkflowEventType.WORKFLOW_UPDATED,
     ]
-    assert events[1].data == {"changed_fields": ["title"]}
+    assert events[1].data == {"changed_fields": ["metadata"]}
     assert all(event.user_id == svc_role.user_id for event in events)
 
 
@@ -109,7 +109,7 @@ async def test_get_activity_merges_runs_newest_first(
     ]
     updated = activity.events[1]
     assert isinstance(updated, WorkflowUpdatedActivity)
-    assert updated.changed_fields == ["description"]
+    assert updated.changed_fields == ["metadata"]
     assert {user.id for user in activity.users} <= {svc_role.user_id}
 
 
@@ -158,7 +158,7 @@ async def test_record_workflow_updated_coalesces_and_skips_layout(
         WorkflowEventType.WORKFLOW_CREATED,
         WorkflowEventType.WORKFLOW_UPDATED,
     ]
-    assert events[1].data == {"changed_fields": ["definition", "title"]}
+    assert events[1].data == {"changed_fields": ["definition", "metadata"]}
 
     separate = await service.record_workflow_updated(
         wf_id, ["description"], coalesce_window=timedelta(0)
@@ -205,6 +205,94 @@ async def test_graph_edits_record_workflow_updated(
             )
         ],
     )
+    events = await _events(session, workflow.id)
+    assert events[-1].type == WorkflowEventType.WORKFLOW_UPDATED
+    assert events[-1].data == {"changed_fields": ["definition"]}
+
+
+def test_workflow_update_sections_normalizes_fields_and_sections() -> None:
+    from tracecat.workflow.events.service import workflow_update_sections
+
+    assert workflow_update_sections(["title", "description", "expects_order"]) == [
+        "definition",
+        "metadata",
+    ]
+    assert workflow_update_sections(["layout", "title"], include_layout=True) == [
+        "layout",
+        "metadata",
+    ]
+    assert workflow_update_sections(["layout", "title"], include_layout=False) == [
+        "metadata"
+    ]
+    assert workflow_update_sections(["layout"], include_layout=False) == []
+
+
+@pytest.mark.anyio
+async def test_action_edits_and_restore_record_definition_update(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    from tracecat.db.models import WorkflowDefinition
+    from tracecat.workflow.actions.schemas import ActionCreate, ActionUpdate
+    from tracecat.workflow.actions.service import WorkflowActionService
+
+    mgmt = WorkflowsManagementService(session, role=svc_role)
+    workflow = await mgmt.create_workflow(WorkflowCreate(title="Action edit test"))
+    wf_id = WorkflowUUID.new(workflow.id)
+    actions_svc = WorkflowActionService(session, role=svc_role)
+
+    action = await actions_svc.create_action(
+        ActionCreate(
+            workflow_id=wf_id,
+            type="core.transform.reshape",
+            title="Step 1",
+            inputs="value: 1",
+        )
+    )
+    events = await _events(session, workflow.id)
+    assert events[-1].type == WorkflowEventType.WORKFLOW_UPDATED
+    assert events[-1].data == {"changed_fields": ["definition"]}
+
+    # Position-only updates do not add a new definition event.
+    before_count = len(events)
+    await actions_svc.update_action(action, ActionUpdate(position_x=50.0))
+    assert len(await _events(session, workflow.id)) == before_count
+
+    # Editing inputs/title records a definition update.
+    await actions_svc.update_action(action, ActionUpdate(title="Step 1 renamed"))
+    events = await _events(session, workflow.id)
+    assert events[-1].type == WorkflowEventType.WORKFLOW_UPDATED
+    assert events[-1].data == {"changed_fields": ["definition"]}
+
+    # Deleting an action records a definition update.
+    await actions_svc.delete_action(action)
+    events = await _events(session, workflow.id)
+    assert events[-1].type == WorkflowEventType.WORKFLOW_UPDATED
+    assert events[-1].data == {"changed_fields": ["definition"]}
+
+    # Restoring a published version records a definition update.
+    loaded = await mgmt.get_workflow(wf_id)
+    assert loaded is not None
+    definition = WorkflowDefinition(
+        workspace_id=svc_role.workspace_id,
+        workflow_id=workflow.id,
+        version=1,
+        content={
+            "title": "Restored title",
+            "description": "",
+            "entrypoint": {"ref": "start"},
+            "actions": [
+                {
+                    "ref": "start",
+                    "action": "core.transform.reshape",
+                    "args": {"value": "restored"},
+                }
+            ],
+            "config": {"scheduler": "static"},
+        },
+    )
+    session.add(definition)
+    await session.commit()
+    await mgmt.restore_workflow_definition(loaded, definition)
     events = await _events(session, workflow.id)
     assert events[-1].type == WorkflowEventType.WORKFLOW_UPDATED
     assert events[-1].data == {"changed_fields": ["definition"]}

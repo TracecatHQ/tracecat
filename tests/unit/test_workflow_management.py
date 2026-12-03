@@ -858,7 +858,7 @@ async def test_persist_edit_document_maps_alias_integrity_error(
     from tracecat.db.common import DBConstraints
     from tracecat.workflow.management.draft import persist_workflow_edit_document
 
-    role = _role()
+    role = _role().model_copy(update={"user_id": uuid.uuid4()})
     source = _edit_document_workflow_source()
     original_document = build_workflow_edit_document(cast(Any, source))
     updated_document = original_document.model_copy(
@@ -871,11 +871,11 @@ async def test_persist_edit_document_maps_alias_integrity_error(
 
     integrity_error = unique_violation(DBConstraints.WORKFLOW_ALIAS_UNIQUE_IN_WORKSPACE)
 
-    commit_mock = AsyncMock(side_effect=integrity_error)
     session = SimpleNamespace(
         add=MagicMock(),
+        execute=AsyncMock(side_effect=integrity_error),
         flush=AsyncMock(),
-        commit=commit_mock,
+        commit=AsyncMock(side_effect=integrity_error),
         rollback=AsyncMock(),
         refresh=AsyncMock(),
     )

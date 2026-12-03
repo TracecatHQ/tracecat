@@ -400,6 +400,7 @@ from tracecat.workflow.events.schemas import WorkflowActivity
 from tracecat.workflow.events.service import (
     WorkflowEventsService,
     changed_workflow_fields,
+    workflow_update_sections,
 )
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.enums import WorkflowExecutionStatusLiteral
@@ -2342,7 +2343,9 @@ def _workflow_yaml_update_audit_details(
             for field in ("definition", "layout", "schedules", "case_trigger")
             if getattr(yaml_payload, field) is not None
         )
-    return AuditEventDetails(data={"changed_fields": sorted(changed_fields)})
+    return AuditEventDetails(
+        data={"changed_fields": workflow_update_sections(changed_fields)}
+    )
 
 
 def _layout_inputs_from_statements(
@@ -2473,6 +2476,8 @@ async def _apply_workflow_yaml_update(
             layout=yaml_payload.layout,
         )
 
+    before_document = build_workflow_edit_document(workflow)
+
     update_action_positions: dict[str, tuple[float, float]] | None = None
     if yaml_payload is not None and yaml_payload.layout is not None:
         _, _, update_action_positions = extract_layout_positions(yaml_payload.layout)
@@ -2521,20 +2526,23 @@ async def _apply_workflow_yaml_update(
         )
 
     update_data = update_params.model_dump(exclude_unset=True)
-    changed = set(changed_workflow_fields(workflow, update_data))
-    if yaml_payload is not None:
-        changed.update(
-            section
-            for section in ("definition", "layout", "schedules", "case_trigger")
-            if getattr(yaml_payload, section) is not None
-        )
-    await WorkflowEventsService(service.session, role=role).record_workflow_updated(
-        workflow_id, changed
-    )
+    changed_fields = set(changed_workflow_fields(workflow, update_data))
     if update_data:
         for key, value in update_data.items():
             setattr(workflow, key, value)
     service.session.add(workflow)
+    await service.session.flush()
+    if yaml_payload is not None:
+        if yaml_payload.schedules is not None:
+            await service.session.refresh(workflow, ["schedules"])
+        if yaml_payload.case_trigger is not None:
+            await service.session.refresh(workflow, ["case_trigger"])
+    changed_sections = workflow_edit_document_changed_sections(
+        before_document, build_workflow_edit_document(workflow)
+    )
+    await WorkflowEventsService(service.session, role=role).record_workflow_updated(
+        workflow_id, changed_sections | changed_fields
+    )
     await service.session.commit()
     await service.session.refresh(workflow)
 

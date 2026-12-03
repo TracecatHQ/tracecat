@@ -13,12 +13,48 @@ from tracecat.authz.controls import require_scope
 from tracecat.db.models import Workflow, WorkflowEvent
 from tracecat.identifiers.workflow import WorkflowID, WorkflowUUID
 from tracecat.service import BaseWorkspaceService
-from tracecat.workflow.events.enums import WorkflowEventType
+from tracecat.workflow.events.enums import WorkflowEventType, WorkflowUpdateSection
 
 RUN_VIEW_EVENT_DEDUP_WINDOW = timedelta(minutes=5)
 WORKFLOW_UPDATE_COALESCE_WINDOW = timedelta(minutes=5)
-# Node positions and viewport only; the audit log still records them.
-_LAYOUT_ONLY_FIELDS = frozenset({"layout"})
+
+_WORKFLOW_FIELD_TO_SECTION: dict[str, WorkflowUpdateSection] = {
+    "metadata": WorkflowUpdateSection.METADATA,
+    "title": WorkflowUpdateSection.METADATA,
+    "description": WorkflowUpdateSection.METADATA,
+    "status": WorkflowUpdateSection.METADATA,
+    "alias": WorkflowUpdateSection.METADATA,
+    "error_handler": WorkflowUpdateSection.METADATA,
+    "icon_url": WorkflowUpdateSection.METADATA,
+    "version": WorkflowUpdateSection.METADATA,
+    "definition": WorkflowUpdateSection.DEFINITION,
+    "entrypoint": WorkflowUpdateSection.DEFINITION,
+    "expects": WorkflowUpdateSection.DEFINITION,
+    "expects_order": WorkflowUpdateSection.DEFINITION,
+    "returns": WorkflowUpdateSection.DEFINITION,
+    "config": WorkflowUpdateSection.DEFINITION,
+    "object": WorkflowUpdateSection.DEFINITION,
+    "layout": WorkflowUpdateSection.LAYOUT,
+    "schedules": WorkflowUpdateSection.SCHEDULES,
+    "case_trigger": WorkflowUpdateSection.CASE_TRIGGER,
+}
+
+
+def workflow_update_sections(
+    fields_or_sections: Iterable[str],
+    *,
+    include_layout: bool = True,
+) -> list[str]:
+    """Normalize workflow field or section names into canonical section names."""
+    sections: set[WorkflowUpdateSection] = set()
+    for name in fields_or_sections:
+        section = _WORKFLOW_FIELD_TO_SECTION.get(name)
+        if section is None:
+            continue
+        if not include_layout and section == WorkflowUpdateSection.LAYOUT:
+            continue
+        sections.add(section)
+    return sorted(section.value for section in sections)
 
 
 def changed_workflow_fields(
@@ -65,7 +101,7 @@ class WorkflowEventsService(BaseWorkspaceService):
         Folds into the workflow's latest event when that is the same user's
         update within ``coalesce_window``, so a burst of edits is one entry.
         """
-        fields = set(changed_fields) - _LAYOUT_ONLY_FIELDS
+        fields = set(workflow_update_sections(changed_fields, include_layout=False))
         if not fields:
             return None
         if self.role.user_id is not None:
