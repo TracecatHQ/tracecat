@@ -5,7 +5,9 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useId, useMemo, useState } from "react"
 import type {
   CaseDropdownDefinitionRead,
+  CaseFieldReadMinimal,
   CasePriority,
+  CaseRead,
   CaseSeverity,
   CaseStatus,
   CaseUpdate,
@@ -102,6 +104,18 @@ interface CasePanelViewProps {
   showPanelVersionHistory?: boolean
   initialTab?: string | null
   onTabChange?: (tab: string) => void
+}
+
+/** Required-on-closure fields the case has; a case with a case type has only its type's fields. */
+function requiredClosureFields(
+  definitions: CaseFieldReadMinimal[] | undefined,
+  caseData: CaseRead
+): CaseFieldReadMinimal[] {
+  const caseFieldIds = new Set(caseData.fields.map((field) => field.id))
+  return (definitions ?? []).filter(
+    (field) =>
+      !field.reserved && field.required_on_closure && caseFieldIds.has(field.id)
+  )
 }
 
 /** Full case details view: panel tabs, title, tags, active panel, and the properties rail. */
@@ -291,10 +305,7 @@ export function CasePanelView({
       caseAddonsEnabled &&
       (newStatus === "closed" || newStatus === "resolved")
     ) {
-      const reqFields =
-        caseFieldDefinitions?.filter(
-          (f) => !f.reserved && f.required_on_closure
-        ) ?? []
+      const reqFields = requiredClosureFields(caseFieldDefinitions, caseData)
       const reqDropdowns =
         dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
 
@@ -786,11 +797,7 @@ export function CasePanelView({
             if (!open) setClosureDialog(null)
           }}
           targetStatus={closureDialog.targetStatus as "closed" | "resolved"}
-          requiredFields={
-            caseFieldDefinitions?.filter(
-              (f) => !f.reserved && f.required_on_closure
-            ) ?? []
-          }
+          requiredFields={requiredClosureFields(caseFieldDefinitions, caseData)}
           requiredDropdowns={
             dropdownDefinitions?.filter((d) => d.required_on_closure) ?? []
           }

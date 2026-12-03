@@ -1316,6 +1316,7 @@ class CasesService(BaseWorkspaceService):
                             {
                                 "code": "closure_requirements_not_met",
                                 "case_id": str(sub_case.id),
+                                "case_short_id": sub_case.short_id,
                                 "missing_fields": missing,
                                 "missing_dropdowns": [],
                             }
