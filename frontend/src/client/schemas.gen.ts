@@ -17285,18 +17285,12 @@ export const $CatalogMappingSelection = {
 
 export const $ChangeActorType = {
   type: "string",
-  enum: [
-    "user",
-    "agent",
-    "external_agent",
-    "workflow",
-    "service_account",
-    "system",
-    "unknown",
-  ],
+  enum: ["user", "agent", "service_account", "system", "unknown"],
   title: "ChangeActorType",
-  description:
-    "What made a change: the nearest thing that chose the new value.",
+  description: `Who made a change. Every change has one of these actors.
+
+Workflows and MCP clients are not actors: they are how an actor made the
+change (see \`\`ChangeVia\`\`).`,
 } as const
 
 export const $ChangeSetRead = {
@@ -17304,20 +17298,7 @@ export const $ChangeSetRead = {
     actor_type: {
       $ref: "#/components/schemas/ChangeActorType",
       description:
-        "What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.",
-    },
-    actor_name: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Actor Name",
-      description:
-        "Current display name of an agent (preset name, or session title for the session's owner), workflow or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read, workflow:read or service account read access.",
+        "Who made the change: user, agent, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.",
     },
     actor_id: {
       anyOf: [
@@ -17330,7 +17311,21 @@ export const $ChangeSetRead = {
         },
       ],
       title: "Actor Id",
-      description: "User, agent session, workflow or service account ID.",
+      description:
+        "User, agent session or service account ID. Null for system and for agents with no Tracecat session (MCP clients).",
+    },
+    actor_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Actor Name",
+      description:
+        "Current name of an agent (preset name, or session title for the session's owner) or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read or service account read access.",
     },
     on_behalf_of_user_id: {
       anyOf: [
@@ -17343,7 +17338,45 @@ export const $ChangeSetRead = {
         },
       ],
       title: "On Behalf Of User Id",
-      description: "The person whose authority the change ran under, if any.",
+      description: "For an agent, the person whose authority it acted under.",
+    },
+    via: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ChangeVia",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "How the actor made the change: workflow (a workflow action running as the actor), mcp (an external MCP client), or null for directly.",
+    },
+    wf_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Id",
+      description: "Workflow the change was made via.",
+    },
+    wf_title: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Wf Title",
+      description:
+        "Current title of that workflow, looked up when read. Null without workflow:read.",
     },
     wf_exec_id: {
       anyOf: [
@@ -17356,7 +17389,7 @@ export const $ChangeSetRead = {
       ],
       title: "Wf Exec Id",
       description:
-        "Execution of the run that made the change (workflow actors) or that started the agent session (agent actors).",
+        "Execution of the run the change was made via, or for an agent the run that started its session.",
     },
     agent_session_id: {
       anyOf: [
@@ -17413,7 +17446,14 @@ export const $ChangeSetRead = {
   type: "object",
   required: ["actor_type"],
   title: "ChangeSetRead",
-  description: "Who made a change: what chose the value, and on whose behalf.",
+  description: "Who made a change, and how.",
+} as const
+
+export const $ChangeVia = {
+  type: "string",
+  enum: ["workflow", "mcp"],
+  title: "ChangeVia",
+  description: "How the actor made a change, when not directly.",
 } as const
 
 export const $ChannelAccessPolicy = {

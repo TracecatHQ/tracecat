@@ -48,7 +48,6 @@ function buildCommentCreatedEvent(): CommentCreatedEventRead {
     actor: {
       actor_type: "user",
       actor_id: "user-1",
-      on_behalf_of_user_id: "user-1",
     },
   }
 }
@@ -65,7 +64,6 @@ function buildReplyUpdatedEvent(): CommentReplyUpdatedEventRead {
     actor: {
       actor_type: "user",
       actor_id: "user-1",
-      on_behalf_of_user_id: "user-1",
     },
   }
 }
@@ -83,7 +81,6 @@ function buildReplyDeletedEvent(): CommentReplyDeletedEventRead {
     actor: {
       actor_type: "user",
       actor_id: "user-1",
-      on_behalf_of_user_id: "user-1",
     },
   }
 }

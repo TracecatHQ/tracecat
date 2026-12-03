@@ -788,6 +788,7 @@ async def _authenticate_executor(
         ExecutorProvenance(
             wf_id=token_payload.wf_id,
             wf_exec_id=token_payload.wf_exec_id,
+            service_account_id=token_payload.service_account_id,
             tool_call_id=token_payload.tool_call_id,
         )
     )

@@ -17,8 +17,8 @@ import { useAppInfo } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
- * An agent, workflow, API key or MCP client that made a case change, or an
- * older change whose maker was never recorded.
+ * An agent or service account that made a case change, or an older change
+ * whose maker was never recorded.
  */
 export type AutomationActor = {
   id: string
@@ -29,25 +29,31 @@ export type AutomationActor = {
 /** Who a feed row names as making the change: a person or an automation. */
 export type FeedActor = User | AutomationActor
 
-const FALLBACK_NAMES: Partial<Record<ChangeSetRead["actor_type"], string>> = {
-  agent: "Agent",
-  workflow: "Workflow",
-  service_account: "API key",
-  external_agent: "MCP client",
-  unknown: "Unknown",
+const UNKNOWN_ACTOR_NAME = "Unknown"
+
+function fallbackName(actor: ChangeSetRead): string | null {
+  switch (actor.actor_type) {
+    case "agent":
+      return actor.via === "mcp" ? "MCP client" : "Agent"
+    case "service_account":
+      return "Service account"
+    case "unknown":
+      return UNKNOWN_ACTOR_NAME
+    default:
+      return null
+  }
 }
 
 /**
- * The actor a feed row leads with. Agents, workflows, API keys and MCP clients
- * are named themselves, as are older events with no recorded maker; people by
- * their user, and Tracecat's own changes as Tracecat.
+ * The actor a feed row leads with: always a person, an agent, a service
+ * account or Tracecat. Workflows and MCP clients are how the actor acted.
  */
 export function getFeedActor(
   event: CaseEventRead,
   users: Record<string, User>
 ): FeedActor {
   const actor = event.actor
-  const fallback = FALLBACK_NAMES[actor.actor_type]
+  const fallback = fallbackName(actor)
   if (fallback) {
     return {
       id: actor.actor_id ?? actor.actor_type,
@@ -55,10 +61,13 @@ export function getFeedActor(
       actor,
     }
   }
-  return getOnBehalfOf(event, users) ?? SYSTEM_USER
+  if (actor.actor_type === "user" && actor.actor_id) {
+    return users[actor.actor_id] ?? SYSTEM_USER
+  }
+  return SYSTEM_USER
 }
 
-/** The person an automation acted for, if any. */
+/** The person an agent acted for, if any. */
 export function getOnBehalfOf(
   event: CaseEventRead,
   users: Record<string, User>
@@ -69,15 +78,13 @@ export function getOnBehalfOf(
 
 const ICONS: Partial<Record<ChangeSetRead["actor_type"], LucideIcon>> = {
   agent: MousePointerClickIcon,
-  external_agent: MousePointerClickIcon,
-  workflow: WorkflowIcon,
   service_account: BotIcon,
   unknown: CircleHelpIcon,
 }
 
 /**
- * The name of an automation actor with its icon. Agents open their session and
- * workflows their run, for viewers allowed to see them.
+ * The name of an agent or service account with its icon. Agents open their
+ * session, for viewers allowed to see it.
  */
 export function AutomationActorName({ actor }: { actor: AutomationActor }) {
   const Icon = ICONS[actor.actor.actor_type] ?? BotIcon
@@ -87,18 +94,33 @@ export function AutomationActorName({ actor }: { actor: AutomationActor }) {
       {actor.name}
     </span>
   )
-  switch (actor.actor.actor_type) {
-    case "agent":
-      return (
-        <AgentLink sessionId={actor.actor.agent_session_id}>{label}</AgentLink>
-      )
-    case "workflow":
-      return (
-        <WorkflowLink wfExecId={actor.actor.wf_exec_id}>{label}</WorkflowLink>
-      )
-    default:
-      return label
+  if (actor.actor.actor_type === "agent") {
+    return (
+      <AgentLink sessionId={actor.actor.agent_session_id}>{label}</AgentLink>
+    )
   }
+  return label
+}
+
+/**
+ * The workflow a change was made via, linking to its run for viewers allowed
+ * to see it. Renders nothing for changes made directly.
+ */
+export function ActorVia({ actor }: { actor: ChangeSetRead }) {
+  if (actor.via !== "workflow") {
+    return null
+  }
+  return (
+    <span>
+      via{" "}
+      <WorkflowLink wfExecId={actor.wf_exec_id}>
+        <span className="inline-block font-medium">
+          <WorkflowIcon className="mr-1 inline size-3 align-[-0.125em]" />
+          {actor.wf_title ?? "a workflow"}
+        </span>
+      </WorkflowLink>
+    </span>
+  )
 }
 
 function AgentLink({

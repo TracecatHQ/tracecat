@@ -88,7 +88,7 @@ from tracecat.cases.enums import (
     CaseVersionField,
     CaseViewVisibility,
 )
-from tracecat.change_sets.enums import ChangeActorType
+from tracecat.change_sets.enums import ChangeActorType, ChangeVia
 from tracecat.forms.enums import FormStatus
 from tracecat.identifiers import (
     OrganizationID,
@@ -4387,27 +4387,37 @@ class ChangeSet(WorkspaceModel):
     actor_type: Mapped[ChangeActorType] = mapped_column(
         String,
         nullable=False,
-        doc="What chose the changed values: user, agent, workflow, and so on.",
+        doc="Who made the changes: user, agent, service_account or system.",
     )
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         nullable=True,
         doc=(
-            "The actor's ID: user, agent session, workflow or service account. "
-            "Null for system and external MCP clients."
+            "The actor's ID: user, agent session or service account. Null for "
+            "system and for agents with no Tracecat session (MCP clients)."
         ),
     )
     on_behalf_of_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         nullable=True,
-        doc="The person whose authority the change ran under, if any.",
+        doc="For an agent, the person whose authority it acted under, if any.",
+    )
+    via: Mapped[ChangeVia | None] = mapped_column(
+        String,
+        nullable=True,
+        doc="How the actor made the changes: workflow, mcp, or null for directly.",
+    )
+    wf_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="Workflow whose action made the changes, for changes made via a workflow.",
     )
     wf_exec_id: Mapped[str | None] = mapped_column(
         String,
         nullable=True,
         doc=(
-            "Execution of the run behind the change: the run that made it for a "
-            "workflow actor, the run that started the session for an agent."
+            "Execution of the run behind the changes: the run that made them via "
+            "a workflow, or the run that started an agent's session."
         ),
     )
     agent_session_id: Mapped[uuid.UUID | None] = mapped_column(

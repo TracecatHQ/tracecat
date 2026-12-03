@@ -4943,39 +4943,52 @@ export type CatalogMappingSelection = {
 }
 
 /**
- * What made a change: the nearest thing that chose the new value.
+ * Who made a change. Every change has one of these actors.
+ *
+ * Workflows and MCP clients are not actors: they are how an actor made the
+ * change (see ``ChangeVia``).
  */
 export type ChangeActorType =
   | "user"
   | "agent"
-  | "external_agent"
-  | "workflow"
   | "service_account"
   | "system"
   | "unknown"
 
 /**
- * Who made a change: what chose the value, and on whose behalf.
+ * Who made a change, and how.
  */
 export type ChangeSetRead = {
   /**
-   * What chose the value: user, agent, external_agent, workflow, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.
+   * Who made the change: user, agent, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.
    */
   actor_type: ChangeActorType
   /**
-   * Current display name of an agent (preset name, or session title for the session's owner), workflow or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read, workflow:read or service account read access.
-   */
-  actor_name?: string | null
-  /**
-   * User, agent session, workflow or service account ID.
+   * User, agent session or service account ID. Null for system and for agents with no Tracecat session (MCP clients).
    */
   actor_id?: string | null
   /**
-   * The person whose authority the change ran under, if any.
+   * Current name of an agent (preset name, or session title for the session's owner) or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read or service account read access.
+   */
+  actor_name?: string | null
+  /**
+   * For an agent, the person whose authority it acted under.
    */
   on_behalf_of_user_id?: string | null
   /**
-   * Execution of the run that made the change (workflow actors) or that started the agent session (agent actors).
+   * How the actor made the change: workflow (a workflow action running as the actor), mcp (an external MCP client), or null for directly.
+   */
+  via?: ChangeVia | null
+  /**
+   * Workflow the change was made via.
+   */
+  wf_id?: string | null
+  /**
+   * Current title of that workflow, looked up when read. Null without workflow:read.
+   */
+  wf_title?: string | null
+  /**
+   * Execution of the run the change was made via, or for an agent the run that started its session.
    */
   wf_exec_id?: string | null
   /**
@@ -4995,6 +5008,11 @@ export type ChangeSetRead = {
    */
   tool_call_id?: string | null
 }
+
+/**
+ * How the actor made a change, when not directly.
+ */
+export type ChangeVia = "workflow" | "mcp"
 
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.

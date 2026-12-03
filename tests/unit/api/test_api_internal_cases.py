@@ -244,7 +244,12 @@ async def test_internal_list_case_events_includes_comment_activity(
             "type": CaseEventType.COMMENT_CREATED,
             "user_id": test_admin_role.user_id,
             "created_at": datetime(2026, 1, 1, tzinfo=UTC),
-            "actor": {"actor_type": "workflow", "wf_exec_id": "wf_1/exec_1"},
+            "actor": {
+                "actor_type": "user",
+                "actor_id": str(test_admin_role.user_id),
+                "via": "workflow",
+                "wf_exec_id": "wf_1/exec_1",
+            },
             "comment_id": str(comment_id),
             "parent_id": None,
             "thread_root_id": str(comment_id),
