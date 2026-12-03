@@ -7152,8 +7152,9 @@ async def create_event_source(
     creates an SNS topic in that region that only that bucket in that account
     can publish to, and subscribes it itself. The source starts with
     `provisioning_status` `pending`; poll `get_event_source` until it is
-    `ready` or `failed`. On `failed`, read `provisioning_error`, then send the
-    same config to `update_event_source` to retry. Once `ready`, the bucket's
+    `ready` or `failed`. On `failed`, callers with `trigger:update` can read
+    `provisioning_error` and send the same config to `update_event_source` to
+    retry. Once `ready`, the bucket's
     owner points the bucket's S3 event notification (`s3:ObjectCreated:*`) at
     `config.topic_arn`. Check
     `get_managed_sns_settings` first: the kind must be enabled and the region
