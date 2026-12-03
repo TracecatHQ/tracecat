@@ -7178,14 +7178,20 @@ async def update_event_source(
     async with _triggers_service(
         workspace_id, "update event source", "trigger:update", event_sources=True
     ) as svc:
+        coerced_source_id = _coerce_uuid_arg(source_id, "source_id")
+        existing = await svc.get_event_source(coerced_source_id)
+        if existing.kind == EventSourceKind.AWS_SNS_MANAGED.value:
+            raise ToolError(
+                "Managed SNS event sources (`aws_sns_managed`) are not yet"
+                " supported via MCP. Use the Tracecat API or wait for the next"
+                " release."
+            )
         params = EventSourceUpdate(
             name=name,
             config=config,
             status=TriggerStatus(status) if status else None,
         )
-        source = await svc.update_event_source(
-            _coerce_uuid_arg(source_id, "source_id"), params
-        )
+        source = await svc.update_event_source(coerced_source_id, params)
         return read_event_source(source, svc.role)
 
 

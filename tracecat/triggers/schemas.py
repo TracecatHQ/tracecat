@@ -117,6 +117,14 @@ _S3_BUCKET_ARN = re.compile(
 )
 
 
+def _aws_partition_for_region(region: str) -> str:
+    if region.startswith("cn-"):
+        return "aws-cn"
+    if region.startswith("us-gov-"):
+        return "aws-us-gov"
+    return "aws"
+
+
 def _normalize_s3_bucket(value: str, *, topic_arn: str | None) -> str | None:
     """Reduce a bucket pin to the bucket name; blank means no pin.
 
@@ -203,6 +211,28 @@ class AwsSnsManagedSourceConfig(Schema):
     aws_account_id: AwsAccountId
     region: AwsRegion
 
+    @model_validator(mode="before")
+    @classmethod
+    def _check_bucket_arn_partition_matches_region(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            return data
+        raw_bucket = data.get("bucket")
+        raw_region = data.get("region")
+        if not isinstance(raw_bucket, str) or not isinstance(raw_region, str):
+            return data
+        bucket_str = raw_bucket.strip()
+        region_str = raw_region.strip().lower()
+        if (
+            bucket_str.startswith("arn:")
+            and (arn := _S3_BUCKET_ARN.fullmatch(bucket_str)) is not None
+            and re.fullmatch(AWS_REGION_PATTERN, region_str) is not None
+            and arn.group("partition") != _aws_partition_for_region(region_str)
+        ):
+            raise ValueError(
+                "The bucket ARN is in another AWS partition than the region"
+            )
+        return data
+
     @field_validator("bucket", mode="before")
     @classmethod
     def _normalize_required_bucket(cls, value: object) -> object:
@@ -224,7 +254,7 @@ class AwsSnsManagedSourceConfig(Schema):
 class AwsSnsManagedSourceConfigRead(AwsSnsManagedSourceConfig):
     """Read view of a managed SNS source, including its provisioned topic ARN."""
 
-    topic_arn: str | None = Field(
+    topic_arn: TopicArn | None = Field(
         default=None,
         description="ARN of the platform-owned SNS topic once provisioned."
         " Read-only; null while provisioning has not yet created the topic.",

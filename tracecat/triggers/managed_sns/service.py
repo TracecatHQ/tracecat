@@ -262,6 +262,7 @@ class ManagedSnsProvisioner:
                 )
                 break
 
+        last_completed_ready_id: uuid.UUID | None = None
         if not self._throttled_in_batch:
             for source_id in ready_ids:
                 self._beat()
@@ -281,6 +282,16 @@ class ManagedSnsProvisioner:
                         "Stopping managed SNS ready-source batch early after AWS throttling"
                     )
                     break
+                last_completed_ready_id = source_id
+
+        if self._throttled_in_batch:
+            resume_cursor = (
+                str(last_completed_ready_id)
+                if last_completed_ready_id is not None
+                else (str(ready_after_id) if ready_after_id is not None else None)
+            )
+        else:
+            resume_cursor = next_ready_cursor
 
         return ManagedSnsReconcileSummary(
             provisioned=provisioned,
@@ -288,7 +299,7 @@ class ManagedSnsProvisioner:
             retrying=retrying,
             repaired=repaired,
             skipped=skipped,
-            next_ready_cursor=None if self._throttled_in_batch else next_ready_cursor,
+            next_ready_cursor=resume_cursor,
             throttled=self._throttled_in_batch,
         )
 
@@ -440,7 +451,14 @@ class ManagedSnsProvisioner:
                 )
 
         if topic_arn is not None:
-            if not is_managed_topic_arn(topic_arn, source_id=source.id):
+            expected_region = (
+                configured_region
+                if isinstance(configured_region, str) and configured_region
+                else None
+            )
+            if not is_managed_topic_arn(
+                topic_arn, source_id=source.id, region=expected_region
+            ):
                 logger.error(
                     "Refusing to tear down SNS topic outside managed prefix",
                     source_id=str(source.id),
@@ -550,7 +568,9 @@ class ManagedSnsProvisioner:
         if cfg.topic_arn is None:
             return _map_provision_to_ready(await self.provision_source(source.id))
 
-        if not is_managed_topic_arn(cfg.topic_arn, source_id=source.id):
+        if not is_managed_topic_arn(
+            cfg.topic_arn, source_id=source.id, region=cfg.region
+        ):
             logger.error(
                 "Refusing to reconcile SNS topic outside managed prefix",
                 source_id=str(source.id),
@@ -755,8 +775,15 @@ class ManagedSnsProvisioner:
                 action="ListSubscriptionsByTopic", code="NotFound", retryable=True
             )
         existing = _find_matching_subscription(subscriptions, endpoint_url=endpoint_url)
-        if existing is not None and _is_confirmed_arn(existing.subscription_arn):
-            return existing.subscription_arn
+        if existing is not None:
+            # Wait for confirmation if a matching PendingConfirmation
+            # subscription already exists rather than re-calling Subscribe on
+            # every provisioning retry.
+            return (
+                existing.subscription_arn
+                if _is_confirmed_arn(existing.subscription_arn)
+                else None
+            )
         if cfg.region not in config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS:
             await self._record_failure(
                 source.id,
@@ -821,6 +848,8 @@ class ManagedSnsProvisioner:
                     topic_arn=topic.arn,
                     status=SubscriptionStatus.PENDING,
                     subscription_ref=None,
+                    expected_status=source.subscription_status,
+                    expected_ref=source.subscription_ref,
                 )
             self._beat()
             await self.client.subscribe(
@@ -844,7 +873,9 @@ class ManagedSnsProvisioner:
         self, *, source: EventSource, cfg: AwsSnsManagedSourceConfigRead
     ) -> str | None:
         if cfg.topic_arn is not None:
-            if not is_managed_topic_arn(cfg.topic_arn, source_id=source.id):
+            if not is_managed_topic_arn(
+                cfg.topic_arn, source_id=source.id, region=cfg.region
+            ):
                 logger.error(
                     "Refusing to provision SNS topic outside managed prefix",
                     source_id=str(source.id),
@@ -871,7 +902,7 @@ class ManagedSnsProvisioner:
         topic_arn = await self.client.create_topic(
             region=region, name=topic_name, tags=tags
         )
-        if not is_managed_topic_arn(topic_arn, source_id=source.id):
+        if not is_managed_topic_arn(topic_arn, source_id=source.id, region=region):
             logger.error(
                 "AWS returned SNS topic ARN outside managed prefix",
                 source_id=str(source.id),
@@ -901,6 +932,8 @@ class ManagedSnsProvisioner:
                 self._beat()
                 await self.client.delete_topic(region=region, topic_arn=topic_arn)
             except ManagedSnsClientError as exc:
+                if exc.is_throttling:
+                    self._throttled_in_batch = True
                 logger.error(
                     "Failed to delete SNS topic created after source row was removed",
                     source_id=str(source.id),
@@ -1050,16 +1083,26 @@ class ManagedSnsProvisioner:
         topic_arn: str,
         status: SubscriptionStatus,
         subscription_ref: str | None,
+        expected_status: str | None = None,
+        expected_ref: str | None = None,
     ) -> None:
+        filters = [
+            EventSource.id == source_id,
+            EventSource.workspace_id == workspace_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
+            EventSource.config[TOPIC_ARN_KEY].astext == topic_arn,
+        ]
+        if expected_status is not None:
+            filters.append(EventSource.subscription_status == expected_status)
+            filters.append(
+                EventSource.subscription_ref.is_(None)
+                if expected_ref is None
+                else EventSource.subscription_ref == expected_ref
+            )
         stmt = (
             update(EventSource)
-            .where(
-                EventSource.id == source_id,
-                EventSource.workspace_id == workspace_id,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
-                EventSource.config[TOPIC_ARN_KEY].astext == topic_arn,
-            )
+            .where(*filters)
             .values(
                 subscription_status=status.value,
                 subscription_ref=subscription_ref,

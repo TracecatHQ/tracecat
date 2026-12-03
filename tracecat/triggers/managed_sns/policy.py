@@ -124,17 +124,28 @@ def managed_topic_tags(
     )
 
 
+def aws_partition_for_region(region: str) -> str:
+    """Return the AWS partition (`aws`, `aws-cn`, or `aws-us-gov`) for ``region``."""
+    normalized = region.strip().lower()
+    if normalized.startswith("cn-"):
+        return "aws-cn"
+    if normalized.startswith("us-gov-"):
+        return "aws-us-gov"
+    return "aws"
+
+
 def is_managed_topic_arn(
     topic_arn: str,
     *,
     source_id: uuid.UUID | None = None,
+    region: str | None = None,
     prefix: str | None = None,
 ) -> bool:
     """Check that ``topic_arn`` is a valid SNS topic under the managed prefix.
 
-    When ``source_id`` is provided, also requires the topic name to match the
-    exact deterministic name for that source so a tampered or foreign ARN is
-    never touched.
+    When ``source_id`` is provided, requires the topic name to match the exact
+    deterministic name for that source. When ``region`` is provided, also
+    requires the ARN's region and AWS partition to match ``region``.
     """
     try:
         topic = SnsTopic.parse(topic_arn)
@@ -145,6 +156,13 @@ def is_managed_topic_arn(
     )
     if not topic.name.startswith(effective_prefix):
         return False
+    if region is not None:
+        normalized_region = region.strip().lower()
+        if (
+            topic.region != normalized_region
+            or topic.partition != aws_partition_for_region(normalized_region)
+        ):
+            return False
     if source_id is not None:
         return topic.name == managed_topic_name(source_id, prefix=effective_prefix)
     return True

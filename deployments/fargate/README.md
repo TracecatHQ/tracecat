@@ -41,7 +41,7 @@ Set `executor_deny_same_account_assume_role = false` only for a single-account s
 
 ### Managed SNS topics (operator setup)
 
-Not yet active: this module wires the settings and scoped IAM policy for platform-owned SNS topics ahead of runtime provisioning. When `managed_sns_enabled = false` (default), Terraform adds no managed SNS resources or environment variables.
+When `managed_sns_enabled = true`, this module wires the settings and scoped IAM policy for platform-owned SNS topics so the background worker provisions, reconciles, and tears down `aws_sns_managed` event sources created through the API (UI and MCP support follow in the next release). When `managed_sns_enabled = false` (default), Terraform adds no managed SNS resources or environment variables. Before disabling `managed_sns_enabled` or changing `managed_sns_topic_prefix`, drain all managed sources and confirm no `deleting` rows remain (see `docs/self-hosting/aws-fargate.mdx`).
 
 - `managed_sns_enabled` (default `false`): creates `<iam_name_prefix>APIManagedSNSTaskRole` for `api` and `background-worker` only and attaches `<iam_name_prefix>ManagedSNSAccessPolicy` (`modules/ecs/iam.tf`), leaving `worker` and `agent-worker` on `<iam_name_prefix>APIWorkerTaskRole` without SNS permissions. Turning this on changes the task role name for `api` and `background-worker`; update anything outside this module (such as custom bucket policies or out-of-band IAM policies) that names `<iam_name_prefix>APIWorkerTaskRole`.
 - `managed_sns_allowed_regions` (default `[]`): AWS region codes passed as `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` when enabled (empty allows no regions).

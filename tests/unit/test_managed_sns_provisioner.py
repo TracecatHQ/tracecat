@@ -125,7 +125,7 @@ class FakeManagedSnsClient:
             ("CreateTopic", {"region": region, "name": name, "tags": tuple(tags)})
         )
         self._maybe_fail("CreateTopic")
-        arn = f"arn:aws:sns:{region}:{self.account_id}:{name}"
+        arn = f"arn:{self.partition}:sns:{region}:{self.account_id}:{name}"
         if arn not in self.topics:
             self.topics[arn] = _TopicRecord(
                 arn=arn, region=region, name=name, tags=tuple(tags)
@@ -321,6 +321,28 @@ def test_managed_config_normalizes_bucket_and_region_and_ignores_topic_arn() -> 
     assert cfg.aws_account_id == CUSTOMER_ACCOUNT
     assert cfg.region == "us-east-1"
     assert not hasattr(cfg, "topic_arn")
+
+    # Bucket ARN in another partition than region is rejected.
+    with pytest.raises(ValidationError, match="another AWS partition"):
+        AwsSnsManagedSourceConfig.model_validate(
+            {
+                "kind": "aws_sns_managed",
+                "bucket": "arn:aws-cn:s3:::customer-logs",
+                "aws_account_id": CUSTOMER_ACCOUNT,
+                "region": "us-east-1",
+            }
+        )
+    # Matching partition (e.g. GovCloud) is accepted.
+    gov_cfg = AwsSnsManagedSourceConfig.model_validate(
+        {
+            "kind": "aws_sns_managed",
+            "bucket": "arn:aws-us-gov:s3:::customer-logs",
+            "aws_account_id": CUSTOMER_ACCOUNT,
+            "region": "us-gov-west-1",
+        }
+    )
+    assert gov_cfg.bucket == "customer-logs"
+    assert gov_cfg.region == "us-gov-west-1"
 
 
 @pytest.mark.parametrize(
@@ -1823,3 +1845,83 @@ async def test_two_concurrent_sessions_at_workspace_cap_allow_only_one(
                 delete(Organization).where(Organization.id == org.id)
             )
             await cleanup_sess.commit()
+
+
+async def test_is_managed_topic_arn_rejects_mismatched_region_or_partition() -> None:
+    source_id = uuid.uuid4()
+    name = managed_topic_name(source_id, prefix=TOPIC_PREFIX)
+    assert is_managed_topic_arn(
+        f"arn:aws:sns:us-east-1:{PLATFORM_ACCOUNT}:{name}",
+        source_id=source_id,
+        region="us-east-1",
+        prefix=TOPIC_PREFIX,
+    )
+    assert not is_managed_topic_arn(
+        f"arn:aws:sns:eu-west-1:{PLATFORM_ACCOUNT}:{name}",
+        source_id=source_id,
+        region="us-east-1",
+        prefix=TOPIC_PREFIX,
+    )
+    assert not is_managed_topic_arn(
+        f"arn:aws-cn:sns:us-east-1:{PLATFORM_ACCOUNT}:{name}",
+        source_id=source_id,
+        region="us-east-1",
+        prefix=TOPIC_PREFIX,
+    )
+
+
+async def test_provision_retry_does_not_resubscribe_when_pending_subscription_exists(
+    service: TriggersService, managed_sns_enabled: None
+) -> None:
+    """Provisioning retries wait for an existing PendingConfirmation subscription instead of re-calling Subscribe."""
+    source = await service.create_event_source(
+        EventSourceCreate(name="Pending sub reuse", config=_managed())
+    )
+    fake = FakeManagedSnsClient()
+    provisioner = ManagedSnsProvisioner(fake)
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
+    assert len([c for c in fake.calls if c[0] == "Subscribe"]) == 1
+
+    # Re-running provision_source while subscription is still PendingConfirmation
+    # must NOT call Subscribe a second time.
+    assert await provisioner.provision_source(source.id) is ProvisionOutcome.PROVISIONED
+    assert len([c for c in fake.calls if c[0] == "Subscribe"]) == 1
+
+
+async def test_ready_batch_throttled_preserves_partial_cursor(
+    service: TriggersService, managed_sns_enabled: None
+) -> None:
+    """Throttling mid-page in reconcile_converge_batch preserves the last completed ready cursor."""
+    fake = FakeManagedSnsClient()
+    provisioner = ManagedSnsProvisioner(fake, converge_batch_size=5)
+    ids: list[uuid.UUID] = []
+    for idx in range(3):
+        src = await service.create_event_source(
+            EventSourceCreate(
+                name=f"ReadyThrottle-{idx}", config=_managed(bucket=f"rt-b-{idx}")
+            )
+        )
+        assert (
+            await provisioner.provision_source(src.id) is ProvisionOutcome.PROVISIONED
+        )
+        ids.append(src.id)
+    sorted_ids = sorted(ids)
+
+    # Succeed on the first ready source, throttle with AWS's 'Throttled' code on the second.
+    real_get_attrs = fake.get_topic_attributes
+    seen = 0
+
+    async def _throttle_second(*, region: str, topic_arn: str) -> Any:
+        nonlocal seen
+        seen += 1
+        if seen == 2:
+            raise ManagedSnsClientError(
+                action="GetTopicAttributes", code="Throttled", retryable=True
+            )
+        return await real_get_attrs(region=region, topic_arn=topic_arn)
+
+    fake.get_topic_attributes = _throttle_second  # type: ignore[method-assign]
+    summary = await provisioner.reconcile_converge_batch()
+    assert summary.throttled is True
+    assert summary.next_ready_cursor == str(sorted_ids[0])
+    assert seen == 2

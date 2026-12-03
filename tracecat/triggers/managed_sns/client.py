@@ -54,6 +54,7 @@ _PERMANENT_ERROR_CODES = frozenset(
 _NOT_FOUND_CODES = frozenset({"NotFound", "NotFoundException"})
 THROTTLING_ERROR_CODES = frozenset(
     {
+        "Throttled",
         "Throttling",
         "ThrottlingException",
         "TooManyRequestsException",

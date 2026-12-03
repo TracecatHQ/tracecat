@@ -142,6 +142,8 @@ class ManagedSnsReconciler:
                 retry_policy=_ACTIVITY_RETRY_POLICY,
             )
             if summary.throttled:
+                if run_periodic and summary.next_ready_cursor is not None:
+                    ready_cursor = summary.next_ready_cursor
                 await workflow.sleep(timedelta(seconds=throttle_backoff_seconds))
                 throttle_backoff_seconds = min(
                     throttle_backoff_seconds * 2, _THROTTLE_BACKOFF_MAX_SECONDS

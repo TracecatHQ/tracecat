@@ -8718,6 +8718,11 @@ export const $AwsSnsManagedSourceConfigRead = {
       anyOf: [
         {
           type: "string",
+          pattern:
+            "^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-[0-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$",
+          description:
+            "ARN of the customer's SNS topic. The source accepts no other.",
+          examples: ["arn:aws:sns:us-east-1:123456789012:bucket-events"],
         },
         {
           type: "null",
