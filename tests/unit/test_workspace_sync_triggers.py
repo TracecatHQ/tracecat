@@ -21,6 +21,7 @@ from tracecat.db.models import (
     Trigger,
     TriggerBinding,
     Workflow,
+    WorkflowDefinition,
     Workspace,
 )
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
@@ -568,8 +569,8 @@ async def test_push_then_pull_into_another_workspace_round_trips(
     }
 
     # Re-exporting the destination writes the same trigger file.
-    dest_sync = _SyncService(session=session, role=dest_role)
-    assert (await TRIGGER_RESOURCE_ADAPTER.project(dest_sync)).specs == trigger_specs
+    reexport = await dest.project_workspace(create_missing_mappings=False)
+    assert reexport.spec.triggers == trigger_specs
 
     # A second pull of the same file changes nothing.
     again = await dest._import_snapshot(snapshot, sync_schedules=False)
@@ -825,6 +826,106 @@ async def test_pull_of_only_changed_resources_keeps_unchanged_targets(
     await session.refresh(pulled)
     assert pulled.status == "offline"
     assert {b.id for b in await _bindings(session, pulled.id)} == before
+
+
+async def test_pull_keeps_a_binding_whose_target_left_the_commit(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A pull never creates a binding outside the commit, nor removes one."""
+    table = await _table(session, svc_role)
+    workflow = await _workflow(session, svc_role, "Enrich alert")
+    trigger = _trigger_spec(
+        table=table.name,
+        bindings=[TriggerBindingSpec(workflow=WorkflowUUID.new(workflow.id).short())],
+    )
+    first = await _pull(
+        session,
+        svc_role,
+        await _commit_files(
+            session, svc_role, workflows=[workflow], triggers=[trigger]
+        ),
+    )
+    assert first.success, first.diagnostics
+
+    second = await _pull(
+        session,
+        svc_role,
+        await _commit_files(session, svc_role, workflows=[], triggers=[trigger]),
+    )
+
+    assert second.success, second.diagnostics
+    assert [w.details["code"] for w in second.warnings] == [
+        "trigger_binding_target_not_found"
+    ]
+    pulled = await session.scalar(
+        select(Trigger).where(Trigger.workspace_id == svc_role.workspace_id)
+    )
+    assert pulled is not None
+    assert [b.workflow_id for b in await _bindings(session, pulled.id)] == [workflow.id]
+
+
+async def test_push_names_the_workflow_id_the_export_assigns(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A workflow whose short id another workflow's mapping holds is exported
+    under a suffixed id, and the trigger binding names that same id."""
+    table = await _table(session, svc_role)
+    holder = await _workflow(session, svc_role, "Holder")
+    target = await _workflow(session, svc_role, "Target")
+    session.add_all(
+        [
+            WorkflowDefinition(
+                workspace_id=svc_role.workspace_id,
+                workflow_id=workflow.id,
+                version=1,
+                content=_workflow_spec("unused", workflow.title).definition.model_dump(
+                    mode="json"
+                ),
+            )
+            for workflow in (holder, target)
+        ]
+    )
+    await session.commit()
+    target_short_id = WorkflowUUID.new(target.id).short()
+    sync = WorkspaceSyncService(session, svc_role)
+    await sync._upsert_mappings(
+        [
+            SyncMappingTarget(
+                resource_type=SyncResourceType.WORKFLOW.value,
+                source_id=target_short_id,
+                source_path="workflows/holder/definition.yml",
+                local_id=holder.id,
+            )
+        ]
+    )
+    service = TriggersService(session, svc_role)
+    created = await service.create_trigger(
+        TriggerCreate(
+            name="New alerts",
+            config=TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table.id,
+                operations=[TableTriggerOperation.INSERT],
+            ),
+        )
+    )
+    await service.create_binding(
+        created.id,
+        TriggerBindingCreate(
+            target=WorkflowBindingTarget(
+                type=TriggerTargetType.WORKFLOW,
+                workflow_id=WorkflowUUID.new(target.id),
+            )
+        ),
+    )
+
+    projection = await sync.project_workspace(create_missing_mappings=False)
+
+    (trigger,) = projection.spec.triggers.values()
+    (binding,) = trigger.bindings
+    assert binding.workflow is not None
+    assert binding.workflow != target_short_id
+    assert projection.spec.workflows[binding.workflow].definition.title == "Target"
 
 
 async def test_raw_id_never_adopts_a_trigger_synced_under_another_id(

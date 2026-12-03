@@ -98,6 +98,7 @@ from tracecat.workspace_sync.adapters.base import (
     SyncMappingService,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
+from tracecat.workspace_sync.adapters.trigger import with_workflow_source_ids
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.exceptions import WorkflowExportValidationError
 from tracecat.workspace_sync.export_diagnostics import WorkflowExportDiagnosticsService
@@ -1166,6 +1167,26 @@ class WorkspaceSyncService(SyncMappingService):
             entitled_resource_types=entitled_non_workflow_types,
         )
         non_workflow_spec = non_workflow_projection.spec
+        if non_workflow_spec.triggers:
+            # Triggers name workflows by short id: swap in the source id this
+            # export gives each one, else the workflow's existing mapping.
+            mapped_workflows = await WORKFLOW_RESOURCE_ADAPTER.source_ids_by_local_id(
+                self
+            )
+            short_to_source = {
+                WorkflowUUID.new(local_id).short(): source_id
+                for local_id, source_id in mapped_workflows.items()
+            } | {
+                workflow_id.short(): source_id
+                for workflow_id, source_id in source_workflow_ids.items()
+            }
+            non_workflow_spec = non_workflow_spec.model_copy(
+                update={
+                    "triggers": with_workflow_source_ids(
+                        non_workflow_spec.triggers, short_to_source
+                    )
+                }
+            )
         projected_resources = non_workflow_projection.resources
         # Recombine workflow and non-workflow specs and serialize to files.
         manifest = WorkspaceManifest()

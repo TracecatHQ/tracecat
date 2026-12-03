@@ -246,7 +246,8 @@ bindings:
 - A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `table:read`, the right to run each target, and `trigger:delete` to remove a binding the file no longer lists.
 - Every table, workflow, and agent preset a trigger names must be in the same commit. A push of triggers also exports the tables, workflows, and agent presets they reference.
 - The preview fails when a trigger's table is not in the commit.
-- A binding whose workflow or agent preset is not in the commit does not block the pull. The preview lists it under `To fix after pulling`, and the trigger arrives without it.
+- A binding whose workflow or agent preset is not in the commit does not block the pull. The preview lists it under `To fix after pulling`. The pull creates no binding to that target and keeps an existing one.
+- A pull removes each binding the trigger's file no longer lists. The preview shows the removed lines in the file diff.
 - A pull binds each trigger only to what the commit imports into the workspace you pull into.
 - Managed resource rollouts do not carry triggers.
 

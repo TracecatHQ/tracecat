@@ -110,7 +110,6 @@ class TriggerAdapter(FlatManifestAdapter):
             return ResourceProjection(specs={}, resources=[])
         mapped = await self.source_ids_by_local_id(workspace_service)
         table_names = await _table_names(workspace_service)
-        workflow_ids = await _WORKFLOWS.source_ids_by_local_id(workspace_service)
         preset_slugs = await _preset_slugs(workspace_service)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
@@ -128,7 +127,7 @@ class TriggerAdapter(FlatManifestAdapter):
                     filter=config.filter,
                 ),
                 bindings=[
-                    _binding_spec(binding, workflow_ids, preset_slugs)
+                    _binding_spec(binding, preset_slugs)
                     for binding in sorted(
                         trigger.bindings,
                         key=lambda each: (each.target_type, str(each.target_id)),
@@ -301,15 +300,14 @@ async def _list_triggers(service: TriggersService) -> list[TriggerRead]:
 
 
 def _binding_spec(
-    binding: TriggerBindingRead,
-    workflow_ids: Mapping[uuid.UUID, str],
-    preset_slugs: Mapping[uuid.UUID, str],
+    binding: TriggerBindingRead, preset_slugs: Mapping[uuid.UUID, str]
 ) -> TriggerBindingSpec:
     match binding.target_type:
         case TriggerTargetType.WORKFLOW:
+            # The workflow's own short id; ``with_workflow_source_ids`` swaps
+            # in the source id the export assigns it.
             return TriggerBindingSpec(
-                workflow=workflow_ids.get(binding.target_id)
-                or WorkflowUUID.new(binding.target_id).short(),
+                workflow=WorkflowUUID.new(binding.target_id).short(),
                 status=binding.status,
             )
         case TriggerTargetType.AGENT:
@@ -318,6 +316,32 @@ def _binding_spec(
                 instruction=binding.instruction,
                 status=binding.status,
             )
+
+
+def with_workflow_source_ids(
+    triggers: Mapping[str, TriggerResourceSpec], source_ids: Mapping[str, str]
+) -> dict[str, TriggerResourceSpec]:
+    """Rewrite workflow bindings from short ids to the export's source ids.
+
+    Projection names each bound workflow by its short id. ``source_ids`` maps
+    a short id to the source id the same export gives that workflow, so the
+    binding names exactly the workflow file the export writes.
+    """
+    return {
+        source_id: trigger.model_copy(
+            update={
+                "bindings": [
+                    binding.model_copy(
+                        update={"workflow": source_ids[binding.workflow]}
+                    )
+                    if binding.workflow is not None and binding.workflow in source_ids
+                    else binding
+                    for binding in trigger.bindings
+                ]
+            }
+        )
+        for source_id, trigger in triggers.items()
+    }
 
 
 def _trigger_update(
@@ -357,8 +381,11 @@ async def _reconcile_bindings(
 ) -> None:
     """Make the trigger's bindings match the file, skipping missing targets.
 
-    A binding the file no longer lists is deleted, which needs
-    ``trigger:delete`` as on the route.
+    A binding whose target is not in the commit is never created, but an
+    existing binding to that target is left as it is: a pull adds and
+    updates, it does not disarm what the commit cannot describe. A binding
+    the file no longer lists is deleted, which needs ``trigger:delete`` as on
+    the route.
     """
     by_target = {
         (TriggerTargetType(binding.target_type), binding.target_id): binding
@@ -368,6 +395,8 @@ async def _reconcile_bindings(
     for binding in spec.bindings:
         target = await _local_target(workspace_service, commit, binding)
         if target is None:
+            if kept := await _existing_target(workspace_service, binding):
+                wanted.add(kept)
             continue
         wanted.add(target)
         target_type, target_id = target
@@ -431,9 +460,9 @@ def _skipped_binding(
         workflow_title=trigger.name,
         error_type="dependency",
         message=(
-            f"Trigger {trigger.name!r} will not start {noun} {target!r}: it is "
-            "not in this commit. The trigger is pulled without it; push the "
-            "target with the trigger, or add it in the Triggers tab."
+            f"Trigger {trigger.name!r} names {noun} {target!r}, which is not in "
+            "this commit. The pull adds no binding to it and leaves an existing "
+            "one as it is; push the target with the trigger to bind it."
         ),
         details={
             "code": "trigger_binding_target_not_found",
@@ -475,6 +504,37 @@ async def _local_target(
         if preset_id is None:
             return None
         return (TriggerTargetType.AGENT, preset_id)
+    return None
+
+
+async def _existing_target(
+    workspace_service: SyncMappingService, binding: TriggerBindingSpec
+) -> tuple[TriggerTargetType, uuid.UUID] | None:
+    """Resolve a target outside the commit, only to keep a binding it has.
+
+    Never used to create a binding. A workflow resolves through its mapping
+    or its own short id, an agent through its slug, in this workspace only.
+    """
+    session = workspace_service.session
+    workspace_id = workspace_service.workspace_id
+    if binding.workflow is not None:
+        candidate = await _WORKFLOWS.local_id_for_source_id(
+            workspace_service, binding.workflow
+        )
+        if candidate is None:
+            try:
+                candidate = WorkflowUUID.new(binding.workflow)
+            except ValueError:
+                return None
+        found = await session.scalar(
+            select(Workflow.id).where(
+                Workflow.workspace_id == workspace_id, Workflow.id == candidate
+            )
+        )
+        return (TriggerTargetType.WORKFLOW, found) if found else None
+    if binding.agent is not None:
+        preset_id = await _local_preset_id(workspace_service, binding.agent)
+        return (TriggerTargetType.AGENT, preset_id) if preset_id else None
     return None
 
 
@@ -536,4 +596,4 @@ async def _preset_slugs(workspace_service: SyncMappingService) -> dict[uuid.UUID
     return dict(rows.tuples().all())
 
 
-__all__ = ["TriggerAdapter", "TriggerReferenceCheck"]
+__all__ = ["TriggerAdapter", "TriggerReferenceCheck", "with_workflow_source_ids"]
