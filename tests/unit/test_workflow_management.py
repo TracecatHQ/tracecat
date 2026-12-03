@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from tracecat.auth.types import Role
-from tracecat.db.models import Action, Workflow, WorkflowDefinition
+from tracecat.db.models import Action, Workflow, WorkflowDefinition, WorkflowEvent
 from tracecat.dsl.common import DSLInput
 from tracecat.dsl.enums import JoinStrategy
 from tracecat.dsl.schemas import ActionRetryPolicy, ActionStatement
@@ -48,6 +48,10 @@ class _FakeSession:
         self._graph_version = graph_version
         self._actions = actions
         self.execute_count = 0
+        self.added: list[Any] = []
+
+    def add(self, instance: Any) -> None:
+        self.added.append(instance)
 
     async def execute(self, _statement: Any) -> _ScalarResult:
         self.execute_count += 1
@@ -215,6 +219,8 @@ async def test_restore_workflow_definition_serializes_expected_fields(
         },
     }
     json.dumps(restored.expects)
+    events = [item for item in fake_session.added if isinstance(item, WorkflowEvent)]
+    assert [event.data for event in events] == [{"changed_sections": ["definition"]}]
 
 
 class _FakeCatalogService:
