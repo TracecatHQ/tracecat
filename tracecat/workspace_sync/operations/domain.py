@@ -26,6 +26,7 @@ from tracecat.managed_resources.include import PACKAGE_INCLUDE_FILENAME
 from tracecat.secrets.enums import is_external_source
 from tracecat.sync import PullResult, PushStatus, first_diff_per_resource
 from tracecat.tiers.enums import Entitlement
+from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.operations.catalog import catalog_target_state
 from tracecat.workspace_sync.operations.mappings import surviving_mapping_targets
 from tracecat.workspace_sync.operations.schemas import (
@@ -492,6 +493,9 @@ class DurableSyncService(WorkspaceSyncService):
                 for mapping in params.secret_store_mappings
             },
         )
+        preview = prepared.preview
+        if isinstance(preview, PullResult):
+            preview = durable_pull_preview(preview)
         return PreparedSync(
             snapshot=prepared.snapshot,
             catalog_target_fingerprint=await self.catalog_target_fingerprint(
@@ -501,7 +505,7 @@ class DurableSyncService(WorkspaceSyncService):
             secret_store_fingerprint=await self.secret_store_fingerprint(
                 prepared.snapshot
             ),
-            preview=prepared.preview,
+            preview=preview,
             workspace_fingerprint=await self.local_fingerprint(inputs),
             repository_fingerprint=repository_fingerprint,
             compare_ref=fetched.compare_ref,
@@ -704,7 +708,31 @@ class DurableSyncService(WorkspaceSyncService):
                     "Database import failed and was rolled back",
                     non_retryable=True,
                 )
+            # Non-blocking problems (skipped trigger bindings) come from the
+            # reviewed preview; the apply does not recompute them.
+            if isinstance(prepared.preview, PullResult) and prepared.preview.warnings:
+                result = replace(result, warnings=prepared.preview.warnings)
             return result
+
+
+def durable_pull_preview(preview: PullResult) -> PullResult:
+    """Keep only the warnings the durable apply acts on.
+
+    The durable apply writes only changed resources: a skipped binding on an
+    unchanged trigger changes nothing, so it is not listed.
+    """
+    if not preview.warnings:
+        return preview
+    changed = first_diff_per_resource(preview.resource_diffs or [])
+    return replace(
+        preview,
+        warnings=[
+            warning
+            for warning in preview.warnings
+            if (SyncResourceType.TRIGGER.value, warning.details.get("trigger"))
+            in changed
+        ],
+    )
 
 
 def preview_summary(prepared: PreparedSync) -> SyncPreviewSummary:

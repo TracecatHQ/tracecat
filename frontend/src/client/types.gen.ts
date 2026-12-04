@@ -10762,6 +10762,7 @@ export type PullResult = {
   resources?: Array<SyncPreviewResource> | null
   library_skill_installs?: Array<string>
   skipped_managed?: Array<string>
+  warnings?: Array<PullDiagnostic>
   catalog_mapping_requirements?: Array<CatalogMappingRequirement> | null
   mcp_integration_mapping_requirements?: Array<McpIntegrationMappingRequirement> | null
   secret_store_mapping_requirements?: Array<SecretStoreMappingRequirement> | null
@@ -13740,6 +13741,7 @@ export type SyncResourceType =
   | "variable"
   | "secret_metadata"
   | "response_action"
+  | "trigger"
 
 export type SyncStage =
   | "fetching"

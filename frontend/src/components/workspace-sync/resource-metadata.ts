@@ -71,6 +71,12 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     root: "response_actions",
     summary: "Target, inputs and icon",
   },
+  trigger: {
+    label: "Triggers",
+    abbr: "TR",
+    root: "triggers",
+    summary: "Table triggers: settings, status and targets",
+  },
   variable: {
     label: "Variables",
     abbr: "VR",

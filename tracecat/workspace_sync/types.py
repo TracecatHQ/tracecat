@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from tracecat.exceptions import TracecatValidationError
@@ -151,6 +151,8 @@ class PreparedSnapshot:
     mcp_integration_mapping_requirements: list[McpIntegrationMappingRequirement]
     secret_store_mapping_requirements: list[SecretStoreMappingRequirement]
     library_skill_installs: list[str]
+    warnings: list[PullDiagnostic] = field(default_factory=list)
+    """Problems the pull skips past, such as trigger bindings to missing targets."""
 
 
 type WorkflowExportStage = Literal["definition", "dependency"]

@@ -87,6 +87,7 @@ from tracecat.workspace_sync.adapters import (
     RESOURCE_ADAPTERS_BY_TYPE,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     SECRET_METADATA_RESOURCE_ADAPTER,
+    TRIGGER_RESOURCE_ADAPTER,
     WORKFLOW_RESOURCE_ADAPTER,
     WORKSPACE_RESOURCE_ADAPTERS,
     ResourceAdapter,
@@ -97,6 +98,7 @@ from tracecat.workspace_sync.adapters.base import (
     SyncMappingService,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
+from tracecat.workspace_sync.adapters.trigger import with_workflow_source_ids
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.exceptions import WorkflowExportValidationError
 from tracecat.workspace_sync.export_diagnostics import WorkflowExportDiagnosticsService
@@ -1003,6 +1005,7 @@ class WorkspaceSyncService(SyncMappingService):
             secret_store_mapping_requirements=prepared.secret_store_mapping_requirements,
             library_skill_installs=prepared.library_skill_installs,
             skipped_managed=skipped_managed,
+            warnings=prepared.warnings,
         )
         return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
 
@@ -1054,10 +1057,36 @@ class WorkspaceSyncService(SyncMappingService):
                 selection[SyncResourceType.WORKFLOW] = referenced
             elif referenced and selected_workflows:
                 selected_workflows.update(referenced)
+        if (
+            validate_export
+            and selection is not None
+            and SyncResourceType.TRIGGER in selection
+        ):
+            # A push of triggers carries the tables, workflows and agent
+            # presets they reference, so a pull can resolve them.
+            for resource_type, local_ids in (
+                await TRIGGER_RESOURCE_ADAPTER.referenced_local_ids(
+                    self, selection[SyncResourceType.TRIGGER]
+                )
+            ).items():
+                selected = selection.get(resource_type)
+                # An empty selection already means every resource of the type
+                if selected is None:
+                    selection[resource_type] = local_ids
+                elif selected:
+                    selected.update(local_ids)
         entitled_non_workflow_types = await self._entitled_non_workflow_types(
             full_workspace_export=full_workspace_export,
             selection=selection,
         )
+        if (
+            validate_export
+            and SyncResourceType.TRIGGER in entitled_non_workflow_types
+            and (full_workspace_export or SyncResourceType.TRIGGER in selection)
+        ):
+            await TRIGGER_RESOURCE_ADAPTER.validate_export(
+                self, selection.get(SyncResourceType.TRIGGER) if selection else None
+            )
         # Resolve the workflows to project, including child workflows they call.
         workflow_closure = await self._projectable_workflow_closure(
             selection,
@@ -1146,6 +1175,26 @@ class WorkspaceSyncService(SyncMappingService):
             entitled_resource_types=entitled_non_workflow_types,
         )
         non_workflow_spec = non_workflow_projection.spec
+        if non_workflow_spec.triggers:
+            # Triggers name workflows by short id: swap in the source id this
+            # export gives each one, else the workflow's existing mapping.
+            mapped_workflows = await WORKFLOW_RESOURCE_ADAPTER.source_ids_by_local_id(
+                self
+            )
+            short_to_source = {
+                WorkflowUUID.new(local_id).short(): source_id
+                for local_id, source_id in mapped_workflows.items()
+            } | {
+                workflow_id.short(): source_id
+                for workflow_id, source_id in source_workflow_ids.items()
+            }
+            non_workflow_spec = non_workflow_spec.model_copy(
+                update={
+                    "triggers": with_workflow_source_ids(
+                        non_workflow_spec.triggers, short_to_source
+                    )
+                }
+            )
         projected_resources = non_workflow_projection.resources
         # Recombine workflow and non-workflow specs and serialize to files.
         manifest = WorkspaceManifest()
@@ -1720,6 +1769,9 @@ class WorkspaceSyncService(SyncMappingService):
                 self, snapshot.spec, paths=paths
             )
         )
+        trigger_references = TRIGGER_RESOURCE_ADAPTER.reference_check(
+            snapshot.spec, paths=paths
+        )
         requested_library_skills = normalize_library_slugs(
             slug
             for spec in correlated_mcp.presets.values()
@@ -1746,11 +1798,13 @@ class WorkspaceSyncService(SyncMappingService):
                 *correlated_stores.diagnostics,
                 *library_diagnostics,
                 *response_action_diagnostics,
+                *trigger_references.errors,
             ],
             catalog_mapping_requirements=correlated.requirements,
             mcp_integration_mapping_requirements=correlated_mcp.requirements,
             secret_store_mapping_requirements=correlated_stores.requirements,
             library_skill_installs=library_skill_installs,
+            warnings=trigger_references.warnings,
         )
 
     async def _import_snapshot(
@@ -1805,7 +1859,9 @@ class WorkspaceSyncService(SyncMappingService):
                 changed_resources=changed_resources,
                 commit=commit,
             )
-            return replace(result, skipped_managed=skipped_managed)
+            return replace(
+                result, skipped_managed=skipped_managed, warnings=prepared.warnings
+            )
         except Exception as e:
             await self.session.rollback()
             # The synchronous API reports diagnostics; durable callers retain
@@ -1964,10 +2020,13 @@ class WorkspaceSyncService(SyncMappingService):
             with queue.checkpointed():
                 with queue.deferred():
                     async with self.session.begin_nested():
-                        if sync_schedules and self.workspace_id is not None:
+                        if (
+                            sync_schedules or import_spec.triggers
+                        ) and self.workspace_id is not None:
                             # Before any resource row lock (presets, workflows):
                             # trigger binding writes take it first too, so they
-                            # serialize with a sync that replaces schedules.
+                            # serialize with a sync that replaces schedules or
+                            # writes triggers instead of deadlocking with it.
                             await lock_trigger_config(self.session, self.workspace_id)
                         # Reconcile every required slug, including installs removed
                         # after preview, before lock-validating the preset bindings.
@@ -2020,14 +2079,16 @@ class WorkspaceSyncService(SyncMappingService):
                             ]
                         )
                         if has_non_workflow_resources:
-                            # Response actions reference workflows: import them
-                            # once the workflows and their mappings exist.
+                            # Response actions and triggers reference workflows:
+                            # import them once the workflows and their mappings
+                            # exist, checking references against the whole commit.
                             imported_resources.extend(
                                 await WorkspaceResourceImportService(
                                     session=self.session,
                                     role=self.role,
                                     mapping_provider=self._mapping_provider,
                                     mapping_namespace=self._mapping_namespace,
+                                    commit_spec=snapshot.spec,
                                 ).import_post_workflow_resources(import_spec)
                             )
                             await self._upsert_mappings(
@@ -3225,8 +3286,11 @@ def _export_read_scopes_for_spec(spec: WorkspaceSpec) -> set[str]:
     """Collect the read scopes implied by the resource types present in ``spec``."""
     scopes: set[str] = set()
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
-        if adapter.specs(spec) and (scope := adapter.read_scope):
+        if not adapter.specs(spec):
+            continue
+        if scope := adapter.read_scope:
             scopes.add(scope)
+        scopes.update(adapter.root_read_scopes)
     return scopes
 
 
@@ -3238,10 +3302,10 @@ def _export_read_scopes_for_projection(
     roots = projection.manifest.resources.model_dump()
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         root = roots[adapter.spec_attr].strip("/")
-        if adapter.read_scope and any(
-            path == root or path.startswith(root + "/") for path in delete_roots
-        ):
-            scopes.add(adapter.read_scope)
+        if any(path == root or path.startswith(root + "/") for path in delete_roots):
+            if adapter.read_scope:
+                scopes.add(adapter.read_scope)
+            scopes.update(adapter.root_read_scopes)
     return scopes
 
 
@@ -3261,6 +3325,8 @@ def _pull_scopes_for_spec(spec: WorkspaceSpec, *, dry_run: bool) -> set[str]:
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         if not adapter.specs(spec):
             continue
+        # A preview shows the files' text; an apply reads them too.
+        scopes.update(adapter.root_read_scopes)
         if dry_run:
             if adapter.read_scope:
                 scopes.add(adapter.read_scope)

@@ -113,6 +113,10 @@ _FK_OBJECT_STORAGE_SOURCE = (
     "fk_object_storage_trigger_source_id_workspace_id_event_source"
 )
 
+# Kinds whose writes can join a caller's transaction (``commit=False``):
+# their handlers write only rows, and their binding hooks do nothing.
+_CALLER_COMMIT_KINDS = frozenset({TriggerKind.OBJECT_STORAGE, TriggerKind.TABLE})
+
 # Derived from the registered handlers so each kind owns its fixed-target
 # message in ``handlers/<kind>.py``, while binding-hook tests can override
 # this mapping on the service module.
@@ -666,10 +670,14 @@ class TriggersService(BaseWorkspaceService):
         return item
 
     @audit_log(resource_type="trigger", action="create")
-    async def create_trigger(self, params: TriggerCreate) -> Trigger:
+    async def create_trigger(
+        self, params: TriggerCreate, *, commit: bool = True
+    ) -> Trigger:
         """Create a trigger and its kind's settings in one transaction.
 
         Delegates kind-specific creation to ``get_handler(params.config.kind)``.
+        With ``commit=False`` (``object_storage`` and ``table`` only) it flushes
+        and leaves the commit, or the rollback, to the caller.
 
         Raises:
             EntitlementRequired: If the plan lacks the kind's feature.
@@ -686,19 +694,22 @@ class TriggersService(BaseWorkspaceService):
         # Checked up front: the routes answer with the read view, and a write
         # that commits and then fails to read back would look like a failure.
         kind = params.config.kind
+        _check_caller_commit(kind, commit)
         await self._check_kind_readable(kind)
-        return await get_handler(kind).create(self._handler_context(), params)
+        return await get_handler(kind).create(
+            self._handler_context(commit=commit), params
+        )
 
     @audit_log(resource_type="trigger", action="update", resource_id_attr="trigger_id")
     async def update_trigger(
-        self, trigger_id: uuid.UUID, params: TriggerUpdate
+        self, trigger_id: uuid.UUID, params: TriggerUpdate, *, commit: bool = True
     ) -> Trigger:
         """Rename a trigger, replace its config, or take it online or offline.
 
         Turning a trigger online, or changing which events an online trigger
         matches, needs the right to run its online bindings' targets, as
         making a binding live does. Kind-specific persistence is delegated to
-        ``get_handler(kind)``.
+        ``get_handler(kind)``. ``commit=False`` works as in ``create_trigger``.
 
         Raises:
             EntitlementRequired: If the plan lacks the kind's feature.
@@ -712,6 +723,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         trigger = await self._get_trigger_row(trigger_id)
         kind = TriggerKind(trigger.kind)
+        _check_caller_commit(kind, commit)
         await self._check_kind_readable(kind)
         if params.config is not None and params.config.kind != trigger.kind:
             raise TriggerError(
@@ -723,10 +735,11 @@ class TriggersService(BaseWorkspaceService):
             await self._check_can_run_bound([trigger.id])
         try:
             return await get_handler(kind).update(
-                self._handler_context(), trigger, params
+                self._handler_context(commit=commit), trigger, params
             )
         except BaseException:
-            await self.session.rollback()
+            if commit:
+                await self.session.rollback()
             raise
 
     @audit_log(resource_type="trigger", action="delete", resource_id_attr="trigger_id")
@@ -765,9 +778,15 @@ class TriggersService(BaseWorkspaceService):
 
     @audit_log(resource_type="trigger_binding", action="create")
     async def create_binding(
-        self, trigger_id: uuid.UUID, params: TriggerBindingCreate
+        self,
+        trigger_id: uuid.UUID,
+        params: TriggerBindingCreate,
+        *,
+        commit: bool = True,
     ) -> TriggerBinding:
         """Bind a trigger to a workflow or agent preset of this workspace.
+
+        ``commit=False`` works as in ``create_trigger``.
 
         Raises:
             EntitlementRequired: If the plan lacks the trigger kind's feature.
@@ -782,6 +801,7 @@ class TriggersService(BaseWorkspaceService):
         _check_can_run(self.role, params.target.type)
         await self._lock_config()
         trigger = await self._get_trigger_row(trigger_id)
+        _check_caller_commit(TriggerKind(trigger.kind), commit)
         await self._check_bindings_editable(trigger, makes_live=True)
         _check_can_receive(self.role, TriggerKind(trigger.kind))
         binding = TriggerBinding(
@@ -803,7 +823,8 @@ class TriggersService(BaseWorkspaceService):
         try:
             await self.session.flush()
         except IntegrityError as e:
-            await self.session.rollback()
+            if commit:
+                await self.session.rollback()
             if is_unique_violation(e, _UQ_BINDING_WORKFLOW, _UQ_BINDING_AGENT):
                 raise TriggerError(
                     TriggerErrorCode.CONFLICT,
@@ -811,7 +832,7 @@ class TriggersService(BaseWorkspaceService):
                 ) from e
             raise
         await self._commit_targets_change(
-            trigger, binding, BindingChange.CREATED, makes_live=True
+            trigger, binding, BindingChange.CREATED, makes_live=True, commit=commit
         )
         await self.session.refresh(binding)
         return binding
@@ -824,8 +845,12 @@ class TriggersService(BaseWorkspaceService):
         trigger_id: uuid.UUID,
         binding_id: uuid.UUID,
         params: TriggerBindingUpdate,
+        *,
+        commit: bool = True,
     ) -> TriggerBinding:
         """Take a binding online or offline, or change an agent's instruction.
+
+        ``commit=False`` works as in ``create_trigger``.
 
         Taking a binding offline needs only ``trigger:update``. Turning it on
         or changing what the agent is told needs the right to run the target
@@ -842,6 +867,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
         trigger = await self._get_trigger_row(trigger_id)
+        _check_caller_commit(TriggerKind(trigger.kind), commit)
         makes_live = (
             params.status == TriggerStatus.ONLINE or params.instruction is not None
         )
@@ -860,7 +886,11 @@ class TriggersService(BaseWorkspaceService):
                 )
             binding.instruction = params.instruction
         await self._commit_targets_change(
-            trigger, binding, BindingChange.UPDATED, makes_live=makes_live
+            trigger,
+            binding,
+            BindingChange.UPDATED,
+            makes_live=makes_live,
+            commit=commit,
         )
         await self.session.refresh(binding)
         return binding
@@ -869,9 +899,11 @@ class TriggersService(BaseWorkspaceService):
         resource_type="trigger_binding", action="delete", resource_id_attr="binding_id"
     )
     async def delete_binding(
-        self, trigger_id: uuid.UUID, binding_id: uuid.UUID
+        self, trigger_id: uuid.UUID, binding_id: uuid.UUID, *, commit: bool = True
     ) -> None:
         """Delete one binding of a trigger.
+
+        ``commit=False`` works as in ``create_trigger``.
 
         Raises:
             EntitlementRequired: If the plan lacks the trigger kind's feature.
@@ -882,6 +914,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
         trigger = await self._get_trigger_row(trigger_id)
+        _check_caller_commit(TriggerKind(trigger.kind), commit)
         await self._check_bindings_editable(trigger, binding=binding, makes_live=False)
         deleted = await self.session.scalar(
             delete(TriggerBinding)
@@ -895,7 +928,7 @@ class TriggersService(BaseWorkspaceService):
         if deleted is None:
             raise _not_found("Binding")
         await self._commit_targets_change(
-            trigger, binding, BindingChange.DELETED, makes_live=False
+            trigger, binding, BindingChange.DELETED, makes_live=False, commit=commit
         )
 
     async def read_binding(self, binding: TriggerBinding) -> TriggerBindingRead:
@@ -918,10 +951,12 @@ class TriggersService(BaseWorkspaceService):
         change: BindingChange,
         *,
         makes_live: bool,
+        commit: bool = True,
     ) -> None:
         """Run the targets changed hooks on a written binding, then commit.
 
-        A hook that raises refuses the change: it is rolled back.
+        A hook that raises refuses the change: it is rolled back. With
+        ``commit=False`` the caller commits or rolls back.
         """
         try:
             await self.session.flush()
@@ -937,9 +972,11 @@ class TriggersService(BaseWorkspaceService):
                     makes_live=makes_live,
                 ),
             )
-            await self.session.commit()
+            if commit:
+                await self.session.commit()
         except BaseException:
-            await self.session.rollback()
+            if commit:
+                await self.session.rollback()
             raise
 
     async def _targets_changed(self, trigger: Trigger, change: TargetsChange) -> None:
@@ -1032,9 +1069,12 @@ class TriggersService(BaseWorkspaceService):
 
     # ----- Helpers -----
 
-    def _handler_context(self) -> HandlerContext:
+    def _handler_context(self, *, commit: bool = True) -> HandlerContext:
         return HandlerContext(
-            session=self.session, role=self.role, workspace_id=self.workspace_id
+            session=self.session,
+            role=self.role,
+            workspace_id=self.workspace_id,
+            commit=commit,
         )
 
     async def _can_read(self, kind: TriggerKind) -> bool:
@@ -1252,6 +1292,16 @@ def _source_filter(source_id: uuid.UUID) -> ColumnElement[bool]:
     if len(clauses) == 1:
         return clauses[0]
     return or_(*clauses)
+
+
+def _check_caller_commit(kind: TriggerKind, commit: bool) -> None:
+    """Refuse ``commit=False`` for kinds whose writes reach outside the database.
+
+    A schedule's writes change its Temporal schedule, so they cannot wait on a
+    caller's commit.
+    """
+    if not commit and kind not in _CALLER_COMMIT_KINDS:
+        raise ValueError(f"{kind.value!r} triggers always commit their own writes")
 
 
 def _makes_live(

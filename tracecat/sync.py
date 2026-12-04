@@ -400,6 +400,10 @@ class PullResult:
     """Repository paths skipped because they would change a managed resource."""
     """Library slugs to install in a preview, or newly installed by a successful pull."""
 
+    warnings: list[PullDiagnostic] = field(default_factory=list)
+    """Problems that do not block the pull but leave the user something to fix,
+    such as a trigger binding whose target is missing and is skipped."""
+
     catalog_mapping_requirements: list[CatalogMappingRequirement] | None = None
     """Target model choices required before this pull can be previewed or applied."""
 
