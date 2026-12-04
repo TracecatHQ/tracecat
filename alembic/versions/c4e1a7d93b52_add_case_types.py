@@ -1,7 +1,7 @@
 """Add case types.
 
 Revision ID: c4e1a7d93b52
-Revises: 7afda51e6af7
+Revises: 3d7f2c1b9e40
 Create Date: 2026-12-02 23:00:00.000000
 
 Additive only: three new tables and two nullable columns. The previous app
@@ -20,7 +20,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "c4e1a7d93b52"
-down_revision: str | None = "7afda51e6af7"
+down_revision: str | None = "3d7f2c1b9e40"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

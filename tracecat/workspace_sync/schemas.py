@@ -34,6 +34,7 @@ from tracecat.dsl.common import DSLInput
 from tracecat.query.filters import Filter
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
+    ResponseActionClassification,
     ResponseActionIcon,
     ResponseActionIconColor,
 )
@@ -705,6 +706,24 @@ class ResponseActionResourceSpec(BaseModel):
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description="Hex color of a lucide icon."
     )
+    classification: ResponseActionClassification | None = Field(
+        default=None,
+        description=(
+            "Security framework IDs it maps to, one list per framework, such "
+            "as `defend: [D3-NI]`. IDs missing from this version's catalogs "
+            "are kept as written."
+        ),
+    )
+
+    @field_validator("classification")
+    @classmethod
+    def drop_empty_classification(
+        cls, value: ResponseActionClassification | None
+    ) -> ResponseActionClassification | None:
+        """Leave the key out of the YAML when no framework has IDs."""
+        if value is None or not value.model_dump(exclude_none=True):
+            return None
+        return value
 
     @field_validator("id")
     @classmethod

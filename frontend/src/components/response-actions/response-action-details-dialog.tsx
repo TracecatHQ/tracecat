@@ -2,6 +2,7 @@
 
 import { type FormEvent, useState } from "react"
 import type { ApiError, ResponseActionRead } from "@/client"
+import { DefendTechniquePicker } from "@/components/response-actions/defend-techniques"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -16,7 +17,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
-import { useResponseActionMutations } from "@/hooks/use-response-actions"
+import {
+  useDefendCatalog,
+  useResponseActionMutations,
+} from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 const FORM_ID = "response-action-details-form"
@@ -28,7 +32,7 @@ export interface ResponseActionDetailsDialogProps {
   onClose: () => void
 }
 
-/** Edit the title and description of a response action. */
+/** Edit the title, description and D3FEND techniques of a response action. */
 export function ResponseActionDetailsDialog({
   responseAction,
   onClose,
@@ -40,6 +44,11 @@ export function ResponseActionDetailsDialog({
   const [description, setDescription] = useState(
     responseAction.description ?? ""
   )
+  const savedTechniques = responseAction.classification?.defend ?? []
+  const [defendTechniques, setDefendTechniques] = useState(() =>
+    savedTechniques.map((technique) => technique.id)
+  )
+  const { catalog } = useDefendCatalog(workspaceId)
   const target =
     responseAction.kind === "workflow" ? "workflow" : "registry action"
 
@@ -50,6 +59,7 @@ export function ResponseActionDetailsDialog({
         responseActionId: responseAction.id,
         title: title.trim() || null,
         description: description.trim() || null,
+        defendTechniques,
       },
       {
         onSuccess: () => {
@@ -104,6 +114,18 @@ export function ResponseActionDetailsDialog({
                 maxLength={2000}
                 rows={4}
                 onChange={(event) => setDescription(event.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs">D3FEND techniques</Label>
+              <p className="text-xs text-muted-foreground">
+                MITRE D3FEND countermeasures this response action carries out.
+              </p>
+              <DefendTechniquePicker
+                value={defendTechniques}
+                onChange={setDefendTechniques}
+                techniques={catalog?.techniques ?? []}
+                saved={savedTechniques}
               />
             </div>
           </form>

@@ -411,9 +411,10 @@ There is no tool to delete a case type.
 
 Response actions are the workflows and registry actions that case tasks and comment slash commands may run. A workflow or action that is not a response action is rejected by `create_case_task`, `update_case_task`, and comment commands.
 
-- `list_response_actions(workspace_id, search=None, kind=None, sort_by="name", descending=False, limit=20, cursor=None)`
-- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon
-- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None)` updates the title, description, an action's default arguments or a workflow's custom icon; omitted fields keep their value; pass an empty string (or `{}` for `args`) to clear one
+- `list_response_actions(workspace_id, search=None, kind=None, defend_technique=None, defend_tactic=None, sort_by="name", descending=False, limit=20, cursor=None)`; `defend_technique` (such as `D3-NI`) also matches the techniques below it in the D3FEND tree, and `defend_tactic` (`Model`, `Harden`, `Detect`, `Isolate`, `Deceive`, `Evict` or `Restore`) matches any technique in the tactic; each item has a `classification` whose `defend` list holds the resolved techniques (`id`, `name`, `tactic`, `parent_id`, `url`)
+- `create_response_action(workspace_id, workflow_id=None, action_name=None, args=None, icon=None, icon_color=None, title=None, description=None, classification=None)` adds a workflow or a registry action (UDF or template); `title` and `description` override the workflow's or action's own; `args` are the inputs it runs with (an action's arguments, or the base of a workflow's trigger payload); `icon` (`lucide:<name>` or `logo:<icon key>`) and `icon_color` (hex, lucide icons only) set a workflow's custom icon; `classification` takes security framework IDs, one list per framework, such as `{"defend": ["D3-NI"]}` for MITRE D3FEND techniques, which must be in the bundled catalog
+- `update_response_action(workspace_id, response_action_id, args=None, icon=None, icon_color=None, title=None, description=None, classification=None)` updates the title, description, an action's default arguments, a workflow's custom icon or the classification; omitted fields keep their value; pass an empty string (or `{}` for `args`, `{"defend": []}` for D3FEND techniques) to clear one
+- `list_defend_techniques(workspace_id, tactic=None, search=None)` lists the MITRE D3FEND techniques bundled with Tracecat (catalog `version` plus `id`, `name`, `tactic`, `parent_id` and `url`), filtered by tactic and by text matched against ID and name; it needs no network access
 - `create_case_task(..., response_action_id=None)` and `update_case_task(..., response_action_id=None)` attach a response action; `run_case_task` runs a response action that runs a registry action as a one-step workflow run
 
 There is no tool to remove a response action; use the Response actions page.
@@ -493,6 +494,7 @@ Notes:
 - `validate_template_action` validates a staged uploaded file via `artifact_id` for remote `/mcp` clients.
 - `prepare_template_file_upload` is required for remote template validation.
 - `export_csv` no longer returns inline CSV text. It returns a short-lived `download_url` for remote `/mcp` clients.
+- `export_csv` writes the same CSV as `GET /tables/{table_id}/csv`: system columns are omitted, JSON and multi-select cells are JSON-encoded, and booleans are `true`/`false`, so the file can be re-imported unchanged.
 
 ### Skill file transfer notes
 

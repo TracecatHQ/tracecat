@@ -4534,6 +4534,16 @@ class ResponseAction(WorkspaceModel):
         nullable=True,
         doc="Default arguments for an action; may hold TRIGGER expressions.",
     )
+    classification: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        doc=(
+            "Security framework IDs it maps to, a sorted list per framework, "
+            'such as {"defend": ["D3-NI"]}.'
+        ),
+    )
 
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
 

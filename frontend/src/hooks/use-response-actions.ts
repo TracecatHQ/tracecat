@@ -2,6 +2,8 @@
 
 import {
   type ApiError,
+  type DefendCatalogRead,
+  type DefendTactic,
   type ResponseActionCreate,
   type ResponseActionKind,
   type ResponseActionRead,
@@ -10,6 +12,7 @@ import {
   responseActionsCreateResponseAction,
   responseActionsCreateResponseActionRun,
   responseActionsDeleteResponseAction,
+  responseActionsListDefendCatalogTechniques,
   responseActionsListResponseActions,
   responseActionsUpdateResponseAction,
   type WorkflowExecutionCreateResponse,
@@ -33,6 +36,7 @@ export function responseActionsQueryKey(workspaceId: string) {
 export interface ResponseActionsListFilters {
   search?: string
   kind?: ResponseActionKind
+  defendTactic?: DefendTactic
   sortBy?: ResponseActionSortBy
   descending?: boolean
 }
@@ -43,6 +47,7 @@ export function useResponseActions(
   {
     search,
     kind,
+    defendTactic,
     sortBy = "name",
     descending = false,
   }: ResponseActionsListFilters
@@ -59,6 +64,7 @@ export function useResponseActions(
       "list",
       search ?? "",
       kind ?? null,
+      defendTactic ?? null,
       sortBy,
       descending,
     ],
@@ -67,6 +73,7 @@ export function useResponseActions(
         workspaceId,
         search: search || undefined,
         kind,
+        defendTactic,
         sortBy,
         descending,
         limit: RESPONSE_ACTIONS_PAGE_SIZE,
@@ -107,6 +114,22 @@ export function useAllResponseActions(workspaceId: string, enabled = true) {
   return { responseActions: data ?? [], isLoading, error }
 }
 
+/**
+ * The MITRE D3FEND techniques bundled with the server, in matrix order.
+ * Fetches nothing while `enabled` is false.
+ */
+export function useDefendCatalog(workspaceId: string, enabled = true) {
+  const { data, isLoading, error } = useQuery<DefendCatalogRead, ApiError>({
+    queryKey: ["defend-techniques", workspaceId],
+    queryFn: async () =>
+      await responseActionsListDefendCatalogTechniques({ workspaceId }),
+    enabled,
+    // The catalog only changes with a server upgrade
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  return { catalog: data, isLoading, error }
+}
+
 /** Create, update, and delete mutations for response actions. */
 export function useResponseActionMutations(workspaceId: string) {
   const queryClient = useQueryClient()
@@ -144,13 +167,23 @@ export function useResponseActionMutations(workspaceId: string) {
       responseActionId: string
       title: string | null
       description: string | null
+      defendTechniques: string[]
     }
   >({
-    mutationFn: async ({ responseActionId, title, description }) =>
+    mutationFn: async ({
+      responseActionId,
+      title,
+      description,
+      defendTechniques,
+    }) =>
       await responseActionsUpdateResponseAction({
         workspaceId,
         responseActionId,
-        requestBody: { title, description },
+        requestBody: {
+          title,
+          description,
+          classification: { defend: defendTechniques },
+        },
       }),
     onSuccess: invalidate,
   })

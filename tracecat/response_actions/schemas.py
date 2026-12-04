@@ -4,12 +4,36 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Self
 
-from pydantic import Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from tracecat.core.schemas import Schema
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
-from tracecat.response_actions.enums import ResponseActionKind
+from tracecat.response_actions.enums import DefendTactic, ResponseActionKind
+
+DEFEND_TECHNIQUE_ID_PATTERN = r"^D3-[A-Z0-9]+$"
+DEFEND_TECHNIQUE_ID_MAX_LENGTH = 16
+DEFEND_TECHNIQUES_MAX_ITEMS = 50
+
+DefendTechniqueID = Annotated[
+    str,
+    StringConstraints(
+        pattern=DEFEND_TECHNIQUE_ID_PATTERN,
+        max_length=DEFEND_TECHNIQUE_ID_MAX_LENGTH,
+    ),
+]
+"""A MITRE D3FEND technique ID such as `D3-NI`."""
+
+_CLASSIFICATION_DESCRIPTION = (
+    "Security framework IDs this response action maps to, one list per "
+    'framework, for example `{"defend": ["D3-NI"]}`.'
+)
 
 ResponseActionIcon = Annotated[
     str,
@@ -46,6 +70,67 @@ _DESCRIPTION_DESCRIPTION = (
 )
 
 
+class DefendTechniqueRead(Schema):
+    """A MITRE D3FEND technique, resolved from the bundled catalog."""
+
+    id: str = Field(..., description="D3FEND technique ID, for example `D3-NI`.")
+    name: str | None = Field(
+        default=None,
+        description="Technique name. Null when the ID is not in the bundled catalog.",
+    )
+    tactic: DefendTactic | None = Field(
+        default=None,
+        description="The D3FEND tactic the technique belongs to.",
+    )
+    parent_id: str | None = Field(
+        default=None, description="ID of the parent technique, if any."
+    )
+    url: str | None = Field(default=None, description="D3FEND reference page.")
+
+
+class DefendCatalogRead(Schema):
+    """The MITRE D3FEND techniques bundled with Tracecat."""
+
+    version: str = Field(..., description="D3FEND release, for example `1.6.0`.")
+    techniques: list[DefendTechniqueRead] = Field(
+        ..., description="Techniques in D3FEND matrix order."
+    )
+
+
+class ResponseActionClassification(Schema):
+    """Security framework IDs a response action maps to, one list per framework.
+
+    Only IDs are stored. Names and groupings come from the catalogs bundled
+    with Tracecat.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    defend: list[DefendTechniqueID] | None = Field(
+        default=None,
+        max_length=DEFEND_TECHNIQUES_MAX_ITEMS,
+        description=(
+            "MITRE D3FEND technique IDs it implements, for example `D3-NI` "
+            "(Network Isolation)."
+        ),
+    )
+
+    @field_validator("defend")
+    @classmethod
+    def normalize_ids(cls, value: list[str] | None) -> list[str] | None:
+        """Sort and deduplicate so stored lists and YAML diffs stay stable."""
+        return sorted(set(value)) if value else None
+
+
+class ResponseActionClassificationRead(Schema):
+    """A response action's framework mappings, resolved from the bundled catalogs."""
+
+    defend: list[DefendTechniqueRead] = Field(
+        default_factory=list,
+        description="MITRE D3FEND techniques this response action implements.",
+    )
+
+
 class ResponseActionRead(Schema):
     """A workflow or registry action that case tasks and comment commands may run."""
 
@@ -71,6 +156,10 @@ class ResponseActionRead(Schema):
     args: dict[str, Any] | None = None
     icon: str | None = Field(default=None, description=_ICON_DESCRIPTION)
     icon_color: str | None = Field(default=None, description=_ICON_COLOR_DESCRIPTION)
+    classification: ResponseActionClassificationRead = Field(
+        default_factory=ResponseActionClassificationRead,
+        description="Security framework mappings, resolved to names.",
+    )
     task_count: int = Field(default=0, description="Case tasks that use it.")
     created_at: datetime
     updated_at: datetime
@@ -112,6 +201,11 @@ class ResponseActionCreate(Schema):
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description=_ICON_COLOR_DESCRIPTION
     )
+    classification: ResponseActionClassification | None = Field(
+        default=None,
+        description=_CLASSIFICATION_DESCRIPTION
+        + " D3FEND IDs must be in the bundled catalog.",
+    )
 
     @model_validator(mode="after")
     def exactly_one_target(self) -> Self:
@@ -141,6 +235,13 @@ class ResponseActionUpdate(Schema):
     icon: ResponseActionIcon | None = Field(default=None, description=_ICON_DESCRIPTION)
     icon_color: ResponseActionIconColor | None = Field(
         default=None, description=_ICON_COLOR_DESCRIPTION
+    )
+    classification: ResponseActionClassification | None = Field(
+        default=None,
+        description=_CLASSIFICATION_DESCRIPTION
+        + " Each framework that is set replaces its current list, and null or "
+        "an empty list clears it. Frameworks left out keep their value. Null "
+        "clears every framework.",
     )
 
 

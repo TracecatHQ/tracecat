@@ -5,6 +5,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from tracecat.authz.controls import require_scope
@@ -24,13 +25,20 @@ from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
 from tracecat.registry.lock.service import RegistryLockService
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.defend import (
+    defend_technique_ids_under,
+    normalize_defend_technique_ids,
+    to_defend_technique_read,
+)
 from tracecat.response_actions.enums import (
+    DefendTactic,
     ResponseActionErrorCode,
     ResponseActionKind,
     ResponseActionSortBy,
 )
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
+    ResponseActionClassification,
     ResponseActionCreate,
     ResponseActionRead,
     ResponseActionUpdate,
@@ -51,6 +59,32 @@ def _name_expr() -> sa.ColumnElement[str]:
     )
 
 
+def _merge_classification(
+    requested: ResponseActionClassification | None, *, saved: dict[str, list[str]]
+) -> dict[str, list[str]]:
+    """Build the classification to store from a request and the saved value.
+
+    A framework set on ``requested`` replaces its saved list, and an empty list
+    drops the framework. Frameworks left out keep their saved list. ``None``
+    clears every framework.
+
+    Raises:
+        TracecatValidationError: A new ID is not in its bundled catalog.
+    """
+    if requested is None:
+        return {}
+    classification = dict(saved)
+    if "defend" in requested.model_fields_set:
+        technique_ids = normalize_defend_technique_ids(
+            requested.defend, saved=saved.get("defend", ())
+        )
+        if technique_ids:
+            classification["defend"] = technique_ids
+        else:
+            classification.pop("defend", None)
+    return classification
+
+
 class ResponseActionsService(BaseWorkspaceService):
     """Workflows and registry actions that case tasks and comment commands may run."""
 
@@ -63,10 +97,16 @@ class ResponseActionsService(BaseWorkspaceService):
         page: PageParams,
         search: str | None = None,
         kind: ResponseActionKind | None = None,
+        defend_technique: str | None = None,
+        defend_tactic: DefendTactic | None = None,
         sort_by: ResponseActionSortBy = ResponseActionSortBy.NAME,
         descending: bool = False,
     ) -> Page[ResponseActionRead]:
-        """List the workspace's response actions, one page at a time."""
+        """List the workspace's response actions, one page at a time.
+
+        ``defend_technique`` also matches the techniques below it in the
+        D3FEND tree, and ``defend_tactic`` matches any technique in the tactic.
+        """
         statement = (
             select(ResponseAction)
             .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
@@ -74,6 +114,15 @@ class ResponseActionsService(BaseWorkspaceService):
         )
         if kind is not None:
             statement = statement.where(ResponseAction.kind == kind.value)
+        if defend_technique is not None or defend_tactic is not None:
+            technique_ids = defend_technique_ids_under(
+                technique_id=defend_technique, tactic=defend_tactic
+            )
+            statement = statement.where(
+                ResponseAction.classification["defend"].has_any(
+                    sa.cast(sorted(technique_ids), ARRAY(sa.Text))
+                )
+            )
         if search and (term := search.strip()):
             pattern = f"%{term}%"
             statement = statement.where(
@@ -137,6 +186,14 @@ class ResponseActionsService(BaseWorkspaceService):
                 "args": response_action.args,
                 "icon": response_action.icon,
                 "icon_color": response_action.icon_color,
+                "classification": {
+                    "defend": [
+                        to_defend_technique_read(technique_id)
+                        for technique_id in response_action.classification.get(
+                            "defend", []
+                        )
+                    ]
+                },
                 "task_count": counts.get(response_action.id, 0),
                 "created_at": response_action.created_at,
                 "updated_at": response_action.updated_at,
@@ -224,6 +281,7 @@ class ResponseActionsService(BaseWorkspaceService):
             "workspace_id": self.workspace_id,
             "title": params.title,
             "description": params.description or None,
+            "classification": _merge_classification(params.classification, saved={}),
         }
         if params.workflow_id is not None:
             workflow_id = WorkflowUUID.new(params.workflow_id)
@@ -295,6 +353,10 @@ class ResponseActionsService(BaseWorkspaceService):
             response_action.description = description
         if "args" in fields:
             response_action.args = params.args
+        if "classification" in fields:
+            response_action.classification = _merge_classification(
+                params.classification, saved=response_action.classification
+            )
         if "icon" in fields:
             if is_action and params.icon is not None:
                 raise TracecatValidationError("A custom icon applies to workflows only")

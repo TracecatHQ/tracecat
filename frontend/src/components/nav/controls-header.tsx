@@ -102,14 +102,14 @@ import {
 } from "@/components/skills/skills-catalog-view-toggle"
 import { SkillFolderCreateDialog } from "@/components/skills/skills-dashboard"
 import { SkillsDetailActions } from "@/components/skills/skills-detail-actions"
-import { TableSelectionActionsBar } from "@/components/tables/ag-grid-bulk-actions"
+import { TableSelectionCount } from "@/components/tables/ag-grid-bulk-actions"
+import { TableActionsButton } from "@/components/tables/table-actions-button"
 import { CreateTableDialog } from "@/components/tables/table-create-dialog"
 import {
   normalizeTableFolderPath,
   TableFolderCreateDialog,
 } from "@/components/tables/table-folder-dialogs"
 import { TableImportTableDialog } from "@/components/tables/table-import-table-dialog"
-import { TableInsertButton } from "@/components/tables/table-insert-button"
 import { TableSearchBadge } from "@/components/tables/table-search-badge"
 import { TableSearchProvider } from "@/components/tables/table-search-context"
 import { CreateTagDialog } from "@/components/tags/create-tag-dialog"
@@ -2505,8 +2505,8 @@ function TableDetailsActions({ tableId }: { tableId: string }) {
         branchSlug="tables"
         resources={["table"]}
       />
-      <TableSelectionActionsBar />
-      <TableInsertButton />
+      <TableSelectionCount />
+      <TableActionsButton />
     </>
   )
 }

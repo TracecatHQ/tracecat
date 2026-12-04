@@ -5323,6 +5323,13 @@ async def test_response_action_tools_call_service(monkeypatch):
     assert calls["list"]["kind"] == mcp_server.ResponseActionKind.ACTION
     assert calls["list"]["search"] == "resh"
     assert calls["list"]["descending"] is True
+    assert calls["list"]["defend_technique"] is None
+
+    await _tool(mcp_server.list_response_actions)(
+        workspace_id=workspace_id, defend_technique=" d3-ni ", defend_tactic="Isolate"
+    )
+    assert calls["list"]["defend_technique"] == "D3-NI"
+    assert calls["list"]["defend_tactic"] == mcp_server.DefendTactic.ISOLATE
 
     created = _payload(
         await _tool(mcp_server.create_response_action)(
@@ -5333,6 +5340,31 @@ async def test_response_action_tools_call_service(monkeypatch):
     )
     assert created["id"] == str(response_action_id)
     assert calls["create"].action_name == "core.transform.reshape"
+    assert calls["create"].classification is None
+
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        classification={"defend": ["D3-NI"]},
+    )
+    assert calls["create"].classification.defend == ["D3-NI"]
+
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id=str(response_action_id),
+        classification={"defend": []},
+    )
+    _, update = calls["update"]
+    assert update.model_fields_set == {"classification"}
+    assert update.classification.model_fields_set == {"defend"}
+    assert update.classification.defend is None
+
+    with pytest.raises(ToolError):
+        await _tool(mcp_server.update_response_action)(
+            workspace_id=workspace_id,
+            response_action_id=str(response_action_id),
+            classification={"defend": ["network isolation"]},
+        )
 
     await _tool(mcp_server.update_response_action)(
         workspace_id=workspace_id, response_action_id=str(response_action_id), args={}
@@ -5374,6 +5406,29 @@ async def test_response_action_tools_call_service(monkeypatch):
 
     with pytest.raises(ToolError):
         await _tool(mcp_server.create_response_action)(workspace_id=workspace_id)
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workspace")
+async def test_list_defend_techniques_reads_the_bundled_catalog():
+    """The D3FEND lookup filters the bundled catalog by tactic and search."""
+    workspace_id = str(uuid.uuid4())
+    listed = _payload(
+        await _tool(mcp_server.list_defend_techniques)(
+            workspace_id=workspace_id, tactic="Isolate", search="network isolation"
+        )
+    )
+    assert listed["version"]
+    techniques = listed["techniques"]
+    assert {technique["tactic"] for technique in techniques} == {"Isolate"}
+    assert "D3-NI" in {technique["id"] for technique in techniques}
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("resolved_workflow_editor")
+async def test_list_defend_techniques_requires_case_read():
+    with pytest.raises(ToolError, match="case:read"):
+        await _tool(mcp_server.list_defend_techniques)(workspace_id=str(uuid.uuid4()))
 
 
 @pytest.mark.anyio
@@ -7419,7 +7474,9 @@ def test_destructive_case_tools_removed():
 @pytest.mark.anyio
 async def test_export_csv_remote_returns_download_metadata(monkeypatch):
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace(workspace_id=uuid.uuid4())
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"table:read"})
+        )
 
     table_id = uuid.uuid4()
     uploaded: dict[str, Any] = {}
@@ -7438,13 +7495,10 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}],
-                has_more=False,
-                next_cursor=None,
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     async def _upload_file(
         content: bytes, key: str, bucket: str, content_type: str | None = None
@@ -7497,6 +7551,23 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_export_csv_requires_table_read_scope(monkeypatch):
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"case:read"})
+        )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match="Missing required scope: .*table:read"):
+        await _tool(mcp_server.export_csv)(
+            workspace_id=str(uuid.uuid4()),
+            table_id=str(uuid.uuid4()),
+            ctx=_fake_ctx(session_id="csv-session"),
+        )
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 async def test_export_csv_rejects_stdio_transport(monkeypatch):
     table_id = uuid.uuid4()
@@ -7515,11 +7586,10 @@ async def test_export_csv_rejects_stdio_transport(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}], has_more=False, next_cursor=None
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     monkeypatch.setattr(
         TablesService,

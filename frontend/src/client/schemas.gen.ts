@@ -22008,6 +22008,97 @@ export const $DefaultModelSelectionUpdate = {
     "Payload for updating the organization's default model selection.",
 } as const
 
+export const $DefendCatalogRead = {
+  properties: {
+    version: {
+      type: "string",
+      title: "Version",
+      description: "D3FEND release, for example `1.6.0`.",
+    },
+    techniques: {
+      items: {
+        $ref: "#/components/schemas/DefendTechniqueRead",
+      },
+      type: "array",
+      title: "Techniques",
+      description: "Techniques in D3FEND matrix order.",
+    },
+  },
+  type: "object",
+  required: ["version", "techniques"],
+  title: "DefendCatalogRead",
+  description: "The MITRE D3FEND techniques bundled with Tracecat.",
+} as const
+
+export const $DefendTactic = {
+  type: "string",
+  enum: ["Model", "Harden", "Detect", "Isolate", "Deceive", "Evict", "Restore"],
+  title: "DefendTactic",
+  description: "MITRE D3FEND tactics. Every technique belongs to exactly one.",
+} as const
+
+export const $DefendTechniqueRead = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+      description: "D3FEND technique ID, for example `D3-NI`.",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
+      description:
+        "Technique name. Null when the ID is not in the bundled catalog.",
+    },
+    tactic: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/DefendTactic",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "The D3FEND tactic the technique belongs to.",
+    },
+    parent_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Parent Id",
+      description: "ID of the parent technique, if any.",
+    },
+    url: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Url",
+      description: "D3FEND reference page.",
+    },
+  },
+  type: "object",
+  required: ["id"],
+  title: "DefendTechniqueRead",
+  description: "A MITRE D3FEND technique, resolved from the bundled catalog.",
+} as const
+
 export const $DeferredToolUse = {
   properties: {
     id: {
@@ -37241,6 +37332,54 @@ export const $ResourceRef = {
     "Reference to a single resource by type and either source or local id.",
 } as const
 
+export const $ResponseActionClassification = {
+  properties: {
+    defend: {
+      anyOf: [
+        {
+          items: {
+            type: "string",
+            maxLength: 16,
+            pattern: "^D3-[A-Z0-9]+$",
+          },
+          type: "array",
+          maxItems: 50,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Defend",
+      description:
+        "MITRE D3FEND technique IDs it implements, for example `D3-NI` (Network Isolation).",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  title: "ResponseActionClassification",
+  description: `Security framework IDs a response action maps to, one list per framework.
+
+Only IDs are stored. Names and groupings come from the catalogs bundled
+with Tracecat.`,
+} as const
+
+export const $ResponseActionClassificationRead = {
+  properties: {
+    defend: {
+      items: {
+        $ref: "#/components/schemas/DefendTechniqueRead",
+      },
+      type: "array",
+      title: "Defend",
+      description: "MITRE D3FEND techniques this response action implements.",
+    },
+  },
+  type: "object",
+  title: "ResponseActionClassificationRead",
+  description:
+    "A response action's framework mappings, resolved from the bundled catalogs.",
+} as const
+
 export const $ResponseActionCreate = {
   properties: {
     workflow_id: {
@@ -37344,6 +37483,18 @@ export const $ResponseActionCreate = {
       ],
       title: "Icon Color",
       description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+    classification: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionClassification",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        'Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. D3FEND IDs must be in the bundled catalog.',
     },
   },
   type: "object",
@@ -37497,6 +37648,10 @@ export const $ResponseActionRead = {
       title: "Icon Color",
       description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
     },
+    classification: {
+      $ref: "#/components/schemas/ResponseActionClassificationRead",
+      description: "Security framework mappings, resolved to names.",
+    },
     task_count: {
       type: "integer",
       title: "Task Count",
@@ -37627,6 +37782,18 @@ export const $ResponseActionUpdate = {
       ],
       title: "Icon Color",
       description: "Hex color such as `#ef4444`. Applies to `lucide:` icons.",
+    },
+    classification: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ResponseActionClassification",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        'Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. Each framework that is set replaces its current list, and null or an empty list clears it. Frameworks left out keep their value. Null clears every framework.',
     },
   },
   type: "object",

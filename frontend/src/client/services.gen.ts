@@ -929,6 +929,8 @@ import type {
   ResponseActionsCreateResponseActionRunResponse,
   ResponseActionsDeleteResponseActionData,
   ResponseActionsDeleteResponseActionResponse,
+  ResponseActionsListDefendCatalogTechniquesData,
+  ResponseActionsListDefendCatalogTechniquesResponse,
   ResponseActionsListResponseActionsData,
   ResponseActionsListResponseActionsResponse,
   ResponseActionsUpdateResponseActionData,
@@ -1162,6 +1164,8 @@ import type {
   TablesDeleteTableResponse,
   TablesGetRowData,
   TablesGetRowResponse,
+  TablesGetTableCsvData,
+  TablesGetTableCsvResponse,
   TablesGetTableData,
   TablesGetTableResponse,
   TablesGetTableSearchData,
@@ -14052,6 +14056,8 @@ export const registryRepositoriesGetPreviousRegistryVersion = (
  * @param data.cursor
  * @param data.search
  * @param data.kind
+ * @param data.defendTechnique D3FEND technique ID; also matches techniques below it.
+ * @param data.defendTactic
  * @param data.sortBy
  * @param data.descending
  * @returns Page_ResponseActionRead_ Successful Response
@@ -14071,6 +14077,8 @@ export const responseActionsListResponseActions = (
       cursor: data.cursor,
       search: data.search,
       kind: data.kind,
+      defend_technique: data.defendTechnique,
+      defend_tactic: data.defendTactic,
       sort_by: data.sortBy,
       descending: data.descending,
     },
@@ -14181,6 +14189,38 @@ export const responseActionsCreateResponseActionRun = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Defend Catalog Techniques
+ * List the bundled MITRE D3FEND techniques for tagging response actions.
+ *
+ * The catalog is a fixed set of a few hundred techniques, so it is returned
+ * whole rather than paginated.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.tactic
+ * @param data.search
+ * @returns DefendCatalogRead Successful Response
+ * @throws ApiError
+ */
+export const responseActionsListDefendCatalogTechniques = (
+  data: ResponseActionsListDefendCatalogTechniquesData
+): CancelablePromise<ResponseActionsListDefendCatalogTechniquesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/defend/techniques",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      tactic: data.tactic,
+      search: data.search,
+    },
     errors: {
       422: "Validation Error",
     },
@@ -17040,6 +17080,35 @@ export const tablesDeleteTable = (
   return __request(OpenAPI, {
     method: "DELETE",
     url: "/workspaces/{workspace_id}/tables/{table_id}",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Table Csv
+ * Download all rows of a table as a CSV file.
+ *
+ * Rows are ordered oldest first. System columns (`id`, `created_at`,
+ * `updated_at`) are omitted so the file can be imported back with
+ * `POST /tables/import` or `POST /tables/{table_id}/import`.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @returns unknown Table rows as CSV
+ * @throws ApiError
+ */
+export const tablesGetTableCsv = (
+  data: TablesGetTableCsvData
+): CancelablePromise<TablesGetTableCsvResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/csv",
     path: {
       table_id: data.tableId,
       workspace_id: data.workspaceId,

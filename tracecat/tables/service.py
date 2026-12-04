@@ -2,7 +2,7 @@ import csv
 import functools
 import json
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from datetime import datetime
 from io import StringIO
 from pathlib import Path
@@ -94,6 +94,7 @@ from tracecat.tables.common import (
 )
 from tracecat.tables.enums import SqlType
 from tracecat.tables.exceptions import TableRowError
+from tracecat.tables.exporter import CSVExporter
 from tracecat.tables.importer import (
     CSVSchemaInferer,
     InferredCSVColumn,
@@ -2207,6 +2208,34 @@ class BaseTablesService(BaseWorkspaceService):
             has_more=page.has_more,
             has_previous=page.has_previous,
         )
+
+    async def iter_rows_csv(
+        self, table: Table, *, include_header: bool = True
+    ) -> AsyncIterator[str]:
+        """Stream every row of a table as CSV text chunks, oldest first.
+
+        System columns (``id``, ``created_at``, ``updated_at``) are omitted so the
+        output can be imported back with ``import_table_from_csv``.
+        """
+        exporter = CSVExporter(table.columns)
+        if include_header and exporter.columns:
+            yield exporter.header()
+
+        cursor: str | None = None
+        while True:
+            page = await self.list_rows(
+                table,
+                CursorPaginationParams(
+                    limit=config.TRACECAT__LIMIT_CURSOR_MAX, cursor=cursor
+                ),
+                order_by="created_at",
+                sort="asc",
+            )
+            if page.items and exporter.columns:
+                yield exporter.rows(page.items)
+            if not page.has_more or page.next_cursor is None:
+                break
+            cursor = page.next_cursor
 
     async def batch_insert_rows(
         self,
