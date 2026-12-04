@@ -858,6 +858,18 @@ class TriggerResourceSpec(BaseModel):
         except ValueError as e:
             raise ValueError("id must be a UUID") from e
 
+    @field_validator("kind", mode="before")
+    @classmethod
+    def validate_kind(cls, value: Any) -> Any:
+        """Name the unsupported kind in plain text, not the enum repr."""
+        if value not in _TRIGGER_SETTINGS_BY_KIND:
+            supported = ", ".join(kind.value for kind in _TRIGGER_SETTINGS_BY_KIND)
+            raise ValueError(
+                f"Trigger kind {value!r} isn't supported in Git sync. "
+                f"Supported kinds: {supported}."
+            )
+        return value
+
     @model_validator(mode="after")
     def validate_bindings(self) -> TriggerResourceSpec:
         """Require settings of the trigger's kind; reject two bindings to the
