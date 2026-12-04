@@ -22,7 +22,7 @@ Use the tabs in the side panel for the rest of the configuration:
 - `Tools`: Set `Model`, `Thinking`, `Internet access`, and `Retries`, then choose the tools the agent can call.
 - `Skills`: Attach published [skills](/agents/skills#attach-skills-to-a-preset-agent).
 - `Subagents`: Attach other presets the agent can delegate to.
-- `Resources`: Bind tables and cases the agent can use.
+- `Resources`: Add tables and cases the agent can use.
 - `Output`: Choose the format of the agent's final answer.
 - `Approvals`: Choose who can approve the agent's tool calls. Enterprise only.
 
@@ -65,7 +65,7 @@ The picker flags a preset that cannot be attached. Hover the row to see the reas
 ## Add tables and cases
 
 In the `Resources` tab, click `Add table` or `Add case` and choose the resource.
-Each bound resource gives the agent tools fixed to that one table or case.
+Each table or case you add gives the agent tools fixed to that one resource.
 
 Set each resource to `Read` or `Read & write`:
 
@@ -78,14 +78,14 @@ Click `Publish version`, then expand a resource to set each tool to `Auto` or `N
 A tool without its own rule follows the rule or registry default for the action it runs,
 such as `core.table.insert_row`.
 
-Binding a resource requires `table:read` or `case:read`, plus `table:update` or
-`case:update` for `Read & write`. Every user who runs the preset gets the bound resources.
+Adding a resource requires `table:read` or `case:read`, plus `table:update` or
+`case:update` for `Read & write`. Every user who runs the preset gets the resources you add.
 
 The tab also lists resources that attached skills declare, marked `via skill <name>`.
-See [Add tables and cases](/agents/skills#add-tables-and-cases) to bind resources
+See [Add tables and cases](/agents/skills#add-tables-and-cases) to add resources
 through a skill.
 
-Bedrock agents can bind at most 8 tables and cases in total, including those from skills.
+Bedrock agents can use at most 8 tables and cases in total, including those from skills.
 
 ## Set the output format
 
@@ -113,7 +113,7 @@ Three sources on the preset side make up what the agent can call:
   skill's instructions, so a group several agents reuse stays in one place.
 
 The effective tool set is the union of the three, plus the tools generated for
-[bound tables and cases](#add-tables-and-cases). A `namespaces` filter set on the preset
+[tables and cases you add](#add-tables-and-cases). A `namespaces` filter set on the preset
 through the API narrows the registry actions in that set; MCP tools are not filtered by it.
 The `Tools` tab shows how many listed tools the filter blocks, with `Clear` to remove it.
 
