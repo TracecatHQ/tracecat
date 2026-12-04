@@ -5,9 +5,16 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
@@ -711,10 +718,15 @@ class TriggerBindingSpec(BaseModel):
         min_length=1,
         description="Slug of the agent preset.",
     )
-    instruction: str | None = Field(
+    # Stripped and bounded as the Triggers tab does, so a pull never fails on it.
+    instruction: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000),
+        ]
+        | None
+    ) = Field(
         default=None,
-        min_length=1,
-        max_length=20_000,
         description="What the agent does with each event. Agent targets only.",
     )
     status: TriggerStatus = Field(
@@ -780,7 +792,9 @@ class TriggerResourceSpec(BaseModel):
     id: str = Field(
         description="Stable UUID. It identifies the trigger; its name and path do not.",
     )
-    name: str = Field(min_length=1, max_length=255, description="Trigger name.")
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ] = Field(description="Trigger name.")
     kind: Literal[TriggerKind.TABLE] = Field(description="What the trigger listens to.")
     status: TriggerStatus = Field(
         default=TriggerStatus.OFFLINE,

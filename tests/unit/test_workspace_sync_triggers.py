@@ -302,6 +302,16 @@ def test_spec_validates_bindings_and_id() -> None:
         )
 
 
+def test_spec_strips_names_and_instructions_as_the_service_does() -> None:
+    """Whitespace-only text fails when the file is parsed, not mid-pull."""
+    with pytest.raises(ValidationError):
+        _trigger_spec(table="alerts", bindings=[], name="   ")
+    with pytest.raises(ValidationError):
+        TriggerBindingSpec(agent="triage", instruction="  ")
+    spec = _trigger_spec(table="alerts", bindings=[], name="  New alerts ")
+    assert spec.name == "New alerts"
+
+
 def test_bindings_are_ordered_by_their_git_identity() -> None:
     """Local UUID order differs between workspaces; the file order must not."""
     trigger = _trigger_spec(
