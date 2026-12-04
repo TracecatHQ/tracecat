@@ -173,7 +173,7 @@ class VariablesService(BaseWorkspaceService):
             resource_id=variable.id,
             data={
                 "variable_name": variable.name,
-                "key_names": list(variable.values or {}),
+                "key_names": sorted(variable.values or {}),
             },
             role=self.role,
             session=self.session,
@@ -186,7 +186,7 @@ class VariablesService(BaseWorkspaceService):
         self, params: VariableCreate
     ) -> AuditEventDetails:
         return AuditEventDetails(
-            data={"variable_name": params.name, "key_names": list(params.values)}
+            data={"variable_name": params.name, "key_names": sorted(params.values)}
         )
 
     def _variable_update_audit_details(
@@ -196,7 +196,7 @@ class VariablesService(BaseWorkspaceService):
         return AuditEventDetails(
             data={
                 "variable_name": variable.name,
-                "key_names": list(values or {}),
+                "key_names": sorted(values or {}),
                 "changed_fields": sorted(params.model_fields_set),
             }
         )
@@ -207,7 +207,7 @@ class VariablesService(BaseWorkspaceService):
         return AuditEventDetails(
             data={
                 "variable_name": variable.name,
-                "key_names": list(variable.values or {}),
+                "key_names": sorted(variable.values or {}),
             }
         )
 
