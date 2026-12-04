@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 
+from tracecat.agent.federation.credentials import uses_workload_identity
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.search.embeddings.catalog import (
     API_KEY_FIELDS,
@@ -52,6 +53,9 @@ def select_configuration(
                     connection.encrypted_keys, key=get_db_encryption_key()
                 )
             }
+            # Federated OpenAI has no stored key; embeddings do not exchange yet.
+            if provider == "openai" and uses_workload_identity(provider, values):
+                continue
             if (
                 provider in {"openai", "gemini"}
                 and not values.get(API_KEY_FIELDS[provider], "").strip()

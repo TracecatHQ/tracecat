@@ -9,6 +9,7 @@ import time
 import pytest
 from jwt import InvalidTokenError
 
+from tracecat.auth.signing_keys import load_signing_key
 from tracecat.mcp.oidc import signing
 
 
@@ -16,20 +17,18 @@ from tracecat.mcp.oidc import signing
 def _clear_signing_caches(monkeypatch: pytest.MonkeyPatch):  # pyright: ignore[reportUnusedFunction]
     """Clear lru_cache on signing functions and set a stable test secret."""
     monkeypatch.setattr(
-        "tracecat.mcp.oidc.signing.get_user_auth_secret",
+        "tracecat.auth.signing_keys.get_user_auth_secret",
         lambda: "test-signing-secret",
     )
-    signing.get_signing_key.cache_clear()
-    signing.get_public_jwk.cache_clear()
+    load_signing_key.cache_clear()
     yield
-    signing.get_signing_key.cache_clear()
-    signing.get_public_jwk.cache_clear()
+    load_signing_key.cache_clear()
 
 
 def test_get_signing_key_is_deterministic() -> None:
     """Same USER_AUTH_SECRET always produces the same key pair."""
     key_a = get_signing_key_public_bytes()
-    signing.get_signing_key.cache_clear()
+    load_signing_key.cache_clear()
     key_b = get_signing_key_public_bytes()
     assert key_a == key_b
 
@@ -141,15 +140,11 @@ def test_get_public_jwk_format() -> None:
 
 def test_compute_kid_is_rfc7638_thumbprint() -> None:
     """Key ID matches RFC 7638 JWK thumbprint computation."""
-    public_key = signing._get_public_key()
-    kid = signing._compute_kid(public_key)
+    jwk = signing.get_public_jwk()
 
     # Manually compute the thumbprint.
-    numbers = public_key.public_numbers()
-    x_value = signing._base64url_encode(numbers.x.to_bytes(32, "big"))
-    y_value = signing._base64url_encode(numbers.y.to_bytes(32, "big"))
-    canonical = f'{{"crv":"P-256","kty":"EC","x":"{x_value}","y":"{y_value}"}}'
+    canonical = f'{{"crv":"P-256","kty":"EC","x":"{jwk["x"]}","y":"{jwk["y"]}"}}'
     expected_digest = hashlib.sha256(canonical.encode("ascii")).digest()
-    expected_kid = signing._base64url_encode(expected_digest)
+    expected_kid = base64.urlsafe_b64encode(expected_digest).rstrip(b"=").decode()
 
-    assert kid == expected_kid
+    assert jwk["kid"] == expected_kid
