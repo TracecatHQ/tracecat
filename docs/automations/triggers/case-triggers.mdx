@@ -68,4 +68,10 @@ Tracecat saves the tags you pass when creating a case together with the case, so
 
 ## Important behavior
 
-Workflow-originated case events are ignored to avoid loops.
+Case changes made by a workflow or an agent fire case triggers like any other change. A run started by a case trigger can change a case and fire another case trigger. Tracecat follows such a chain with two limits:
+
+- A trigger fires at most once per chain. If trigger A's run fires trigger B, and B's run would fire A again, A does not fire again. A run that updates the case that started it does not fire its own trigger again.
+- A chain holds at most 10 triggers.
+
+Chains also span [table triggers](/automations/triggers/table-triggers), so a case trigger's run that writes a table row can fire a table trigger, and the same limits apply.
+
