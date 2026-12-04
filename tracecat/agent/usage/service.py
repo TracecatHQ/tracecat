@@ -3,21 +3,22 @@
 import uuid
 from decimal import Decimal
 
-import sqlalchemy as sa
-from sqlalchemy import select, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import update
 
 from tracecat.agent.catalog.pricing import (
     lookup_list_rates,
     parse_token_rates,
     price_usage,
 )
-from tracecat.agent.catalog.types import MODEL_REFERENCE_METADATA_KEYS
+from tracecat.agent.catalog.pricing_store import (
+    fetch_catalog_pricing_context,
+    write_back_cloud_list_rates,
+)
 from tracecat.agent.gateway_providers import reports_billed_cost
 from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
-from tracecat.db.models import AgentCatalog, AgentSession
+from tracecat.db.models import AgentSession
 from tracecat.identifiers import InternalServiceID
 from tracecat.logger import logger
 from tracecat.service import BaseWorkspaceService
@@ -73,45 +74,35 @@ class AgentSessionUsageService(BaseWorkspaceService):
     async def _catalog_cost(
         self, catalog_id: uuid.UUID, usage: LLMUsage
     ) -> Decimal | None:
-        """Price ``usage`` at a catalog row's rates, writing back list rates it lacks."""
-        result = await self.session.execute(
-            select(
-                AgentCatalog.model_provider,
-                AgentCatalog.model_metadata,
-                AgentCatalog.customer_rates,
-            ).where(AgentCatalog.id == catalog_id)
+        """Price ``usage`` at a catalog row's rates, persisting cloud list rates it lacks."""
+        ctx = await fetch_catalog_pricing_context(
+            self.session,
+            org_id=self.organization_id,
+            catalog_id=catalog_id,
         )
-        if (row := result.tuples().one_or_none()) is None:
+        if ctx is None:
             return None
-        model_provider, metadata, customer_rates = row
-        metadata = metadata or {}
-        list_rates = parse_token_rates(metadata)
+        list_rates = ctx.pricing.list_rates
         if list_rates is None:
-            list_rates = lookup_list_rates(model_provider, metadata)
-            if list_rates is not None:
-                # Skipped when any model reference changed since the read above.
-                reference_unchanged = [
-                    AgentCatalog.model_metadata[key].astext.is_not_distinct_from(
-                        value if isinstance(value := metadata.get(key), str) else None
-                    )
-                    for key in MODEL_REFERENCE_METADATA_KEYS.get(model_provider, ())
-                ]
-                await self.session.execute(
-                    update(AgentCatalog)
-                    .where(AgentCatalog.id == catalog_id, *reference_unchanged)
-                    .values(
-                        model_metadata=sa.func.coalesce(
-                            AgentCatalog.model_metadata, sa.cast({}, JSONB)
-                        ).op("||")(
-                            sa.cast(list_rates.model_dump(exclude_none=True), JSONB)
-                        ),
-                        updated_at=AgentCatalog.updated_at,
-                    )
-                    .execution_options(synchronize_session=False)
+            # Fallback for platform rows synced before agent_catalog_pricing existed.
+            list_rates = parse_token_rates(ctx.model_metadata)
+        if list_rates is None:
+            list_rates = lookup_list_rates(ctx.model_provider, ctx.model_metadata)
+            if (
+                list_rates is not None
+                and ctx.catalog_organization_id == self.organization_id
+            ):
+                await write_back_cloud_list_rates(
+                    self.session,
+                    catalog_id=catalog_id,
+                    org_id=self.organization_id,
+                    model_provider=ctx.model_provider,
+                    metadata=ctx.model_metadata,
+                    list_rates=list_rates,
                 )
         return price_usage(
             usage,
-            customer_rates=parse_token_rates(customer_rates),
+            customer_rates=ctx.pricing.customer_rates,
             list_rates=list_rates,
         )
 

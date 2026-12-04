@@ -67,6 +67,18 @@ class AgentCatalogAdminRead(AgentCatalogRead):
 
     customer_rates: AgentCatalogTokenRates | None = None
 
+    @classmethod
+    def from_catalog(
+        cls,
+        row: Any,
+        *,
+        customer_rates: AgentCatalogTokenRates | None = None,
+    ) -> "AgentCatalogAdminRead":
+        """Build an admin read schema from an ``AgentCatalog`` row and its rates."""
+        return cls.model_validate(row).model_copy(
+            update={"customer_rates": customer_rates}
+        )
+
 
 class AgentCatalogAdminListResponse(BaseModel):
     """Org-settings catalog entries, with negotiated rates, and pagination."""
@@ -108,10 +120,9 @@ class WorkspaceAgentModelListResponse(BaseModel):
 class CloudCatalogModelBase(BaseModel):
     """Shared, user-supplied fields for a cloud catalog entry.
 
-    Capability hints (``max_input_tokens``, ``supports_*``, ``mode``, etc.) and
-    list rates (top-level ``input_cost_per_token`` and friends) are
-    platform-derived and not accepted here. ``customer_rates`` is stored in
-    its own column, apart from the metadata.
+    Capability hints (``max_input_tokens``, ``supports_*``, ``mode``, etc.) are
+    platform-derived and not accepted here. Token rates (both list rates and
+    ``customer_rates`` overrides) are stored in ``agent_catalog_pricing``.
     """
 
     model_config = ConfigDict(extra="forbid")
