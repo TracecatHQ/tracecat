@@ -82,6 +82,7 @@ from tracecat.workspace_sync.serialization import canonical_json_text
 from tracecat.workspace_sync.service import (
     WorkspaceSyncService,
     _export_read_scopes_for_projection,
+    _export_read_scopes_for_spec,
     _pull_scopes_for_spec,
 )
 from tracecat.workspace_sync.types import SyncMappingTarget
@@ -1061,6 +1062,8 @@ def test_a_pull_of_trigger_files_needs_table_read() -> None:
 
     for dry_run in (True, False):
         assert "table:read" in _pull_scopes_for_spec(spec, dry_run=dry_run)
+    # The stored preview re-checks these on every read of its diffs.
+    assert "table:read" in _export_read_scopes_for_spec(spec)
 
 
 async def test_push_refuses_a_filter_that_no_longer_fits_its_table(

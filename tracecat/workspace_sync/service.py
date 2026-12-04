@@ -3286,8 +3286,11 @@ def _export_read_scopes_for_spec(spec: WorkspaceSpec) -> set[str]:
     """Collect the read scopes implied by the resource types present in ``spec``."""
     scopes: set[str] = set()
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
-        if adapter.specs(spec) and (scope := adapter.read_scope):
+        if not adapter.specs(spec):
+            continue
+        if scope := adapter.read_scope:
             scopes.add(scope)
+        scopes.update(adapter.root_read_scopes)
     return scopes
 
 
