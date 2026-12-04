@@ -689,7 +689,7 @@ async def test_full_push_refuses_to_write_over_a_trigger_of_a_kind_it_cant_sync(
 
 
 async def test_pushing_an_object_trigger_needs_no_table_scope(
-    session: AsyncSession, svc_role: Role
+    session: AsyncSession, svc_role: Role, entitlements: set[Entitlement]
 ) -> None:
     """Only the selected triggers' kinds decide the push's read scopes."""
     table = await _table(session, svc_role)
@@ -720,6 +720,9 @@ async def test_pushing_an_object_trigger_needs_no_table_scope(
     await TRIGGER_RESOURCE_ADAPTER.validate_export(sync, {object_trigger.id})
     with pytest.raises(ScopeDeniedError):
         await TRIGGER_RESOURCE_ADAPTER.validate_export(sync, None)
+    # A plan without ``table_triggers`` exports no table trigger.
+    entitlements.discard(Entitlement.TABLE_TRIGGERS)
+    await TRIGGER_RESOURCE_ADAPTER.validate_export(sync, None)
 
 
 def test_deleting_object_trigger_files_needs_no_table_scope() -> None:

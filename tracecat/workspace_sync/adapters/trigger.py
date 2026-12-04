@@ -200,7 +200,14 @@ class TriggerAdapter(FlatManifestAdapter):
                 table, which a pull would refuse.
         """
         for kind in SYNCED_TRIGGER_KINDS:
-            if (scope := get_handler(kind).read_scope) is None:
+            handler = get_handler(kind)
+            if (scope := handler.read_scope) is None:
+                continue
+            # A kind the plan lacks is neither exported nor deleted: the
+            # listing leaves it out and the push keeps its files.
+            if (
+                entitlement := handler.entitlement
+            ) is not None and not await workspace_service.has_entitlement(entitlement):
                 continue
             # Only the triggers this push exports: all of them, or the
             # selected ones.
