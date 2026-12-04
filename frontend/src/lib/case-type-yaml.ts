@@ -1,6 +1,7 @@
 import type { Diagnostic } from "@codemirror/lint"
 import {
   isMap,
+  isNode,
   isScalar,
   type ParsedNode,
   parseDocument,
@@ -240,4 +241,23 @@ export function parseCaseTypeYaml(
     },
     problems: [],
   }
+}
+
+/**
+ * Character range of the value at `path` in the editor's YAML, for problems
+ * the server reports by definition path. Falls back to the first line.
+ */
+export function caseTypeYamlRange(
+  text: string,
+  path: readonly (string | number)[]
+): { from: number; to: number } {
+  const document = parseDocument(text)
+  for (let depth = path.length; depth > 0; depth--) {
+    const node = document.getIn(path.slice(0, depth), true)
+    if (isNode(node) && node.range) {
+      const [from, to] = node.range
+      return { from, to: Math.max(to, from + 1) }
+    }
+  }
+  return { from: 0, to: lineEnd(text, 0) }
 }

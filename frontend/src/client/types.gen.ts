@@ -4427,7 +4427,18 @@ export type CaseTypePreviewRead = {
   /**
    * References that do not exist in the workspace: unknown fields, tables or response actions. Empty when the type can be saved.
    */
-  problems: Array<string>
+  problems: Array<CaseTypeProblem>
+}
+
+/**
+ * A reference in a definition that does not exist in the workspace.
+ */
+export type CaseTypeProblem = {
+  message: string
+  /**
+   * Where it is in the definition, e.g. ['tasks', 0, 'response_action'].
+   */
+  path: Array<string | number>
 }
 
 /**

@@ -533,7 +533,9 @@ async def test_preview_with_and_without_a_case(
     )
     assert rendered.tasks[0].title.rendered == "Look at a.example"
     assert rendered.tasks[0].title.expressions[0].resolved
-    assert rendered.problems == ["Case field 'missing_field' does not exist"]
+    assert [(p.message, p.path) for p in rendered.problems] == [
+        ("Case field 'missing_field' does not exist", ["fields", 1])
+    ]
 
 
 async def test_task_run_keeps_the_text_it_started_with(

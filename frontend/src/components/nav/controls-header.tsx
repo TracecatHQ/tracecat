@@ -1,11 +1,9 @@
 "use client"
 
-import { formatDistanceToNow } from "date-fns"
 import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ClockPlus,
   ExternalLinkIcon,
   FileText,
   FileUpIcon,
@@ -19,7 +17,6 @@ import {
   MessageSquare,
   MousePointerClickIcon,
   PanelRight,
-  PenLine,
   Plus,
   TagsIcon,
   Trash2,
@@ -69,7 +66,6 @@ import { CreateCaseDialog } from "@/components/cases/case-create-dialog"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
 import { useCaseSelection } from "@/components/cases/case-selection-context"
 import { CasePickerDialog } from "@/components/cases/case-sub-cases"
-import { CaseTypeBadge } from "@/components/cases/case-type-badge"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseViewHeaderSlot } from "@/components/cases/case-view-header-slot"
 import {
@@ -213,7 +209,7 @@ import {
   useGetCase,
   useGetTable,
 } from "@/lib/hooks"
-import { capitalizeFirst, cn } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 interface PageConfig {
@@ -2181,53 +2177,6 @@ function CaseBreadcrumb({
   )
 }
 
-function CaseTimestamp({
-  caseId,
-  workspaceId,
-  className,
-}: {
-  caseId: string
-  workspaceId: string
-  className?: string
-}) {
-  const { caseData } = useGetCase({ caseId, workspaceId })
-
-  if (!caseData) {
-    return null
-  }
-
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-2 text-xs text-muted-foreground min-w-0",
-        className
-      )}
-    >
-      <span className="hidden sm:flex items-center gap-1 min-w-0">
-        <ClockPlus className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.created_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-      <span className="hidden sm:inline flex-shrink-0">•</span>
-      <span className="flex items-center gap-1 min-w-0">
-        <PenLine className="h-3 w-3 flex-shrink-0" />
-        <span className="truncate min-w-0">
-          {capitalizeFirst(
-            formatDistanceToNow(new Date(caseData.updated_at), {
-              addSuffix: true,
-            })
-          )}
-        </span>
-      </span>
-    </div>
-  )
-}
-
 function CaseDetailActions({
   caseId,
   workspaceId,
@@ -2239,22 +2188,12 @@ function CaseDetailActions({
 
   if (!caseData) return null
 
-  // A case with no case type reports the implicit default; it gets no badge.
-  const caseType = caseData.case_type
   return (
-    <>
-      {caseType && caseType.ref !== "default" && (
-        <CaseTypeBadge
-          caseType={caseType}
-          className="max-w-24 sm:max-w-[16rem]"
-        />
-      )}
-      <CaseVersionHistory
-        workspaceId={workspaceId}
-        caseId={caseId}
-        caseLabel={caseData.short_id}
-      />
-    </>
+    <CaseVersionHistory
+      workspaceId={workspaceId}
+      caseId={caseId}
+      caseLabel={caseData.short_id}
+    />
   )
 }
 
@@ -3045,18 +2984,7 @@ export function ControlsHeader({ onToggleChat }: ControlsHeaderProps = {}) {
       {/* Left section: sidebar toggle + title */}
       <div className="flex items-center gap-3 min-w-0">
         <SidebarTrigger className="h-7 w-7 flex-shrink-0" />
-        {caseId ? (
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="min-w-0">{titleContent}</div>
-            <CaseTimestamp
-              caseId={caseId}
-              workspaceId={workspaceId}
-              className="ml-3 pl-3"
-            />
-          </div>
-        ) : (
-          titleContent
-        )}
+        {caseId ? <div className="min-w-0">{titleContent}</div> : titleContent}
         {(pagePath === "/sessions" || pagePath === "/runs") && (
           <CaseViewHeaderSlot />
         )}

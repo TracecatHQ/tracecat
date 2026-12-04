@@ -320,13 +320,22 @@ class CaseTypeTaskGroupPreview(Schema):
     tasks: list[CaseTypeTaskPreview]
 
 
+class CaseTypeProblem(Schema):
+    """A reference in a definition that does not exist in the workspace."""
+
+    message: str
+    path: list[str | int] = Field(
+        description="Where it is in the definition, e.g. ['tasks', 0, 'response_action']."
+    )
+
+
 class CaseTypePreviewRead(Schema):
     case_id: uuid.UUID | None = None
     fields: list[str]
     tables: list[str]
     task_groups: list[CaseTypeTaskGroupPreview]
     tasks: list[CaseTypeTaskPreview]
-    problems: list[str] = Field(
+    problems: list[CaseTypeProblem] = Field(
         description=(
             "References that do not exist in the workspace: unknown fields, "
             "tables or response actions. Empty when the type can be saved."

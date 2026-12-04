@@ -10078,7 +10078,7 @@ async def preview_case_type(
     Returns every title and description as ``raw`` and ``rendered`` text with
     its ``expressions`` (and whether each resolved), plus ``problems``: the
     fields, tables and response actions the definition names that do not
-    exist. An empty ``problems`` means the definition can be saved.
+    exist, each with a ``message`` and its ``path`` in the definition. An empty ``problems`` means the definition can be saved.
     """
 
     try:

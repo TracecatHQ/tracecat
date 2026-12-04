@@ -15622,7 +15622,7 @@ export const $CaseTypePreviewRead = {
     },
     problems: {
       items: {
-        type: "string",
+        $ref: "#/components/schemas/CaseTypeProblem",
       },
       type: "array",
       title: "Problems",
@@ -15633,6 +15633,36 @@ export const $CaseTypePreviewRead = {
   type: "object",
   required: ["fields", "tables", "task_groups", "tasks", "problems"],
   title: "CaseTypePreviewRead",
+} as const
+
+export const $CaseTypeProblem = {
+  properties: {
+    message: {
+      type: "string",
+      title: "Message",
+    },
+    path: {
+      items: {
+        anyOf: [
+          {
+            type: "string",
+          },
+          {
+            type: "integer",
+          },
+        ],
+      },
+      type: "array",
+      title: "Path",
+      description:
+        "Where it is in the definition, e.g. ['tasks', 0, 'response_action'].",
+    },
+  },
+  type: "object",
+  required: ["message", "path"],
+  title: "CaseTypeProblem",
+  description:
+    "A reference in a definition that does not exist in the workspace.",
 } as const
 
 export const $CaseTypeRead = {

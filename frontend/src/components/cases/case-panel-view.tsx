@@ -1,6 +1,7 @@
 "use client"
 
 import type { Editor } from "@tiptap/react"
+import { format, formatDistanceToNow } from "date-fns"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useId, useMemo, useState } from "react"
 import type {
@@ -46,6 +47,10 @@ import {
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
 import { CaseTagPicker } from "@/components/cases/case-tag-picker"
 import { getCaseTaskProgress } from "@/components/cases/case-task-status"
+import {
+  CaseTypeIcon,
+  DEFAULT_CASE_TYPE_REF,
+} from "@/components/cases/case-type-badge"
 import { CaseValueDrawerProvider } from "@/components/cases/case-value-drawer"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
@@ -78,7 +83,7 @@ import {
   useSetCaseDropdownValue,
   useUpdateCase,
 } from "@/lib/hooks"
-import { cn } from "@/lib/utils"
+import { capitalizeFirst, cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /**
@@ -424,8 +429,38 @@ export function CasePanelView({
     "min-w-0 truncate text-sm text-muted-foreground",
     embedded && "[@container(max-width:360px)]:w-full"
   )
+  const caseType =
+    caseData.case_type && caseData.case_type.ref !== DEFAULT_CASE_TYPE_REF
+      ? caseData.case_type
+      : null
   const caseDetailsContent = (
     <>
+      <SidebarGroup className="pb-0">
+        <SidebarGroupContent className="px-2">
+          <div className="flex flex-col gap-1">
+            {(
+              [
+                ["Created", caseData.created_at],
+                ["Updated", caseData.updated_at],
+              ] as const
+            ).map(([label, timestamp]) => (
+              <div key={label} className={panelFieldRowClassName}>
+                <span className={panelLabelClassName}>{label}</span>
+                <span
+                  title={format(new Date(timestamp), "PPpp")}
+                  className="ml-auto min-w-0 truncate px-2 text-sm"
+                >
+                  {capitalizeFirst(
+                    formatDistanceToNow(new Date(timestamp), {
+                      addSuffix: true,
+                    })
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        </SidebarGroupContent>
+      </SidebarGroup>
       {caseAddonsEnabled && (
         // mb-4 opens the same section gap above Properties that Fields
         // opens below it.
@@ -523,6 +558,18 @@ export function CasePanelView({
                 />
               </div>
             </div>
+            {caseType && (
+              <div className={panelFieldRowClassName}>
+                <span className={panelLabelClassName}>Case type</span>
+                <span
+                  title={caseType.name}
+                  className="ml-auto flex min-w-0 items-center gap-1.5 px-2 text-sm"
+                >
+                  <CaseTypeIcon caseType={caseType} />
+                  <span className="truncate">{caseType.name}</span>
+                </span>
+              </div>
+            )}
             {caseAddonsEnabled &&
               dropdownDefinitions?.map((def: CaseDropdownDefinitionRead) => {
                 const currentValue = caseData.dropdown_values?.find(

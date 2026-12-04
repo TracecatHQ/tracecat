@@ -3,7 +3,7 @@
 import { ShapesIcon } from "lucide-react"
 import { useState } from "react"
 import type { CaseTypeReadMinimal } from "@/client"
-import { CaseTypeDialog } from "@/components/cases/case-type-dialog"
+import { CaseTypeSheet } from "@/components/cases/case-type-sheet"
 import { CaseTypesTable } from "@/components/cases/case-types-table"
 import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -107,7 +107,7 @@ export function CaseTypesView() {
           onDelete={setDeleting}
         />
       )}
-      <CaseTypeDialog
+      <CaseTypeSheet
         open={editing !== null}
         onOpenChange={(open) => {
           if (!open) {

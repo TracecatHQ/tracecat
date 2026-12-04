@@ -3,6 +3,9 @@ import { DynamicLucideIcon } from "@/components/dynamic-lucide-icon"
 import { caseTypeIconName } from "@/lib/case-type-yaml"
 import { cn } from "@/lib/utils"
 
+/** Ref the API reports for a case with no case type. */
+export const DEFAULT_CASE_TYPE_REF = "default"
+
 /** The fields {@link CaseTypeBadge} and {@link CaseTypeIcon} read. */
 export type CaseTypeBadgeSource = Pick<
   CaseTypeRef,

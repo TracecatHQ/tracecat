@@ -29,6 +29,7 @@ from tracecat.case_types.schemas import (
     CaseTypeDefinition,
     CaseTypePreviewCreate,
     CaseTypePreviewRead,
+    CaseTypeProblem,
     CaseTypeRead,
     CaseTypeReadMinimal,
     CaseTypeTask,
@@ -323,13 +324,17 @@ class CaseTypesService(BaseWorkspaceService):
             if not definition.reserved
         ]
 
-    async def find_problems(self, definition: CaseTypeDefinition) -> list[str]:
+    async def find_problems(
+        self, definition: CaseTypeDefinition
+    ) -> list[CaseTypeProblem]:
         """Return the fields, tables and response actions that do not exist."""
-        problems: list[str] = []
+        problems: list[CaseTypeProblem] = []
         known_fields = {field.id for field in await self._field_definitions()}
         problems.extend(
-            f"Case field '{name}' does not exist"
-            for name in definition.fields
+            CaseTypeProblem(
+                message=f"Case field '{name}' does not exist", path=["fields", index]
+            )
+            for index, name in enumerate(definition.fields)
             if name not in known_fields
         )
         if definition.tables:
@@ -344,8 +349,10 @@ class CaseTypesService(BaseWorkspaceService):
                 ).all()
             )
             problems.extend(
-                f"Table '{name}' does not exist"
-                for name in definition.tables
+                CaseTypeProblem(
+                    message=f"Table '{name}' does not exist", path=["tables", index]
+                )
+                for index, name in enumerate(definition.tables)
                 if name not in known_tables
             )
         if wanted := definition.response_action_ids():
@@ -359,15 +366,31 @@ class CaseTypesService(BaseWorkspaceService):
                     )
                 ).all()
             )
+            located: list[tuple[list[str | int], CaseTypeTask]] = [
+                (["task_groups", group_index, "tasks", task_index], task)
+                for group_index, group in enumerate(definition.task_groups)
+                for task_index, task in enumerate(group.tasks)
+            ]
+            located.extend(
+                (["tasks", task_index], task)
+                for task_index, task in enumerate(definition.tasks)
+            )
             problems.extend(
-                f"Response action '{action_id}' does not exist"
-                for action_id in sorted(wanted - known_actions, key=str)
+                CaseTypeProblem(
+                    message=f"Response action '{task.response_action}' does not exist",
+                    path=[*path, "response_action"],
+                )
+                for path, task in located
+                if task.response_action is not None
+                and task.response_action not in known_actions
             )
         return problems
 
     async def _validate(self, definition: CaseTypeDefinition) -> None:
         if problems := await self.find_problems(definition):
-            raise TracecatValidationError("; ".join(problems))
+            raise TracecatValidationError(
+                "; ".join(problem.message for problem in problems)
+            )
 
     async def _to_read(self, pinned: PinnedCaseType) -> CaseTypeRead:
         allowed = set(pinned.definition.fields)

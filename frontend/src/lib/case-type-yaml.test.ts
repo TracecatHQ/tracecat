@@ -1,5 +1,9 @@
 import type { CaseTypeRead } from "@/client"
-import { caseTypeToYaml, parseCaseTypeYaml } from "@/lib/case-type-yaml"
+import {
+  caseTypeToYaml,
+  caseTypeYamlRange,
+  parseCaseTypeYaml,
+} from "@/lib/case-type-yaml"
 
 jest.mock("@/components/dynamic-lucide-icon", () => ({
   isValidIconName: (name: string) => name === "shield-check",
@@ -105,5 +109,34 @@ describe("caseTypeToYaml", () => {
     expect(problems.map((problem) => problem.message)).toEqual([
       expect.stringContaining("quoted six-digit hex"),
     ])
+  })
+})
+
+describe("caseTypeYamlRange", () => {
+  const text = [
+    "ref: phishing",
+    "name: Phishing",
+    "fields:",
+    "  - sender_domain",
+    "  - missing_field",
+    "tasks:",
+    "  - title: Look",
+    "    response_action: 00000000-0000-0000-0000-000000000000",
+    "",
+  ].join("\n")
+
+  it("locates a server problem by its definition path", () => {
+    const { from, to } = caseTypeYamlRange(text, ["fields", 1])
+    expect(text.slice(from, to)).toBe("missing_field")
+    const action = caseTypeYamlRange(text, ["tasks", 0, "response_action"])
+    expect(text.slice(action.from, action.to)).toBe(
+      "00000000-0000-0000-0000-000000000000"
+    )
+  })
+
+  it("falls back to the deepest node that exists, then the first line", () => {
+    const task = caseTypeYamlRange(text, ["tasks", 0, "description"])
+    expect(text.slice(task.from, task.to)).toContain("title: Look")
+    expect(caseTypeYamlRange(text, [])).toEqual({ from: 0, to: 13 })
   })
 })
