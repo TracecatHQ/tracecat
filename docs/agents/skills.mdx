@@ -114,12 +114,10 @@ A skill can add at most 16 tables and 16 cases.
 Tracecat looks tables up by name when a preset agent runs, so renaming a table removes it until you
 update `metadata.resources`.
 
-Each resource generates these tools:
+What the agent can do depends on `access`:
 
-- Table, `read`: `search_rows` and `lookup_rows`.
-- Table, `write`: adds `insert_row` and `update_row`.
-- Case, `read`: `get` and `list_comments`.
-- Case, `write`: adds `update` and `add_comment`.
+- Tables: `read` lets the agent search and look up rows. `write` also lets it insert and update rows.
+- Cases: `read` lets the agent read the case and its comments. `write` also lets it update the case and add comments.
 
 A generated tool follows the approval rule you set on it in the preset. Without one, it
 follows the rule or registry default for the action it runs, such as `core.table.insert_row`.
