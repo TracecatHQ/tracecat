@@ -36,6 +36,16 @@ if TYPE_CHECKING:
 
 from tracecat import config as app_config
 from tracecat.agent.diagnostics import parse_bounded_error_body
+from tracecat.agent.exceptions import (
+    FederatedCredentialRouteError,
+    ProviderFederationSettingsError,
+    ProviderTokenExchangeError,
+)
+from tracecat.agent.federation.client import fetch_federated_credentials
+from tracecat.agent.federation.credentials import (
+    ensure_federated_base_url,
+    uses_workload_identity,
+)
 from tracecat.agent.gateway_drain import (
     GATEWAY_IDENTITY_HEADER,
     gateway_identity,
@@ -356,8 +366,8 @@ async def get_provider_credentials(
         organization_id=organization_id,
         scopes=SERVICE_PRINCIPAL_SCOPES["tracecat-llm-gateway"],
     )
-    async with AgentManagementService.with_session(role=role) as service:
-        try:
+    try:
+        async with AgentManagementService.with_session(role=role) as service:
             if catalog_id is not None:
                 creds = await service.get_catalog_credentials(catalog_id)
             else:
@@ -367,20 +377,45 @@ async def get_provider_credentials(
                         provider,
                         creds,
                     )
-        except AgentModelNotEnabledError as exc:
-            raise ProxyException(
-                message="The selected model is not enabled for this workspace.",
-                type="tracecat_llm_model_not_enabled",
-                param=None,
-                code=403,
-            ) from exc
-        except ValueError as exc:
-            raise ProxyException(
-                message=str(exc),
-                type="config_error",
-                param=None,
-                code=400,
-            ) from exc
+        # Only the API holds the issuer key; it mints and exchanges for us.
+        if (
+            creds is not None
+            and catalog_id is not None
+            and uses_workload_identity(provider, creds)
+        ):
+            creds = creds | await fetch_federated_credentials(
+                role=role, provider=provider, catalog_id=catalog_id
+            )
+    except AgentModelNotEnabledError as exc:
+        raise ProxyException(
+            message="The selected model is not enabled for this workspace.",
+            type="tracecat_llm_model_not_enabled",
+            param=None,
+            code=403,
+        ) from exc
+    except FederatedCredentialRouteError as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="tracecat_llm_deployment_unavailable",
+            param=None,
+            code=503,
+        ) from exc
+    except ProviderTokenExchangeError as exc:
+        code, error_type = (
+            (503, "tracecat_llm_provider_unavailable")
+            if exc.retryable
+            else (401, "tracecat_llm_provider_auth_failed")
+        )
+        raise ProxyException(
+            message=str(exc), type=error_type, param=None, code=code
+        ) from exc
+    except ValueError as exc:
+        raise ProxyException(
+            message=str(exc),
+            type="config_error",
+            param=None,
+            code=400,
+        ) from exc
 
     if creds is not None and provider == "bedrock":
         creds = await _resolve_bedrock_runtime_credentials(creds)
@@ -777,6 +812,13 @@ class TracecatCallbackHandler(CustomLogger):
             "anthropic",
             CUSTOM_MODEL_PROVIDER_SLUG,
         }:
+            if uses_workload_identity(provider, creds):
+                try:
+                    ensure_federated_base_url(provider, base_url)
+                except ProviderFederationSettingsError as exc:
+                    raise ProxyException(
+                        message=str(exc), type="config_error", param=None, code=400
+                    ) from exc
             data["api_base"] = base_url
 
         if provider != "anthropic":

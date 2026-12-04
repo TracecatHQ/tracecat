@@ -28,6 +28,10 @@ from openai import AsyncOpenAI
 from starlette.requests import Request
 
 from tracecat.agent.diagnostics import MAX_LLM_ERROR_BODY_BYTES
+from tracecat.agent.exceptions import (
+    FederatedCredentialRouteError,
+    ProviderTokenExchangeError,
+)
 from tracecat.agent.gateway import (
     TracecatCallbackHandler,
     _filter_allowed_model_settings,
@@ -1302,3 +1306,167 @@ async def test_throttling_callback_uses_safe_message_without_provider_response(
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.retry_disposition is RetryDisposition.RETRYABLE
     assert b"synthetic-sensitive-detail" not in wire_body
+
+
+def _federation_hook_auth(base_url: str | None) -> UserAPIKeyAuth:
+    return UserAPIKeyAuth(
+        api_key="llm-token",
+        metadata={
+            "workspace_id": "00000000-0000-0000-0000-000000000001",
+            "organization_id": "00000000-0000-0000-0000-000000000002",
+            "model": "gpt-5",
+            "provider": "openai",
+            "base_url": base_url,
+            "use_workspace_credentials": False,
+        },
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("base_url", "allowed"),
+    [
+        ("https://attacker.example.invalid/v1", False),
+        ("https://api.openai.com/v1", True),
+    ],
+)
+async def test_pre_call_hook_pins_federated_tokens_to_official_host(
+    monkeypatch: pytest.MonkeyPatch, base_url: str, allowed: bool
+) -> None:
+    async def mock_get_provider_credentials(**_: object) -> dict[str, str]:
+        return {
+            "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+            "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+            "OPENAI_API_KEY": "exchanged",
+        }
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.get_provider_credentials",
+        mock_get_provider_credentials,
+    )
+    call = TracecatCallbackHandler().async_pre_call_hook(
+        user_api_key_dict=_federation_hook_auth(base_url),
+        cache=cast(DualCache, object()),
+        data={"model": "gpt-5"},
+        call_type="completion",
+    )
+
+    if allowed:
+        assert (await call)["api_base"] == base_url
+        return
+    with pytest.raises(ProxyException) as exc_info:
+        await call
+    assert exc_info.value.type == "config_error"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("retryable", "error_type", "code", "disposition"),
+    [
+        (
+            True,
+            "tracecat_llm_provider_unavailable",
+            "503",
+            RetryDisposition.RETRYABLE,
+        ),
+        (
+            False,
+            "tracecat_llm_provider_auth_failed",
+            "401",
+            RetryDisposition.NON_RETRYABLE,
+        ),
+    ],
+)
+async def test_token_exchange_failures_map_by_retryability(
+    monkeypatch: pytest.MonkeyPatch,
+    retryable: bool,
+    error_type: str,
+    code: str,
+    disposition: RetryDisposition,
+) -> None:
+    _patch_catalog_credentials_error(
+        monkeypatch,
+        ProviderTokenExchangeError("OpenAI", "boom", retryable=retryable),
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert (exc_info.value.type, exc_info.value.code) == (error_type, code)
+    classification = _http_error_classification(
+        int(exc_info.value.code),
+        route_is_direct=False,
+        body=json.dumps({"error": exc_info.value.to_dict()}).encode(),
+    )
+    assert classification.retry_disposition is disposition
+
+
+@pytest.mark.anyio
+async def test_federated_catalog_credentials_are_exchanged_by_the_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored = {
+        "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+        "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+    }
+    catalog_id = uuid.uuid4()
+    calls: list[dict[str, Any]] = []
+
+    class _CatalogService:
+        async def get_catalog_credentials(self, _: uuid.UUID) -> dict[str, str]:
+            return dict(stored)
+
+    @asynccontextmanager
+    async def _with_session(**_: object) -> AsyncIterator[_CatalogService]:
+        yield _CatalogService()
+
+    async def fetch(**kwargs: Any) -> dict[str, str]:
+        calls.append(kwargs)
+        return {"OPENAI_API_KEY": "exchanged"}
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.AgentManagementService.with_session", _with_session
+    )
+    monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", fetch)
+
+    creds = await get_provider_credentials(
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        provider="openai",
+        catalog_id=catalog_id,
+    )
+
+    assert creds == {**stored, "OPENAI_API_KEY": "exchanged"}
+    [call] = calls
+    assert (call["provider"], call["catalog_id"]) == ("openai", catalog_id)
+    assert call["role"].service_id == "tracecat-llm-gateway"
+
+
+@pytest.mark.anyio
+async def test_federated_credential_route_failure_is_platform_owned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_catalog_credentials_error(
+        monkeypatch, FederatedCredentialRouteError("Tracecat API unreachable")
+    )
+
+    with pytest.raises(ProxyException) as exc_info:
+        await get_provider_credentials(
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            provider="openai",
+            catalog_id=uuid.uuid4(),
+        )
+
+    assert exc_info.value.type == "tracecat_llm_deployment_unavailable"
+    classification = _http_error_classification(
+        int(exc_info.value.code),
+        route_is_direct=False,
+        body=json.dumps({"error": exc_info.value.to_dict()}).encode(),
+    )
+    assert classification.owner is RuntimeErrorOwner.PLATFORM

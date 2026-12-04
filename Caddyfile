@@ -19,6 +19,9 @@
 	}
 
 	handle_path /api* {
+		# Internal service routes are reachable only inside the network.
+		@internal path /internal /internal/*
+		respond @internal 404
 		reverse_proxy http://api:8000 {
 			header_up X-Forwarded-For {client_ip}
 			header_up X-Real-IP {client_ip}

@@ -15,11 +15,11 @@ Tracecat lists providers in this order in Organization settings > Agent > Config
 
 | Provider | Credentials | Base URL | Passthrough default |
 | --- | --- | --- | --- |
-| OpenAI | API key | Optional override | — |
-| Anthropic | API key | Optional override | — |
+| OpenAI | API key or workload identity | Optional override | — |
+| Anthropic | API key or workload identity | Optional override | — |
 | AWS Bedrock | Role ARN or access key pair, region | — | — |
-| Azure OpenAI | API base URL, API version, API key or Entra credentials | Required | — |
-| Azure AI | API base URL, API key or Entra credentials | Required | — |
+| Azure OpenAI | API base URL, API version, API key, Entra credentials, or workload identity | Required | — |
+| Azure AI | API base URL, API key, Entra credentials, or workload identity | Required | — |
 | Gemini API | API key | — | — |
 | Google Vertex AI | Service account JSON, project, location | — | — |
 | Mistral AI | API key | Optional override | — |
@@ -58,6 +58,34 @@ Ollama, vLLM, and LiteLLM base URLs must include the `/v1` segment and be reacha
 </Steps>
 
 Click Configure on a connected provider to rotate credentials, or expand the row and click Disconnect to remove them.
+
+## Workload identity federation
+
+OpenAI, Anthropic, Azure OpenAI, and Azure AI organization credentials can authenticate without a stored API key or client secret. The Tracecat API signs a short-lived JWT and exchanges it with the provider for a short-lived access token whenever the LLM gateway needs one. The gateway reaches the API at `TRACECAT__API_URL`; if you run your own ingress, do not expose the API's `/internal/*` routes publicly. Workspace secrets cannot use workload identity.
+
+Register this issuer with the provider:
+
+| Setting | Value |
+| --- | --- |
+| Issuer URL | `<your Tracecat API URL>/oauth/llm-federation` |
+| JWKS URL | `<your Tracecat API URL>/oauth/llm-federation/.well-known/jwks.json` |
+| Subject (`sub`) | `organization:<organization-id>` |
+
+The JWT also carries `organization_id` and, for runs in a workspace, `workspace_id` claims. Control which workspaces can use the provider's models with model access in Tracecat. Its audience is `https://api.openai.com/v1` for OpenAI, `https://api.anthropic.com` for Anthropic, and `api://AzureADTokenExchange` for Azure.
+
+<Warning>
+  On Tracecat Cloud every organization shares this issuer. Always match the subject exactly. A rule that checks only the issuer and audience trusts every Tracecat organization.
+</Warning>
+
+Then fill in the provider's federation fields instead of the API key:
+
+| Provider | Fields |
+| --- | --- |
+| OpenAI | Identity Provider ID, Service Account ID |
+| Anthropic | Organization ID, Federation Rule ID, Service Account ID, and Workspace ID when the rule covers more than one workspace |
+| Azure OpenAI, Azure AI | Tenant ID, Client ID, and Workload Identity turned on; add one federated credential to the Entra app with the issuer and subject above |
+
+Saving workload identity removes the provider's stored API key, Entra token, and client secret. When you edit federated Azure credentials, Workload Identity shows as off; leave it off to keep using workload identity, or enter an API key or client secret to switch back. Federated OpenAI and Anthropic tokens are only sent to the provider's official API host, so a custom base URL on the credentials or an agent preset is rejected. Semantic search does not use federated OpenAI credentials yet and falls back to the next configured embedding provider.
 
 ## Private endpoints
 

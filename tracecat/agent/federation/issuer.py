@@ -1,0 +1,61 @@
+"""OIDC issuer whose JWTs model providers exchange for short-lived credentials.
+
+Separate from the MCP issuer: its own key and ``iss``, so provider trust
+rules never accept MCP user tokens and MCP never accepts provider assertions.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+
+from tracecat.auth.signing_keys import SigningKey, load_signing_key
+from tracecat.config import TRACECAT__PUBLIC_API_URL
+from tracecat.identifiers import OrganizationID, WorkspaceID
+
+ISSUER_PATH_PREFIX = "/oauth/llm-federation"
+ASSERTION_LIFETIME_SECONDS = 5 * 60
+_HKDF_SALT = b"tracecat-llm-federation-issuer-v1"
+_HKDF_INFO = b"ec-p256-signing-key"
+
+
+def get_issuer_url() -> str:
+    """Return the public issuer URL that providers trust."""
+    return f"{TRACECAT__PUBLIC_API_URL.rstrip('/')}{ISSUER_PATH_PREFIX}"
+
+
+def get_signing_key() -> SigningKey:
+    """Return this issuer's ES256 key, derived from ``USER_AUTH_SECRET``."""
+    return load_signing_key(salt=_HKDF_SALT, info=_HKDF_INFO)
+
+
+def build_subject(organization_id: OrganizationID) -> str:
+    """Return the ``sub`` a provider trust rule matches on.
+
+    Only org credentials federate, so the org is the trust boundary; per
+    workspace access is enforced by Tracecat's model access controls.
+    """
+    return f"organization:{organization_id}"
+
+
+def mint_assertion(
+    *,
+    organization_id: OrganizationID,
+    workspace_id: WorkspaceID | None,
+    audience: str,
+) -> str:
+    """Mint a single-use JWT for the org; ``workspace_id`` is an informational claim."""
+    now = int(time.time())
+    claims: dict[str, str | int] = {
+        "iss": get_issuer_url(),
+        "sub": build_subject(organization_id),
+        "aud": audience,
+        "iat": now,
+        "nbf": now,
+        "exp": now + ASSERTION_LIFETIME_SECONDS,
+        "jti": uuid.uuid4().hex,
+        "organization_id": str(organization_id),
+    }
+    if workspace_id is not None:
+        claims["workspace_id"] = str(workspace_id)
+    return get_signing_key().sign(claims)

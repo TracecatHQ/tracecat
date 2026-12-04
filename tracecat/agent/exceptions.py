@@ -75,6 +75,7 @@ class ProviderKeyCheckErrorCode(StrEnum):
     INVALID_KEY = "provider_key_invalid"
     ACCESS_DENIED = "provider_key_access_denied"
     UNREACHABLE = "provider_unreachable"
+    FEDERATION_INVALID = "provider_federation_invalid"
 
 
 class ProviderKeyCheckErrorDetail(TypedDict):
@@ -100,3 +101,25 @@ class ProviderKeyCheckError(TracecatValidationError):
         }
         super().__init__(message, detail=detail)
         self.detail: ProviderKeyCheckErrorDetail = detail
+
+
+class ProviderTokenExchangeError(Exception):
+    """A provider refused, or could not complete, a workload identity exchange."""
+
+    def __init__(self, provider: str, reason: str, *, retryable: bool) -> None:
+        super().__init__(f"{provider} workload identity exchange failed: {reason}")
+        self.provider = provider
+        self.reason = reason
+        self.retryable = retryable
+
+
+class FederatedCredentialRouteError(Exception):
+    """The gateway could not get federated credentials from the Tracecat API."""
+
+
+class ProviderFederationSettingsError(ValueError):
+    """Workload identity settings are incomplete or conflict with a static key."""
+
+    def __init__(self, message: str, *, field: str) -> None:
+        super().__init__(message)
+        self.field = field

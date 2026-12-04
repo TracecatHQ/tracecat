@@ -203,7 +203,8 @@ export function AgentCredentialsDialog({
         getApiErrorDetail(err) ?? "Couldn't save credentials. Please try again."
       switch (getApiErrorCode(err)) {
         case "provider_key_invalid":
-        case "provider_key_access_denied": {
+        case "provider_key_access_denied":
+        case "provider_federation_invalid": {
           const { field } = (err as TracecatApiError<{ field: string }>).body
             .detail!
           form.setError(

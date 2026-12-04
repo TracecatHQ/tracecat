@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard
 import orjson
 import sqlalchemy as sa
 from azure.identity.aio import ClientSecretCredential
+from cryptography.fernet import InvalidToken
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +44,20 @@ from tracecat.agent.default_model import (
     read_default_model_name,
     resolve_legacy_default_model,
     resolve_org_default_model,
+)
+from tracecat.agent.exceptions import (
+    ProviderFederationSettingsError,
+    ProviderKeyCheckError,
+    ProviderKeyCheckErrorCode,
+)
+from tracecat.agent.federation.credentials import (
+    drop_replaced_credentials,
+    keep_unchanged_federation_flag,
+    reject_workspace_federation,
+    static_credential_fields,
+    uses_workload_identity,
+    validate_credential_settings,
+    validate_federation_settings,
 )
 from tracecat.agent.gateway_providers import (
     GATEWAY_PROVIDER_SPECS,
@@ -83,7 +98,11 @@ from tracecat.integrations.aws_assume_role import build_workspace_external_id
 from tracecat.logger import logger
 from tracecat.secrets import secrets_manager
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
-from tracecat.secrets.encryption import decrypt_keyvalues, decrypt_value
+from tracecat.secrets.encryption import (
+    decrypt_keyvalues,
+    decrypt_value,
+    encrypt_keyvalues,
+)
 from tracecat.secrets.enums import SecretType
 from tracecat.secrets.schemas import (
     SecretCreate,
@@ -304,6 +323,23 @@ async def _resolve_azure_ad_token(
     return augmented
 
 
+async def _check_credentials_on_save(
+    provider: str, credentials: dict[str, str]
+) -> None:
+    """Reject invalid credential settings, then live-check a static API key."""
+    try:
+        validate_credential_settings(provider, credentials)
+    except ProviderFederationSettingsError as exc:
+        raise ProviderKeyCheckError(
+            str(exc),
+            code=ProviderKeyCheckErrorCode.FEDERATION_INVALID,
+            field=exc.field,
+        ) from exc
+    # Federated credentials have no stored key; the exchange is their check.
+    if not uses_workload_identity(provider, credentials):
+        await check_provider_key(provider, credentials)
+
+
 class AgentManagementService(BaseOrgService):
     """Service for managing agent configuration at the organization level."""
 
@@ -427,7 +463,9 @@ class AgentManagementService(BaseOrgService):
                 params.provider, ModelCredentialUpdate(credentials=params.credentials)
             )
 
-        await check_provider_key(params.provider, params.credentials)
+        await _check_credentials_on_save(params.provider, params.credentials)
+        if uses_workload_identity(params.provider, params.credentials):
+            await self._drop_catalog_static_credentials(params.provider)
         keys = [
             SecretKeyValue(key=k, value=SecretStr(v))
             for k, v in params.credentials.items()
@@ -451,20 +489,48 @@ class AgentManagementService(BaseOrgService):
         """Update existing credentials for an AI provider."""
         secret_name = self._get_credential_secret_name(provider)
         secret = await self.secrets_service.get_org_secret_by_name(secret_name)
+        submitted = keep_unchanged_federation_flag(provider, params.credentials)
         keys = self.secrets_service.merge_key_values(
             secret,
-            [
-                SecretKeyValue(key=k, value=SecretStr(v))
-                for k, v in params.credentials.items()
-            ],
+            [SecretKeyValue(key=k, value=SecretStr(v)) for k, v in submitted.items()],
         )
-        await check_provider_key(
-            provider, {kv.key: kv.value.get_secret_value() for kv in keys}
+        merged = drop_replaced_credentials(
+            provider,
+            {kv.key: kv.value.get_secret_value() for kv in keys},
+            submitted,
         )
+        keys = [kv for kv in keys if kv.key in merged]
+        await _check_credentials_on_save(provider, merged)
+        if uses_workload_identity(provider, merged):
+            await self._drop_catalog_static_credentials(provider)
         await self.secrets_service.update_org_secret(secret, SecretUpdate(keys=keys))
         await self._refresh_gateway_provider_catalog_best_effort(provider)
         await self._auto_grant_provider_access(provider)
         return secret
+
+    async def _drop_catalog_static_credentials(self, provider: str) -> None:
+        """Migrated catalog rows copied the provider secret; drop its static keys too."""
+        static = set(static_credential_fields(provider))
+        rows = await self.session.scalars(
+            select(AgentCatalog).where(
+                AgentCatalog.organization_id == self.organization_id,
+                AgentCatalog.model_provider == provider,
+                AgentCatalog.encrypted_config.is_not(None),
+            )
+        )
+        key = get_db_encryption_key()
+        for row in rows:
+            if (config := row.encrypted_config) is None:
+                continue
+            try:
+                stored = decrypt_keyvalues(config, key=key)
+            except (InvalidToken, ValidationError, ValueError):
+                # Unreadable copies are already ignored at runtime.
+                row.encrypted_config = None
+                continue
+            kept = [kv for kv in stored if kv.key not in static]
+            if len(kept) != len(stored):
+                row.encrypted_config = encrypt_keyvalues(kept, key=key)
 
     async def _refresh_gateway_provider_catalog_best_effort(
         self, provider: str
@@ -682,14 +748,22 @@ class AgentManagementService(BaseOrgService):
             # Release the DB connection before the remote call.
             await self.session.commit()
             values = await resolve_external_references([reference])
-            return values.get(secret_name)
-        decrypted_keys = self.secrets_service.decrypt_keys(secret.encrypted_keys)
-        return {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
+            credentials = values.get(secret_name)
+        else:
+            decrypted_keys = self.secrets_service.decrypt_keys(secret.encrypted_keys)
+            credentials = {kv.key: kv.value.get_secret_value() for kv in decrypted_keys}
+        if credentials is not None:
+            reject_workspace_federation(provider, credentials)
+        return credentials
 
     async def _augment_runtime_provider_credentials(
         self, provider: str, credentials: dict[str, str]
     ) -> dict[str, str]:
         """Augment provider credentials with runtime-only values when required."""
+        # Federated tokens are exchanged by the API only when the gateway calls.
+        if uses_workload_identity(provider, credentials):
+            validate_federation_settings(provider, credentials)
+            return credentials
         match provider:
             case "bedrock" if (
                 "AWS_ROLE_ARN" in credentials

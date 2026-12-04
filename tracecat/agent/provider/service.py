@@ -595,6 +595,13 @@ async def check_provider_key(provider: str, credentials: Mapping[str, str]) -> N
     )
 
 
+def is_official_provider_base_url(provider: str, base_url: str) -> bool:
+    """Return whether ``base_url`` points at the provider's own API host."""
+    if (check := PROVIDER_KEY_CHECKS.get(provider)) is None:
+        return False
+    return _key_check_base_url(check, base_url) is not None
+
+
 def _key_check_base_url(check: ProviderKeyCheck, base_url: str | None) -> str | None:
     """Return the ``/models`` base URL to check, or None for a non-provider host."""
     if not base_url:
@@ -652,6 +659,8 @@ def _key_check_message(code: ProviderKeyCheckErrorCode, label: str) -> str:
                 f"Couldn't reach {label} to check this API key. Please check your "
                 "network settings and try again."
             )
+        case ProviderKeyCheckErrorCode.FEDERATION_INVALID:
+            return f"{label} workload identity settings are incomplete or conflicting."
 
 
 def _provider_error_code(response: httpx.Response) -> str | None:

@@ -75,6 +75,10 @@ from tracecat.agent.channels.users.router import (
     link_router as agent_channel_links_router,
 )
 from tracecat.agent.channels.users.router import router as agent_channel_users_router
+from tracecat.agent.federation.internal_router import (
+    router as llm_federation_internal_router,
+)
+from tracecat.agent.federation.router import router as llm_federation_router
 from tracecat.agent.folders.router import router as agent_folders_router
 from tracecat.agent.preset.router import router as agent_preset_router
 from tracecat.agent.provider.router import router as agent_custom_provider_router
@@ -923,6 +927,8 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, providers_router)
     _include_workspace_scoped_router(app, mcp_router)
     app.include_router(mcp_oidc_router)
+    app.include_router(llm_federation_router)
+    app.include_router(llm_federation_internal_router)
     app.include_router(feature_flags_router)
     app.include_router(vcs_router)
     # RBAC routers - user scopes + role listing + user role assignments are always included (OSS)

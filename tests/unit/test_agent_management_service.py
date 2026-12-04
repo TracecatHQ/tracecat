@@ -45,7 +45,7 @@ from tracecat.exceptions import (
 )
 from tracecat.integrations.aws_assume_role import build_workspace_external_id
 from tracecat.secrets import secrets_manager
-from tracecat.secrets.encryption import encrypt_keyvalues
+from tracecat.secrets.encryption import decrypt_keyvalues, encrypt_keyvalues
 from tracecat.secrets.enums import SecretSource, SecretType
 from tracecat.secrets.schemas import SecretKeyValue
 from tracecat.secrets.types import StoreContext
@@ -1293,3 +1293,166 @@ async def test_provider_key_check_sees_stored_key_for_blank_update(
 
     assert checked == [{"OPENAI_API_KEY": "sk-stored", "OPENAI_BASE_URL": ""}]
     assert await _stored_provider_credentials(service, "openai") == stored
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_switching_to_workload_identity_drops_stored_api_key(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    encryption_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _seed_org_secret(
+        session,
+        org_id=svc_organization.id,
+        name="agent-openai-credentials",
+        values={"OPENAI_API_KEY": "sk-stored", "OPENAI_BASE_URL": ""},
+        encryption_key=encryption_key,
+    )
+    await session.commit()
+    checked: list[dict[str, str]] = []
+
+    async def accept(provider: str, credentials: dict[str, str]) -> None:
+        checked.append(dict(credentials))
+
+    monkeypatch.setattr(agent_service, "check_provider_key", accept)
+    service = _db_service(session, svc_organization, svc_workspace)
+    federated = {
+        "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+        "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+    }
+
+    await service.update_provider_credentials(
+        "openai",
+        ModelCredentialUpdate(credentials={"OPENAI_API_KEY": "", **federated}),
+    )
+
+    # No static key remains, so there is nothing to live-check.
+    assert checked == []
+    assert await _stored_provider_credentials(service, "openai") == federated
+
+
+_AZURE_DIALOG_BLANKS = {
+    "AZURE_API_VERSION": "",
+    "AZURE_API_KEY": "",
+    "AZURE_AD_TOKEN": "",
+    "AZURE_CLIENT_SECRET": "",
+}
+_AZURE_IDENTITY = {"AZURE_TENANT_ID": "tenant", "AZURE_CLIENT_ID": "client"}
+
+
+def _decrypt_catalog_config(row: AgentCatalog, encryption_key: str) -> dict[str, str]:
+    assert row.encrypted_config is not None
+    return {
+        kv.key: kv.value.get_secret_value()
+        for kv in decrypt_keyvalues(row.encrypted_config, key=encryption_key)
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_switching_azure_to_workload_identity_drops_catalog_secret_copies(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    encryption_key: str,
+) -> None:
+    stored = {
+        "AZURE_API_BASE": "https://example.openai.azure.com",
+        "AZURE_API_KEY": "azure-key",
+        "AZURE_DEPLOYMENT_NAME": "gpt-deployment",
+    }
+    await _seed_org_secret(
+        session,
+        org_id=svc_organization.id,
+        name="agent-azure_openai-credentials",
+        values=stored,
+        encryption_key=encryption_key,
+    )
+    row = await _seed_catalog(
+        session,
+        org_id=svc_organization.id,
+        provider="azure_openai",
+        model_name="azure_openai",
+        encrypted_config=encrypt_keyvalues(
+            [SecretKeyValue(key=k, value=SecretStr(v)) for k, v in stored.items()],
+            key=encryption_key,
+        ),
+    )
+    await session.commit()
+    service = _db_service(session, svc_organization, svc_workspace)
+
+    await service.update_provider_credentials(
+        "azure_openai",
+        ModelCredentialUpdate(
+            credentials={
+                **_AZURE_DIALOG_BLANKS,
+                **_AZURE_IDENTITY,
+                "AZURE_API_BASE": "",
+                "AZURE_USE_WORKLOAD_IDENTITY": "true",
+            }
+        ),
+    )
+
+    await session.refresh(row)
+    assert _decrypt_catalog_config(row, encryption_key) == {
+        "AZURE_API_BASE": "https://example.openai.azure.com",
+        "AZURE_DEPLOYMENT_NAME": "gpt-deployment",
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("db")
+async def test_editing_federated_azure_keeps_workload_identity(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_workspace: Workspace,
+    encryption_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _seed_org_secret(
+        session,
+        org_id=svc_organization.id,
+        name="agent-azure_openai-credentials",
+        values={
+            **_AZURE_IDENTITY,
+            "AZURE_API_BASE": "https://old.openai.azure.com",
+            "AZURE_USE_WORKLOAD_IDENTITY": "true",
+        },
+        encryption_key=encryption_key,
+    )
+    await session.commit()
+
+    async def accept(provider: str, credentials: dict[str, str]) -> None:
+        return None
+
+    monkeypatch.setattr(agent_service, "check_provider_key", accept)
+    service = _db_service(session, svc_organization, svc_workspace)
+    # The dialog cannot show the stored switch, so an edit always submits it off.
+    edit = {
+        **_AZURE_DIALOG_BLANKS,
+        **_AZURE_IDENTITY,
+        "AZURE_API_BASE": "https://new.openai.azure.com",
+        "AZURE_USE_WORKLOAD_IDENTITY": "false",
+    }
+
+    await service.update_provider_credentials(
+        "azure_openai", ModelCredentialUpdate(credentials=edit)
+    )
+
+    stored = await _stored_provider_credentials(service, "azure_openai")
+    assert stored is not None
+    assert stored["AZURE_USE_WORKLOAD_IDENTITY"] == "true"
+    assert stored["AZURE_API_BASE"] == "https://new.openai.azure.com"
+
+    await service.update_provider_credentials(
+        "azure_openai",
+        ModelCredentialUpdate(credentials={**edit, "AZURE_API_KEY": "azure-key"}),
+    )
+
+    stored = await _stored_provider_credentials(service, "azure_openai")
+    assert stored is not None
+    assert stored["AZURE_USE_WORKLOAD_IDENTITY"] == "false"
+    assert stored["AZURE_API_KEY"] == "azure-key"

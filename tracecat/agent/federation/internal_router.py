@@ -1,0 +1,64 @@
+"""Internal route the LLM gateway calls to exchange federated credentials.
+
+Only the API holds the issuer key, so the gateway never mints assertions.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Request, status
+
+from tracecat.agent.exceptions import (
+    ProviderFederationSettingsError,
+    ProviderTokenExchangeError,
+)
+from tracecat.agent.federation.exchange import resolve_federated_credentials
+from tracecat.agent.federation.schemas import (
+    FEDERATED_CREDENTIALS_PATH,
+    FederatedCredentialsRequest,
+    FederatedCredentialsResponse,
+    FederatedExchangeErrorDetail,
+    FederatedSettingsErrorDetail,
+)
+from tracecat.agent.service import AgentManagementService
+from tracecat.auth.dependencies import ServiceRole
+from tracecat.exceptions import AgentModelNotEnabledError, TracecatAuthorizationError
+
+router = APIRouter(tags=["internal-llm-federation"], include_in_schema=False)
+
+
+@router.post(FEDERATED_CREDENTIALS_PATH)
+async def exchange_federated_credentials(
+    request: Request, role: ServiceRole, params: FederatedCredentialsRequest
+) -> FederatedCredentialsResponse:
+    """Exchange a catalog row's org credentials for a short-lived provider token."""
+    # Ingress blocks the literal path; an encoded path would slip past it.
+    if b"%" in request.scope.get("raw_path", b""):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    if (
+        role.service_id != "tracecat-llm-gateway"
+        or role.workspace_id is None
+        or role.organization_id is None
+    ):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed")
+    try:
+        async with AgentManagementService.with_session(role=role) as service:
+            credentials = await service.get_catalog_credentials(params.catalog_id)
+        if credentials is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No provider credentials")
+        resolved = await resolve_federated_credentials(
+            params.provider,
+            credentials,
+            organization_id=role.organization_id,
+            workspace_id=role.workspace_id,
+        )
+    except (AgentModelNotEnabledError, TracecatAuthorizationError) as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+    except ProviderFederationSettingsError as exc:
+        detail = FederatedSettingsErrorDetail(message=str(exc), field=exc.field)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail.model_dump()) from exc
+    except ProviderTokenExchangeError as exc:
+        detail = FederatedExchangeErrorDetail(
+            provider=exc.provider, reason=exc.reason, retryable=exc.retryable
+        )
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail.model_dump()) from exc
+    return FederatedCredentialsResponse(credentials=resolved)
