@@ -71,6 +71,7 @@ from tracecat.sync import (
 )
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import TriggerKind
+from tracecat.triggers.handlers import get_handler
 from tracecat.triggers.service import managed_sns_settings
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
@@ -105,7 +106,11 @@ from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
 from tracecat.workspace_sync.adapters.event_source import (
     without_unavailable_sources,
 )
-from tracecat.workspace_sync.adapters.trigger import with_workflow_source_ids
+from tracecat.workspace_sync.adapters.trigger import (
+    SYNCED_TRIGGER_KINDS,
+    trigger_files_of_kinds,
+    with_workflow_source_ids,
+)
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.exceptions import WorkflowExportValidationError
 from tracecat.workspace_sync.export_diagnostics import WorkflowExportDiagnosticsService
@@ -144,6 +149,7 @@ from tracecat.workspace_sync.resources import (
 )
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
+    TRIGGER_ROOT,
     AgentPresetResourceSpec,
     AgentPresetSkillBinding,
     AgentPresetSubagentRef,
@@ -295,7 +301,7 @@ class WorkspaceSyncService(SyncMappingService):
             url=url,
             branch=params.branch,
             base_branch=params.pr_base_branch,
-            resource_filter=is_primary_resource_path if partial else _no_resource_files,
+            resource_filter=is_primary_resource_path if partial else _trigger_files,
         )
         push = await self.project_push(
             resources=params.resources,
@@ -954,8 +960,12 @@ class WorkspaceSyncService(SyncMappingService):
                     snapshot.spec, paths=snapshot.paths
                 ),
             )
-        await self._require_spec_entitlements(snapshot.spec)
-        self._require_pull_scopes(snapshot.spec, dry_run=options.dry_run)
+        # Check what the pull would write: not the resources it skips, which
+        # the preview and the import strip again and list.
+        written, _ = await self._skip_managed_incoming(snapshot)
+        written, _ = await self._skip_unavailable_sources(written)
+        await self._require_spec_entitlements(written.spec)
+        self._require_pull_scopes(written.spec, dry_run=options.dry_run)
         # A dry run previews the diff and validates workflows but never writes.
         if options.dry_run:
             prepared = await self.prepare_pull_preview(
@@ -1632,6 +1642,28 @@ class WorkspaceSyncService(SyncMappingService):
         ]
         return any(entitled) if adapter.entitled_by_any else all(entitled)
 
+    async def _owned_trigger_paths(
+        self, root: str, base: VcsTreeSnapshot | None
+    ) -> list[str]:
+        """Return what a full push owns under the trigger root.
+
+        The whole root when the organization may sync every trigger kind.
+        Otherwise only the base files of the kinds it may sync: it can't
+        project the others, so a file of another kind, which another
+        workspace may have pushed, stays.
+        """
+        kinds = [
+            kind
+            for kind in SYNCED_TRIGGER_KINDS
+            if (entitlement := get_handler(kind).entitlement) is None
+            or await self.has_entitlement(entitlement)
+        ]
+        if len(kinds) == len(SYNCED_TRIGGER_KINDS):
+            return [root]
+        if base is None:
+            return []
+        return trigger_files_of_kinds(base.files, root, kinds)
+
     def _raise_adapter_entitlement_required(self, adapter: ResourceAdapter) -> None:
         """Raise the first entitlement required by ``adapter``."""
         entitlement = next(iter(sorted(adapter.required_entitlements)), None)
@@ -1666,7 +1698,11 @@ class WorkspaceSyncService(SyncMappingService):
                 if not await self._adapter_entitled(adapter):
                     continue
                 root = str(getattr(projection.manifest.resources, adapter.spec_attr))
-                if cleaned := root.strip("/"):
+                if not (cleaned := root.strip("/")):
+                    continue
+                if adapter is TRIGGER_RESOURCE_ADAPTER:
+                    roots.extend(await self._owned_trigger_paths(cleaned, base))
+                else:
                     roots.append(cleaned)
             self._enforce_required_scopes(
                 sorted(_export_read_scopes_for_projection(projection, roots))
@@ -3353,7 +3389,7 @@ def _export_read_scopes_for_spec(spec: WorkspaceSpec) -> set[str]:
             continue
         if scope := adapter.read_scope:
             scopes.add(scope)
-        scopes.update(adapter.root_read_scopes)
+        scopes.update(adapter.spec_read_scopes(spec))
     return scopes
 
 
@@ -3389,7 +3425,7 @@ def _pull_scopes_for_spec(spec: WorkspaceSpec, *, dry_run: bool) -> set[str]:
         if not adapter.specs(spec):
             continue
         # A preview shows the files' text; an apply reads them too.
-        scopes.update(adapter.root_read_scopes)
+        scopes.update(adapter.spec_read_scopes(spec))
         if dry_run:
             if adapter.read_scope:
                 scopes.add(adapter.read_scope)
@@ -3594,9 +3630,9 @@ def _resource_folders(
     ]
 
 
-def _no_resource_files(path: str) -> bool:
-    """Read no resource file contents, only the manifest and include file."""
-    return False
+def _trigger_files(path: str) -> bool:
+    """Read only trigger files: a full push deletes stale ones by kind."""
+    return path.startswith(f"{TRIGGER_ROOT}/")
 
 
 def _unified_resource_diff(

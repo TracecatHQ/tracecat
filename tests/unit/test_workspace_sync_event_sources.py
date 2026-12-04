@@ -22,12 +22,13 @@ from tracecat.db.models import (
     Trigger,
     Workspace,
 )
+from tracecat.git.types import GitUrl
 from tracecat.managed_resources.rollout import (
     _without_triggers,  # pyright: ignore[reportPrivateUsage]
 )
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseOrgService
-from tracecat.sync import PullDiagnostic, PullResult
+from tracecat.sync import PullDiagnostic, PullOptions, PullResult
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     EventSourceKind,
@@ -72,7 +73,12 @@ from tracecat.workspace_sync.schemas import (
     WorkspaceSpec,
 )
 from tracecat.workspace_sync.serialization import canonical_json_text
-from tracecat.workspace_sync.service import WorkspaceSyncService
+from tracecat.workspace_sync.service import (
+    WorkspaceSyncService,
+    _export_read_scopes_for_spec,
+    _pull_scopes_for_spec,
+)
+from tracecat.workspace_sync.transport import VcsTreeSnapshot
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -574,6 +580,51 @@ async def test_push_without_the_entitlement_leaves_them_out(
     assert EVENT_SOURCE_ROOT not in roots
 
 
+@pytest.mark.parametrize(
+    ("lacking", "owned"),
+    [
+        (None, ["triggers"]),
+        (Entitlement.OBJECT_TRIGGERS, ["triggers/table.yml"]),
+        (Entitlement.TABLE_TRIGGERS, ["triggers/object.yml"]),
+    ],
+)
+async def test_full_push_deletes_only_trigger_files_of_entitled_kinds(
+    session: AsyncSession,
+    svc_role: Role,
+    entitlements: set[Entitlement],
+    lacking: Entitlement | None,
+    owned: list[str],
+) -> None:
+    # Another workspace pushed one trigger of each kind; this one has none.
+    # A plan with one kind can't project the other, so its full push must
+    # leave the other kind's file in place.
+    if lacking is not None:
+        entitlements.discard(lacking)
+    base = VcsTreeSnapshot(
+        commit_sha="b" * 40,
+        tree_sha=None,
+        files={
+            "triggers/table.yml": "version: 1\ntype: trigger\nkind: table\n",
+            "triggers/object.yml": "version: 1\ntype: trigger\nkind: object_storage\n",
+            "triggers/notes.yml": "not: [a trigger",
+        },
+    )
+
+    async def no_include() -> str | None:
+        return None
+
+    push = await WorkspaceSyncService(session, svc_role).project_push(
+        resources=None,
+        include_schedules=False,
+        package_include=None,
+        remote_include=no_include,
+        create_missing_mappings=False,
+        base=base,
+    )
+
+    assert [root for root in push.delete_roots if root.startswith("triggers")] == owned
+
+
 async def test_managed_source_this_deployment_cant_provision_is_skipped(
     session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -698,6 +749,102 @@ async def test_topic_already_synced_under_another_id_blocks_the_pull(
         "event_source_topic_in_use",
         "event_source_topic_in_use",
     ]
+
+
+async def test_a_local_source_is_taken_by_one_file_only(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A file naming a source by its own id takes it before another file can
+    adopt it by topic, so two files never land on one source."""
+    local = await _byo_source(session, svc_role, name="Hand made")
+    moved = _source_spec(source_id=str(local.id), topic=OTHER_TOPIC, name="Moved")
+    newcomer = _source_spec(name="Newcomer")
+    files = _files_of(
+        WorkspaceSpec(event_sources={moved.id: moved, newcomer.id: newcomer})
+    )
+
+    preview = await _preview(session, svc_role, files)
+
+    # The newcomer's topic is still the local source's until the pull moves
+    # it, so the pull can't create it; it would fail at apply.
+    assert not preview.success
+    assert _codes(preview.diagnostics) == ["event_source_topic_in_use"]
+    assert preview.diagnostics[0].details["event_source"] == newcomer.id
+
+
+async def test_moving_a_synced_source_onto_a_held_topic_blocks_the_pull(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    synced = _source_spec(name="Synced")
+    files = _files_of(WorkspaceSpec(event_sources={synced.id: synced}))
+    assert (await _pull(session, svc_role, files)).success
+    await _byo_source(session, svc_role, topic=OTHER_TOPIC, name="Other")
+    moved = synced.model_copy(
+        update={"settings": AwsSnsSourceSettingsSpec(topic_arn=OTHER_TOPIC)}
+    )
+
+    preview = await _preview(
+        session, svc_role, _files_of(WorkspaceSpec(event_sources={moved.id: moved}))
+    )
+
+    assert not preview.success
+    assert _codes(preview.diagnostics) == ["event_source_topic_in_use"]
+
+
+def test_object_storage_triggers_need_no_table_scope() -> None:
+    source = _source_spec()
+    trigger = _trigger_on(source)
+    spec = WorkspaceSpec(
+        event_sources={source.id: source}, triggers={trigger.id: trigger}
+    )
+
+    assert "table:read" not in _pull_scopes_for_spec(spec, dry_run=True)
+    assert "table:read" not in _pull_scopes_for_spec(spec, dry_run=False)
+    assert "table:read" not in _export_read_scopes_for_spec(spec)
+
+
+async def test_pull_without_the_entitlement_needs_no_trigger_scope(
+    session: AsyncSession,
+    svc_role: Role,
+    entitlements: set[Entitlement],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Q2 through the pull API: what the pull skips needs no scope."""
+    entitlements.discard(Entitlement.OBJECT_TRIGGERS)
+    source = _source_spec()
+    trigger = _trigger_on(source)
+    files = _files_of(
+        WorkspaceSpec(event_sources={source.id: source}, triggers={trigger.id: trigger})
+    )
+    role = svc_role.model_copy(
+        update={
+            "scopes": frozenset(
+                scope for scope in ADMIN_SCOPES if not scope.startswith("trigger:")
+            )
+        }
+    )
+    sync = WorkspaceSyncService(session, role)
+    transport = AsyncMock()
+    transport.read_files.return_value = VcsTreeSnapshot(
+        commit_sha="d" * 40, tree_sha=None, files=files
+    )
+    monkeypatch.setattr(sync, "_transport_for_provider", lambda: transport)
+    monkeypatch.setattr(
+        sync,
+        "_workspace_git_url",
+        AsyncMock(return_value=GitUrl(host="github.com", org="example", repo="sync")),
+    )
+
+    for dry_run in (True, False):
+        result = await sync.pull(
+            options=PullOptions(commit_sha="d" * 40, dry_run=dry_run)
+        )
+        assert result.success, result.diagnostics
+        assert sorted(_codes(result.warnings)) == [
+            "event_source_not_pulled",
+            "trigger_not_pulled",
+        ]
+    assert await _sources(session, svc_role) == []
 
 
 # ----- Earlier commits, rollouts, durable previews -----

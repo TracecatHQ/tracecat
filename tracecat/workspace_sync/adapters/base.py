@@ -593,6 +593,12 @@ class ResourceAdapter(ABC):
         """
         return self.required_entitlements if self.specs(spec) else frozenset()
 
+    def spec_read_scopes(self, spec: WorkspaceSpec) -> frozenset[str]:
+        """``root_read_scopes`` a push or pull of this type's files in ``spec``
+        needs: by default, all of them once the spec holds one.
+        """
+        return self.root_read_scopes if self.specs(spec) else frozenset()
+
     # -- helpers ----------------------------------------------------------
     def specs(self, spec: WorkspaceSpec) -> dict[str, BaseModel]:
         """Pull this resource type's ``source_id`` -> spec map off a workspace spec."""

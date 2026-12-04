@@ -289,7 +289,7 @@ settings:
 - A source's kind, and a managed source's region, cannot change. The preview fails when the file and the workspace disagree on either.
 - Without the `object_triggers` plan feature, a pull skips every event source and object storage trigger, lists them under `To fix after pulling`, and pulls the rest. A later pull brings them in once the plan has the feature. A push leaves them out.
 - A managed source this deployment can't provision (managed SNS is off, or its region is not allowed) is skipped the same way, with the object storage triggers that read it.
-- A push of a full workspace from an organization without `object_triggers` rewrites `triggers/`, so it removes object storage trigger files another workspace pushed there. Push from a workspace that has the feature to restore them.
+- A full push from an organization with only one of `table_triggers` and `object_triggers` deletes stale trigger files of that kind only, and leaves files of the other kind that another workspace pushed.
 - A pull needs `trigger:read`, `trigger:create`, and `trigger:update`, and the right to run what an online source feeds when it turns one online or changes its feed.
 
 ### File names and identity

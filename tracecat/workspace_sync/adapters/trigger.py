@@ -24,9 +24,10 @@ triggers: a pull without ``object_triggers`` skips them with a warning
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
+import yaml
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -80,11 +81,11 @@ _WORKFLOWS = WorkflowAdapter()
 # Only used to read the source ids of the event sources triggers read.
 _EVENT_SOURCES = EventSourceAdapter()
 
-_SYNCED_KINDS = (TriggerKind.TABLE, TriggerKind.OBJECT_STORAGE)
+SYNCED_TRIGGER_KINDS = (TriggerKind.TABLE, TriggerKind.OBJECT_STORAGE)
 """Trigger kinds this adapter projects and imports."""
 _KIND_READ_SCOPES = frozenset(
     scope
-    for scope in (get_handler(kind).read_scope for kind in _SYNCED_KINDS)
+    for scope in (get_handler(kind).read_scope for kind in SYNCED_TRIGGER_KINDS)
     if scope is not None
 )
 """Scopes the trigger service needs to show each synced kind."""
@@ -133,6 +134,15 @@ class TriggerAdapter(FlatManifestAdapter):
         if any(trigger.kind == TriggerKind.TABLE for trigger in spec.triggers.values()):
             return frozenset({Entitlement.TABLE_TRIGGERS})
         return frozenset()
+
+    def spec_read_scopes(self, spec: WorkspaceSpec) -> frozenset[str]:
+        """The read scopes of the trigger kinds in ``spec``: ``table:read``
+        only when it holds a table trigger.
+        """
+        kinds = {trigger.kind for trigger in spec.triggers.values()}
+        return frozenset(
+            scope for kind in kinds if (scope := get_handler(kind).read_scope)
+        )
 
     async def project(
         self, workspace_service: SyncMappingService
@@ -189,7 +199,7 @@ class TriggerAdapter(FlatManifestAdapter):
             TracecatValidationError: If a trigger's filter no longer fits its
                 table, which a pull would refuse.
         """
-        for kind in _SYNCED_KINDS:
+        for kind in SYNCED_TRIGGER_KINDS:
             if (scope := get_handler(kind).read_scope) is None:
                 continue
             has_triggers = await workspace_service.session.scalar(
@@ -329,7 +339,7 @@ class TriggerAdapter(FlatManifestAdapter):
             select(Trigger.id).where(
                 Trigger.workspace_id == workspace_service.workspace_id,
                 Trigger.id == candidate,
-                Trigger.kind.in_([kind.value for kind in _SYNCED_KINDS]),
+                Trigger.kind.in_([kind.value for kind in SYNCED_TRIGGER_KINDS]),
             )
         )
 
@@ -341,7 +351,7 @@ def _service(workspace_service: SyncMappingService) -> TriggersService:
 async def _list_triggers(service: TriggersService) -> list[TriggerRead]:
     """Read every synced trigger through the service, oldest first."""
     triggers: list[TriggerRead] = []
-    for kind in _SYNCED_KINDS:
+    for kind in SYNCED_TRIGGER_KINDS:
         cursor: str | None = None
         while True:
             page = await service.list_triggers(
@@ -508,6 +518,33 @@ def with_workflow_source_ids(
         )
         for source_id, trigger in triggers.items()
     }
+
+
+def trigger_files_of_kinds(
+    files: Mapping[str, str], root: str, kinds: Collection[TriggerKind]
+) -> list[str]:
+    """Return the trigger files under ``root`` whose ``kind`` is in ``kinds``.
+
+    A full push from an organization entitled to only some trigger kinds
+    deletes stale files of those kinds alone: every other file under the
+    root, such as one another workspace pushed, stays. A file that does not
+    parse, or names no kind, stays too.
+    """
+    wanted = {kind.value for kind in kinds}
+    paths: list[str] = []
+    for path, content in files.items():
+        if not path.startswith(f"{root}/"):
+            continue
+        try:
+            raw = yaml.safe_load(content)
+        except yaml.YAMLError:
+            continue
+        match raw:
+            case {"kind": str(kind)} if kind in wanted:
+                paths.append(path)
+            case _:
+                pass
+    return sorted(paths)
 
 
 def _sorted_bindings(

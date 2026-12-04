@@ -149,10 +149,11 @@ class EventSourceAdapter(FlatManifestAdapter):
         errors: list[PullDiagnostic] = []
         warnings: list[PullDiagnostic] = []
         topics: dict[str, str] = {}
+        locals_ = await self._local_sources(workspace_service, spec)
         for source_id, source in sorted(spec.event_sources.items()):
             path = self.path_in(paths, source_id)
             config = source.source_config()
-            local = await self._local_source(workspace_service, source_id, config)
+            local = locals_[source_id]
             if (error := _refusal(path, source_id, source, config, local)) is not None:
                 errors.append(error)
                 continue
@@ -172,9 +173,8 @@ class EventSourceAdapter(FlatManifestAdapter):
                     )
                     continue
                 topics[config.topic_arn] = source.name
-                if local is None and await _topic_in_use(
-                    workspace_service, config.topic_arn
-                ):
+                holder = await _topic_holder(workspace_service, config.topic_arn)
+                if holder is not None and (local is None or holder != local.id):
                     errors.append(
                         _diagnostic(
                             path,
@@ -202,9 +202,10 @@ class EventSourceAdapter(FlatManifestAdapter):
             return []
         service = _service(workspace_service)
         imported: list[ImportedResource] = []
+        locals_ = await self._local_sources(workspace_service, workspace_spec)
         for source_id, spec in sorted(workspace_spec.event_sources.items()):
             config = spec.source_config()
-            local = await self._local_source(workspace_service, source_id, config)
+            local = locals_[source_id]
             if local is None:
                 source = await service.create_event_source(
                     EventSourceCreate(
@@ -247,50 +248,52 @@ class EventSourceAdapter(FlatManifestAdapter):
             )
         )
 
-    async def _local_source(
-        self,
-        workspace_service: SyncMappingService,
-        source_id: str,
-        config: EventSourceConfig,
-    ) -> _LocalSource | None:
-        """Find the workspace's source for ``source_id``.
+    async def _local_sources(
+        self, workspace_service: SyncMappingService, spec: WorkspaceSpec
+    ) -> dict[str, _LocalSource | None]:
+        """Find the workspace's source for each source in ``spec``.
 
-        In order: the sync mapping; the source whose own id is ``source_id``
+        A source resolves, in order of precedence across the whole commit:
+        through its sync mapping; to the source whose own id is its Git id
         (the id a first push mints, before any mapping exists); for a
-        bring-your-own source, the source that already reads its topic, as a
-        workspace has one per topic. The last two skip a source already
-        synced under another Git id, so one source never takes two.
+        bring-your-own source, to the source that already reads its topic, as
+        a workspace has one per topic. The last two skip a source already
+        synced under another Git id, and every source is taken at most once,
+        so two files never land on one source.
         """
-        candidate = await self.local_id_for_source_id(workspace_service, source_id)
-        if candidate is None:
-            mapped = set(await self.source_ids_by_local_id(workspace_service))
+        if not spec.event_sources:
+            return {}
+        resolved: dict[str, uuid.UUID] = {}
+        for source_id in spec.event_sources:
+            mapped_id = await self.local_id_for_source_id(workspace_service, source_id)
+            if mapped_id is not None:
+                resolved[source_id] = mapped_id
+        taken = set(await self.source_ids_by_local_id(workspace_service))
+        taken.update(resolved.values())
+        for source_id in sorted(spec.event_sources):
             own_id = uuid.UUID(source_id)
-            if own_id not in mapped:
-                candidate = await workspace_service.session.scalar(
-                    select(EventSource.id).where(
-                        *_live(workspace_service), EventSource.id == own_id
-                    )
-                )
-            if candidate is None and isinstance(config, AwsSnsSourceConfig):
-                candidate = await workspace_service.session.scalar(
-                    select(EventSource.id).where(
-                        *_live(workspace_service),
-                        EventSource.kind == EventSourceKind.AWS_SNS.value,
-                        EventSource.config["topic_arn"].astext == config.topic_arn,
-                        EventSource.id.not_in(mapped),
-                    )
-                )
-            if candidate is None:
-                return None
-        source = await workspace_service.session.scalar(
-            select(EventSource).where(
-                *_live(workspace_service), EventSource.id == candidate
+            if source_id in resolved or own_id in taken:
+                continue
+            if await _live_source_id(workspace_service, own_id) is not None:
+                resolved[source_id] = own_id
+                taken.add(own_id)
+        for source_id, source in sorted(spec.event_sources.items()):
+            config = source.source_config()
+            if source_id in resolved or not isinstance(config, AwsSnsSourceConfig):
+                continue
+            holder = await _topic_holder(workspace_service, config.topic_arn)
+            if holder is not None and holder not in taken:
+                resolved[source_id] = holder
+                taken.add(holder)
+        result: dict[str, _LocalSource | None] = {}
+        for source_id in spec.event_sources:
+            local_id = resolved.get(source_id)
+            result[source_id] = (
+                None
+                if local_id is None
+                else await _read_local(workspace_service, local_id)
             )
-        )
-        if source is None:
-            return None
-        read = read_event_source(source, workspace_service.role)
-        return _LocalSource(id=read.id, kind=read.kind, config=read.config)
+        return result
 
 
 def without_unavailable_sources(
@@ -421,8 +424,11 @@ async def _list_sources(service: TriggersService) -> list[EventSourceRead]:
         cursor = page.next_cursor
 
 
-async def _topic_in_use(workspace_service: SyncMappingService, topic_arn: str) -> bool:
-    found = await workspace_service.session.scalar(
+async def _topic_holder(
+    workspace_service: SyncMappingService, topic_arn: str
+) -> uuid.UUID | None:
+    """The workspace's live bring-your-own source reading ``topic_arn``."""
+    return await workspace_service.session.scalar(
         select(EventSource.id)
         .where(
             *_live(workspace_service),
@@ -431,7 +437,30 @@ async def _topic_in_use(workspace_service: SyncMappingService, topic_arn: str) -
         )
         .limit(1)
     )
-    return found is not None
+
+
+async def _live_source_id(
+    workspace_service: SyncMappingService, source_id: uuid.UUID
+) -> uuid.UUID | None:
+    return await workspace_service.session.scalar(
+        select(EventSource.id).where(
+            *_live(workspace_service), EventSource.id == source_id
+        )
+    )
+
+
+async def _read_local(
+    workspace_service: SyncMappingService, source_id: uuid.UUID
+) -> _LocalSource | None:
+    source = await workspace_service.session.scalar(
+        select(EventSource).where(
+            *_live(workspace_service), EventSource.id == source_id
+        )
+    )
+    if source is None:
+        return None
+    read = read_event_source(source, workspace_service.role)
+    return _LocalSource(id=read.id, kind=read.kind, config=read.config)
 
 
 def _settings_spec(
