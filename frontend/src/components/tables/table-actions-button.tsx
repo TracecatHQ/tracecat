@@ -122,7 +122,7 @@ export function TableActionsButton() {
                 )}
                 {canDelete && (
                   <DropdownMenuItem
-                    className="gap-2 text-destructive focus:text-destructive"
+                    className="gap-2 text-destructive focus:text-destructive dark:text-red-400 dark:focus:text-red-400"
                     onSelect={() => setRowDialog("delete")}
                   >
                     <Trash2Icon className="size-4" />
