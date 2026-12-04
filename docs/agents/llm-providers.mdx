@@ -77,7 +77,7 @@ The JWT also carries `organization_id` and, for runs in a workspace, `workspace_
   On Tracecat Cloud every organization shares this issuer. Always match the subject exactly. A rule that checks only the issuer and audience trusts every Tracecat organization.
 </Warning>
 
-The provider's credentials dialog shows these values with copy buttons when you choose **Workload identity** under Authentication, plus a Copy JWKS action for issuers that cannot reach your deployment. Then fill in the provider's federation fields:
+The provider's credentials dialog shows these values with copy buttons when you choose Workload identity under Authentication, plus a Copy JWKS action for issuers that cannot reach your deployment. Then fill in the provider's federation fields:
 
 | Provider | Fields |
 | --- | --- |
@@ -85,7 +85,7 @@ The provider's credentials dialog shows these values with copy buttons when you 
 | Anthropic | Organization ID, Federation Rule ID, Service Account ID, and Workspace ID when the rule covers more than one workspace |
 | Azure OpenAI, Azure AI | Tenant ID, Client ID; add one federated credential to the Entra app with the issuer and subject above |
 
-Saving workload identity removes the provider's stored API key, Entra token, client secret, and OpenAI or Anthropic base URL. Switching back to API key removes the OpenAI and Anthropic federation IDs; Azure tenant and client IDs stay because Entra client-secret auth uses them. Federated OpenAI and Anthropic tokens are only sent to the provider's official API host, so a custom base URL on the credentials or an agent preset is rejected. Semantic search does not use federated OpenAI credentials yet and falls back to the next configured embedding provider.
+Saving workload identity removes the provider's stored API key, Entra token, and client secret. Switching back to API key removes the OpenAI and Anthropic federation IDs; Azure tenant and client IDs stay because Entra client-secret auth uses them. Federated OpenAI and Anthropic tokens are only sent to the provider's official API host, so a custom base URL on the credentials or an agent preset is rejected. Semantic search does not use federated OpenAI credentials yet and falls back to the next configured embedding provider.
 
 ## Private endpoints
 

@@ -78,8 +78,8 @@ def field_auth_method(provider: str, key: str) -> ProviderAuthMethod | None:
     """Return the auth method a credential field belongs to; None when shared."""
     if (fields := _FEDERATION_FIELDS.get(provider)) is None:
         return None
-    check = PROVIDER_KEY_CHECKS.get(provider)
-    if key in fields.static or (check is not None and key == check.base_url_field):
+    # Base URLs stay shared so a federated save still hits the official-host check.
+    if key in fields.static:
         return "api_key"
     if fields.flag is None and key in (*fields.required, *fields.optional):
         return "workload_identity"

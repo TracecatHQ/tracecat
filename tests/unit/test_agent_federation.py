@@ -862,7 +862,7 @@ async def test_azure_exchange_does_not_mask_unexpected_errors(
                 "OPENAI_API_KEY": "api_key",
                 "OPENAI_IDENTITY_PROVIDER_ID": "workload_identity",
                 "OPENAI_SERVICE_ACCOUNT_ID": "workload_identity",
-                "OPENAI_BASE_URL": "api_key",
+                "OPENAI_BASE_URL": None,
             },
         ),
         (
@@ -873,7 +873,7 @@ async def test_azure_exchange_does_not_mask_unexpected_errors(
                 "ANTHROPIC_FEDERATION_RULE_ID": "workload_identity",
                 "ANTHROPIC_SERVICE_ACCOUNT_ID": "workload_identity",
                 "ANTHROPIC_WORKSPACE_ID": "workload_identity",
-                "ANTHROPIC_BASE_URL": "api_key",
+                "ANTHROPIC_BASE_URL": None,
             },
         ),
         (
@@ -918,10 +918,10 @@ def test_providers_without_workload_identity_have_no_field_auth_methods() -> Non
             "workload_identity",
             {
                 "OPENAI_API_KEY": "sk-1",
-                "OPENAI_BASE_URL": "https://proxy.example.com/v1",
+                "OPENAI_BASE_URL": "https://eu.api.openai.com/v1",
                 **_OPENAI_FEDERATED,
             },
-            _OPENAI_FEDERATED,
+            {"OPENAI_BASE_URL": "https://eu.api.openai.com/v1", **_OPENAI_FEDERATED},
         ),
         (
             "anthropic",
@@ -1041,3 +1041,18 @@ async def test_azure_exchange_timeout_is_retryable(
         )
     assert exc_info.value.retryable
     assert fake.closed
+
+
+def test_federated_save_rejects_a_custom_base_url() -> None:
+    credentials = credentials_module.apply_auth_method(
+        "anthropic",
+        "workload_identity",
+        {**_ANTHROPIC_FEDERATED, "ANTHROPIC_BASE_URL": "https://proxy.example.com"},
+    )
+
+    with pytest.raises(ProviderFederationSettingsError) as exc_info:
+        credentials_module.validate_credential_settings(
+            "anthropic", "workload_identity", credentials
+        )
+
+    assert exc_info.value.field == "ANTHROPIC_BASE_URL"

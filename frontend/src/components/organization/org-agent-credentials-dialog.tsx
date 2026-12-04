@@ -126,6 +126,9 @@ function WorkloadIdentityTrustPanel({
       <div className="space-y-1">
         <p className="text-sm font-medium">Trust Tracecat in {providerLabel}</p>
         {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+        <p className="text-xs text-muted-foreground">
+          Saving removes any stored API key or client secret.
+        </p>
       </div>
       <dl className="space-y-2">
         {rows.map((row) => (
