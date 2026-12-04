@@ -22,6 +22,7 @@ from tracecat.db.models import (
     Trigger,
     Workspace,
 )
+from tracecat.exceptions import ScopeDeniedError
 from tracecat.git.types import GitUrl
 from tracecat.managed_resources.rollout import (
     _without_triggers,  # pyright: ignore[reportPrivateUsage]
@@ -46,6 +47,7 @@ from tracecat.triggers.schemas import (
     EventSourceCreate,
     ObjectStorageTriggerConfig,
     ObjectStorageTriggerConfigRead,
+    TableTriggerConfig,
     TriggerBindingCreate,
     TriggerCreate,
 )
@@ -67,6 +69,7 @@ from tracecat.workspace_sync.schemas import (
     AwsSnsSourceSettingsSpec,
     EventSourceResourceSpec,
     ObjectStorageTriggerSettingsSpec,
+    ResourceRef,
     TableTriggerSettingsSpec,
     TriggerResourceSpec,
     WorkspaceManifest,
@@ -297,16 +300,23 @@ async def _triggers(session: AsyncSession, role: Role) -> list[Trigger]:
     )
 
 
-async def _full_push(
-    session: AsyncSession, role: Role, base: VcsTreeSnapshot
+async def _push_onto(
+    session: AsyncSession,
+    role: Role,
+    base: VcsTreeSnapshot,
+    *,
+    resources: list[ResourceRef] | None = None,
 ) -> PushProjection:
-    """What a full push of ``role``'s workspace onto ``base`` writes and deletes."""
+    """What a push of ``role``'s workspace onto ``base`` writes and deletes.
+
+    A full push, unless ``resources`` selects what it exports.
+    """
 
     async def no_include() -> str | None:
         return None
 
     return await WorkspaceSyncService(session, role).project_push(
-        resources=None,
+        resources=resources,
         include_schedules=False,
         package_include=None,
         remote_include=no_include,
@@ -602,6 +612,7 @@ async def test_push_without_the_entitlement_leaves_them_out(
     assert EVENT_SOURCE_ROOT not in roots
 
 
+@pytest.mark.parametrize("whole_type", [False, True])
 @pytest.mark.parametrize(
     ("lacking", "owned"),
     [
@@ -610,12 +621,13 @@ async def test_push_without_the_entitlement_leaves_them_out(
         (Entitlement.TABLE_TRIGGERS, ["triggers/object.yml"]),
     ],
 )
-async def test_full_push_deletes_only_trigger_files_of_entitled_kinds(
+async def test_push_of_every_trigger_deletes_only_files_of_entitled_kinds(
     session: AsyncSession,
     svc_role: Role,
     entitlements: set[Entitlement],
     lacking: Entitlement | None,
     owned: list[str],
+    whole_type: bool,
 ) -> None:
     # Another workspace pushed one trigger of each kind; this one has none.
     # A plan with one kind can't project the other, so its full push must
@@ -632,7 +644,11 @@ async def test_full_push_deletes_only_trigger_files_of_entitled_kinds(
         },
     )
 
-    push = await _full_push(session, svc_role, base)
+    # A full push, or a push of the whole trigger type.
+    resources = (
+        [ResourceRef(resource_type=SyncResourceType.TRIGGER)] if whole_type else None
+    )
+    push = await _push_onto(session, svc_role, base, resources=resources)
 
     assert [root for root in push.delete_roots if root.startswith("triggers")] == owned
 
@@ -669,7 +685,41 @@ async def test_full_push_refuses_to_write_over_a_trigger_of_a_kind_it_cant_sync(
     )
 
     with pytest.raises(PushPathConflictError, match="triggers/Uploads.yml"):
-        await _full_push(session, svc_role, base)
+        await _push_onto(session, svc_role, base)
+
+
+async def test_pushing_an_object_trigger_needs_no_table_scope(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Only the selected triggers' kinds decide the push's read scopes."""
+    table = await _table(session, svc_role)
+    await TriggersService(session, svc_role).create_trigger(
+        TriggerCreate(
+            name="New rows",
+            status=TriggerStatus.OFFLINE,
+            config=TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table.id,
+                operations=[TableTriggerOperation.INSERT],
+            ),
+        )
+    )
+    object_trigger = await _object_trigger(
+        session, svc_role, await _byo_source(session, svc_role)
+    )
+    # Every table scope: ``table:update`` and the others imply ``table:read``.
+    role = svc_role.model_copy(
+        update={
+            "scopes": frozenset(
+                scope for scope in ADMIN_SCOPES if not scope.startswith("table:")
+            )
+        }
+    )
+    sync = _SyncService(session=session, role=role)
+
+    await TRIGGER_RESOURCE_ADAPTER.validate_export(sync, {object_trigger.id})
+    with pytest.raises(ScopeDeniedError):
+        await TRIGGER_RESOURCE_ADAPTER.validate_export(sync, None)
 
 
 def test_deleting_object_trigger_files_needs_no_table_scope() -> None:

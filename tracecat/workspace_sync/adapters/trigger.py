@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 import yaml
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, true
 
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentPreset, Table, Trigger, Workflow
@@ -202,11 +202,15 @@ class TriggerAdapter(FlatManifestAdapter):
         for kind in SYNCED_TRIGGER_KINDS:
             if (scope := get_handler(kind).read_scope) is None:
                 continue
+            # Only the triggers this push exports: all of them, or the
+            # selected ones.
+            selected = Trigger.id.in_(local_ids) if local_ids else true()
             has_triggers = await workspace_service.session.scalar(
                 select(Trigger.id)
                 .where(
                     Trigger.workspace_id == workspace_service.workspace_id,
                     Trigger.kind == kind.value,
+                    selected,
                 )
                 .limit(1)
             )

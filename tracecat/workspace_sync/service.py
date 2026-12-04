@@ -1651,8 +1651,8 @@ class WorkspaceSyncService(SyncMappingService):
         root: str,
         base: VcsTreeSnapshot | None,
     ) -> tuple[list[str], set[str]]:
-        """Return what a full push owns under the trigger root, and the read
-        scopes deleting it needs.
+        """Return what a push of every trigger owns under the trigger root, and
+        the read scopes deleting it needs.
 
         The whole root when the organization may sync every trigger kind.
         Otherwise only the base files of the kinds it may sync: it can't
@@ -1734,6 +1734,7 @@ class WorkspaceSyncService(SyncMappingService):
             return tuple(roots)
 
         roots = []
+        scopes = set()
         for resource_type, local_ids in (resource_ids or {}).items():
             if local_ids:
                 continue
@@ -1741,14 +1742,21 @@ class WorkspaceSyncService(SyncMappingService):
             if resource_type == SyncResourceType.SKILL:
                 continue
             root = str(getattr(projection.manifest.resources, adapter.spec_attr))
-            if cleaned := root.strip("/"):
+            if not (cleaned := root.strip("/")):
+                continue
+            if adapter is TRIGGER_RESOURCE_ADAPTER:
+                owned, owned_scopes = await self._owned_trigger_paths(
+                    projection, cleaned, base
+                )
+                roots.extend(owned)
+                scopes.update(owned_scopes)
+            else:
                 roots.append(cleaned)
 
         roots.extend(_resource_folders(projection, WORKSPACE_RESOURCE_ADAPTERS))
         roots.extend(_moved_resource_roots(projection, base))
-        self._enforce_required_scopes(
-            sorted(_export_read_scopes_for_projection(projection, roots))
-        )
+        scopes.update(_export_read_scopes_for_projection(projection, roots))
+        self._enforce_required_scopes(sorted(scopes))
         return tuple(sorted(set(roots)))
 
     async def _validate_workflow_export_dependencies(
