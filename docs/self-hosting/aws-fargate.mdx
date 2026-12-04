@@ -106,6 +106,10 @@ export TF_VAR_tracecat_image_tag=1.5.2
 terraform apply
 ```
 
+## Running mist from Tracecat's private registry
+
+To run mist images from Tracecat's private ECR registry, including on AWS GovCloud, set the `mist` variable. The module copies the images into your account on each apply, and upgrades change `mist.version` instead of `tracecat_image_tag`. See [Running mist from Tracecat's private registry](https://github.com/TracecatHQ/tracecat/tree/main/deployments/fargate#running-mist-from-tracecats-private-registry) for the access key, KMS, rollback, and troubleshooting steps.
+
 ## WAF (legacy)
 
 <Info>
