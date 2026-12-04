@@ -89,8 +89,8 @@ agent ever opens the skill. Only the skill instructions and files load on demand
 
 ## Add tables and cases
 
-A skill can bind workspace tables and cases under `metadata.resources`.
-Each bound resource gives the agent tools fixed to that one table or case.
+A skill can add workspace tables and cases under `metadata.resources`.
+Each table or case you add gives the agent tools fixed to that one resource.
 
 ```md
 ---
@@ -110,11 +110,11 @@ metadata:
 
 List tables by `name` and cases by UUID `id`, not the `CASE-1234` short ID.
 `access` is `read` (default) or `write`, which includes read.
-A skill can bind at most 16 tables and 16 cases.
-Tables bind by name when a preset agent runs, so renaming a table unbinds it until you
+A skill can add at most 16 tables and 16 cases.
+Tracecat looks tables up by name when a preset agent runs, so renaming a table removes it until you
 update `metadata.resources`.
 
-Each bound resource generates these tools:
+Each resource generates these tools:
 
 - Table, `read`: `search_rows` and `lookup_rows`.
 - Table, `write`: adds `insert_row` and `update_row`.
@@ -124,12 +124,12 @@ Each bound resource generates these tools:
 A generated tool follows the approval rule you set on it in the preset. Without one, it
 follows the rule or registry default for the action it runs, such as `core.table.insert_row`.
 
-You can also edit bindings in the `Resources` panel beside `SKILL.md`: click `Add`, then
+You can also edit the list in the `Resources` panel beside `SKILL.md`: click `Add`, then
 `Add table` or `Add case`.
 
 Every user who runs a preset agent that attaches the skill gets its resources.
 Tracecat checks your scopes for existing resources when you publish a version that adds
-a binding or upgrades one to `write`, and when you attach the skill to a preset agent:
+a resource or upgrades one to `write`, and when you attach the skill to a preset agent:
 
 - `read` requires `table:read` or `case:read`.
 - `write` also requires `table:update` or `case:update`.
@@ -137,12 +137,12 @@ a binding or upgrades one to `write`, and when you attach the skill to a preset 
 Attaching a skill fails if any table or case it declares does not exist in the workspace.
 
 Tracecat merges each attached skill's resources with the preset's own. When two sources
-bind the same resource, the agent gets the wider access. The preset's `Resources` tab
-marks skill-bound resources `via skill <name>`. If a resource is deleted later, Tracecat
+add the same resource, the agent gets the wider access. The preset's `Resources` tab
+marks resources from skills `via skill <name>`. If a resource is deleted later, Tracecat
 drops it from the run and keeps the rest.
 
-Bedrock agents can bind at most 8 tables and cases in total, including those from skills.
-See [Add tables and cases](/agents/ai-preset-agent#add-tables-and-cases) to bind
+Bedrock agents can use at most 8 tables and cases in total, including those from skills.
+See [Add tables and cases](/agents/ai-preset-agent#add-tables-and-cases) to add
 resources directly to a preset agent.
 
 ## Add files
