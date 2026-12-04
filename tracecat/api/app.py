@@ -96,6 +96,8 @@ from tracecat.agent.tags.definitions_router import (
 )
 from tracecat.agent.tags.router import router as agent_preset_tags_router
 from tracecat.api.common import (
+    DB_CONNECTION_LOST_MESSAGE,
+    DB_CONNECTION_LOST_RETRY_AFTER_SECONDS,
     add_temporal_search_attributes,
     auth_pool_exhausted_exception_handler,
     bootstrap_role,
@@ -105,6 +107,7 @@ from tracecat.api.common import (
     http_exception_handler,
     query_overflow_exception_handler,
     query_timeout_exception_handler,
+    report_db_connection_lost,
     serialize_validation_errors,
     sort_openapi_paths_by_tag,
     table_row_exception_handler,
@@ -172,7 +175,11 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
     verify_rls_enforceable_login,
 )
-from tracecat.db.errors import is_data_error
+from tracecat.db.errors import (
+    CONNECTION_LOST_ERRORS,
+    is_connection_lost,
+    is_data_error,
+)
 from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.db.soft_delete import assert_soft_delete_listener_registered
@@ -448,6 +455,16 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
         return handler
 
     async def _database(request: Request, exc: Exception) -> Response:
+        if is_scim_path(request) and is_connection_lost(exc):
+            report_db_connection_lost(request, exc)
+            response = scim_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=DB_CONNECTION_LOST_MESSAGE,
+            )
+            response.headers["Retry-After"] = str(
+                DB_CONNECTION_LOST_RETRY_AFTER_SECONDS
+            )
+            return response
         if is_scim_path(request) and is_data_error(exc):
             return scim_error_response(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -484,7 +501,8 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
         )
 
     app.add_exception_handler(Exception, _unexpected)
-    app.add_exception_handler(DBAPIError, _database)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, _database)
     app.add_exception_handler(TracecatAuthorizationError, _authorization)
     app.add_exception_handler(ScopeDeniedError, _scope_denied)
     app.add_exception_handler(
@@ -1034,7 +1052,8 @@ def create_app(**kwargs) -> FastAPI:
         AuthPoolExhaustedError,
         auth_pool_exhausted_exception_handler,
     )
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(TableRowError, table_row_exception_handler)
     app.add_exception_handler(FormError, form_error_handler)

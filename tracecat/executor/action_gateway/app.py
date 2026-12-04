@@ -26,6 +26,7 @@ from tracecat.api.common import (
     without_inputs,
 )
 from tracecat.contexts import ctx_role
+from tracecat.db.errors import CONNECTION_LOST_ERRORS
 from tracecat.executor.action_gateway.db_gate import (
     GatewayAdmissionRefusedError,
     admission_refused_exception_handler,
@@ -225,7 +226,8 @@ def _add_exception_handlers(app: FastAPI) -> None:
         GatewayAdmissionRefusedError,
         admission_refused_exception_handler,
     )
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(TableRowError, table_row_exception_handler)
     app.add_exception_handler(FormError, form_error_handler)
