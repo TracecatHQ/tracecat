@@ -129,6 +129,69 @@ in the deployment's account. The S3 VPC endpoint allows ECR's layer bucket
 (`prod-<region>-starport-layer-bucket`). Each task's execution role still needs
 ECR pull permissions for the repository.
 
+## Mirroring images from a private registry
+
+ECS in your account, including AWS GovCloud, cannot pull from an ECR registry in
+another account or partition. The module can copy an app image and a UI image
+from such a registry into your account instead. Store a read-only access key
+for the source registry in Secrets Manager, in the deployment's region:
+
+```bash
+aws secretsmanager create-secret \
+  --name tracecat/image-mirror-source-credentials \
+  --secret-string '{"aws_access_key_id":"AKIAEXAMPLE","aws_secret_access_key":"example-secret-key"}'
+```
+
+Then set `image_mirror`:
+
+```hcl
+image_mirror = {
+  version                       = "1.2.3"
+  source_registry               = "<account>.dkr.ecr.<region>.amazonaws.com"
+  source_credentials_secret_arn = "arn:aws-us-gov:secretsmanager:<region>:<account>:secret:tracecat/image-mirror-source-credentials-AbCdEf"
+  source_images = {
+    app = "example-org/app"
+    ui  = "example-org/ui"
+  }
+}
+```
+
+- `version`: the image tag to copy.
+- `source_registry`: the source registry host.
+- `source_credentials_secret_arn`: the ARN of the secret above.
+- `source_images`: the app and UI repository paths in the source registry.
+  Their last path segments must differ.
+
+On apply, the module creates one immutable ECR repository per source image,
+named `<name_prefix>/` followed by the last segment of the source path (for
+example `<name_prefix>/app` and `<name_prefix>/ui`), a Lambda function that
+copies `image_mirror.version` into them by digest, and execution-role pull
+permissions. Every Tracecat service then runs the copied images instead of
+`tracecat_image` and `tracecat_ui_image`, and ECS rolls out only after the copy
+succeeds. The migrations container also runs the copied app image unless
+`tracecat_migrations_image` is set. If you override
+`tracecat_migrations_image_tag`, use only a version that is already mirrored.
+
+To upgrade, change `image_mirror.version` and run `terraform apply`. Tags
+already copied are kept, so rolling back is the same step. Removing
+`image_mirror` deletes the repositories and every image in them.
+
+If a mirrored tag is deleted or the repositories are recreated, copy it again:
+
+```bash
+terraform apply -replace='module.ecs.aws_lambda_invocation.image_mirror[0]'
+```
+
+The Lambda package is built at plan time by `archive_file` into the module
+directory, so run `terraform plan` and `terraform apply` from the same working
+directory.
+
+The Lambda function runs in the private subnets and needs outbound HTTPS through
+the NAT gateways to the source registry's ECR API and S3 layer URLs. If you
+restrict egress, allow those endpoints in the registry's region. If the secret
+uses a customer-managed KMS key, grant `<iam_name_prefix>ImageMirrorRole`
+`kms:Decrypt` on it.
+
 ## Extra environment variables
 
 `extra_environment` (map of strings, default `{}`) adds environment variables to

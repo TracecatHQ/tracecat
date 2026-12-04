@@ -63,6 +63,9 @@ module "ecs" {
   temporal_ui_image_tag         = var.temporal_ui_image_tag
   force_new_deployment          = var.force_new_deployment
 
+  # Images mirrored from a private ECR registry
+  image_mirror = var.image_mirror
+
   # Temporal configuration
   disable_temporal_ui        = var.disable_temporal_ui
   disable_temporal_autosetup = var.disable_temporal_autosetup

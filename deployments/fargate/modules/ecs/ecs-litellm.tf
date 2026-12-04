@@ -16,7 +16,7 @@ resource "aws_ecs_task_definition" "litellm_task_definition" {
   container_definitions = jsonencode([
     {
       name      = "TracecatLitellmContainer"
-      image     = "${var.tracecat_image}:${local.tracecat_image_tag}"
+      image     = "${local.tracecat_image}:${local.tracecat_image_tag}"
       essential = true
       # k8s lets LiteLLM drain for 30 min; Fargate caps stopTimeout at 120 s.
       stopTimeout = local.litellm_stop_timeout_seconds
