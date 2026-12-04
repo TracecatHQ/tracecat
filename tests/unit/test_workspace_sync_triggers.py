@@ -897,11 +897,12 @@ async def test_pull_removes_a_binding_whose_target_left_the_commit(
     assert await _bindings(session, pulled.id) == []
 
 
-async def test_pull_removes_bindings_before_turning_the_trigger_online(
-    session: AsyncSession, svc_role: Role
+@pytest.mark.parametrize("keep_offline", [False, True])
+async def test_pull_disarms_bindings_before_turning_the_trigger_online(
+    session: AsyncSession, svc_role: Role, keep_offline: bool
 ) -> None:
-    """Turning a trigger online checks the bindings it still has; one the file
-    drops needs no right to run its target."""
+    """Turning a trigger online checks the bindings still online; one the file
+    drops or turns off needs no right to run its target."""
     table = await _table(session, svc_role)
     preset = await _preset(session, svc_role, "triage")
     service = TriggersService(session, svc_role)
@@ -937,7 +938,13 @@ async def test_pull_removes_bindings_before_turning_the_trigger_online(
     )
     online = _trigger_spec(
         table=table.name,
-        bindings=[],
+        bindings=[
+            TriggerBindingSpec(
+                agent="triage", instruction="Triage it.", status=TriggerStatus.OFFLINE
+            )
+        ]
+        if keep_offline
+        else [],
         source_id=str(created.id),
         status=TriggerStatus.ONLINE,
     )
@@ -951,7 +958,9 @@ async def test_pull_removes_bindings_before_turning_the_trigger_online(
     assert result.success, result.diagnostics
     pulled = await TriggersService(session, svc_role).get_trigger(created.id)
     assert pulled.status == TriggerStatus.ONLINE
-    assert pulled.bindings == []
+    assert [(b.target_id, b.status) for b in pulled.bindings] == (
+        [(preset.id, TriggerStatus.OFFLINE)] if keep_offline else []
+    )
 
 
 async def test_durable_preview_lists_skipped_bindings_only_for_triggers_it_writes(

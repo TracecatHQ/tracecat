@@ -31,7 +31,7 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
 from tracecat.sync import PullDiagnostic
 from tracecat.tiers.enums import Entitlement
-from tracecat.triggers.enums import TriggerKind, TriggerTargetType
+from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetType
 from tracecat.triggers.handlers import get_handler
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
@@ -281,9 +281,9 @@ class TriggerAdapter(FlatManifestAdapter):
                 kept: list[TriggerBindingRead] = []
             else:
                 current = await service.get_trigger(trigger_id)
-                # Remove bindings first: turning the trigger online checks
-                # every binding it still has.
-                kept = await _delete_stale_bindings(
+                # Disarm bindings first: turning the trigger online checks
+                # every binding still online.
+                kept = await _disarm_bindings(
                     service, trigger_id, current.bindings, wanted
                 )
                 if update := _trigger_update(current, spec, config):
@@ -446,13 +446,14 @@ async def _wanted_bindings(
     return wanted
 
 
-async def _delete_stale_bindings(
+async def _disarm_bindings(
     service: TriggersService,
     trigger_id: uuid.UUID,
     current: list[TriggerBindingRead],
     wanted: Mapping[_TargetKey, TriggerBindingSpec],
 ) -> list[TriggerBindingRead]:
-    """Delete the bindings not in ``wanted`` and return the rest.
+    """Delete the bindings not in ``wanted``, turn off those the file turns
+    off, and return the bindings kept, as they now are.
 
     Deleting needs ``trigger:delete``, as on the route.
     """
@@ -461,7 +462,23 @@ async def _delete_stale_bindings(
         check_scopes(service.role, "trigger:delete")
     for binding in stale:
         await service.delete_binding(trigger_id, binding.id, commit=False)
-    return [binding for binding in current if _target_of(binding) in wanted]
+    kept: list[TriggerBindingRead] = []
+    for binding in current:
+        if (spec := wanted.get(_target_of(binding))) is None:
+            continue
+        if (
+            binding.status == TriggerStatus.ONLINE
+            and spec.status == TriggerStatus.OFFLINE
+        ):
+            await service.update_binding(
+                trigger_id,
+                binding.id,
+                TriggerBindingUpdate(status=TriggerStatus.OFFLINE),
+                commit=False,
+            )
+            binding = binding.model_copy(update={"status": TriggerStatus.OFFLINE})
+        kept.append(binding)
+    return kept
 
 
 async def _upsert_bindings(
