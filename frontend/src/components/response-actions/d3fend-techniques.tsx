@@ -44,9 +44,9 @@ const badgeClassName = `h-5 min-w-0 shrink px-2 text-[10px] font-normal ${badgeF
 
 function techniqueTooltip(technique: D3FENDTechniqueRead): string {
   if (!technique.name) {
-    return `${technique.id} · not in this version's catalog`
+    return "Not in this version's catalog"
   }
-  return `${technique.id} · ${technique.tactic}`
+  return `${technique.name} · ${technique.tactic}`
 }
 
 /** Depth of each technique in the D3FEND tree, for indenting the picker. */
@@ -74,7 +74,7 @@ export interface D3fendBadgesProps {
 function OverflowBadges({
   items,
 }: {
-  items: { key: string; label: string; tooltip?: string }[]
+  items: { key: string; prefix?: string; label: string; tooltip?: string }[]
 }) {
   if (items.length === 0) {
     return null
@@ -91,6 +91,11 @@ function OverflowBadges({
               tabIndex={item.tooltip ? 0 : undefined}
               className={badgeClassName}
             >
+              {item.prefix ? (
+                <span className="mr-1 shrink-0 font-mono text-muted-foreground">
+                  {item.prefix}
+                </span>
+              ) : null}
               <span className="truncate">{item.label}</span>
             </Badge>
           </TooltipTrigger>
@@ -113,8 +118,8 @@ function OverflowBadges({
           <TooltipContent>
             {hidden.map((item) => (
               <div key={item.key}>
-                {item.label}
-                {item.tooltip ? ` (${item.tooltip})` : null}
+                {item.prefix ? `${item.prefix} ` : null}
+                {item.tooltip ?? item.label}
               </div>
             ))}
           </TooltipContent>
@@ -124,13 +129,14 @@ function OverflowBadges({
   )
 }
 
-/** D3FEND technique names, with the ID and tactic on hover. */
+/** D3FEND technique IDs and names, with the full name and tactic on hover. */
 export function D3fendTechniqueBadges({ techniques }: D3fendBadgesProps) {
   return (
     <OverflowBadges
       items={techniques.map((technique) => ({
         key: technique.id,
-        label: technique.name ?? technique.id,
+        prefix: technique.id,
+        label: technique.name ?? "Unknown",
         tooltip: techniqueTooltip(technique),
       }))}
     />
