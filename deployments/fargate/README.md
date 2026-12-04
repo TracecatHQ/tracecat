@@ -170,8 +170,10 @@ copied app image unless `tracecat_migrations_image` is set. If you override
 `tracecat_migrations_image_tag`, use only a version that is already mirrored.
 
 To upgrade, change `mist.version` and run `terraform apply`. Tags already
-copied are kept, so rolling back is the same step. Removing `mist` deletes the
-repositories and every image in them.
+copied are kept, so a rollback copies nothing. Rolling back `mist.version` also
+rolls back the migrations image, so pin `tracecat_migrations_image_tag` to a
+mirrored version that understands the current Alembic revision first. Removing
+`mist` deletes the repositories and every image in them.
 
 If a mirrored tag is deleted or the repositories are recreated, copy it again:
 
