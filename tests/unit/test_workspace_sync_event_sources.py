@@ -966,6 +966,53 @@ async def test_pull_without_the_entitlement_needs_no_trigger_scope(
     assert await _sources(session, svc_role) == []
 
 
+async def test_a_source_recreated_after_its_sync_is_adopted(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """A mapping to a deleted source doesn't stop the file from taking the
+    source the user made again for its topic."""
+    spec = _source_spec(name="Synced")
+    files = _files_of(WorkspaceSpec(event_sources={spec.id: spec}))
+    assert (await _pull(session, svc_role, files)).success
+    (synced,) = await _sources(session, svc_role)
+    await TriggersService(session, svc_role).delete_event_source(synced.id)
+    remade = await _byo_source(session, svc_role, name="Remade")
+
+    result = await _pull(session, svc_role, files)
+
+    assert result.success, result.diagnostics
+    (source,) = await _sources(session, svc_role)
+    assert (source.id, source.name) == (remade.id, "Synced")
+
+
+async def test_preview_refuses_a_managed_source_past_the_cap(
+    session: AsyncSession, svc_role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        app_config, "TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE", 1
+    )
+    await _managed_source(session, svc_role)
+    managed = EventSourceResourceSpec.model_validate(
+        {
+            "id": str(uuid.uuid4()),
+            "name": "Another managed",
+            "kind": "aws_sns_managed",
+            "settings": {
+                "bucket": "other-uploads",
+                "aws_account_id": "123456789012",
+                "region": "us-east-1",
+            },
+        }
+    )
+
+    preview = await _preview(
+        session, svc_role, _files_of(WorkspaceSpec(event_sources={managed.id: managed}))
+    )
+
+    assert not preview.success
+    assert _codes(preview.diagnostics) == ["event_source_limit_reached"]
+
+
 # ----- Earlier commits, rollouts, durable previews -----
 
 

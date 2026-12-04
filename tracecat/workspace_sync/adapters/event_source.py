@@ -25,9 +25,11 @@ from dataclasses import dataclass
 from typing import Literal, cast
 
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, func, select
 
+from tracecat import config as app_config
 from tracecat.db.models import EventSource
+from tracecat.db.soft_delete import with_deleted
 from tracecat.pagination import PageParams
 from tracecat.sync import PullDiagnostic
 from tracecat.tiers.enums import Entitlement
@@ -149,6 +151,7 @@ class EventSourceAdapter(FlatManifestAdapter):
         errors: list[PullDiagnostic] = []
         warnings: list[PullDiagnostic] = []
         topics: dict[str, str] = {}
+        managed_count: int | None = None
         locals_ = await self._local_sources(workspace_service, spec)
         for source_id, source in sorted(spec.event_sources.items()):
             path = self.path_in(paths, source_id)
@@ -183,6 +186,26 @@ class EventSourceAdapter(FlatManifestAdapter):
                             f"Event source {source.name!r} reads SNS topic "
                             f"{config.topic_arn!r}, which another event source in "
                             "this workspace already reads.",
+                            source_id,
+                            error_type="conflict",
+                        )
+                    )
+                    continue
+            if local is None and isinstance(config, AwsSnsManagedSourceConfig):
+                if managed_count is None:
+                    managed_count = await _managed_source_count(workspace_service)
+                managed_count += 1
+                if managed_count > (
+                    cap := app_config.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE
+                ):
+                    errors.append(
+                        _diagnostic(
+                            path,
+                            source,
+                            "event_source_limit_reached",
+                            f"Event source {source.name!r} would pass this "
+                            f"workspace's limit of {cap} managed SNS event "
+                            "sources. Delete an unused managed source first.",
                             source_id,
                             error_type="conflict",
                         )
@@ -266,7 +289,12 @@ class EventSourceAdapter(FlatManifestAdapter):
         resolved: dict[str, uuid.UUID] = {}
         for source_id in spec.event_sources:
             mapped_id = await self.local_id_for_source_id(workspace_service, source_id)
-            if mapped_id is not None:
+            # A mapping to a deleted source resolves nothing: the file may
+            # take a source recreated for its topic, or create one.
+            if (
+                mapped_id is not None
+                and await _live_source_id(workspace_service, mapped_id) is not None
+            ):
                 resolved[source_id] = mapped_id
         taken = set(await self.source_ids_by_local_id(workspace_service))
         taken.update(resolved.values())
@@ -436,6 +464,24 @@ async def _topic_holder(
             EventSource.config["topic_arn"].astext == topic_arn,
         )
         .limit(1)
+    )
+
+
+async def _managed_source_count(workspace_service: SyncMappingService) -> int:
+    """Managed sources the workspace has made, deleted ones included, as the
+    service counts them against its cap."""
+    return (
+        await workspace_service.session.scalar(
+            with_deleted(
+                select(func.count())
+                .select_from(EventSource)
+                .where(
+                    EventSource.workspace_id == workspace_service.workspace_id,
+                    EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
+                )
+            )
+        )
+        or 0
     )
 
 
