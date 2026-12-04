@@ -1,0 +1,117 @@
+"use client"
+
+import {
+  BetweenHorizonalStartIcon,
+  BetweenVerticalStartIcon,
+  ChevronDownIcon,
+  FileDownIcon,
+  FileUpIcon,
+  Loader2,
+} from "lucide-react"
+import { useParams } from "next/navigation"
+import { useState } from "react"
+import { TableImportCsvDialog } from "@/components/tables/table-import-csv-dialog"
+import { TableInsertColumnDialog } from "@/components/tables/table-insert-column-dialog"
+import { TableInsertRowDialog } from "@/components/tables/table-insert-row-dialog"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { useManagedResources } from "@/hooks/use-managed-resources"
+import { useTableCsvExport } from "@/hooks/use-table-csv-export"
+
+type DialogType = "row" | "column" | "csv" | null
+
+const ITEM_ICON_CLASS = "size-4 text-foreground/80"
+
+export function TableActionsButton() {
+  const [activeDialog, setActiveDialog] = useState<DialogType>(null)
+  const params = useParams<{ tableId?: string }>()
+  const tableId = params?.tableId
+  // A managed table keeps row inserts but not new columns. Stay locked until
+  // the managed lookup settles so a managed table never offers the action.
+  const { isManaged, isLoading: managedLoading } = useManagedResources()
+  const schemaLocked = managedLoading || isManaged("table", tableId)
+  const { exportCsv, isExporting } = useTableCsvExport(tableId)
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm" className="h-7 bg-background">
+            Actions
+            <ChevronDownIcon className="ml-1 h-3.5 w-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              Insert
+            </DropdownMenuLabel>
+            <DropdownMenuItem
+              className="gap-2"
+              onSelect={() => setActiveDialog("row")}
+            >
+              <BetweenHorizonalStartIcon className={ITEM_ICON_CLASS} />
+              Row
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="gap-2"
+              disabled={schemaLocked}
+              onSelect={() => setActiveDialog("column")}
+            >
+              <BetweenVerticalStartIcon className={ITEM_ICON_CLASS} />
+              Column
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              CSV
+            </DropdownMenuLabel>
+            <DropdownMenuItem
+              className="gap-2"
+              onSelect={() => setActiveDialog("csv")}
+            >
+              <FileUpIcon className={ITEM_ICON_CLASS} />
+              Import rows
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="gap-2"
+              disabled={!tableId || isExporting}
+              onSelect={() => void exportCsv()}
+            >
+              {isExporting ? (
+                <Loader2 className={`${ITEM_ICON_CLASS} animate-spin`} />
+              ) : (
+                <FileDownIcon className={ITEM_ICON_CLASS} />
+              )}
+              Export table
+            </DropdownMenuItem>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <TableInsertRowDialog
+        open={activeDialog === "row"}
+        onOpenChange={() => setActiveDialog(null)}
+      />
+
+      <TableInsertColumnDialog
+        open={activeDialog === "column" && !schemaLocked}
+        onOpenChange={() => setActiveDialog(null)}
+      />
+
+      <TableImportCsvDialog
+        open={activeDialog === "csv"}
+        onOpenChange={() => setActiveDialog(null)}
+      />
+    </>
+  )
+}

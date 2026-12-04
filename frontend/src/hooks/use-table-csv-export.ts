@@ -1,22 +1,17 @@
 "use client"
 
-import { DownloadIcon, Loader2 } from "lucide-react"
-import { useParams } from "next/navigation"
 import { useState } from "react"
-import { Button } from "@/components/ui/button"
 import { toast } from "@/components/ui/use-toast"
 import { client } from "@/lib/api"
 import { downloadBlob } from "@/lib/download"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
-/** Downloads the current table as a CSV file. */
-export function TableExportButton() {
-  const params = useParams<{ tableId?: string }>()
-  const tableId = params?.tableId
+/** Downloads a table as a CSV file from `GET /tables/{table_id}/csv`. */
+export function useTableCsvExport(tableId: string | undefined) {
   const workspaceId = useWorkspaceId()
   const [isExporting, setIsExporting] = useState(false)
 
-  async function handleExport() {
+  async function exportCsv() {
     if (!tableId) {
       return
     }
@@ -41,20 +36,5 @@ export function TableExportButton() {
     }
   }
 
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-7 bg-background"
-      disabled={!tableId || isExporting}
-      onClick={handleExport}
-    >
-      {isExporting ? (
-        <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <DownloadIcon className="mr-1 h-3.5 w-3.5" />
-      )}
-      Export
-    </Button>
-  )
+  return { exportCsv, isExporting }
 }
