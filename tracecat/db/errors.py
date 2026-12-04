@@ -35,7 +35,8 @@ _UNSTORABLE_INPUT_ERRORS = (
 )
 
 # The server or proxy dropped the connection, such as a PgDog pod going away.
-_CONNECTION_LOST_ERRORS = (
+# SQLAlchemy does not wrap these when they are raised while connecting.
+CONNECTION_LOST_ERRORS: tuple[type[Exception], ...] = (
     AdminShutdownError,
     ConnectionDoesNotExistError,
     ConnectionFailureError,
@@ -115,6 +116,6 @@ def is_connection_lost(error: BaseException) -> bool:
     """
     return any(
         (isinstance(item, DBAPIError) and item.connection_invalidated)
-        or isinstance(item, _CONNECTION_LOST_ERRORS)
+        or isinstance(item, CONNECTION_LOST_ERRORS)
         for item in _exception_chain(error)
     )

@@ -175,7 +175,11 @@ from tracecat.db.engine import (
     get_async_session_bypass_rls_context_manager,
     verify_rls_enforceable_login,
 )
-from tracecat.db.errors import is_connection_lost, is_data_error
+from tracecat.db.errors import (
+    CONNECTION_LOST_ERRORS,
+    is_connection_lost,
+    is_data_error,
+)
 from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.db.rls import set_rls_context_from_role
 from tracecat.db.soft_delete import assert_soft_delete_listener_registered
@@ -497,7 +501,8 @@ def _install_scim_exception_handlers(app: FastAPI) -> None:
         )
 
     app.add_exception_handler(Exception, _unexpected)
-    app.add_exception_handler(DBAPIError, _database)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, _database)
     app.add_exception_handler(TracecatAuthorizationError, _authorization)
     app.add_exception_handler(ScopeDeniedError, _scope_denied)
     app.add_exception_handler(
@@ -1047,7 +1052,8 @@ def create_app(**kwargs) -> FastAPI:
         AuthPoolExhaustedError,
         auth_pool_exhausted_exception_handler,
     )
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(TableRowError, table_row_exception_handler)
     app.add_exception_handler(FormError, form_error_handler)

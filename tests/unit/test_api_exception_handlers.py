@@ -41,6 +41,7 @@ from tracecat.api.common import (
     temporal_rpc_exception_handler,
     tracecat_exception_handler,
 )
+from tracecat.db.errors import CONNECTION_LOST_ERRORS
 from tracecat.exceptions import (
     ScopeDeniedError,
     TracecatAuthorizationError,
@@ -66,7 +67,8 @@ def _build_app(exc: Exception, path: str = "/boom") -> FastAPI:
     own handler must win over the generic authorization handler.
     """
     app = FastAPI()
-    app.add_exception_handler(DBAPIError, database_exception_handler)
+    for db_exc_type in (DBAPIError, *CONNECTION_LOST_ERRORS):
+        app.add_exception_handler(db_exc_type, database_exception_handler)
     app.add_exception_handler(TracecatException, tracecat_exception_handler)
     app.add_exception_handler(
         TracecatQueryTimeoutError,
@@ -290,6 +292,12 @@ def test_refused_approver_gets_the_reason_in_a_403() -> None:
     }
 
 
+def test_raw_connection_lost_errors_are_handled_in_both_api_apps() -> None:
+    for app in (create_api_app(), create_action_gateway_app()):
+        for exc_type in CONNECTION_LOST_ERRORS:
+            assert exc_type in app.exception_handlers
+
+
 def test_temporal_rpc_handler_is_registered_in_both_api_apps() -> None:
     for app in (create_api_app(), create_action_gateway_app()):
         assert app.exception_handlers[RPCError] is temporal_rpc_exception_handler
@@ -412,6 +420,12 @@ def _translated(orig: Exception) -> Exception:
             ),
             id="connection-invalidated",
         ),
+        pytest.param(
+            ConnectionDoesNotExistError(
+                "connection was closed in the middle of operation"
+            ),
+            id="unwrapped-while-connecting",
+        ),
     ],
 )
 def test_lost_database_connection_returns_coded_503(exc: Exception) -> None:
@@ -442,10 +456,24 @@ def test_other_database_errors_are_unchanged(
     assert "db_connection_lost" not in response.text
 
 
-def test_scim_lost_database_connection_uses_scim_envelope() -> None:
-    exc = DBAPIError(
-        "SELECT private", {}, ConnectionDoesNotExistError("connection was closed")
-    )
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                ConnectionDoesNotExistError("connection was closed"),
+            ),
+            id="wrapped",
+        ),
+        pytest.param(
+            ConnectionDoesNotExistError("connection was closed"),
+            id="unwrapped-while-connecting",
+        ),
+    ],
+)
+def test_scim_lost_database_connection_uses_scim_envelope(exc: Exception) -> None:
     app = _build_app(exc, "/scim/v2/Users")
     _install_scim_exception_handlers(app)
     with TestClient(app, raise_server_exceptions=False) as client:
