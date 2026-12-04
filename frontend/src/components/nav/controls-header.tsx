@@ -2547,6 +2547,7 @@ function AgentPresetBreadcrumb({
 }
 
 const CASE_SETTINGS_PAGE_TITLES: Record<string, string | undefined> = {
+  "/cases/case-types": "Case types",
   "/cases/custom-fields": "Custom fields",
   "/cases/dropdowns": "Dropdowns",
   "/cases/closure-requirements": "Closure requirements",
