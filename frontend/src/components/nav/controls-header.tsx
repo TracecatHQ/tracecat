@@ -102,6 +102,7 @@ import { SkillFolderCreateDialog } from "@/components/skills/skills-dashboard"
 import { SkillsDetailActions } from "@/components/skills/skills-detail-actions"
 import { TableSelectionActionsBar } from "@/components/tables/ag-grid-bulk-actions"
 import { CreateTableDialog } from "@/components/tables/table-create-dialog"
+import { TableExportButton } from "@/components/tables/table-export-button"
 import {
   normalizeTableFolderPath,
   TableFolderCreateDialog,
@@ -2481,6 +2482,7 @@ function TableDetailsActions({ tableId }: { tableId: string }) {
         resources={["table"]}
       />
       <TableSelectionActionsBar />
+      <TableExportButton />
       <TableInsertButton />
     </>
   )

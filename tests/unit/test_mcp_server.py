@@ -7434,13 +7434,10 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}],
-                has_more=False,
-                next_cursor=None,
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     async def _upload_file(
         content: bytes, key: str, bucket: str, content_type: str | None = None
@@ -7511,11 +7508,10 @@ async def test_export_csv_rejects_stdio_transport(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}], has_more=False, next_cursor=None
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     monkeypatch.setattr(
         TablesService,

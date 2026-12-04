@@ -1150,6 +1150,8 @@ import type {
   TablesDeleteTableResponse,
   TablesGetRowData,
   TablesGetRowResponse,
+  TablesGetTableCsvData,
+  TablesGetTableCsvResponse,
   TablesGetTableData,
   TablesGetTableResponse,
   TablesGetTableSearchData,
@@ -16856,6 +16858,35 @@ export const tablesDeleteTable = (
   return __request(OpenAPI, {
     method: "DELETE",
     url: "/workspaces/{workspace_id}/tables/{table_id}",
+    path: {
+      table_id: data.tableId,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Table Csv
+ * Download all rows of a table as a CSV file.
+ *
+ * Rows are ordered oldest first. System columns (`id`, `created_at`,
+ * `updated_at`) are omitted so the file can be imported back with
+ * `POST /tables/import` or `POST /tables/{table_id}/import`.
+ * @param data The data for the request.
+ * @param data.tableId
+ * @param data.workspaceId
+ * @returns unknown Table rows as CSV
+ * @throws ApiError
+ */
+export const tablesGetTableCsv = (
+  data: TablesGetTableCsvData
+): CancelablePromise<TablesGetTableCsvResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/tables/{table_id}/csv",
     path: {
       table_id: data.tableId,
       workspace_id: data.workspaceId,

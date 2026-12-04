@@ -22266,6 +22266,13 @@ export type TablesDeleteTableData = {
 
 export type TablesDeleteTableResponse = void
 
+export type TablesGetTableCsvData = {
+  tableId: string
+  workspaceId: string
+}
+
+export type TablesGetTableCsvResponse = unknown
+
 export type TablesMoveTableData = {
   requestBody: TableMoveToFolder
   tableId: string
@@ -32304,6 +32311,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/tables/{table_id}/csv": {
+    get: {
+      req: TablesGetTableCsvData
+      res: {
+        /**
+         * Table rows as CSV
+         */
+        200: unknown
         /**
          * Validation Error
          */
