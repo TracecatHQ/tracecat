@@ -53,7 +53,13 @@ export function CasePanelContent({
         />
       )
     case "comments":
-      return <CommentSection caseId={caseId} workspaceId={workspaceId} />
+      return (
+        <CommentSection
+          key={caseId}
+          caseId={caseId}
+          workspaceId={workspaceId}
+        />
+      )
     case "tasks":
       return (
         <CaseTasksPanel

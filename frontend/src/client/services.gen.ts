@@ -1224,6 +1224,8 @@ import type {
   TriggersGetCaseTriggerResponse,
   TriggersGetEventSourceData,
   TriggersGetEventSourceResponse,
+  TriggersGetManagedSnsSettingsData,
+  TriggersGetManagedSnsSettingsResponse,
   TriggersGetTriggerData,
   TriggersGetTriggerResponse,
   TriggersGetTriggerRunOriginData,
@@ -17992,7 +17994,31 @@ export const triggersCreateEventSource = (
     body: data.requestBody,
     mediaType: "application/json",
     errors: {
+      400: "See detail.code",
       409: "See detail.code",
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Managed Sns Settings
+ * Whether managed SNS sources (`aws_sns_managed`) can be created, and where.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ManagedSnsSettingsRead Successful Response
+ * @throws ApiError
+ */
+export const triggersGetManagedSnsSettings = (
+  data: TriggersGetManagedSnsSettingsData
+): CancelablePromise<TriggersGetManagedSnsSettingsResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/event-sources/managed-sns",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
       422: "Validation Error",
     },
   })

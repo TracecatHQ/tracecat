@@ -12,14 +12,14 @@ from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
-from tracecat.agent.channels import service as channel_service_module
-from tracecat.agent.channels.schemas import (
+from tracecat.agent.channels.legacy import service as channel_service_module
+from tracecat.agent.channels.legacy.schemas import (
     AgentChannelTokenCreate,
     AgentChannelTokenUpdate,
     ChannelType,
     SlackChannelTokenConfig,
 )
-from tracecat.agent.channels.service import (
+from tracecat.agent.channels.legacy.service import (
     ENCRYPTED_CONFIG_VALUE_PREFIX,
     PENDING_SLACK_BOT_TOKEN,
     REDACTED_SLACK_SECRET,
@@ -498,7 +498,9 @@ def _b64url_decode(value: str) -> bytes:
 
 def test_create_and_parse_slack_oauth_state_v2(monkeypatch: pytest.MonkeyPatch) -> None:
     _set_signing_secret(monkeypatch)
-    monkeypatch.setattr("tracecat.agent.channels.service.time.time", lambda: 1_000_000)
+    monkeypatch.setattr(
+        "tracecat.agent.channels.legacy.service.time.time", lambda: 1_000_000
+    )
 
     token_id = uuid.uuid4()
     workspace_id = uuid.uuid4()
@@ -523,7 +525,9 @@ def test_parse_slack_oauth_state_v2_rejects_tampering(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_signing_secret(monkeypatch)
-    monkeypatch.setattr("tracecat.agent.channels.service.time.time", lambda: 1_000_000)
+    monkeypatch.setattr(
+        "tracecat.agent.channels.legacy.service.time.time", lambda: 1_000_000
+    )
 
     state = AgentChannelService.create_slack_oauth_state(
         token_id=uuid.uuid4(),
@@ -543,14 +547,16 @@ def test_parse_slack_oauth_state_v2_rejects_expired_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _set_signing_secret(monkeypatch)
-    monkeypatch.setattr("tracecat.agent.channels.service.time.time", lambda: 1_000_000)
+    monkeypatch.setattr(
+        "tracecat.agent.channels.legacy.service.time.time", lambda: 1_000_000
+    )
     state = AgentChannelService.create_slack_oauth_state(
         token_id=uuid.uuid4(),
         workspace_id=uuid.uuid4(),
         return_url="https://app.example.com/workspaces/abc/agents/def",
     )
     monkeypatch.setattr(
-        "tracecat.agent.channels.service.time.time",
+        "tracecat.agent.channels.legacy.service.time.time",
         lambda: 1_000_000 + SLACK_OAUTH_STATE_TTL_SECONDS + 1,
     )
 
@@ -563,7 +569,9 @@ def test_parse_slack_oauth_state_accepts_legacy_signed_state(
 ) -> None:
     signing_secret = "test-signing-secret"
     monkeypatch.setattr(config, "TRACECAT__SIGNING_SECRET", signing_secret)
-    monkeypatch.setattr("tracecat.agent.channels.service.time.time", lambda: 1_000_000)
+    monkeypatch.setattr(
+        "tracecat.agent.channels.legacy.service.time.time", lambda: 1_000_000
+    )
 
     token_id = uuid.uuid4()
     workspace_id = uuid.uuid4()

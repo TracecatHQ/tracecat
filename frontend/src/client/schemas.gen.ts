@@ -8646,6 +8646,103 @@ export const $AwsSecretsManagerStoreUpdate = {
     "Client-supplied fields when updating an AWS Secrets Manager store.",
 } as const
 
+export const $AwsSnsManagedSourceConfig = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "aws_sns_managed",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+      description:
+        "S3 bucket allowed to publish to the managed topic. Accepts a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.",
+      examples: ["my-bucket"],
+    },
+    aws_account_id: {
+      type: "string",
+      pattern: "^[0-9]{12}$",
+      title: "Aws Account Id",
+      description: "12-digit AWS account ID that owns the S3 bucket.",
+      examples: ["123456789012"],
+    },
+    region: {
+      type: "string",
+      pattern: "^[a-z]{2}(?:-[a-z]+)+-[0-9]$",
+      title: "Region",
+      description: "AWS region of the S3 bucket and managed SNS topic.",
+      examples: ["us-east-1"],
+    },
+  },
+  type: "object",
+  required: ["kind", "bucket", "aws_account_id", "region"],
+  title: "AwsSnsManagedSourceConfig",
+  description: `Events pushed by a platform-owned SNS topic provisioned for one S3 bucket.
+
+The platform creates a standard SNS topic in \`\`region\`\` whose policy allows
+only \`\`bucket\`\` in \`\`aws_account_id\`\` to publish. \`\`topic_arn\`\` is read-only
+output returned in \`\`AwsSnsManagedSourceConfigRead\`\` once provisioned and is
+never accepted from callers.`,
+} as const
+
+export const $AwsSnsManagedSourceConfigRead = {
+  properties: {
+    kind: {
+      type: "string",
+      const: "aws_sns_managed",
+      title: "Kind",
+    },
+    bucket: {
+      type: "string",
+      title: "Bucket",
+      description:
+        "S3 bucket allowed to publish to the managed topic. Accepts a bucket name or ARN (`arn:aws:s3:::my-bucket`), saved as the name.",
+      examples: ["my-bucket"],
+    },
+    aws_account_id: {
+      type: "string",
+      pattern: "^[0-9]{12}$",
+      title: "Aws Account Id",
+      description: "12-digit AWS account ID that owns the S3 bucket.",
+      examples: ["123456789012"],
+    },
+    region: {
+      type: "string",
+      pattern: "^[a-z]{2}(?:-[a-z]+)+-[0-9]$",
+      title: "Region",
+      description: "AWS region of the S3 bucket and managed SNS topic.",
+      examples: ["us-east-1"],
+    },
+    topic_arn: {
+      anyOf: [
+        {
+          type: "string",
+          pattern:
+            "^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-[0-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$",
+          description:
+            "ARN of the customer's SNS topic. The source accepts no other.",
+          examples: ["arn:aws:sns:us-east-1:123456789012:bucket-events"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Topic Arn",
+      description:
+        "ARN of the platform-owned SNS topic once provisioned. Read-only; null while provisioning has not yet created the topic.",
+      examples: [
+        "arn:aws:sns:us-east-1:987654321098:tracecat-ingest-0123456789abcdef",
+      ],
+    },
+  },
+  type: "object",
+  required: ["kind", "bucket", "aws_account_id", "region"],
+  title: "AwsSnsManagedSourceConfigRead",
+  description:
+    "Read view of a managed SNS source, including its provisioned topic ARN.",
+} as const
+
 export const $AwsSnsSourceConfig = {
   properties: {
     kind: {
@@ -8656,7 +8753,7 @@ export const $AwsSnsSourceConfig = {
     topic_arn: {
       type: "string",
       pattern:
-        "^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-\\d:\\d{12}:[A-Za-z0-9_-]{1,256}$",
+        "^arn:aws(-cn|-us-gov)?:sns:[a-z]{2}(-[a-z]+)+-[0-9]:[0-9]{12}:[A-Za-z0-9_-]{1,256}$",
       title: "Topic Arn",
       description:
         "ARN of the customer's SNS topic. The source accepts no other.",
@@ -10429,6 +10526,23 @@ export const $CaseCommentRead = {
   type: "object",
   required: ["id", "created_at", "updated_at", "content"],
   title: "CaseCommentRead",
+} as const
+
+export const $CaseCommentTab = {
+  type: "string",
+  enum: [
+    "description",
+    "tasks",
+    "attachments",
+    "sub-cases",
+    "rows",
+    "payload",
+    "activity",
+  ],
+  title: "CaseCommentTab",
+  description: `Case detail tab that also shows the case comments below its content.
+
+The Comments tab always shows them, so it is not listed.`,
 } as const
 
 export const $CaseCommentThreadRead = {
@@ -23032,12 +23146,16 @@ export const $EventSourceCreate = {
         {
           $ref: "#/components/schemas/AwsSnsSourceConfig",
         },
+        {
+          $ref: "#/components/schemas/AwsSnsManagedSourceConfig",
+        },
       ],
       title: "Config",
       discriminator: {
         propertyName: "kind",
         mapping: {
           aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+          aws_sns_managed: "#/components/schemas/AwsSnsManagedSourceConfig",
         },
       },
     },
@@ -23053,7 +23171,7 @@ export const $EventSourceCreate = {
 
 export const $EventSourceKind = {
   type: "string",
-  enum: ["aws_sns"],
+  enum: ["aws_sns", "aws_sns_managed"],
   title: "EventSourceKind",
   description: "How a source's events arrive and are verified.",
 } as const
@@ -23077,12 +23195,16 @@ export const $EventSourceRead = {
         {
           $ref: "#/components/schemas/AwsSnsSourceConfig",
         },
+        {
+          $ref: "#/components/schemas/AwsSnsManagedSourceConfigRead",
+        },
       ],
       title: "Config",
       discriminator: {
         propertyName: "kind",
         mapping: {
           aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+          aws_sns_managed: "#/components/schemas/AwsSnsManagedSourceConfigRead",
         },
       },
     },
@@ -23186,11 +23308,15 @@ export const $EventSourceUpdate = {
             {
               $ref: "#/components/schemas/AwsSnsSourceConfig",
             },
+            {
+              $ref: "#/components/schemas/AwsSnsManagedSourceConfig",
+            },
           ],
           discriminator: {
             propertyName: "kind",
             mapping: {
               aws_sns: "#/components/schemas/AwsSnsSourceConfig",
+              aws_sns_managed: "#/components/schemas/AwsSnsManagedSourceConfig",
             },
           },
         },
@@ -30761,6 +30887,31 @@ export const $ManagedRolloutStatus = {
   description: "Lifecycle of one rollout record for one target workspace.",
 } as const
 
+export const $ManagedSnsSettingsRead = {
+  properties: {
+    enabled: {
+      type: "boolean",
+      title: "Enabled",
+      description: "Whether `aws_sns_managed` sources can be created here.",
+    },
+    allowed_regions: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Allowed Regions",
+      description:
+        "AWS regions a managed source's bucket may be in. Empty when none are enabled.",
+      examples: [["us-east-1"]],
+    },
+  },
+  type: "object",
+  required: ["enabled", "allowed_regions"],
+  title: "ManagedSnsSettingsRead",
+  description:
+    "Whether this deployment can create managed SNS sources, and where.",
+} as const
+
 export const $ManagedSourceRead = {
   properties: {
     workspace_id: {
@@ -35302,6 +35453,13 @@ export const $PullResult = {
       },
       type: "array",
       title: "Skipped Managed",
+    },
+    warnings: {
+      items: {
+        $ref: "#/components/schemas/PullDiagnostic",
+      },
+      type: "array",
+      title: "Warnings",
     },
     catalog_mapping_requirements: {
       anyOf: [
@@ -44930,6 +45088,7 @@ export const $SyncResourceType = {
     "secret_metadata",
     "response_action",
     "case_type",
+    "trigger",
   ],
   title: "SyncResourceType",
   description: `Kind of workspace resource that can be synced to and from Git.
@@ -56555,6 +56714,20 @@ export const $WorkspaceSettingsRead = {
         },
       ],
     },
+    case_comment_tabs: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/CaseCommentTab",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Comment Tabs",
+    },
     effective_allowed_attachment_extensions: {
       items: {
         type: "string",
@@ -56703,6 +56876,22 @@ export const $WorkspaceSettingsUpdate = {
       ],
       description:
         "Case list layout members see until they pick their own: 'minimal' (grouped by status) or 'columns' (a flat table with column headers). Defaults to 'minimal'.",
+    },
+    case_comment_tabs: {
+      anyOf: [
+        {
+          items: {
+            $ref: "#/components/schemas/CaseCommentTab",
+          },
+          type: "array",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Case Comment Tabs",
+      description:
+        "Case detail tabs that also show the case comments below their content. The Comments tab always shows them. Defaults to none.",
     },
   },
   type: "object",

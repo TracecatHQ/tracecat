@@ -197,6 +197,22 @@ class CaseListLayout(StrEnum):
     """One flat table with a header for each column."""
 
 
+class CaseCommentTab(StrEnum):
+    """Case detail tab that also shows the case comments below its content.
+
+    The Comments tab always shows them, so it is not listed.
+    """
+
+    DESCRIPTION = "description"
+    TASKS = "tasks"
+    ATTACHMENTS = "attachments"
+    SUB_CASES = "sub-cases"
+    ROWS = "rows"
+    """The Tables tab."""
+    PAYLOAD = "payload"
+    ACTIVITY = "activity"
+
+
 class CaseViewVisibility(StrEnum):
     """Who can see a saved case view."""
 

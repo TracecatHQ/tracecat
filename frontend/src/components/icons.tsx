@@ -565,6 +565,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     }),
     "tools.servicenow": createIconRenderer(ServiceNowIcon),
     "tools.workday": createIconRenderer(WorkdayIcon),
+    "tools.deel": createIconRenderer(DeelIcon),
     "tools.slack": createIconRenderer(SlackIcon),
     "tools.slack_blocks": createIconRenderer(SlackIcon),
     "tools.jira": createIconRenderer(JiraIcon),
@@ -631,6 +632,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     // New brand marks
     "tools.confluence": createIconRenderer(ConfluenceIcon),
     "tools.cribl": createIconRenderer(CriblIcon),
+    "tools.sysdig": createIconRenderer(SysdigIcon),
     "tools.databricks": createIconRenderer(DatabricksIcon),
     "tools.databricks_sdk": createIconRenderer(DatabricksIcon),
     "tools.google_maps": createIconRenderer(GoogleMapsIcon),
@@ -652,6 +654,7 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
     "tools.incident_io": createCatalogIconRenderer("incident_io_mcp"),
     "tools.iru": createCatalogIconRenderer("iru_mcp"),
     "tools.jamf": createCatalogIconRenderer("jamf_mcp"),
+    "tools.opencti": createCatalogIconRenderer("opencti_mcp"),
     "tools.panther": createCatalogIconRenderer("panther_mcp"),
     "tools.rootly": createCatalogIconRenderer("rootly_mcp"),
     "tools.sentinel_one": createCatalogIconRenderer("sentinelone_mcp"),
@@ -1000,6 +1003,11 @@ export const providerIcons: Record<
       <WorkdayIcon {...rest} />
     </div>
   ),
+  deel: ({ className, ...rest }) => (
+    <div className={className}>
+      <DeelIcon {...rest} />
+    </div>
+  ),
   databricks: ({ className, ...rest }) => (
     <div className={className}>
       <DatabricksIcon {...rest} />
@@ -1026,6 +1034,11 @@ export const providerIcons: Record<
   cribl: ({ className, ...rest }) => (
     <div className={className}>
       <CriblIcon {...rest} />
+    </div>
+  ),
+  sysdig: ({ className, ...rest }) => (
+    <div className={className}>
+      <SysdigIcon {...rest} />
     </div>
   ),
   proofpoint_threat_protection: ({ className, ...rest }) => (
@@ -1173,6 +1186,11 @@ export const secretIcons: Record<
       <WorkdayIcon {...rest} />
     </div>
   ),
+  deel: ({ className, ...rest }) => (
+    <div className={className}>
+      <DeelIcon {...rest} />
+    </div>
+  ),
   github: ({ className, ...rest }) => (
     <div className={className}>
       <GitHubIcon {...rest} />
@@ -1226,6 +1244,7 @@ export const secretIcons: Record<
   incident_io: createCatalogIconRenderer("incident_io_mcp"),
   incident_io_alert_source: createCatalogIconRenderer("incident_io_mcp"),
   jamf: createCatalogIconRenderer("jamf_mcp"),
+  opencti: createCatalogIconRenderer("opencti_mcp"),
   iru: createCatalogIconRenderer("iru_mcp"),
   datadog: ({ className, ...rest }) => (
     <div className={className}>
@@ -3087,6 +3106,25 @@ export function CriblIcon({ className, ...rest }: IconProps) {
   )
 }
 
+export function SysdigIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      role="img"
+      viewBox="0 0 64 64"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      {...rest}
+    >
+      <title>Sysdig</title>
+      <image
+        width="64"
+        height="64"
+        href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAMAAACdt4HsAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAABYlBMVEW994u89oq++Iy++Yyj1Xi17YW++Iu48Yej1XeLtWYfKRdZdEG374a69IlpiU0dJhWAqF6LtmYaIhMAAAAFBgNadkJqi04JDAcTGQ6BqF+KtGVpik29+Iuw5oEyQSS/+YyTwWwSFw2HsGMYHxFdekQGBwSIsmS48Idee0W27oW79Im/+oyDrGFzllS89YrA+o13m1cNEQpxlFN3nFgMEAlylVMBAQAFBwSDq2ANEgpVbz4AAQC79YpKYDa27oam2noLDwh1mVbA+40EBQNffEU/Ui4SGA2HsWNwklIJCwZrjE+684k9TywZIRKOumgPFAt0mFW58ohCVzGk1ngbIxN5n1l1mla064RMZDgQFQx6n1lSazwDBAIRFwx9o1x2m1d+pV279Yl4nViy6INSajyw54I0RCaQvGqXxW8lMBttj1ELDgi99ouYxm9ukFGXxm8tOyFtjlCKtWat4n+o3Hz////msphxAAAAAWJLR0R1qGqY+wAAAAlwSFlzAAALEwAACxMBAJqcGAAAAAd0SU1FB+oMAxMoGhIRmlIAAAGkSURBVFjD7ZbnU8IwGIffgICrIESpA60TJ6LiFrfiFlFRceNGcPv/nyktmH6wNOZO/ND32g+/XJ4nTS6XBsAss/5hIbCQl85WTS7MQ4nNjqjsKEUMBjJeWXlFZd6AQHC6quyGDYR3e3B1Tc5AeK+Ia+uMG6DegzFlcDSIJBs3+BqbMKYMUnNLNhs3oNY2jcHW3sFkIGvgpw3I19llGv7agNTn94buHj5Db1+gn8sQHBgcQjyGYAgPj/AYgqFRPcNYQYMsoAzjE1rD5FQhQ1ZADGHFEJ7GqmGGJGSddWHVoDcFUnPzyq5YCCgAXlwS5AZhWc2RFasxwaoKrK2H5YaNTTVvbVv0BNEddQqxXaW/6BXkKUh7+0r2uH/4AEUQjef29IFI8/bDo29eZxETxzk+HtXyJ6eFeHkjnZ1z8BC8iHDxIPkvuXjyI0F8POIcP28x+SLyAMkrmge4vmHjfbd3Gl66TzDxxPCQoniA2GOaic+A9JSieATJ5zQDnzW8vDqFfH9ieEu9s1w1M+D7iFH9ybn2CUxX1QxoD30EDJdEs8wqYn0B9kR0moJsKkIAAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTItMDNUMTk6MzY6MDArMDA6MDDIEEjvAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTEyLTAzVDE5OjM2OjAwKzAwOjAwuU3wUwAAAABJRU5ErkJggg=="
+      />
+    </svg>
+  )
+}
+
 export function ProofpointIcon({ className, ...rest }: IconProps) {
   return (
     <svg
@@ -3367,6 +3405,40 @@ export function DatabricksIcon({ className, ...rest }: IconProps) {
       <polygon
         fill="#FF3621"
         points="0 29.44 0 32.84 52.13 62.25 98.69 35.96 98.7 46.58 52.13 73.04 2.62 44.91 0 46.37 0 66.72 52.13 96.06 98.69 69.86 98.7 80.4 52.13 106.86 2.62 78.73 0 80.19 0 83.64 52.13 112.97 104.26 83.64 104.26 63.27 101.63 61.82 52.13 89.95 5.56 63.49 5.56 53 52.13 79.17 104.26 49.83 104.26 29.76 101.63 28.3 52.13 56.44 7.95 31.33 52.13 6.38 88.52 26.94 91.7 25.15 91.7 22.35 52.13 0 0 29.44"
+      />
+    </svg>
+  )
+}
+
+/** Deel wordmark; the official mark is monochrome with a white variant for dark mode. */
+export function DeelIcon({ className, ...rest }: IconProps) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 78 27"
+      fill="none"
+      className={className}
+      {...rest}
+    >
+      <path
+        d="M32.9309 26.3952C30.9274 26.3952 29.1412 26.009 27.5722 25.2366C26.0032 24.4642 24.7601 23.3417 23.8428 21.8693C22.9497 20.3727 22.5031 18.5986 22.5031 16.5468C22.5031 14.3985 22.9376 12.5036 23.8066 10.8622C24.6756 9.22083 25.8825 7.95357 27.4274 7.06045C28.9963 6.1432 30.7946 5.68457 32.8223 5.68457C34.9223 5.68457 36.6844 6.1432 38.1086 7.06045C39.5327 7.95357 40.5948 9.24497 41.2948 10.9347C42.019 12.6243 42.369 14.6278 42.3448 16.9451H24.4945V13.5778H39.5568L37.4206 15.1709C37.4206 13.9881 37.2516 12.9502 36.9137 12.0571C36.5999 11.164 36.093 10.4519 35.393 9.92084C34.7171 9.3898 33.8602 9.12428 32.8223 9.12428C31.7602 9.12428 30.8308 9.41394 30.0343 9.99326C29.2377 10.5726 28.6222 11.4174 28.1877 12.5278C27.7532 13.6381 27.536 14.9416 27.536 16.4382C27.536 17.7658 27.7653 18.9124 28.2239 19.8779C28.7067 20.8434 29.3584 21.5796 30.1791 22.0865C31.024 22.5693 31.9533 22.8107 32.9671 22.8107C34.3671 22.8107 35.5258 22.4366 36.443 21.6883C37.3844 20.9158 38.0723 19.9503 38.5068 18.7917L42.5983 21.2538C41.4396 22.9917 40.0275 24.2831 38.362 25.128C36.7206 25.9728 34.9102 26.3952 32.9309 26.3952Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M54.2042 26.3952C52.2007 26.3952 50.4145 26.009 48.8455 25.2366C47.2765 24.4642 46.0334 23.3417 45.1161 21.8693C44.223 20.3727 43.7764 18.5986 43.7764 16.5468C43.7764 14.3985 44.2109 12.5036 45.0799 10.8622C45.9489 9.22083 47.1558 7.95357 48.7006 7.06045C50.2696 6.1432 52.0679 5.68457 54.0956 5.68457C56.1956 5.68457 57.9577 6.1432 59.3818 7.06045C60.806 7.95357 61.8681 9.24497 62.5681 10.9347C63.2922 12.6243 63.6423 14.6278 63.6181 16.9451H45.7678V13.5778H60.8301L58.6939 15.1709C58.6939 13.9881 58.5249 12.9502 58.187 12.0571C57.8732 11.164 57.3663 10.4519 56.6663 9.92084C55.9904 9.3898 55.1335 9.12428 54.0956 9.12428C53.0335 9.12428 52.1041 9.41394 51.3076 9.99326C50.511 10.5726 49.8955 11.4174 49.461 12.5278C49.0265 13.6381 48.8093 14.9416 48.8093 16.4382C48.8093 17.7658 49.0386 18.9124 49.4972 19.8779C49.98 20.8434 50.6317 21.5796 51.4524 22.0865C52.2972 22.5693 53.2266 22.8107 54.2404 22.8107C55.6404 22.8107 56.799 22.4366 57.7163 21.6883C58.6577 20.9158 59.3456 19.9503 59.7801 18.7917L63.8716 21.2538C62.7129 22.9917 61.3008 24.2831 59.6353 25.128C57.9939 25.9728 56.1835 26.3952 54.2042 26.3952Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M65.2308 0H70.0826V21.1814C70.0826 22.8952 70.167 24.4642 70.336 25.8883H65.2308V0Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M0 16.0536C0 8.88282 4.57742 5.69628 9.59667 5.69628C14.1776 5.69628 16.1093 8.60687 16.1093 8.60687V0.00960845H21.0708V21.1967C21.0708 22.9359 21.1306 24.5052 21.252 25.9046H16.1109V23.5265C16.1109 23.5265 14.1423 26.411 9.59829 26.411C4.75405 26.411 0 23.6312 0 16.0536ZM10.8639 22.604C14.3778 22.604 16.6497 19.9295 16.6497 16.0536C16.6497 12.0422 14.3762 9.5032 10.8639 9.5032C7.35158 9.5032 5.16209 11.9168 5.16209 16.0536C5.16209 20.1904 7.4438 22.604 10.8639 22.604Z"
+        className="fill-[#1B1B1B] dark:fill-white"
+      />
+      <path
+        d="M73.2188 21.2539H77.9981V25.8885H73.2188V21.2539Z"
+        className="fill-[#1B1B1B] dark:fill-white"
       />
     </svg>
   )

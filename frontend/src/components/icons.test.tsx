@@ -222,6 +222,24 @@ describe("Cribl registry icon mappings", () => {
   })
 })
 
+describe("Sysdig registry icon mappings", () => {
+  it.each(["tools.sysdig", "tools.sysdig.list_events"])(
+    "renders the Sysdig mark for %s",
+    (key) => {
+      expect(svgTitle(getIcon(key))).toBe("Sysdig")
+    }
+  )
+
+  it("renders the Sysdig mark for the sysdig provider", () => {
+    const Icon = providerIcons.sysdig
+    expect(svgTitle(<Icon />)).toBe("Sysdig")
+  })
+
+  it("registers the Sysdig MCP catalog icon", () => {
+    expect(providerIcons.sysdig_mcp).toBeDefined()
+  })
+})
+
 describe("Proofpoint registry icon mappings", () => {
   it.each([
     "tools.proofpoint_tap",
@@ -267,6 +285,19 @@ describe("Socket MCP catalog icon", () => {
   it("resolves the Socket catalog slug to its icon", () => {
     expect(providerIcons.socket_mcp).toBeDefined()
     expect(getMcpProviderIconId("socket-mcp")).toBe("socket_mcp")
+  })
+})
+
+describe("Deel icons", () => {
+  it("resolves the Deel catalog slug to its icon", () => {
+    expect(providerIcons.deel_mcp).toBeDefined()
+    expect(getMcpProviderIconId("deel-mcp")).toBe("deel_mcp")
+  })
+
+  it("registers the Deel mark for actions and secrets", () => {
+    const { container } = render(getIcon("tools.deel.list_people"))
+    expect(container.innerHTML).toContain("fill-[#1B1B1B]")
+    expect(secretIcons.deel).toBeDefined()
   })
 })
 
@@ -386,6 +417,14 @@ describe("icon source identities", () => {
     expect(getIconSource("tools.crowdstrike")).not.toBe(
       getIconSource("tools.splunk")
     )
+  })
+
+  it("reuses the OpenCTI catalog mark for actions and secrets", () => {
+    const catalogIcon = getIconSource("tools.opencti")
+    expect(catalogIcon).toBe(getIconSource("tools.opencti.list_indicators"))
+    expect(catalogIcon).not.toBe(getIconSource("tools"))
+    expect(providerIcons.opencti_mcp).toBeDefined()
+    expect(secretIcons.opencti).toBeDefined()
   })
 
   it("reuses the incident.io catalog mark for actions and secrets", () => {

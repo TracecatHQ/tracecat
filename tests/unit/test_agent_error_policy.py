@@ -19,7 +19,6 @@ from tracecat_ee.agent.workflows.durable import (
     _executor_activity_classification,
 )
 
-from tracecat.agent.channels.sinks.session import SessionEventSink
 from tracecat.agent.common.exceptions import (
     AgentPreparationError,
     AgentSandboxProcessExitError,
@@ -57,6 +56,7 @@ from tracecat.agent.executor.loopback import (
     LoopbackInput,
     LoopbackResult,
 )
+from tracecat.agent.stream.sinks import SessionEventSink
 from tracecat.runtime.errors import (
     RetryDisposition,
     RuntimeErrorClassification,

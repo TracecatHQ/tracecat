@@ -13,7 +13,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
-from tracecat.agent.channels.service import ENCRYPTED_CONFIG_VALUE_PREFIX
+from tracecat.agent.channels.legacy.service import ENCRYPTED_CONFIG_VALUE_PREFIX
 from tracecat.config import DBEncryptionAlgorithm
 from tracecat.db.models import (
     AgentChannelToken,

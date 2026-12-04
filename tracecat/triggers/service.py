@@ -29,10 +29,12 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute
 
+from tracecat import config
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.db.errors import is_foreign_key_violation, is_unique_violation
+from tracecat.db.locks import lock_trigger_config
 from tracecat.db.models import (
     AgentPreset,
     EventOutbox,
@@ -65,7 +67,6 @@ from tracecat.triggers.handlers.base import (
 from tracecat.triggers.handlers.base import (
     get_trigger_row as _get_trigger_row,
 )
-from tracecat.triggers.handlers.base import lock_trigger_config
 from tracecat.triggers.handlers.base import (
     not_found as _not_found,
 )
@@ -75,12 +76,16 @@ from tracecat.triggers.handlers.webhook import (
 )
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
+    AwsSnsManagedSourceConfig,
+    AwsSnsManagedSourceConfigRead,
     AwsSnsSourceConfig,
     EventSourceConfig,
+    EventSourceConfigRead,
     EventSourceCreate,
     EventSourceRead,
     EventSourceUpdate,
     LockedTriggerCount,
+    ManagedSnsSettingsRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
@@ -108,6 +113,10 @@ _FK_OBJECT_STORAGE_SOURCE = (
     "fk_object_storage_trigger_source_id_workspace_id_event_source"
 )
 
+# Kinds whose writes can join a caller's transaction (``commit=False``):
+# their handlers write only rows, and their binding hooks do nothing.
+_CALLER_COMMIT_KINDS = frozenset({TriggerKind.OBJECT_STORAGE, TriggerKind.TABLE})
+
 # Derived from the registered handlers so each kind owns its fixed-target
 # message in ``handlers/<kind>.py``, while binding-hook tests can override
 # this mapping on the service module.
@@ -121,19 +130,46 @@ _FIXED_TARGET_BY_KIND: dict[TriggerKind, str] = {
 # ----- Per-kind mapping between API configs and stored columns -----
 
 
-def _source_config(source: EventSource) -> EventSourceConfig:
+def _source_config(source: EventSource) -> EventSourceConfigRead:
     match EventSourceKind(source.kind):
         case EventSourceKind.AWS_SNS:
             return AwsSnsSourceConfig.model_validate(
                 {**source.config, "kind": source.kind}
             )
+        case EventSourceKind.AWS_SNS_MANAGED:
+            return AwsSnsManagedSourceConfigRead.model_validate(
+                {**source.config, "kind": source.kind}
+            )
 
 
-def _source_identity(config: EventSourceConfig) -> tuple[str, ...]:
+def _source_identity(
+    source_config: EventSourceConfig | EventSourceConfigRead,
+) -> tuple[str, ...]:
     """What identifies where a source's events come from."""
-    match config:
-        case AwsSnsSourceConfig(topic_arn=topic_arn):
-            return (topic_arn,)
+    if isinstance(source_config, AwsSnsSourceConfig):
+        return (source_config.topic_arn,)
+    return (
+        source_config.bucket,
+        source_config.aws_account_id,
+        source_config.region,
+    )
+
+
+def _source_input_equal(
+    new_config: EventSourceConfig, current: EventSourceConfigRead
+) -> bool:
+    """Whether ``new_config`` matches the mutable input fields of ``current``."""
+    match (new_config, current):
+        case (AwsSnsSourceConfig(), AwsSnsSourceConfig()):
+            return new_config == current
+        case (AwsSnsManagedSourceConfig(), AwsSnsManagedSourceConfigRead()):
+            return (
+                new_config.bucket == current.bucket
+                and new_config.aws_account_id == current.aws_account_id
+                and new_config.region == current.region
+            )
+        case _:
+            return False
 
 
 def _initial_provisioning_status(kind: EventSourceKind) -> ProvisioningStatus:
@@ -141,6 +177,8 @@ def _initial_provisioning_status(kind: EventSourceKind) -> ProvisioningStatus:
     match kind:
         case EventSourceKind.AWS_SNS:
             return ProvisioningStatus.READY
+        case EventSourceKind.AWS_SNS_MANAGED:
+            return ProvisioningStatus.PENDING
 
 
 def _requires_async_teardown(kind: EventSourceKind) -> bool:
@@ -154,6 +192,34 @@ def _requires_async_teardown(kind: EventSourceKind) -> bool:
     match kind:
         case EventSourceKind.AWS_SNS:
             return False
+        case EventSourceKind.AWS_SNS_MANAGED:
+            return True
+
+
+def _require_managed_sns_enabled() -> None:
+    if not config.TRACECAT__MANAGED_SNS_ENABLED:
+        raise TriggerError(
+            TriggerErrorCode.INVALID,
+            "Managed SNS event sources are not enabled on this deployment.",
+        )
+
+
+def _require_managed_sns_region_allowed(region: str) -> None:
+    allowed = config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS
+    if region in allowed:
+        return
+    if not allowed:
+        raise TriggerError(
+            TriggerErrorCode.INVALID,
+            f"Region {region!r} is not allowed for managed SNS event sources."
+            " No regions are enabled on this deployment.",
+        )
+    allowed_display = ", ".join(allowed)
+    raise TriggerError(
+        TriggerErrorCode.INVALID,
+        f"Region {region!r} is not allowed for managed SNS event sources."
+        f" Allowed regions: {allowed_display}.",
+    )
 
 
 def _bound_triggers_conflict(count: int) -> TriggerError:
@@ -170,6 +236,14 @@ def _stored_source_config(config: EventSourceConfig) -> dict[str, Any]:
     """The ``event_source.config`` JSON: unset optional fields are left out,
     so a source without a pin stores what it did before pins existed."""
     return config.model_dump(mode="json", exclude={"kind"}, exclude_none=True)
+
+
+def managed_sns_settings() -> ManagedSnsSettingsRead:
+    """Whether this deployment can create managed SNS sources, and where."""
+    return ManagedSnsSettingsRead(
+        enabled=config.TRACECAT__MANAGED_SNS_ENABLED,
+        allowed_regions=list(config.TRACECAT__MANAGED_SNS_ALLOWED_REGIONS),
+    )
 
 
 def read_event_source(source: EventSource, role: Role) -> EventSourceRead:
@@ -195,7 +269,7 @@ def read_event_source(source: EventSource, role: Role) -> EventSourceRead:
         subscription_ref=source.subscription_ref if can_manage else None,
         endpoint_url=(
             event_source_endpoint_url(kind, source.endpoint_token)
-            if can_manage
+            if can_manage and kind == EventSourceKind.AWS_SNS
             else None
         ),
         created_at=source.created_at,
@@ -233,20 +307,23 @@ class TriggersService(BaseWorkspaceService):
             has_previous=result.has_previous,
         )
 
-    async def get_event_source(self, source_id: uuid.UUID) -> EventSource:
+    async def get_event_source(
+        self, source_id: uuid.UUID, *, for_update: bool = False
+    ) -> EventSource:
         """Get a source of the workspace.
 
         Raises:
             TriggerError: ``not_found`` if the workspace has no such source.
         """
-        source = await self.session.scalar(
-            select(EventSource).where(
-                EventSource.workspace_id == self.workspace_id,
-                EventSource.id == source_id,
-                EventSource.deleted_at.is_(None),
-                EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
-            )
+        stmt = select(EventSource).where(
+            EventSource.workspace_id == self.workspace_id,
+            EventSource.id == source_id,
+            EventSource.deleted_at.is_(None),
+            EventSource.provisioning_status != ProvisioningStatus.DELETING.value,
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        source = await self.session.scalar(stmt)
         if source is None:
             raise _not_found("Event source")
         return source
@@ -256,9 +333,38 @@ class TriggersService(BaseWorkspaceService):
         """Create a source with a new endpoint token.
 
         Raises:
-            TriggerError: ``conflict`` if the workspace already has a source for
-                the same feed (for ``aws_sns``, the same topic).
+            TriggerError: ``invalid`` if managed SNS is disabled or the region
+                is not allowed; ``conflict`` if the workspace already has a
+                source for the same feed (for ``aws_sns``, the same topic) or
+                is at its managed SNS source cap.
         """
+        if isinstance(params.config, AwsSnsManagedSourceConfig):
+            _require_managed_sns_enabled()
+            _require_managed_sns_region_allowed(params.config.region)
+            # Serialize managed creates against each other and against
+            # delete_workspace so concurrent requests cannot race past the cap.
+            await self._lock_config()
+            managed_count = (
+                await self.session.scalar(
+                    with_deleted(
+                        select(func.count())
+                        .select_from(EventSource)
+                        .where(
+                            EventSource.workspace_id == self.workspace_id,
+                            EventSource.kind == EventSourceKind.AWS_SNS_MANAGED.value,
+                        )
+                    )
+                )
+                or 0
+            )
+            cap = config.TRACECAT__MANAGED_SNS_MAX_SOURCES_PER_WORKSPACE
+            if managed_count >= cap:
+                raise TriggerError(
+                    TriggerErrorCode.CONFLICT,
+                    f"This workspace has reached the limit of {cap} managed SNS"
+                    " event sources. Delete an unused source before creating"
+                    " another.",
+                )
         source = EventSource(
             workspace_id=self.workspace_id,
             kind=params.config.kind.value,
@@ -296,14 +402,16 @@ class TriggersService(BaseWorkspaceService):
                 kind, or ``conflict`` as for create.
         """
         await self._lock_config()
-        source = await self.get_event_source(source_id)
+        source = await self.get_event_source(source_id, for_update=True)
         current = _source_config(source)
         moves_feed = params.config is not None and _source_identity(
             params.config
         ) != _source_identity(current)
         # Clearing or changing a pin changes which events reach the online
         # triggers, as a new feed does, but the subscription stays.
-        changes_events = params.config is not None and params.config != current
+        changes_events = params.config is not None and not _source_input_equal(
+            params.config, current
+        )
         if _makes_live(source.status, params.status, changed=changes_events):
             await self._check_can_run_bound(
                 select(Trigger.id).where(
@@ -321,10 +429,33 @@ class TriggersService(BaseWorkspaceService):
                 raise TriggerError(
                     TriggerErrorCode.INVALID, "A source's kind cannot change"
                 )
-            if moves_feed:
-                source.subscription_status = SubscriptionStatus.PENDING.value
-                source.subscription_ref = None
-            source.config = _stored_source_config(params.config)
+            if isinstance(params.config, AwsSnsManagedSourceConfig) and isinstance(
+                current, AwsSnsManagedSourceConfigRead
+            ):
+                if params.config.region != current.region:
+                    raise TriggerError(
+                        TriggerErrorCode.INVALID,
+                        "A managed SNS source's region cannot change."
+                        " Create a new event source in the target region instead.",
+                    )
+                retrying_failed = (
+                    source.provisioning_status == ProvisioningStatus.FAILED.value
+                )
+                if changes_events or retrying_failed:
+                    _require_managed_sns_enabled()
+                    if current.topic_arn is None:
+                        _require_managed_sns_region_allowed(params.config.region)
+                    source.provisioning_status = ProvisioningStatus.PENDING.value
+                    source.provisioning_error = None
+                stored = _stored_source_config(params.config)
+                if current.topic_arn is not None:
+                    stored["topic_arn"] = current.topic_arn
+                source.config = stored
+            else:
+                if moves_feed:
+                    source.subscription_status = SubscriptionStatus.PENDING.value
+                    source.subscription_ref = None
+                source.config = _stored_source_config(params.config)
         await self._commit_source()
         await self.session.refresh(source)
         return source
@@ -539,10 +670,14 @@ class TriggersService(BaseWorkspaceService):
         return item
 
     @audit_log(resource_type="trigger", action="create")
-    async def create_trigger(self, params: TriggerCreate) -> Trigger:
+    async def create_trigger(
+        self, params: TriggerCreate, *, commit: bool = True
+    ) -> Trigger:
         """Create a trigger and its kind's settings in one transaction.
 
         Delegates kind-specific creation to ``get_handler(params.config.kind)``.
+        With ``commit=False`` (``object_storage`` and ``table`` only) it flushes
+        and leaves the commit, or the rollback, to the caller.
 
         Raises:
             EntitlementRequired: If the plan lacks the kind's feature.
@@ -559,19 +694,22 @@ class TriggersService(BaseWorkspaceService):
         # Checked up front: the routes answer with the read view, and a write
         # that commits and then fails to read back would look like a failure.
         kind = params.config.kind
+        _check_caller_commit(kind, commit)
         await self._check_kind_readable(kind)
-        return await get_handler(kind).create(self._handler_context(), params)
+        return await get_handler(kind).create(
+            self._handler_context(commit=commit), params
+        )
 
     @audit_log(resource_type="trigger", action="update", resource_id_attr="trigger_id")
     async def update_trigger(
-        self, trigger_id: uuid.UUID, params: TriggerUpdate
+        self, trigger_id: uuid.UUID, params: TriggerUpdate, *, commit: bool = True
     ) -> Trigger:
         """Rename a trigger, replace its config, or take it online or offline.
 
         Turning a trigger online, or changing which events an online trigger
         matches, needs the right to run its online bindings' targets, as
         making a binding live does. Kind-specific persistence is delegated to
-        ``get_handler(kind)``.
+        ``get_handler(kind)``. ``commit=False`` works as in ``create_trigger``.
 
         Raises:
             EntitlementRequired: If the plan lacks the kind's feature.
@@ -585,6 +723,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         trigger = await self._get_trigger_row(trigger_id)
         kind = TriggerKind(trigger.kind)
+        _check_caller_commit(kind, commit)
         await self._check_kind_readable(kind)
         if params.config is not None and params.config.kind != trigger.kind:
             raise TriggerError(
@@ -596,10 +735,11 @@ class TriggersService(BaseWorkspaceService):
             await self._check_can_run_bound([trigger.id])
         try:
             return await get_handler(kind).update(
-                self._handler_context(), trigger, params
+                self._handler_context(commit=commit), trigger, params
             )
         except BaseException:
-            await self.session.rollback()
+            if commit:
+                await self.session.rollback()
             raise
 
     @audit_log(resource_type="trigger", action="delete", resource_id_attr="trigger_id")
@@ -638,9 +778,15 @@ class TriggersService(BaseWorkspaceService):
 
     @audit_log(resource_type="trigger_binding", action="create")
     async def create_binding(
-        self, trigger_id: uuid.UUID, params: TriggerBindingCreate
+        self,
+        trigger_id: uuid.UUID,
+        params: TriggerBindingCreate,
+        *,
+        commit: bool = True,
     ) -> TriggerBinding:
         """Bind a trigger to a workflow or agent preset of this workspace.
+
+        ``commit=False`` works as in ``create_trigger``.
 
         Raises:
             EntitlementRequired: If the plan lacks the trigger kind's feature.
@@ -655,6 +801,7 @@ class TriggersService(BaseWorkspaceService):
         _check_can_run(self.role, params.target.type)
         await self._lock_config()
         trigger = await self._get_trigger_row(trigger_id)
+        _check_caller_commit(TriggerKind(trigger.kind), commit)
         await self._check_bindings_editable(trigger, makes_live=True)
         _check_can_receive(self.role, TriggerKind(trigger.kind))
         binding = TriggerBinding(
@@ -676,7 +823,8 @@ class TriggersService(BaseWorkspaceService):
         try:
             await self.session.flush()
         except IntegrityError as e:
-            await self.session.rollback()
+            if commit:
+                await self.session.rollback()
             if is_unique_violation(e, _UQ_BINDING_WORKFLOW, _UQ_BINDING_AGENT):
                 raise TriggerError(
                     TriggerErrorCode.CONFLICT,
@@ -684,7 +832,7 @@ class TriggersService(BaseWorkspaceService):
                 ) from e
             raise
         await self._commit_targets_change(
-            trigger, binding, BindingChange.CREATED, makes_live=True
+            trigger, binding, BindingChange.CREATED, makes_live=True, commit=commit
         )
         await self.session.refresh(binding)
         return binding
@@ -697,8 +845,12 @@ class TriggersService(BaseWorkspaceService):
         trigger_id: uuid.UUID,
         binding_id: uuid.UUID,
         params: TriggerBindingUpdate,
+        *,
+        commit: bool = True,
     ) -> TriggerBinding:
         """Take a binding online or offline, or change an agent's instruction.
+
+        ``commit=False`` works as in ``create_trigger``.
 
         Taking a binding offline needs only ``trigger:update``. Turning it on
         or changing what the agent is told needs the right to run the target
@@ -715,6 +867,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
         trigger = await self._get_trigger_row(trigger_id)
+        _check_caller_commit(TriggerKind(trigger.kind), commit)
         makes_live = (
             params.status == TriggerStatus.ONLINE or params.instruction is not None
         )
@@ -733,7 +886,11 @@ class TriggersService(BaseWorkspaceService):
                 )
             binding.instruction = params.instruction
         await self._commit_targets_change(
-            trigger, binding, BindingChange.UPDATED, makes_live=makes_live
+            trigger,
+            binding,
+            BindingChange.UPDATED,
+            makes_live=makes_live,
+            commit=commit,
         )
         await self.session.refresh(binding)
         return binding
@@ -742,9 +899,11 @@ class TriggersService(BaseWorkspaceService):
         resource_type="trigger_binding", action="delete", resource_id_attr="binding_id"
     )
     async def delete_binding(
-        self, trigger_id: uuid.UUID, binding_id: uuid.UUID
+        self, trigger_id: uuid.UUID, binding_id: uuid.UUID, *, commit: bool = True
     ) -> None:
         """Delete one binding of a trigger.
+
+        ``commit=False`` works as in ``create_trigger``.
 
         Raises:
             EntitlementRequired: If the plan lacks the trigger kind's feature.
@@ -755,6 +914,7 @@ class TriggersService(BaseWorkspaceService):
         await self._lock_config()
         binding = await self._get_binding_row(trigger_id, binding_id)
         trigger = await self._get_trigger_row(trigger_id)
+        _check_caller_commit(TriggerKind(trigger.kind), commit)
         await self._check_bindings_editable(trigger, binding=binding, makes_live=False)
         deleted = await self.session.scalar(
             delete(TriggerBinding)
@@ -768,7 +928,7 @@ class TriggersService(BaseWorkspaceService):
         if deleted is None:
             raise _not_found("Binding")
         await self._commit_targets_change(
-            trigger, binding, BindingChange.DELETED, makes_live=False
+            trigger, binding, BindingChange.DELETED, makes_live=False, commit=commit
         )
 
     async def read_binding(self, binding: TriggerBinding) -> TriggerBindingRead:
@@ -791,10 +951,12 @@ class TriggersService(BaseWorkspaceService):
         change: BindingChange,
         *,
         makes_live: bool,
+        commit: bool = True,
     ) -> None:
         """Run the targets changed hooks on a written binding, then commit.
 
-        A hook that raises refuses the change: it is rolled back.
+        A hook that raises refuses the change: it is rolled back. With
+        ``commit=False`` the caller commits or rolls back.
         """
         try:
             await self.session.flush()
@@ -810,9 +972,11 @@ class TriggersService(BaseWorkspaceService):
                     makes_live=makes_live,
                 ),
             )
-            await self.session.commit()
+            if commit:
+                await self.session.commit()
         except BaseException:
-            await self.session.rollback()
+            if commit:
+                await self.session.rollback()
             raise
 
     async def _targets_changed(self, trigger: Trigger, change: TargetsChange) -> None:
@@ -905,9 +1069,12 @@ class TriggersService(BaseWorkspaceService):
 
     # ----- Helpers -----
 
-    def _handler_context(self) -> HandlerContext:
+    def _handler_context(self, *, commit: bool = True) -> HandlerContext:
         return HandlerContext(
-            session=self.session, role=self.role, workspace_id=self.workspace_id
+            session=self.session,
+            role=self.role,
+            workspace_id=self.workspace_id,
+            commit=commit,
         )
 
     async def _can_read(self, kind: TriggerKind) -> bool:
@@ -1125,6 +1292,16 @@ def _source_filter(source_id: uuid.UUID) -> ColumnElement[bool]:
     if len(clauses) == 1:
         return clauses[0]
     return or_(*clauses)
+
+
+def _check_caller_commit(kind: TriggerKind, commit: bool) -> None:
+    """Refuse ``commit=False`` for kinds whose writes reach outside the database.
+
+    A schedule's writes change its Temporal schedule, so they cannot wait on a
+    caller's commit.
+    """
+    if not commit and kind not in _CALLER_COMMIT_KINDS:
+        raise ValueError(f"{kind.value!r} triggers always commit their own writes")
 
 
 def _makes_live(

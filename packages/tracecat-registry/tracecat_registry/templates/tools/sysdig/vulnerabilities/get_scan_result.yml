@@ -1,0 +1,29 @@
+type: action
+definition:
+  title: Get scan result
+  description: Retrieve a full scan result produced by any scanner that matches a given ID. Calls GET /secure/vulnerability/v1/results/{resultId}.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: get_scan_result
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    resultId:
+      type: str
+      description: The ID of a single scan result.
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/secure/vulnerability/v1/results/${{ FN.url_encode(inputs.resultId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

@@ -1,0 +1,95 @@
+type: action
+definition:
+  title: List observables
+  description: List STIX cyber observables (IPs, domains, hashes, URLs and more).
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_stix_cyber_observable.py
+  namespace: tools.opencti
+  name: list_stix_cyber_observables
+  expects:
+    first:
+      type: int | None
+      description: Number of results to return. OpenCTI caps a page at 5000.
+      default: null
+    after:
+      type: str | None
+      description: Cursor from `pageInfo.endCursor` of the previous page.
+      default: null
+    search:
+      type: str | None
+      description: Keyword search.
+      default: null
+    filters:
+      type: dict[str, Any] | None
+      description: 'OpenCTI FilterGroup: `{mode, filters: [{key, values, operator, mode}], filterGroups}`.
+        See https://docs.opencti.io/latest/reference/filters/.'
+      default: null
+    orderBy:
+      type: str | None
+      description: Field to sort by.
+      default: null
+    orderMode:
+      type: str | None
+      description: 'Sort direction: asc or desc.'
+      default: null
+    types:
+      type: list[str] | None
+      description: Observable types to return (e.g. IPv4-Addr, Domain-Name, Url, StixFile, Email-Addr).
+      default: null
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        query StixCyberObservables($first: Int, $after: ID, $search: String, $filters: FilterGroup, $orderBy: StixCyberObservablesOrdering, $orderMode: OrderingMode, $types: [String]) {
+          stixCyberObservables(first: $first, after: $after, search: $search, filters: $filters, orderBy: $orderBy, orderMode: $orderMode, types: $types) {
+            edges {
+              node {
+                id standard_id entity_type parent_types created_at updated_at observable_value x_opencti_score x_opencti_description createdBy {
+                  id
+                  name
+                  entity_type
+                }
+                objectMarking {
+                  id
+                  definition
+                }
+                objectLabel {
+                  id
+                  value
+                }
+                indicators {
+                  edges {
+                    node {
+                      id
+                      pattern
+                      pattern_type
+                    }
+                  }
+                }
+              }
+            }
+            pageInfo {
+              startCursor
+              endCursor
+              hasNextPage
+              hasPreviousPage
+              globalCount
+            }
+          }
+        }
+      operation_name: StixCyberObservables
+      variables:
+        first: ${{ inputs.first }}
+        after: ${{ inputs.after }}
+        search: ${{ inputs.search }}
+        filters: ${{ inputs.filters }}
+        orderBy: ${{ inputs.orderBy }}
+        orderMode: ${{ inputs.orderMode }}
+        types: ${{ inputs.types }}
+  returns: ${{ steps.call_graphql.result }}

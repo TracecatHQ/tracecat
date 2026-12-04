@@ -267,7 +267,9 @@ def aws(cert_pem: bytes) -> Iterator[respx.MockRouter]:
 def confirm_calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     calls: list[tuple[str, str]] = []
 
-    async def _confirm(*, topic: SnsTopic, token: str) -> str:
+    async def _confirm(
+        *, topic: SnsTopic, token: str, authenticated: bool = False
+    ) -> str:
         calls.append((topic.arn, token))
         return SUBSCRIPTION_ARN
 
@@ -370,15 +372,21 @@ async def test_valid_notification_queues_one_row(
 
 
 @pytest.mark.parametrize(
-    ("configured_account", "expected_account"),
+    ("kind", "configured_account", "expected_account"),
     [
-        ("999988887777", "999988887777"),
-        ("  999988887777  ", "999988887777"),
-        ("", "123456789012"),
-        ("   ", "123456789012"),
-        (None, "123456789012"),
+        (EventSourceKind.AWS_SNS_MANAGED, "999988887777", "999988887777"),
+        (EventSourceKind.AWS_SNS_MANAGED, "  999988887777  ", "999988887777"),
+        # Bring-your-own aws_sns must ignore config['aws_account_id'] so a
+        # customer-owned topic cannot claim another AWS account.
+        (EventSourceKind.AWS_SNS, "999988887777", "123456789012"),
+        (EventSourceKind.AWS_SNS, None, "123456789012"),
     ],
-    ids=["configured", "configured-trimmed", "empty", "blank", "none"],
+    ids=[
+        "managed-configured",
+        "managed-configured-trimmed",
+        "byo-ignores-configured-account",
+        "byo-default",
+    ],
 )
 async def test_notification_account_prefers_source_config_over_topic_account(
     client: httpx.AsyncClient,
@@ -386,15 +394,20 @@ async def test_notification_account_prefers_source_config_over_topic_account(
     source: EventSource,
     sign: SignFn,
     aws: respx.MockRouter,
+    kind: EventSourceKind,
     configured_account: str | None,
     expected_account: str,
 ) -> None:
     """Platform-owned topics store the customer's AWS account ID in
-    config['aws_account_id']; bring-your-own sources omit it and fall back to
-    the topic ARN's account."""
+    config['aws_account_id']; bring-your-own sources always use the topic
+    ARN's account."""
     config_data: dict[str, Any] = {"topic_arn": TOPIC}
+    if kind is EventSourceKind.AWS_SNS_MANAGED:
+        config_data["bucket"] = "synthetic-bucket"
+        config_data["region"] = "us-east-1"
     if configured_account is not None:
         config_data["aws_account_id"] = configured_account
+    source.kind = kind.value
     source.config = config_data
     await session.commit()
 
@@ -409,14 +422,131 @@ async def test_notification_account_prefers_source_config_over_topic_account(
 
 
 @pytest.mark.parametrize(
+    "configured_account",
+    ["", "   ", None],
+    ids=["managed-empty", "managed-blank", "managed-none"],
+)
+async def test_managed_notification_fails_closed_without_aws_account_id(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    configured_account: str | None,
+) -> None:
+    """Managed sources without aws_account_id fail closed instead of emitting the platform account."""
+    config_data: dict[str, Any] = {
+        "topic_arn": TOPIC,
+        "bucket": "synthetic-bucket",
+        "region": "us-east-1",
+    }
+    if configured_account is not None:
+        config_data["aws_account_id"] = configured_account
+    source.kind = EventSourceKind.AWS_SNS_MANAGED.value
+    source.config = config_data
+    await session.commit()
+
+    response = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+
+    assert response.status_code == 409
+    assert _code(response) == "source_offline"
+    assert await _outbox(session, source) == []
+
+
+async def test_managed_source_ingest_confirms_signed_and_verifies_topic_and_offline(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Managed SNS sources confirm via signed ConfirmSubscription with
+    AuthenticateOnUnsubscribe=true, reject messages from other topics or before
+    topic_arn is provisioned, and drop notifications with 409 while offline."""
+    confirm_calls: list[dict[str, Any]] = []
+
+    async def _fake_confirm(
+        *, topic: SnsTopic, token: str, authenticated: bool = False
+    ) -> str:
+        confirm_calls.append(
+            {"topic": topic.arn, "token": token, "authenticated": authenticated}
+        )
+        return SUBSCRIPTION_ARN
+
+    monkeypatch.setattr(sns_service, "confirm_subscription", _fake_confirm)
+
+    source.kind = EventSourceKind.AWS_SNS_MANAGED.value
+    source.provisioning_status = ProvisioningStatus.PENDING.value
+    source.status = TriggerStatus.OFFLINE.value
+    source.config = {
+        "bucket": "synthetic-bucket",
+        "aws_account_id": "999988887777",
+        "region": "us-east-1",
+    }
+    await session.commit()
+
+    # Before topic_arn is provisioned, any delivery is refused with topic_mismatch.
+    before_topic = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+    assert before_topic.status_code == 403
+    assert _code(before_topic) == "topic_mismatch"
+
+    # Once topic_arn is persisted, SubscriptionConfirmation runs signed even while
+    # pending/offline.
+    source.config = {**source.config, "topic_arn": TOPIC}
+    await session.commit()
+    confirm_res = await _post(
+        client,
+        source,
+        sign("SubscriptionConfirmation", "You have chosen to subscribe"),
+    )
+    assert confirm_res.status_code == 200, confirm_res.text
+    assert confirm_res.json()["confirmed"] is True
+    assert confirm_calls == [
+        {"topic": TOPIC, "token": "synthetic-token", "authenticated": True}
+    ]
+    await session.refresh(source)
+    assert source.subscription_status == SubscriptionStatus.CONFIRMED.value
+    assert source.subscription_ref == SUBSCRIPTION_ARN
+
+    # Ready but offline -> 409 (dropped, no DLQ).
+    source.provisioning_status = ProvisioningStatus.READY.value
+    await session.commit()
+    offline_res = await _post(
+        client, source, sign("Notification", _s3_message(_s3_record()))
+    )
+    assert offline_res.status_code == 409
+    assert _code(offline_res) == "source_offline"
+    assert await _outbox(session, source) == []
+
+    # Wrong topic -> 403.
+    source.status = TriggerStatus.ONLINE.value
+    await session.commit()
+    wrong_topic = await _post(
+        client,
+        source,
+        sign("Notification", _s3_message(_s3_record()), topic=OTHER_TOPIC),
+    )
+    assert wrong_topic.status_code == 403
+    assert _code(wrong_topic) == "topic_mismatch"
+
+
+@pytest.mark.parametrize(
     ("provisioning_status", "deleted", "expected_http", "expected_code"),
     [
-        (ProvisioningStatus.PENDING, False, 409, "source_offline"),
-        (ProvisioningStatus.FAILED, False, 409, "source_offline"),
+        # Online source with an existing topic_arn in PENDING or FAILED (e.g.
+        # policy re-apply after an edit) returns retryable 503 so SNS retries
+        # instead of dropping events with a final 4xx.
+        (ProvisioningStatus.PENDING, False, 503, "unavailable"),
+        (ProvisioningStatus.FAILED, False, 503, "unavailable"),
         (ProvisioningStatus.DELETING, False, 404, "source_not_found"),
         (ProvisioningStatus.READY, True, 404, "source_not_found"),
     ],
-    ids=["pending", "failed", "deleting", "soft-deleted"],
+    ids=["pending-with-topic", "failed-with-topic", "deleting", "soft-deleted"],
 )
 async def test_notification_refused_for_unready_or_deleting_source(
     client: httpx.AsyncClient,
@@ -441,6 +571,37 @@ async def test_notification_refused_for_unready_or_deleting_source(
     assert response.status_code == expected_http
     assert _code(response) == expected_code
     assert await _outbox(session, source) == []
+
+
+@pytest.mark.parametrize(
+    "provisioning_status", [ProvisioningStatus.PENDING, ProvisioningStatus.FAILED]
+)
+async def test_unready_source_checks_topic_and_signature_before_its_state(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    source: EventSource,
+    sign: SignFn,
+    aws: respx.MockRouter,
+    provisioning_status: ProvisioningStatus,
+) -> None:
+    """The retryable 503 for an unready source comes only after the topic and
+    signature checks pass, so an unverified caller learns nothing from it."""
+    source.provisioning_status = provisioning_status.value
+    await session.commit()
+
+    wrong_topic = await _post(
+        client,
+        source,
+        sign("Notification", _s3_message(_s3_record()), topic=OTHER_TOPIC),
+    )
+    tampered = sign("Notification", _s3_message(_s3_record("a.csv")))
+    tampered["Message"] = _s3_message(_s3_record("tampered.csv"))
+    bad_signature = await _post(client, source, tampered)
+
+    assert wrong_topic.status_code == 403
+    assert _code(wrong_topic) == "topic_mismatch"
+    assert bad_signature.status_code == 403
+    assert _code(bad_signature) == "signature_invalid"
 
 
 async def test_notification_with_subject_verifies(
@@ -1420,7 +1581,9 @@ async def test_confirmation_rejected_by_sns(
     aws: respx.MockRouter,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def _reject(*, topic: SnsTopic, token: str) -> str:
+    async def _reject(
+        *, topic: SnsTopic, token: str, authenticated: bool = False
+    ) -> str:
         raise IngestError(IngestErrorCode.CONFIRMATION_REJECTED, "no")
 
     monkeypatch.setattr(sns_service, "confirm_subscription", _reject)

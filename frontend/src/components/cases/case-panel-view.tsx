@@ -14,6 +14,7 @@ import type {
   CaseVerdict,
 } from "@/client"
 import { CaseClosureDialog } from "@/components/cases/case-closure-dialog"
+import { CommentSection } from "@/components/cases/case-comments-section"
 import {
   CaseDescriptionOutline,
   useCaseDescriptionOutline,
@@ -39,6 +40,7 @@ import {
   casePanelPanelId,
   casePanelTabId,
   DEFAULT_CASE_PANEL,
+  panelShowsComments,
   parseCasePanelKey,
 } from "@/components/cases/case-panels"
 import { CaseParentBreadcrumb } from "@/components/cases/case-sub-cases"
@@ -61,7 +63,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
-import { useWorkspaceMembers } from "@/hooks/use-workspace"
+import { useWorkspaceDetails, useWorkspaceMembers } from "@/hooks/use-workspace"
 import {
   isCustomFieldValueEmpty,
   orderCustomFieldsForDisplay,
@@ -128,6 +130,7 @@ export function CasePanelView({
 }: CasePanelViewProps) {
   const workspaceId = useWorkspaceId()
   const { members } = useWorkspaceMembers(workspaceId)
+  const { workspace } = useWorkspaceDetails()
   const router = useRouter()
   const searchParams = useSearchParams()
   const { hasEntitlement } = useEntitlements()
@@ -205,6 +208,9 @@ export function CasePanelView({
     embedded ? null : descriptionEditor
   )
   const isSessionsPanel = activePanel === "agent-sessions"
+  const showInlineComments =
+    activePanel !== "comments" &&
+    panelShowsComments(activePanel, workspace?.settings?.case_comment_tabs)
   const showDockedDetails = !embedded && canDock && !isSessionsPanel
   const showInlineDetails = !embedded && !canDock
   const showOutline =
@@ -748,6 +754,21 @@ export function CasePanelView({
                         embedded ? undefined : setDescriptionEditor
                       }
                     />
+                    {showInlineComments && (
+                      <section
+                        aria-label="Comments"
+                        className="mt-12 space-y-4 border-t pt-8"
+                      >
+                        <h3 className="text-sm font-medium text-muted-foreground">
+                          Comments
+                        </h3>
+                        <CommentSection
+                          key={caseId}
+                          caseId={caseId}
+                          workspaceId={workspaceId}
+                        />
+                      </section>
+                    )}
                   </div>
                 )}
               </div>

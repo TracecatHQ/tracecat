@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.service import RPCError, RPCStatusCode
 
 from tracecat.auth.types import Role
+from tracecat.db import locks as db_locks
 from tracecat.db.locks import derive_lock_key_from_parts
 from tracecat.db.models import (
     AgentPreset,
@@ -47,7 +48,6 @@ from tracecat.triggers.enums import (
     TriggerTargetType,
 )
 from tracecat.triggers.exceptions import TriggerError
-from tracecat.triggers.handlers import base as handlers_base
 from tracecat.triggers.handlers import schedule as schedule_handler
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
@@ -1004,13 +1004,13 @@ async def test_a_schedule_sync_takes_the_trigger_config_lock_first(
 ) -> None:
     """Binding writes take it first too, so a sync can't deadlock with one."""
     keys: list[int] = []
-    real_lock = handlers_base.pg_advisory_xact_lock
+    real_lock = db_locks.pg_advisory_xact_lock
 
     async def _recording(session: AsyncSession, key: int) -> None:
         keys.append(key)
         await real_lock(session, key)
 
-    monkeypatch.setattr(handlers_base, "pg_advisory_xact_lock", _recording)
+    monkeypatch.setattr(db_locks, "pg_advisory_xact_lock", _recording)
     importer = WorkflowImportService(session, role=svc_role)
 
     await importer.import_workflows([], sync_schedules=False)

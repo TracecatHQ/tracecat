@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from typing import cast as typing_cast
 
-from cachetools import LRUCache
-from pydantic import ValidationError
+from cachetools import LRUCache, TTLCache
+from pydantic import TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails, to_jsonable_python
 from sqlalchemy import (
     Boolean,
@@ -62,6 +62,7 @@ from tracecat.registry.actions.schemas import (
     RegistryActionInterface,
     RegistryActionOptions,
     RegistryActionRead,
+    RegistryActionReadMinimal,
     RegistryActionType,
     RegistryActionUpdate,
     RegistryActionValidationErrorInfo,
@@ -117,6 +118,77 @@ _org_manifests: LRUCache[tuple[uuid.UUID, uuid.UUID], _CachedOrgManifest] = LRUC
     maxsize=ORG_MANIFEST_CACHE_MAX_JSON_BYTES,
     getsizeof=lambda entry: entry.json_size,
 )
+
+# Serialized minimal action lists, shared across requests in this process. The
+# key holds everything the list depends on: the organization, the origin and
+# current version of every repository it reads, the enabled entitlements
+# (custom registry access included) and the locked flag. A sync, origin change
+# or entitlement change therefore misses once the registry state below expires.
+# The builtin registry's list is about 1 MB.
+ACTION_LIST_CACHE_MAX_BYTES = 32 * 1024 * 1024
+_MINIMAL_ACTIONS_ADAPTER = TypeAdapter(list[RegistryActionReadMinimal])
+
+
+@dataclass(frozen=True, slots=True)
+class _ActionListCacheKey:
+    organization_id: uuid.UUID
+    repositories: tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]
+    entitlements: frozenset[str]
+    custom_registry_enabled: bool
+    include_locked: bool
+
+
+_action_lists: LRUCache[_ActionListCacheKey, bytes] = LRUCache(
+    maxsize=ACTION_LIST_CACHE_MAX_BYTES,
+    getsizeof=len,
+)
+
+# The registry state an action list key is built from, per organization. A
+# list cache hit reuses it for a few seconds instead of reading it again, so a
+# registry sync or entitlement change reaches the list within this TTL on each
+# API process. Fills always read the state fresh.
+REGISTRY_STATE_CACHE_TTL_SECONDS = 5
+REGISTRY_STATE_CACHE_MAX_ORGS = 4096
+
+
+@dataclass(frozen=True, slots=True)
+class _RegistryState:
+    read_started_at: float
+    """The cache timer when the reads began; the TTL counts from here."""
+    repositories: tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]
+    entitlements: frozenset[str]
+    custom_registry_enabled: bool
+
+
+_registry_states: TTLCache[uuid.UUID, _RegistryState] = TTLCache(
+    maxsize=REGISTRY_STATE_CACHE_MAX_ORGS,
+    ttl=REGISTRY_STATE_CACHE_TTL_SECONDS,
+)
+
+
+class _ActionListFill:
+    """Serializes the fills for one key; dropped once no caller uses it."""
+
+    __slots__ = ("lock", "users")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.users = 0
+
+
+# Concurrent misses for one key wait for the first to fill it.
+_action_list_fills: dict[_ActionListCacheKey, _ActionListFill] = {}
+
+
+def _serialize_minimal_actions_json(
+    index_entries: list[tuple[IndexEntry, str]],
+) -> bytes:
+    """Build minimal action read models and serialize them to JSON bytes."""
+    models = [
+        RegistryActionReadMinimal.from_index(entry, origin)
+        for entry, origin in index_entries
+    ]
+    return _MINIMAL_ACTIONS_ADAPTER.dump_json(models)
 
 
 # NamedTuple types for UNION ALL query results.
@@ -304,6 +376,92 @@ class RegistryActionsService(BaseOrgService):
                 continue
             filtered.append((entry, origin))
         return filtered
+
+    async def list_minimal_actions_json(self, *, include_locked: bool = False) -> bytes:
+        """Return the browse list of actions as JSON, cached per registry state.
+
+        A hit within the registry state TTL reads nothing from the database.
+        Otherwise it reads the repository versions and entitlements instead of
+        the full index and about 1 MB of serialization.
+        """
+        # The TTL counts from when the reads began, not from when the state was
+        # stored, so a slow read can never extend how long its state is used.
+        timer = _registry_states.timer
+        state = _registry_states.get(self.organization_id)
+        if (
+            state is not None
+            and timer() - state.read_started_at < REGISTRY_STATE_CACHE_TTL_SECONDS
+        ):
+            payload = _action_lists.get(self._action_list_key(state, include_locked))
+            if payload is not None:
+                return payload
+
+        # Read the state fresh, so a list is only cached under the state it is
+        # built from: the reads below also set the entitlements the fill uses.
+        state = _RegistryState(
+            read_started_at=timer(),
+            repositories=await self._current_repository_states(),
+            entitlements=frozenset(await self._get_enabled_entitlements()),
+            custom_registry_enabled=await self._is_custom_registry_enabled(),
+        )
+        # A slow read that began before a newer one must not replace it.
+        cached = _registry_states.get(self.organization_id)
+        if cached is None or cached.read_started_at <= state.read_started_at:
+            _registry_states[self.organization_id] = state
+        key = self._action_list_key(state, include_locked)
+        if (payload := _action_lists.get(key)) is not None:
+            return payload
+
+        fill = _action_list_fills.setdefault(key, _ActionListFill())
+        fill.users += 1
+        try:
+            async with fill.lock:
+                if (payload := _action_lists.get(key)) is not None:
+                    return payload
+                entries = await self.list_actions_from_index(
+                    include_locked=include_locked
+                )
+                payload = await asyncio.to_thread(
+                    _serialize_minimal_actions_json, entries
+                )
+                # LRUCache rejects an entry larger than its whole bound.
+                if len(payload) <= _action_lists.maxsize:
+                    _action_lists[key] = payload
+                return payload
+        finally:
+            fill.users -= 1
+            if fill.users == 0:
+                del _action_list_fills[key]
+
+    def _action_list_key(
+        self, state: _RegistryState, include_locked: bool
+    ) -> _ActionListCacheKey:
+        return _ActionListCacheKey(
+            organization_id=self.organization_id,
+            repositories=state.repositories,
+            entitlements=state.entitlements,
+            custom_registry_enabled=state.custom_registry_enabled,
+            include_locked=include_locked,
+        )
+
+    async def _current_repository_states(
+        self,
+    ) -> tuple[tuple[uuid.UUID, str, uuid.UUID | None], ...]:
+        """Return (ID, origin, current version ID) for every listed repository."""
+        org_statement = select(
+            RegistryRepository.id,
+            RegistryRepository.origin,
+            RegistryRepository.current_version_id,
+        ).where(RegistryRepository.organization_id == self.organization_id)
+        platform_statement = select(
+            PlatformRegistryRepository.id,
+            PlatformRegistryRepository.origin,
+            PlatformRegistryRepository.current_version_id,
+        )
+        result = await self.session.execute(
+            union_all(org_statement, platform_statement)
+        )
+        return tuple(sorted(result.tuples().all()))
 
     async def list_actions_from_index(
         self,

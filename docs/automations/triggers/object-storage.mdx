@@ -1,6 +1,6 @@
 ---
 title: "Object storage triggers"
-description: "Start Tracecat workflows and agents when files land in an S3 bucket: route S3 event notifications through your SNS topic to a Tracecat HTTPS endpoint."
+description: "Start Tracecat workflows and agents when files land in an S3 bucket: route S3 event notifications through an SNS topic, yours or one Tracecat manages, to Tracecat."
 icon: "lock"
 ---
 
@@ -8,15 +8,57 @@ icon: "lock"
 
 ## Overview
 
-Object storage triggers start a workflow or an agent when an object is created in an S3 bucket. S3 publishes each event to an SNS topic in your AWS account, and the topic delivers it to a Tracecat HTTPS endpoint. Tracecat stores one event per object, then starts the triggers bound to it.
+Object storage triggers start a workflow or an agent when an object is created in an S3 bucket. S3 publishes each event to an SNS topic, and the topic delivers it to a Tracecat HTTPS endpoint. The topic is either one Tracecat creates and owns, or your own in your AWS account. Tracecat stores one event per object, then starts the triggers bound to it.
 
 ```
-S3 bucket ──event notification──► your SNS topic ──HTTPS──► Tracecat endpoint
+S3 bucket ──event notification──► SNS topic (Tracecat's or yours) ──HTTPS──► Tracecat endpoint
 ```
 
 Tracecat never reads your bucket on ingest. The triggered workflow or agent fetches the object with your workspace's AWS credentials.
 
-## Set up the event source
+An event source uses one of two kinds of SNS topic:
+
+- Managed topic (`aws_sns_managed`): Tracecat creates and owns the topic, and your one step is the bucket's event notification. See [Managed SNS topic](#managed-sns-topic). It is available when your deployment turns it on.
+- Your own topic (`aws_sns`): you create the topic, its access policy, the subscription, the retry policy and a dead-letter queue. Use it on self-hosted deployments without managed topics, in AWS GovCloud or China, or to keep events Tracecat refuses.
+
+## Managed SNS topic
+
+Tracecat creates one standard SNS topic per event source, in your bucket's region. The topic's policy lets only your bucket, in the AWS account you name, publish to it, and Tracecat subscribes its HTTPS ingest endpoint to the topic.
+
+1. In the Triggers tab, create an object storage trigger with a new event source, and choose `Amazon S3 (Tracecat-managed SNS topic)`. Enter the bucket name or ARN, the 12-digit ID of the AWS account that owns the bucket, and the bucket's region. You can only pick the regions your deployment allows.
+2. Open the source from `Event sources`. While Tracecat creates the topic, the source shows `Provisioning pending`; once the topic exists, usually within a minute, the panel shows its ARN with a copy button.
+3. Ask the bucket's owner to add an event notification on the bucket for `s3:ObjectCreated:*` events, with the topic ARN as the destination. Tracecat can't make this change: only the bucket's owner can. In the S3 console, open the bucket, then Properties, Event notifications and Create event notification; choose All object create events and the SNS topic ARN. With the AWS CLI:
+
+   ```bash
+   aws s3api put-bucket-notification-configuration \
+     --bucket your-bucket \
+     --notification-configuration '{"TopicConfigurations":[{"TopicArn":"<topic ARN>","Events":["s3:ObjectCreated:*"]}]}'
+   ```
+
+   This command replaces the bucket's whole notification configuration. If the bucket already sends notifications, add the topic to them instead.
+
+The bucket and account ID can change later; the source shows `Provisioning pending` while Tracecat updates the topic policy, and the topic ARN stays the same. The region can't change: create another source for a bucket in another region. If provisioning fails, the panel shows the error; fix the bucket or account ID and save, or press `Retry`.
+
+Events sent while the source is offline are dropped: a managed topic has no dead-letter queue, so Tracecat ignores uploads until you turn the source online again. Turning a source online when it already has online workflow or agent triggers needs the `workflow:execute` or `agent:execute` scope for their targets. Deleting the source deletes its topic. A workspace holds up to 25 managed sources by default.
+
+Each event's `account` field is the AWS account ID you entered, because S3 messages carry no account ID. The topic policy only lets that account's bucket publish.
+
+Through the MCP server, `get_managed_sns_settings` lists the allowed regions, and `create_event_source` takes `{"kind": "aws_sns_managed", "bucket": ..., "aws_account_id": ..., "region": ...}`.
+
+### Operating managed topics
+
+Self-hosted operators turn managed topics on with `TRACECAT__MANAGED_SNS_ENABLED`, `TRACECAT__MANAGED_SNS_ALLOWED_REGIONS` and `TRACECAT__MANAGED_SNS_TOPIC_PREFIX`. See [Managed SNS topics (operator setup)](/self-hosting/environment-variables#managed-sns-topics-operator-setup) for the IAM policy.
+
+Drain managed sources before you set `TRACECAT__MANAGED_SNS_ENABLED=false` or change `TRACECAT__MANAGED_SNS_TOPIC_PREFIX`. The background worker only deletes topics while the feature is on and only under the current prefix, so a source deleted after the change keeps its topic.
+
+1. Delete every managed event source in every workspace.
+2. Watch the background worker logs until teardown finishes.
+3. In PostgreSQL, check that the `event_source` table holds no `aws_sns_managed` rows. The API hides rows in the `deleting` state.
+4. Apply the new setting.
+
+To recover from a change made too early, restore the previous `TRACECAT__MANAGED_SNS_TOPIC_PREFIX` and `TRACECAT__MANAGED_SNS_ENABLED=true`, with the worker's IAM policy attached, until the `deleting` rows are gone, then apply the change again. Tracecat refuses to delete a workspace or organization while any managed source row remains, so no topic is left behind.
+
+## Set up your own topic
 
 1. Create an SNS event source in Tracecat with your topic ARN, such as `arn:aws:sns:us-east-1:123456789012:bucket-events`. Tracecat accepts messages from that topic only. Optionally pin the source to your bucket: enter the bucket name or ARN (`arn:aws:s3:::your-bucket`), and Tracecat refuses events for any other bucket that arrive after you save the pin. Events Tracecat stored before then still start your triggers. Changing or clearing the pin later on a source with online triggers also needs the `workflow:execute` or `agent:execute` scope for their targets.
 2. Copy the source's endpoint URL from the source panel. It is your Tracecat public API URL followed by `/ingest/sns/<token>`. On Tracecat Cloud and on the default Docker Compose, Fargate and Kubernetes deployments, the public API URL ends in `/api`, so the endpoint is `https://<your-tracecat-domain>/api/ingest/sns/<token>`. Only members with the `trigger:update` scope see it; for others the field is empty. Treat the URL as a secret: anyone who holds it can send events to the source.
@@ -84,7 +126,7 @@ Each event has the same shape:
 | -- | -- |
 | `type` | `object.created` |
 | `provider` | `aws` |
-| `account` | AWS account that owns the SNS topic |
+| `account` | AWS account that owns the SNS topic, or for a managed topic the account ID entered on the source |
 | `region` | Bucket region |
 | `bucket` | Bucket name |
 | `key` | Object key, URL-decoded |

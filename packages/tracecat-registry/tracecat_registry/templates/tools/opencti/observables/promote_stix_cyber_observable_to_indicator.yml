@@ -1,0 +1,69 @@
+type: action
+definition:
+  title: Promote observable to indicator
+  description: Create an indicator from an observable.
+  display_group: OpenCTI
+  doc_url: https://github.com/OpenCTI-Platform/opencti/blob/master/client-python/pycti/entities/opencti_stix_cyber_observable.py
+  namespace: tools.opencti
+  name: promote_stix_cyber_observable_to_indicator
+  expects:
+    id:
+      type: str
+      description: Observable ID.
+    base_url:
+      type: str | None
+      description: OpenCTI platform URL, including the base path if any (e.g. https://opencti.example.com).
+      default: null
+  steps:
+  - ref: call_graphql
+    action: tools.opencti.call_graphql
+    args:
+      base_url: ${{ inputs.base_url || VARS.opencti.base_url }}
+      query: |
+        mutation StixCyberObservableEdit($id: ID!) {
+          stixCyberObservableEdit(id: $id) {
+            promoteToIndicator {
+              id standard_id entity_type parent_types created_at updated_at createdBy {
+                id
+                name
+                entity_type
+              }
+              objectMarking {
+                id
+                definition
+              }
+              objectLabel {
+                id
+                value
+              }
+              externalReferences {
+                edges {
+                  node {
+                    id
+                    source_name
+                    url
+                    external_id
+                  }
+                }
+              }
+              created modified confidence revoked name description pattern pattern_type indicator_types valid_from valid_until x_opencti_score x_opencti_detection x_opencti_main_observable_type killChainPhases {
+                id
+                kill_chain_name
+                phase_name
+              }
+              observables {
+                edges {
+                  node {
+                    id
+                    entity_type
+                    observable_value
+                  }
+                }
+              }
+            }
+          }
+        }
+      operation_name: StixCyberObservableEdit
+      variables:
+        id: ${{ inputs.id }}
+  returns: ${{ steps.call_graphql.result }}

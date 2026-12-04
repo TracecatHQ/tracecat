@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -124,7 +126,7 @@ async def test_executor_force_sync_with_same_version_string_resolves_new_impleme
     svc_role: Role,
     session: AsyncSession,
 ) -> None:
-    """Same version string recreated with a new row ID resolves the new impl after the 60 s ID TTL."""
+    """Same version string recreated with a new row ID resolves the new impl once the expired ID refreshes."""
     assert svc_role.organization_id is not None
     origin = f"git+ssh://git@github.com/acme/force-sync-{uuid.uuid4().hex[:8]}.git"
     version = "same-commit-sha"
@@ -182,9 +184,18 @@ async def test_executor_force_sync_with_same_version_string_resolves_new_impleme
         repo.current_version_id = v2_row.id
         await session.commit()
 
-        # Simulate expiry of the 60 s version-ID lookup TTL while leaving the
-        # permanent manifest cache untouched; the new row ID misses and loads v2.
-        registry_resolver._get_org_version_id.cache_clear()
+        # Expire the 60 s version-ID entry while leaving the permanent manifest
+        # cache untouched. The next read still returns v1 and refreshes the ID
+        # in the background; once that lands, the new row ID misses and loads v2.
+        version_ids = registry_resolver._org_version_ids
+        for key, cached in list(version_ids._entries.items()):
+            version_ids._entries[key] = replace(cached, refresh_at=0.0)
+
+        stale_impl = await registry_resolver.resolve_action(
+            action_name, lock, organization_id=svc_role.organization_id
+        )
+        assert stale_impl.module == "acme.v1"
+        await asyncio.gather(*version_ids._lookups.values())
 
         second_impl = await registry_resolver.resolve_action(
             action_name, lock, organization_id=svc_role.organization_id

@@ -17,6 +17,7 @@ from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapt
 from tracecat.workspace_sync.adapters.secret_metadata import SecretMetadataAdapter
 from tracecat.workspace_sync.adapters.skill import SkillAdapter
 from tracecat.workspace_sync.adapters.table import TableAdapter
+from tracecat.workspace_sync.adapters.trigger import TriggerAdapter
 from tracecat.workspace_sync.adapters.variable import VariableAdapter
 from tracecat.workspace_sync.adapters.workflow import WorkflowAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
@@ -37,6 +38,7 @@ VARIABLE_RESOURCE_ADAPTER = VariableAdapter()
 SECRET_METADATA_RESOURCE_ADAPTER = SecretMetadataAdapter()
 RESPONSE_ACTION_RESOURCE_ADAPTER = ResponseActionAdapter()
 CASE_TYPE_RESOURCE_ADAPTER = CaseTypeAdapter()
+TRIGGER_RESOURCE_ADAPTER = TriggerAdapter()
 
 # Projection order (mirrors the historical projector method order).
 NON_WORKFLOW_RESOURCE_ADAPTERS: tuple[ResourceAdapter, ...] = (
@@ -51,6 +53,7 @@ NON_WORKFLOW_RESOURCE_ADAPTERS: tuple[ResourceAdapter, ...] = (
     SECRET_METADATA_RESOURCE_ADAPTER,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     CASE_TYPE_RESOURCE_ADAPTER,
+    TRIGGER_RESOURCE_ADAPTER,
 )
 
 # Import order (dependencies first: skills before presets, etc.).
@@ -71,6 +74,7 @@ NON_WORKFLOW_IMPORT_ADAPTERS: tuple[ResourceAdapter, ...] = (
 POST_WORKFLOW_IMPORT_ADAPTERS: tuple[ResourceAdapter, ...] = (
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     CASE_TYPE_RESOURCE_ADAPTER,
+    TRIGGER_RESOURCE_ADAPTER,
 )
 
 # Types whose resources share one bundle file instead of a file each.

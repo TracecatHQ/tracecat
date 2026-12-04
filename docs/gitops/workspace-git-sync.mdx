@@ -161,7 +161,7 @@ example-repo/
   ![GitLab repository tree with tracecat.json and folders for workflows, tables, variables, secret metadata, case fields, and case tags](/img/manage-platform/git-sync-repo-tree.png)
 </Frame>
 
-Exports also include agent presets, skills, case dropdowns, case durations, response actions, and case types when the workspace has them. Tracecat excludes schedules.
+Exports also include agent presets, skills, case dropdowns, case durations, response actions, case types, and table triggers when the workspace has them. Tracecat excludes schedules.
 
 ### Response actions
 
@@ -253,6 +253,54 @@ tasks:
 - A pull imports case types after case fields, tables, and response actions. The preview fails when a case type names a field, table, or response action that is in neither the commit nor the workspace.
 - A pull that changes `fields`, `tables`, `task_groups`, or `tasks` saves a new version. Cases keep the version they were created with.
 - Tracecat keeps earlier versions and cases out of the repository.
+
+### Table triggers
+
+Tracecat writes one file per table trigger under `triggers/`, named after the trigger. Workspaces need the `table_triggers` plan feature to push or pull them.
+
+```yaml triggers/New-high-severity-alerts.yml
+version: 1
+type: trigger
+id: 3c9f0a71-5e2b-4b8d-9f14-6a2d7c8e0b53
+name: New high severity alerts
+kind: table
+status: online
+settings:
+  table: alerts
+  operations:
+  - insert
+  filter:
+    field: severity
+    op: eq
+    value: high
+bindings:
+- agent: triage
+  instruction: Summarize the alert and suggest next steps.
+  status: online
+- workflow: wf_4f2a8c1d0e9b7a65f3c2d1e0
+  status: online
+```
+
+| Field | Value |
+| --- | --- |
+| `id` | A UUID. Use any new UUID in a file you write by hand. |
+| `kind` | `table`. Other trigger kinds do not sync yet. |
+| `status` | `online` or `offline`. A pull applies it as written. |
+| `settings.table` | The table's `name`, as in its `table.yml`. |
+| `settings.filter` | The table query filter, over column names. Optional. |
+| `bindings[].workflow` | The `id` in the workflow's `definition.yml`. |
+| `bindings[].agent`, `instruction` | The agent preset's `slug`, and what the agent does with each row. |
+
+- A push of triggers needs `trigger:read` and `table:read`, and refuses a trigger whose filter no longer fits its table (for example, after a column it uses was deleted).
+- Trigger files hold the filter's values and each agent instruction as written. Anyone who can read the repository can read them.
+- A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `trigger:read`, `trigger:create`, `trigger:update` and `table:read`, `workflow:execute` or `agent:execute` for each target it binds, turns online, or gives a new instruction, and `trigger:delete` to remove a binding the file no longer lists.
+- A trigger's table must be in the same commit, and a binding's workflow or agent preset must be too, or the binding is skipped. A push of triggers also exports the tables, workflows, and agent presets they reference.
+- The preview fails when a trigger's table is not in the commit.
+- A pull makes a trigger's bindings exactly the targets its file names that are in the commit. It removes any other binding, including one to a target the file names but the commit does not carry. The preview shows removed binding lines in the file diff.
+- A binding whose workflow or agent preset is not in the commit does not block the pull. A pull from the app applies only changed files, so its preview lists the binding under `To fix after pulling` when the trigger's file changes, and an unchanged trigger file keeps its bindings. The pull API applies every trigger file and lists every skipped binding.
+- A pull binds each trigger only to what the commit imports into the workspace you pull into.
+- Managed resource rollouts do not carry triggers.
+- Triggers that reference a managed table, workflow or agent preset do not sync yet. A push leaves managed resources out, so a pull blocks on a managed table and skips a binding to a managed target.
 
 ### File names and identity
 

@@ -792,6 +792,12 @@ function PullPreview({
       {result.diagnostics.length > 0 && (
         <PullDiagnostics diagnostics={result.diagnostics} />
       )}
+      {(result.warnings ?? []).length > 0 && (
+        <PullDiagnostics
+          diagnostics={result.warnings ?? []}
+          heading="To fix after pulling"
+        />
+      )}
       {matchCount + storeMappingRequirements.length > 0 && (
         <MatchesDialog
           // A preview can land after the user switched away; wait for them.
@@ -959,13 +965,15 @@ function MatchesDialog({
  */
 function PullDiagnostics({
   diagnostics,
+  heading = "Needs attention",
 }: {
   diagnostics: PullResult["diagnostics"]
+  heading?: string
 }) {
   return (
     <div className="flex flex-col">
       <div className="flex h-9 items-center gap-1.5 border-b bg-muted/40 px-5 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Needs attention</span>
+        <span className="font-medium text-foreground">{heading}</span>
         <span aria-hidden>·</span>
         <span>
           {diagnostics.length} {diagnostics.length === 1 ? "issue" : "issues"}
@@ -1070,6 +1078,12 @@ function PullResultSummary({
       )}
       {result.diagnostics.length > 0 && (
         <PullDiagnostics diagnostics={result.diagnostics} />
+      )}
+      {(result.warnings ?? []).length > 0 && (
+        <PullDiagnostics
+          diagnostics={result.warnings ?? []}
+          heading="To fix after pulling"
+        />
       )}
       {resourceCounts.length > 0 && (
         <>

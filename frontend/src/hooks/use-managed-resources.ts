@@ -47,6 +47,7 @@ const RESOURCE_LIST_KEYS: Record<SyncResourceType, string[][]> = {
   case_duration: [["case-duration-definitions"], ["case-durations"]],
   response_action: [["response-actions"]],
   case_type: [["case-types"]],
+  trigger: [["workspace-triggers"]],
   variable: [["workspace-variables"]],
   secret_metadata: [["workspace-secrets"]],
 }

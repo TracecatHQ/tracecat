@@ -1,0 +1,50 @@
+type: action
+definition:
+  title: List Prometheus label values
+  description: Retrieve the values for a label name. Calls GET /prometheus/api/v1/label/{labelName}/values.
+  display_group: Sysdig
+  doc_url: https://docs.sysdig.com/en/developer-tools/sysdig-api/
+  namespace: tools.sysdig
+  name: list_prometheus_label_values
+  secrets:
+  - name: sysdig
+    keys:
+    - SYSDIG_API_TOKEN
+  expects:
+    labelName:
+      type: str
+      description: The name of the label to retrieve values for.
+    start:
+      type: str | None
+      description: The start timestamp as RFC3339 or a unix timestamp.
+      default: null
+    end:
+      type: str | None
+      description: The end timestamp as RFC3339 or a unix timestamp.
+      default: null
+    match:
+      type: list[str] | None
+      description: A repeated series selector argument that specifies the series from which to read the label values. Sent as `match[]`.
+      default: null
+    limit:
+      type: int | None
+      description: The maximum number of returned labels. This is 5,000 by default. To disable the limit, set the value to 0.
+      default: null
+    base_url:
+      type: str | None
+      description: Sysdig base URL for your region, for example https://us2.app.sysdig.com or https://eu1.app.sysdig.com. Defaults to https://app.sysdigcloud.com.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: ${{ inputs.base_url || VARS.sysdig.base_url || "https://app.sysdigcloud.com" }}/prometheus/api/v1/label/${{ FN.url_encode(inputs.labelName) }}/values
+      method: GET
+      params:
+        start: ${{ inputs.start }}
+        end: ${{ inputs.end }}
+        match[]: ${{ inputs.match }}
+        limit: ${{ inputs.limit }}
+      headers:
+        Authorization: Bearer ${{ SECRETS.sysdig.SYSDIG_API_TOKEN }}
+  returns: ${{ steps.request.result }}

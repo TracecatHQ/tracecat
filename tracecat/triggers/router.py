@@ -21,6 +21,7 @@ from tracecat.triggers.schemas import (
     EventSourceCreate,
     EventSourceRead,
     EventSourceUpdate,
+    ManagedSnsSettingsRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
@@ -31,7 +32,11 @@ from tracecat.triggers.schemas import (
     TriggerSortDirection,
     TriggerUpdate,
 )
-from tracecat.triggers.service import TriggersService, read_event_source
+from tracecat.triggers.service import (
+    TriggersService,
+    managed_sns_settings,
+    read_event_source,
+)
 
 event_sources_router = APIRouter(
     prefix="/event-sources",
@@ -71,7 +76,7 @@ async def list_event_sources(
 
 
 @event_sources_router.post(
-    "", status_code=status.HTTP_201_CREATED, responses=_errors(409)
+    "", status_code=status.HTTP_201_CREATED, responses=_errors(400, 409)
 )
 @require_scope("trigger:create")
 async def create_event_source(
@@ -80,6 +85,16 @@ async def create_event_source(
     """Create an event source. Its endpoint URL is fixed from now on."""
     source = await TriggersService(session, role).create_event_source(params)
     return read_event_source(source, role)
+
+
+@event_sources_router.get("/managed-sns")
+@require_scope("trigger:read")
+async def get_managed_sns_settings(
+    *, role: WorkspaceActorRouteRole
+) -> ManagedSnsSettingsRead:
+    """Whether managed SNS sources (`aws_sns_managed`) can be created, and where."""
+    del role
+    return managed_sns_settings()
 
 
 @event_sources_router.get("/{source_id}", responses=_errors(404))

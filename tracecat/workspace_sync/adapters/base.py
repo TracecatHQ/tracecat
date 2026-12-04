@@ -63,6 +63,7 @@ type WorkspaceSpecField = Literal[
     "secret_metadata",
     "response_actions",
     "case_types",
+    "triggers",
 ]
 
 
@@ -200,16 +201,22 @@ class SyncMappingService(BaseWorkspaceService):
         *,
         mapping_provider: VcsProvider = VcsProvider.GITHUB,
         mapping_namespace: str | None = None,
+        commit_spec: WorkspaceSpec | None = None,
     ) -> None:
         """Initialize with the provider namespace for sync resource mappings.
 
         ``mapping_namespace`` replaces the provider as the mapping namespace.
         Managed rollouts pass :data:`MANAGED_MAPPING_NAMESPACE` so their
         identities never mix with the workspace's own Git sync mappings.
+
+        ``commit_spec`` is the whole commit a pull applies, when the spec an
+        import receives is only the slice of it that changed. Adapters check
+        what a resource references against it, not against that slice.
         """
         super().__init__(session=session, role=role)
         self._mapping_provider = mapping_provider
         self._mapping_namespace = mapping_namespace
+        self.commit_spec = commit_spec
 
     @property
     def _mapping_provider_value(self) -> str:
@@ -380,6 +387,14 @@ class ResourceAdapter(ABC):
     """Pydantic spec model the resource serializes to and from."""
     read_scope: ClassVar[str | None] = None
     """RBAC scope required to export or dry-run import this resource type."""
+    root_read_scopes: ClassVar[frozenset[str]] = frozenset()
+    """Further scopes to read this type's files: a push that deletes its
+    root, and a pull of its files, needs them.
+
+    For types whose listing hides rows the caller cannot read, so a push from
+    that listing would delete files it never showed, and a pull preview would
+    show what the caller cannot read in the workspace.
+    """
     create_scope: ClassVar[str | None] = None
     """RBAC scope required when applying an import may create this resource type."""
     update_scope: ClassVar[str | None] = None

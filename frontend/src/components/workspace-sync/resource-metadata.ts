@@ -77,6 +77,12 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     root: "case_types",
     summary: "Fields, tables and tasks",
   },
+  trigger: {
+    label: "Triggers",
+    abbr: "TR",
+    root: "triggers",
+    summary: "Table triggers: settings, status and targets",
+  },
   variable: {
     label: "Variables",
     abbr: "VR",
