@@ -22,6 +22,7 @@ Use the tabs in the side panel for the rest of the configuration:
 - `Tools`: Set `Model`, `Thinking`, `Internet access`, and `Retries`, then choose the tools the agent can call.
 - `Subagents`: Attach other presets the agent can delegate to.
 - `Skills`: Attach published [skills](/agents/skills#attach-skills-to-a-preset-agent).
+- `Resources`: [Bind tables and cases](#bind-tables-and-cases) the agent can read or change.
 - `Output`: Choose the format of the agent's final answer.
 
 ![Agent preset tools](/img/agents/agent-preset-tools.png)
@@ -38,10 +39,34 @@ In the `Tools` tab, click `Add tools` and check the tools the agent needs.
 An MCP server is one checkbox for the whole server.
 
 The dialog counts the selected tools against the limit, such as `16 of 128 tools`.
-Registry actions from the preset and its skills count toward the limit. MCP tools do not.
+Registry actions from the preset and its skills count toward the limit, and so do the tools for [bound tables and cases](#bind-tables-and-cases). MCP tools do not.
 Tracecat rejects a save over the limit with a message such as `This agent has 160 tools; the limit is 128.`
 
 Each tool has an `Auto` or `Ask` toggle. See [Human-in-the-loop](/agents/human-in-the-loop#set-approvals-on-a-preset) to require approval before a tool runs.
+
+## Bind tables and cases
+
+Bind a table or case when the agent should work with that one resource and nothing else.
+In the `Resources` tab, click `Add table` or `Add case`, then set each binding to `Read` or `Read & write`.
+Click `Publish version` to save.
+
+Each binding gives the agent its own tools, fixed to that table or case.
+The agent calls them without passing a table name or case ID, so it can only reach what the preset binds.
+
+| Resource | `Read` | `Read & write` adds |
+| --- | --- | --- |
+| Table | Search rows, and get rows where a column equals a value | Insert a row, and update a row by ID |
+| Case | Get the case, and list its comments | Update the case, and comment on it |
+
+Expand a row to see its tools and set each one to `Auto` or `Ask`.
+A tool without its own setting follows the setting of its underlying action, such as `core.table.insert_row`, and then that action's default.
+
+To bind a table or case, you need `table:read` or `case:read` on it.
+`Read & write` also needs `table:update` or `case:update`.
+Tables and cases declared by attached [skills](/agents/skills#bind-tables-and-cases) appear in the same tab with the skill they come from.
+
+A preset can bind up to 32 tables and cases.
+Presets that use Bedrock can bind up to 8, counting those from skills.
 
 ## Add subagents
 
@@ -75,7 +100,7 @@ To get structured output from a single workflow step without changing the preset
 
 ## Where tools come from
 
-Three sources on the preset side make up what the agent can call:
+Four sources on the preset side make up what the agent can call:
 
 - Registry actions on the preset, added in the `Tools` tab. The usual home for
   actions only this agent needs.
@@ -84,8 +109,10 @@ Three sources on the preset side make up what the agent can call:
 - A skill's [`metadata.tools`](/agents/skills#declare-tools-in-frontmatter), which
   takes registry actions and MCP references alike. Tools declared here travel with the
   skill's instructions, so a group several agents reuse stays in one place.
+- Tools for tables and cases bound in the `Resources` tab or in a skill's
+  [`metadata.resources`](/agents/skills#bind-tables-and-cases).
 
-The effective tool set is the union of the three. A `namespaces` filter set on the preset
+The effective tool set is the union of the four. A `namespaces` filter set on the preset
 through the API narrows the registry actions in that set; MCP tools are not filtered by it.
 The `Tools` tab shows how many listed tools the filter blocks, with `Clear` to remove it.
 
