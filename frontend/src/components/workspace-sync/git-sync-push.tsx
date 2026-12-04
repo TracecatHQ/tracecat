@@ -170,6 +170,9 @@ export function GitSyncPushTab({
   // Pushes to the repository default are blocked by name, so stay off until
   // the branch list says which branch that is.
   const defaultKnown = repoBranches?.some((candidate) => candidate.is_default)
+  // An empty repository has no branch to compare against, so preview stays off.
+  const repoIsEmpty =
+    !branchesIsLoading && !branchesError && repoBranches?.length === 0
   const pushDisabled =
     !previewOperationId ||
     !previewRequested ||
@@ -301,6 +304,12 @@ export function GitSyncPushTab({
           <GitSyncNotice tone="warning">
             Pushing to {blockedBranch} directly is off. Pick or create another
             branch.
+          </GitSyncNotice>
+        )}
+        {repoIsEmpty && (
+          <GitSyncNotice tone="warning">
+            This repository has no commits yet. Add a first commit to it, such
+            as a README, then preview the push.
           </GitSyncNotice>
         )}
         {previewError && (
