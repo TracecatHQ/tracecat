@@ -221,6 +221,13 @@
       "icon": "https://cdn.simpleicons.org/paloaltonetworks"
     },
     {
+      "slug": "hubspot-mcp",
+      "name": "HubSpot",
+      "description": "Search, read, and update HubSpot CRM records",
+      "category": "Productivity",
+      "icon": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/hubspot.svg"
+    },
+    {
       "slug": "linear-mcp",
       "name": "Linear",
       "description": "Create, search, and update Linear issues and projects",

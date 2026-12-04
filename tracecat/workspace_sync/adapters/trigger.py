@@ -1,28 +1,35 @@
 """Trigger resource adapter: one file per trigger with its settings and bindings.
 
-Only ``table`` triggers sync today. Reads and writes go through
+``table`` and ``object_storage`` triggers sync. Reads and writes go through
 :class:`~tracecat.triggers.service.TriggersService`, the service behind the
 Triggers tab and the MCP tools, so a pull runs the same checks: the kind's
-entitlement, ``table:read``, and the right to run each target it binds.
+entitlement, ``table:read`` for table triggers, and the right to run each
+target it binds.
 
 A trigger names what it references the way those resources import: its table
-by name, a workflow binding by the workflow's Git source id, an agent binding
-by the preset's slug. Every reference must be in the same commit, and a pull
-resolves it to the resource that commit imports into the destination
-workspace, never to anything outside it. A binding whose target is not in the
-commit is skipped (the trigger still syncs) and listed in the pull preview; a
-trigger whose table is not in the commit blocks the pull.
+by name, its event source by the source's Git id, a workflow binding by the
+workflow's Git source id, an agent binding by the preset's slug. Every
+reference must be in the same commit, and a pull resolves it to the resource
+that commit imports into the destination workspace, never to anything outside
+it. A binding whose target is not in the commit is skipped (the trigger still
+syncs) and listed in the pull preview; a trigger whose table or event source
+is not in the commit blocks the pull.
+
+Object storage triggers follow their entitlement differently from table
+triggers: a pull without ``object_triggers`` skips them with a warning
+(see ``without_unavailable_sources``), while table trigger files without
+``table_triggers`` refuse the pull.
 """
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import cast
 
+import yaml
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, true
 
 from tracecat.authz.controls import check_scopes
 from tracecat.db.models import AgentPreset, Table, Trigger, Workflow
@@ -35,11 +42,14 @@ from tracecat.triggers.enums import TriggerKind, TriggerStatus, TriggerTargetTyp
 from tracecat.triggers.handlers import get_handler
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
+    ObjectStorageTriggerConfig,
+    ObjectStorageTriggerConfigRead,
     TableTriggerConfig,
     TableTriggerConfigRead,
     TriggerBindingCreate,
     TriggerBindingRead,
     TriggerBindingUpdate,
+    TriggerConfig,
     TriggerCreate,
     TriggerRead,
     TriggerUpdate,
@@ -53,10 +63,12 @@ from tracecat.workspace_sync.adapters.base import (
     ResourceProjection,
     SyncMappingService,
 )
+from tracecat.workspace_sync.adapters.event_source import EventSourceAdapter
 from tracecat.workspace_sync.adapters.workflow import WorkflowAdapter
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.schemas import (
     TRIGGER_ROOT,
+    ObjectStorageTriggerSettingsSpec,
     TableTriggerSettingsSpec,
     TriggerBindingSpec,
     TriggerResourceSpec,
@@ -66,12 +78,14 @@ from tracecat.workspace_sync.types import PathsByType
 
 # Only used to read the source ids of the workflows triggers start.
 _WORKFLOWS = WorkflowAdapter()
+# Only used to read the source ids of the event sources triggers read.
+_EVENT_SOURCES = EventSourceAdapter()
 
-_SYNCED_KINDS = (TriggerKind.TABLE,)
+SYNCED_TRIGGER_KINDS = (TriggerKind.TABLE, TriggerKind.OBJECT_STORAGE)
 """Trigger kinds this adapter projects and imports."""
 _KIND_READ_SCOPES = frozenset(
     scope
-    for scope in (get_handler(kind).read_scope for kind in _SYNCED_KINDS)
+    for scope in (get_handler(kind).read_scope for kind in SYNCED_TRIGGER_KINDS)
     if scope is not None
 )
 """Scopes the trigger service needs to show each synced kind."""
@@ -84,7 +98,7 @@ class TriggerReferenceCheck:
     """Problems with what a commit's triggers reference, found before a pull."""
 
     errors: list[PullDiagnostic]
-    """References that block the pull: a trigger's missing table."""
+    """References that block the pull: a trigger's missing table or source."""
     warnings: list[PullDiagnostic]
     """Bindings the pull will skip, for the user to fix after it."""
 
@@ -104,13 +118,39 @@ class TriggerAdapter(FlatManifestAdapter):
     root_read_scopes = _KIND_READ_SCOPES
     create_scope = "trigger:create"
     update_scope = "trigger:update"
-    required_entitlements = frozenset({Entitlement.TABLE_TRIGGERS})
+    # Either kind's feature lets the type sync; each kind syncs only with its own.
+    required_entitlements = frozenset(
+        {Entitlement.TABLE_TRIGGERS, Entitlement.OBJECT_TRIGGERS}
+    )
+    entitled_by_any = True
     root = TRIGGER_ROOT
+
+    def pull_entitlements(self, spec: WorkspaceSpec) -> frozenset[Entitlement]:
+        """Table trigger files need ``table_triggers``, or the pull is refused.
+
+        Object storage triggers never refuse a pull: one without their
+        entitlement skips them (``without_unavailable_sources``).
+        """
+        if any(trigger.kind == TriggerKind.TABLE for trigger in spec.triggers.values()):
+            return frozenset({Entitlement.TABLE_TRIGGERS})
+        return frozenset()
+
+    def spec_read_scopes(self, spec: WorkspaceSpec) -> frozenset[str]:
+        """The read scopes of the trigger kinds in ``spec``: ``table:read``
+        only when it holds a table trigger.
+        """
+        kinds = {trigger.kind for trigger in spec.triggers.values()}
+        return frozenset(
+            scope for kind in kinds if (scope := get_handler(kind).read_scope)
+        )
 
     async def project(
         self, workspace_service: SyncMappingService
     ) -> ResourceProjection:
-        """Project every table trigger the caller can read into specs."""
+        """Project every synced trigger the caller can read into specs.
+
+        The service lists only kinds the organization is entitled to.
+        """
         if workspace_service.is_managed_rollout:
             return ResourceProjection(specs={}, resources=[])
         triggers = await _list_triggers(_service(workspace_service))
@@ -118,22 +158,23 @@ class TriggerAdapter(FlatManifestAdapter):
             return ResourceProjection(specs={}, resources=[])
         mapped = await self.source_ids_by_local_id(workspace_service)
         table_names = await _table_names(workspace_service)
+        source_ids = await _EVENT_SOURCES.source_ids_by_local_id(workspace_service)
         preset_slugs = await _preset_slugs(workspace_service)
         specs: dict[str, BaseModel] = {}
         resources: list[ProjectedResource] = []
         for trigger in triggers:
-            config = cast(TableTriggerConfigRead, trigger.config)
             source_id = mapped.get(trigger.id) or str(trigger.id)
+            settings = _settings_spec(trigger, table_names, source_ids)
             specs[source_id] = TriggerResourceSpec(
                 id=source_id,
                 name=trigger.name,
-                kind=TriggerKind.TABLE,
-                status=trigger.status,
-                settings=TableTriggerSettingsSpec(
-                    table=table_names[config.table_id],
-                    operations=config.operations,
-                    filter=config.filter,
+                kind=(
+                    TriggerKind.TABLE
+                    if isinstance(settings, TableTriggerSettingsSpec)
+                    else TriggerKind.OBJECT_STORAGE
                 ),
+                status=trigger.status,
+                settings=settings,
                 bindings=_sorted_bindings(
                     _binding_spec(binding, preset_slugs) for binding in trigger.bindings
                 ),
@@ -158,24 +199,38 @@ class TriggerAdapter(FlatManifestAdapter):
             TracecatValidationError: If a trigger's filter no longer fits its
                 table, which a pull would refuse.
         """
-        has_triggers = await workspace_service.session.scalar(
-            select(Trigger.id)
-            .where(
-                Trigger.workspace_id == workspace_service.workspace_id,
-                Trigger.kind.in_([kind.value for kind in _SYNCED_KINDS]),
+        for kind in SYNCED_TRIGGER_KINDS:
+            handler = get_handler(kind)
+            if (scope := handler.read_scope) is None:
+                continue
+            # A kind the plan lacks is neither exported nor deleted: the
+            # listing leaves it out and the push keeps its files.
+            if (
+                entitlement := handler.entitlement
+            ) is not None and not await workspace_service.has_entitlement(entitlement):
+                continue
+            # Only the triggers this push exports: all of them, or the
+            # selected ones.
+            selected = Trigger.id.in_(local_ids) if local_ids else true()
+            has_triggers = await workspace_service.session.scalar(
+                select(Trigger.id)
+                .where(
+                    Trigger.workspace_id == workspace_service.workspace_id,
+                    Trigger.kind == kind.value,
+                    selected,
+                )
+                .limit(1)
             )
-            .limit(1)
-        )
-        if has_triggers is None:
-            return
-        for kind in _SYNCED_KINDS:
-            if (scope := get_handler(kind).read_scope) is not None:
+            if has_triggers is not None:
                 check_scopes(workspace_service.role, scope)
         for trigger in await _list_triggers(_service(workspace_service)):
             if local_ids and trigger.id not in local_ids:
                 continue
-            config = cast(TableTriggerConfigRead, trigger.config)
-            if config.filter_error is not None:
+            config = trigger.config
+            if (
+                isinstance(config, TableTriggerConfigRead)
+                and config.filter_error is not None
+            ):
                 raise TracecatValidationError(
                     f"Trigger {trigger.name!r} has a filter that no longer fits "
                     f"table {config.table_name!r} ({config.filter_error}). "
@@ -185,21 +240,28 @@ class TriggerAdapter(FlatManifestAdapter):
     async def referenced_local_ids(
         self, workspace_service: SyncMappingService, local_ids: set[uuid.UUID]
     ) -> dict[SyncResourceType, set[uuid.UUID]]:
-        """Return the tables, workflows and agent presets the triggers reference.
+        """Return the tables, event sources, workflows and agent presets the
+        triggers reference.
 
         A push of triggers carries them, so a pull can resolve the triggers.
         An empty ``local_ids`` selects every trigger.
         """
         referenced: dict[SyncResourceType, set[uuid.UUID]] = {
             SyncResourceType.TABLE: set(),
+            SyncResourceType.EVENT_SOURCE: set(),
             SyncResourceType.WORKFLOW: set(),
             SyncResourceType.AGENT_PRESET: set(),
         }
         for trigger in await _list_triggers(_service(workspace_service)):
             if local_ids and trigger.id not in local_ids:
                 continue
-            config = cast(TableTriggerConfigRead, trigger.config)
-            referenced[SyncResourceType.TABLE].add(config.table_id)
+            match trigger.config:
+                case TableTriggerConfigRead(table_id=table_id):
+                    referenced[SyncResourceType.TABLE].add(table_id)
+                case ObjectStorageTriggerConfigRead(source_id=event_source_id):
+                    referenced[SyncResourceType.EVENT_SOURCE].add(event_source_id)
+                case _:
+                    pass
             for binding in trigger.bindings:
                 match binding.target_type:
                     case TriggerTargetType.WORKFLOW:
@@ -211,25 +273,14 @@ class TriggerAdapter(FlatManifestAdapter):
     def reference_check(
         self, spec: WorkspaceSpec, *, paths: PathsByType
     ) -> TriggerReferenceCheck:
-        """Check that each trigger's table and binding targets are in the commit."""
+        """Check that each trigger's table or event source, and its binding
+        targets, are in the commit."""
         errors: list[PullDiagnostic] = []
         warnings: list[PullDiagnostic] = []
         for source_id, trigger in sorted(spec.triggers.items()):
             path = self.path_in(paths, source_id)
-            table = trigger.settings.table
-            if not _table_in_commit(spec, table):
-                errors.append(
-                    PullDiagnostic(
-                        workflow_path=path,
-                        workflow_title=trigger.name,
-                        error_type="dependency",
-                        message=(
-                            f"Trigger {trigger.name!r} fires on table {table!r}, "
-                            "which is not in this commit"
-                        ),
-                        details={"code": "trigger_table_not_found", "table": table},
-                    )
-                )
+            if (error := _missing_feed(spec, path, trigger)) is not None:
+                errors.append(error)
             for binding in trigger.bindings:
                 if not _target_in_commit(spec, binding):
                     warnings.append(_skipped_binding(path, source_id, trigger, binding))
@@ -254,22 +305,7 @@ class TriggerAdapter(FlatManifestAdapter):
         service = _service(workspace_service)
         imported: list[ImportedResource] = []
         for source_id, spec in sorted(workspace_spec.triggers.items()):
-            table_id = (
-                await _local_table_id(workspace_service, spec.settings.table)
-                if _table_in_commit(commit, spec.settings.table)
-                else None
-            )
-            if table_id is None:
-                raise TracecatValidationError(
-                    f"Trigger {spec.name!r} fires on table "
-                    f"{spec.settings.table!r}, which is not in this commit"
-                )
-            config = TableTriggerConfig(
-                kind=TriggerKind.TABLE,
-                table_id=table_id,
-                operations=spec.settings.operations,
-                filter=spec.settings.filter,
-            )
+            config = await _local_config(workspace_service, commit, spec)
             wanted = await _wanted_bindings(workspace_service, commit, spec)
             trigger_id = await self._local_trigger_id(workspace_service, source_id)
             if trigger_id is None:
@@ -314,7 +350,7 @@ class TriggerAdapter(FlatManifestAdapter):
             select(Trigger.id).where(
                 Trigger.workspace_id == workspace_service.workspace_id,
                 Trigger.id == candidate,
-                Trigger.kind.in_([kind.value for kind in _SYNCED_KINDS]),
+                Trigger.kind.in_([kind.value for kind in SYNCED_TRIGGER_KINDS]),
             )
         )
 
@@ -326,7 +362,7 @@ def _service(workspace_service: SyncMappingService) -> TriggersService:
 async def _list_triggers(service: TriggersService) -> list[TriggerRead]:
     """Read every synced trigger through the service, oldest first."""
     triggers: list[TriggerRead] = []
-    for kind in _SYNCED_KINDS:
+    for kind in SYNCED_TRIGGER_KINDS:
         cursor: str | None = None
         while True:
             page = await service.list_triggers(
@@ -340,6 +376,114 @@ async def _list_triggers(service: TriggersService) -> list[TriggerRead]:
                 break
             cursor = page.next_cursor
     return triggers
+
+
+def _settings_spec(
+    trigger: TriggerRead,
+    table_names: Mapping[uuid.UUID, str],
+    source_ids: Mapping[uuid.UUID, str],
+) -> TableTriggerSettingsSpec | ObjectStorageTriggerSettingsSpec:
+    """A trigger's settings, naming its table or event source by Git identity.
+
+    An event source is named by its sync mapping or its own id, as the event
+    source export names it.
+    """
+    match trigger.config:
+        case TableTriggerConfigRead() as config:
+            return TableTriggerSettingsSpec(
+                table=table_names[config.table_id],
+                operations=config.operations,
+                filter=config.filter,
+            )
+        case ObjectStorageTriggerConfigRead() as config:
+            return ObjectStorageTriggerSettingsSpec(
+                source=source_ids.get(config.source_id) or str(config.source_id),
+                key_prefix=config.key_prefix,
+            )
+        case _:
+            raise ValueError(f"{trigger.kind.value!r} triggers do not sync")
+
+
+def _missing_feed(
+    spec: WorkspaceSpec, path: str, trigger: TriggerResourceSpec
+) -> PullDiagnostic | None:
+    """A blocking error if the trigger's table or event source is not in the commit."""
+    match trigger.settings:
+        case TableTriggerSettingsSpec(table=table):
+            if _table_in_commit(spec, table):
+                return None
+            message = (
+                f"Trigger {trigger.name!r} fires on table {table!r}, "
+                "which is not in this commit"
+            )
+            details: dict[str, str] = {
+                "code": "trigger_table_not_found",
+                "table": table,
+            }
+        case ObjectStorageTriggerSettingsSpec(source=event_source):
+            if event_source in spec.event_sources:
+                return None
+            message = (
+                f"Trigger {trigger.name!r} reads event source {event_source!r}, "
+                "which is not in this commit"
+            )
+            details = {"code": "trigger_source_not_found", "event_source": event_source}
+    return PullDiagnostic(
+        workflow_path=path,
+        workflow_title=trigger.name,
+        error_type="dependency",
+        message=message,
+        details=details,
+    )
+
+
+async def _local_config(
+    workspace_service: SyncMappingService,
+    commit: WorkspaceSpec,
+    spec: TriggerResourceSpec,
+) -> TableTriggerConfig | ObjectStorageTriggerConfig:
+    """The trigger's config with its table or event source resolved locally.
+
+    The table or source must be in the commit; it resolves to the one the
+    commit imported into this workspace.
+
+    Raises:
+        TracecatValidationError: If it is not in the commit.
+    """
+    match spec.settings:
+        case TableTriggerSettingsSpec() as settings:
+            table_id = (
+                await _local_table_id(workspace_service, settings.table)
+                if _table_in_commit(commit, settings.table)
+                else None
+            )
+            if table_id is None:
+                raise TracecatValidationError(
+                    f"Trigger {spec.name!r} fires on table "
+                    f"{settings.table!r}, which is not in this commit"
+                )
+            return TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table_id,
+                operations=settings.operations,
+                filter=settings.filter,
+            )
+        case ObjectStorageTriggerSettingsSpec() as settings:
+            source_id = (
+                await _EVENT_SOURCES.local_source_id(workspace_service, settings.source)
+                if settings.source in commit.event_sources
+                else None
+            )
+            if source_id is None:
+                raise TracecatValidationError(
+                    f"Trigger {spec.name!r} reads event source "
+                    f"{settings.source!r}, which is not in this commit"
+                )
+            return ObjectStorageTriggerConfig(
+                kind=TriggerKind.OBJECT_STORAGE,
+                source_id=source_id,
+                key_prefix=settings.key_prefix,
+            )
 
 
 def _binding_spec(
@@ -387,6 +531,33 @@ def with_workflow_source_ids(
     }
 
 
+def trigger_files_of_kinds(
+    files: Mapping[str, str], root: str, kinds: Collection[TriggerKind]
+) -> list[str]:
+    """Return the trigger files under ``root`` whose ``kind`` is in ``kinds``.
+
+    A full push from an organization entitled to only some trigger kinds
+    deletes stale files of those kinds alone: every other file under the
+    root, such as one another workspace pushed, stays. A file that does not
+    parse, or names no kind, stays too.
+    """
+    wanted = {kind.value for kind in kinds}
+    paths: list[str] = []
+    for path, content in files.items():
+        if not path.startswith(f"{root}/"):
+            continue
+        try:
+            raw = yaml.safe_load(content)
+        except yaml.YAMLError:
+            continue
+        match raw:
+            case {"kind": str(kind)} if kind in wanted:
+                paths.append(path)
+            case _:
+                pass
+    return sorted(paths)
+
+
 def _sorted_bindings(
     bindings: Iterable[TriggerBindingSpec],
 ) -> list[TriggerBindingSpec]:
@@ -395,16 +566,12 @@ def _sorted_bindings(
 
 
 def _trigger_update(
-    current: TriggerRead, spec: TriggerResourceSpec, config: TableTriggerConfig
+    current: TriggerRead,
+    spec: TriggerResourceSpec,
+    config: TableTriggerConfig | ObjectStorageTriggerConfig,
 ) -> TriggerUpdate | None:
     """Return only what changes, so an unchanged trigger is not written."""
-    current_config = cast(TableTriggerConfigRead, current.config)
-    changed_config = (
-        current_config.table_id != config.table_id
-        or current_config.operations != config.operations
-        or _filter_data(current_config) != _filter_data(config)
-        or current_config.filter_error is not None
-    )
+    changed_config = _config_changed(current.config, config)
     update = TriggerUpdate(
         name=spec.name if spec.name != current.name else None,
         config=config if changed_config else None,
@@ -413,6 +580,28 @@ def _trigger_update(
     if update.name is None and update.config is None and update.status is None:
         return None
     return update
+
+
+def _config_changed(current: object, config: TriggerConfig) -> bool:
+    """Whether ``config`` differs from the trigger's current settings.
+
+    A different kind counts as a change, which the service then refuses.
+    """
+    match current, config:
+        case TableTriggerConfigRead(), TableTriggerConfig():
+            return (
+                current.table_id != config.table_id
+                or current.operations != config.operations
+                or _filter_data(current) != _filter_data(config)
+                or current.filter_error is not None
+            )
+        case ObjectStorageTriggerConfigRead(), ObjectStorageTriggerConfig():
+            return (
+                current.source_id != config.source_id
+                or current.key_prefix != config.key_prefix
+            )
+        case _:
+            return True
 
 
 def _filter_data(config: TableTriggerConfig) -> object:

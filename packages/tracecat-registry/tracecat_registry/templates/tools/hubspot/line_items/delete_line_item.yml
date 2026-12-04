@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: Delete line item
+  description: Move an Object identified by `{objectId}` to the recycling bin. This operation allows you to archive a specific CRM object, effectively removing it from active use while retaining the option to restore it later if needed. Deleted records are moved to the recycling bin and can be restored within 90 days. Requires the crm.objects.line_items.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/line-items/delete-line-item
+  namespace: tools.hubspot
+  name: delete_line_item
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    lineItemId:
+      type: str
+      description: ''
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/line_items/${{ FN.url_encode(inputs.lineItemId) }}
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}

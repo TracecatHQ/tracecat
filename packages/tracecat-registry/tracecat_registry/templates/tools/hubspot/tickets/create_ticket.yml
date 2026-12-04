@@ -1,0 +1,37 @@
+type: action
+definition:
+  title: Create ticket
+  description: Create a CRM object with the specified properties and return a copy of the object, including its ID. This endpoint is useful for adding new objects to your CRM system, allowing you to define the properties of the object upon creation. Requires the crm.objects.tickets.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/tickets/create-ticket
+  namespace: tools.hubspot
+  name: create_ticket
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    associations:
+      type: list[dict[str, Any]]
+      description: An array of associations that link this object to other objects. Each association is defined by a 'PublicAssociationsForObject' schema.
+      default: []
+    properties:
+      type: dict[str, Any]
+      description: An object containing key-value pairs where keys are property names and values are the property values. Each property is a string. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/tickets
+      method: POST
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      payload:
+        associations: ${{ inputs.associations }}
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

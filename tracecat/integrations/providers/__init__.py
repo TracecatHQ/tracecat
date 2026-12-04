@@ -34,6 +34,7 @@ from tracecat.integrations.providers.google import (
     GoogleSlidesACProvider,
     GoogleSlidesCCProvider,
 )
+from tracecat.integrations.providers.hubspot import HubSpotOAuthProvider
 from tracecat.integrations.providers.jamf.oauth import JamfOAuthProvider
 from tracecat.integrations.providers.jira.mcp import JiraMCPProvider
 from tracecat.integrations.providers.linear.mcp import LinearMCPProvider
@@ -148,6 +149,7 @@ _PROVIDER_CLASSES: list[type[BaseOAuthProvider]] = [
     ServiceNowOAuthProvider,
     ZendeskOAuthProvider,
     WorkdayOAuthProvider,
+    HubSpotOAuthProvider,
 ]
 
 

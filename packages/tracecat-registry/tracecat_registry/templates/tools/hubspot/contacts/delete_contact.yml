@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: Delete contact
+  description: Delete a contact by ID. Deleted contacts can be restored within 90 days of deletion. Deleted records are moved to the recycling bin and can be restored within 90 days. Requires the crm.objects.contacts.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/contacts/delete-contact
+  namespace: tools.hubspot
+  name: delete_contact
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    contactId:
+      type: str
+      description: ''
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/contacts/${{ FN.url_encode(inputs.contactId) }}
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}

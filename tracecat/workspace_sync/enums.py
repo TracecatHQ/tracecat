@@ -34,3 +34,4 @@ class SyncResourceType(StrEnum):
     RESPONSE_ACTION = "response_action"
     CASE_TYPE = "case_type"
     TRIGGER = "trigger"
+    EVENT_SOURCE = "event_source"

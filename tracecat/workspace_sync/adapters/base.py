@@ -64,6 +64,7 @@ type WorkspaceSpecField = Literal[
     "response_actions",
     "case_types",
     "triggers",
+    "event_sources",
 ]
 
 
@@ -401,6 +402,9 @@ class ResourceAdapter(ABC):
     """RBAC scope required to apply an import for this resource type."""
     required_entitlements: ClassVar[frozenset[Entitlement]] = frozenset()
     """Organization entitlements required to sync this resource type."""
+    entitled_by_any: ClassVar[bool] = False
+    """Whether any one of ``required_entitlements`` is enough to sync the type,
+    for types whose kinds each have their own entitlement (triggers)."""
     import_identity_attrs: ClassVar[tuple[str, ...]] = ()
     """Spec attributes that form the import-time unique target identity."""
     import_identity_noun: ClassVar[str] = "identity"
@@ -584,6 +588,20 @@ class ResourceAdapter(ABC):
         Returns nothing by default; importable adapters override it.
         """
         return []
+
+    def pull_entitlements(self, spec: WorkspaceSpec) -> frozenset[Entitlement]:
+        """Entitlements a pull of this type's files in ``spec`` requires.
+
+        Without one of them the pull is refused. By default, every one of
+        ``required_entitlements`` once the spec holds a resource of this type.
+        """
+        return self.required_entitlements if self.specs(spec) else frozenset()
+
+    def spec_read_scopes(self, spec: WorkspaceSpec) -> frozenset[str]:
+        """``root_read_scopes`` a push or pull of this type's files in ``spec``
+        needs: by default, all of them once the spec holds one.
+        """
+        return self.root_read_scopes if self.specs(spec) else frozenset()
 
     # -- helpers ----------------------------------------------------------
     def specs(self, spec: WorkspaceSpec) -> dict[str, BaseModel]:

@@ -16,7 +16,7 @@ resource "aws_ecs_task_definition" "worker_task_definition" {
   container_definitions = jsonencode([
     {
       name    = "TracecatWorkerContainer"
-      image   = "${var.tracecat_image}:${local.tracecat_image_tag}"
+      image   = "${local.tracecat_image}:${local.tracecat_image_tag}"
       command = ["python", "-m", "tracecat.dsl.worker"]
       logConfiguration = {
         logDriver = "awslogs"
