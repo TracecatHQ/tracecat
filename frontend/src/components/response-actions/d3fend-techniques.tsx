@@ -37,7 +37,10 @@ export const D3FEND_TACTICS: D3FENDTactic[] = [
 ]
 
 const MAX_ROW_BADGES = 2
-const badgeClassName = "h-5 shrink-0 px-2 text-[10px] font-normal"
+const badgeFocusClassName =
+  "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+// Badges shrink and truncate so the `+N` badge after them stays visible
+const badgeClassName = `h-5 min-w-0 shrink px-2 text-[10px] font-normal ${badgeFocusClassName}`
 
 function techniqueTooltip(technique: D3FENDTechniqueRead): string {
   if (!technique.name) {
@@ -79,11 +82,15 @@ function OverflowBadges({
   const shown = items.slice(0, MAX_ROW_BADGES)
   const hidden = items.slice(MAX_ROW_BADGES)
   return (
-    <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+    <div className="flex min-w-0 items-center gap-1">
       {shown.map((item) => (
         <Tooltip key={item.key}>
           <TooltipTrigger asChild>
-            <Badge variant="outline" className={badgeClassName}>
+            <Badge
+              variant="outline"
+              tabIndex={item.tooltip ? 0 : undefined}
+              className={badgeClassName}
+            >
               <span className="truncate">{item.label}</span>
             </Badge>
           </TooltipTrigger>
@@ -97,7 +104,8 @@ function OverflowBadges({
           <TooltipTrigger asChild>
             <Badge
               variant="outline"
-              className="h-5 shrink-0 px-1.5 text-[10px] font-normal"
+              tabIndex={0}
+              className={`h-5 shrink-0 px-1.5 text-[10px] font-normal ${badgeFocusClassName}`}
             >
               +{hidden.length}
             </Badge>
