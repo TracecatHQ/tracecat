@@ -18,6 +18,10 @@ from tracecat.triggers.chain import (
     TriggerChainTooLongError,
 )
 
+TOOL_CALL_ID_MAX_LENGTH = 256
+"""Longest tool call ID a token carries. The sandboxed agent runtime reports
+the ID, so mint trims it rather than letting it grow every token."""
+
 ExecutionOrigin = Literal["agent", "workflow"]
 """Trusted entry point that initiated an executor action."""
 
@@ -41,10 +45,14 @@ class ExecutorTokenPayload(BaseModel):
 
     workspace_id: WorkspaceID
     user_id: UserID | None = None
+    service_account_id: uuid.UUID | None = None
+    """The service account the run acts as, for a run its API key started."""
     service_id: InternalServiceID | None = None
     execution_origin: ExecutionOrigin | None = None
     root_action: str | None = None
     agent_session_id: SessionID | None = None
+    tool_call_id: str | None = Field(default=None, max_length=TOOL_CALL_ID_MAX_LENGTH)
+    """The model's tool call ID for an agent tool call; None otherwise."""
     wf_id: str
     wf_exec_id: str
     trigger_chain: TriggerChain = Field(default_factory=list)
@@ -67,10 +75,12 @@ def mint_executor_token(
     *,
     workspace_id: WorkspaceID,
     user_id: UserID | None,
+    service_account_id: uuid.UUID | None = None,
     service_id: InternalServiceID = "tracecat-executor",
     execution_origin: ExecutionOrigin | None = None,
     root_action: str | None = None,
     agent_session_id: SessionID | None = None,
+    tool_call_id: str | None = None,
     wf_id: str,
     wf_exec_id: str,
     ttl_seconds: int | None = None,
@@ -80,7 +90,8 @@ def mint_executor_token(
 
     ``trigger_chain`` is the run's trigger chain, carried as a claim so the
     API handling the action's calls can read it; the token is signed, so the
-    action cannot change it.
+    action cannot change it. ``tool_call_id`` names the agent tool call that
+    runs the action, so a change it makes can be traced to that call.
     """
     if agent_session_id is not None and (
         execution_origin != "agent" or service_id != "tracecat-mcp"
@@ -111,8 +122,12 @@ def mint_executor_token(
         payload["execution_origin"] = execution_origin
     if root_action is not None:
         payload["root_action"] = root_action
+    if service_account_id is not None:
+        payload["service_account_id"] = str(service_account_id)
     if agent_session_id is not None:
         payload["agent_session_id"] = str(agent_session_id)
+    if tool_call_id:
+        payload["tool_call_id"] = tool_call_id[:TOOL_CALL_ID_MAX_LENGTH]
     if trigger_chain:
         payload["trigger_chain"] = [str(trigger_id) for trigger_id in trigger_chain]
 

@@ -353,7 +353,7 @@ def test_action_token_outlives_the_action_timeout(
     claims = verify_executor_token(token)
     assert claims.workspace_id == workspace_id
     assert claims.wf_id == str(mock_run_context.wf_id)
-    assert claims.wf_exec_id == str(mock_run_context.wf_run_id)
+    assert claims.wf_exec_id == str(mock_run_context.wf_exec_id)
     assert claims.execution_origin == "workflow"
     assert claims.root_action == "core.script.run_python"
 
