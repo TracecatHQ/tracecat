@@ -2103,10 +2103,11 @@ async def test_github_write_files_splits_tree_chunks_by_payload_size(
     }
     repo = _FakeGitHubRepo(files={}, branch_exists=True, ahead_by=0)
 
-    # Every element stays under the 700-byte cap individually (manifest ~525,
-    # workflow entries ~387 serialized), but no two fit a chunk together, so
-    # the packer must emit one chunk per element despite the 128-entry limit.
-    with patch("tracecat.workspace_sync.transport._GITHUB_TREE_CHUNK_MAX_BYTES", 700):
+    # Every element stays under the 760-byte cap individually (manifest ~643,
+    # workflow entries ~387 serialized, plus a ~69-byte tree envelope), but no
+    # two fit a chunk together, so the packer must emit one chunk per element
+    # despite the 128-entry limit.
+    with patch("tracecat.workspace_sync.transport._GITHUB_TREE_CHUNK_MAX_BYTES", 760):
         result = await _write_files_with_fake_repo(
             repo,
             service=workspace_sync_service,
