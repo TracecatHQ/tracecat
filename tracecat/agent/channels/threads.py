@@ -7,24 +7,16 @@ from collections.abc import Sequence
 from urllib.parse import quote
 
 from pydantic import JsonValue
-from sqlalchemy import case, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.channels.bots.provider import get_channel_bot_admin
 from tracecat.agent.channels.enums import ChannelBotProvider
-from tracecat.agent.channels.messages import ChannelMessage
 from tracecat.agent.channels.schemas import SessionChannelThread
-from tracecat.agent.channels.users.service import linked_senders
-from tracecat.agent.session.enums import UserMessageOrigin
 from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
-from tracecat.db.models import (
-    AgentChannelBot,
-    AgentSession,
-    AgentSessionHistory,
-    AgentSessionThread,
-)
+from tracecat.db.models import AgentChannelBot, AgentSession, AgentSessionThread
 from tracecat.tiers.access import is_org_entitled
 from tracecat.tiers.enums import Entitlement
 
@@ -112,46 +104,3 @@ async def channel_threads(
                 ),
             )
     return threads
-
-
-async def channel_thread_starters(
-    session: AsyncSession,
-    role: Role,
-    session_ids: Sequence[uuid.UUID],
-) -> dict[uuid.UUID, uuid.UUID]:
-    """Who sent each session's first channel message, by session ID: its stored
-    author, else the sender's linked org member.
-
-    Display only: the session list shows it as Created by; it never owns the session.
-    """
-    if not session_ids or role.workspace_id is None or role.organization_id is None:
-        return {}
-    first_messages = await session.execute(
-        select(
-            AgentSessionHistory.session_id,
-            AgentSessionHistory.author_id,
-            # Only an unauthored row needs its body decoded.
-            case(
-                (AgentSessionHistory.author_id.is_(None), AgentSessionHistory.content)
-            ),
-        )
-        .where(
-            AgentSessionHistory.workspace_id == role.workspace_id,
-            AgentSessionHistory.session_id.in_(session_ids),
-            AgentSessionHistory.origin == UserMessageOrigin.CHANNEL,
-        )
-        .distinct(AgentSessionHistory.session_id)
-        .order_by(AgentSessionHistory.session_id, AgentSessionHistory.surrogate_id)
-    )
-    starters: dict[uuid.UUID, uuid.UUID] = {}
-    unauthored: dict[uuid.UUID, ChannelMessage] = {}
-    for session_id, author_id, content in first_messages.tuples():
-        if author_id is not None:
-            starters[session_id] = author_id
-        elif (message := ChannelMessage.find(content)) is not None:
-            unauthored[session_id] = message
-    senders = await linked_senders(
-        session, organization_id=role.organization_id, messages=unauthored
-    )
-    starters |= {session_id: user.id for session_id, user in senders.items()}
-    return starters

@@ -72,7 +72,8 @@ from tracecat.agent.backends.types import (
     TurnAlreadyStarted,
 )
 from tracecat.agent.channels.messages import ChannelMessage
-from tracecat.agent.channels.users.service import linked_senders
+from tracecat.agent.channels.types import ChannelIdentity
+from tracecat.agent.channels.users.service import linked_members
 from tracecat.agent.common.types import MCPServerConfig
 from tracecat.agent.control.schemas import (
     AgentCancelControl,
@@ -3826,19 +3827,23 @@ class AgentSessionService(BaseWorkspaceService):
 
         Display only: participation still reads the stored ``author_id``.
         """
-        unauthored = {
-            index: message.channel_message
-            for index, message in enumerate(messages)
-            if not message.author and message.channel_message
-        }
-        senders = await linked_senders(
-            self.session, organization_id=self.organization_id, messages=unauthored
+        by_sender: dict[ChannelIdentity, list[ChatMessage]] = {}
+        for message in messages:
+            channel = message.channel_message
+            if (
+                message.author
+                or not channel
+                or (identity := channel.sender_identity()) is None
+            ):
+                continue
+            by_sender.setdefault(identity, []).append(message)
+        members = await linked_members(
+            self.session, organization_id=self.organization_id, identities=by_sender
         )
-        authors = {
-            user.id: MessageAuthor.model_validate(user) for user in senders.values()
-        }
-        for index, user in senders.items():
-            messages[index].author = authors[user.id]
+        for identity, user in members.items():
+            author = MessageAuthor.model_validate(user)
+            for message in by_sender[identity]:
+                message.author = author
 
     def _render_history_entries(
         self,

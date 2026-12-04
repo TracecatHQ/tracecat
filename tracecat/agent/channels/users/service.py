@@ -6,7 +6,7 @@ A link is identity evidence only: membership and scopes are read live on every c
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from sqlalchemy import ColumnElement, and_, delete, exists, func, select, tuple_
@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.channels.bots.provider import require_channel_bot_admin
 from tracecat.agent.channels.enums import ChannelAccessPolicy
-from tracecat.agent.channels.messages import ChannelMessage
 from tracecat.agent.channels.types import ChannelActor, ChannelIdentity
 from tracecat.agent.channels.users.enums import ChannelAction, ChannelLinkError
 from tracecat.agent.channels.users.schemas import (
@@ -177,28 +176,6 @@ async def linked_members(
     return {
         ChannelIdentity(provider, tenant_id, user_id): user
         for provider, tenant_id, user_id, user in rows.tuples()
-    }
-
-
-async def linked_senders[K](
-    session: AsyncSession,
-    *,
-    organization_id: OrganizationID,
-    messages: Mapping[K, ChannelMessage],
-) -> dict[K, User]:
-    """Each message's sender's linked current org member, by the message's key."""
-    identities = {
-        key: identity
-        for key, message in messages.items()
-        if (identity := message.sender_identity()) is not None
-    }
-    members = await linked_members(
-        session, organization_id=organization_id, identities=set(identities.values())
-    )
-    return {
-        key: members[identity]
-        for key, identity in identities.items()
-        if identity in members
     }
 
 

@@ -1,16 +1,18 @@
-"""Integration coverage for a channel thread's starter shown as Created by."""
+"""Integration coverage for a channel thread's starter shown as Created by.
+
+Runs without the channel-bot plugin or preview entitlement, so it also proves
+Created by does not depend on them.
+"""
 
 from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tracecat.agent.channels import threads as channel_threads
 from tracecat.agent.channels.enums import ChannelBotProvider
 from tracecat.agent.channels.messages import ChannelMessage, ChannelMessageSender
 from tracecat.agent.common.stream_types import HarnessType
@@ -20,12 +22,9 @@ from tracecat.agent.session.types import AgentSessionEntity
 from tracecat.auth.types import Role
 from tracecat.authz.membership import ensure_member
 from tracecat.db.models import (
-    AgentChannelBot,
     AgentChannelUser,
-    AgentPreset,
     AgentSession,
     AgentSessionHistory,
-    AgentSessionThread,
     Organization,
     User,
 )
@@ -91,7 +90,8 @@ def _prompt(
     slack_user_id: str,
     author_id: uuid.UUID | None,
     *,
-    pi: bool,
+    pi_row: bool,
+    origin: UserMessageOrigin | None,
 ) -> AgentSessionHistory:
     text = ChannelMessage(
         provider=ChannelBotProvider.SLACK,
@@ -100,19 +100,22 @@ def _prompt(
             provider_user_id=slack_user_id, provider_team_id=TEAM
         ),
     ).render()
-    message = {"role": "user", "content": text}
-    # Pi keeps its native entry; Claude keeps the SDK message.
-    content = (
-        {"t": "entry", "rec": {"kind": "pi.user", "model": [message]}}
-        if pi
-        else {"type": "user", "message": message}
+    content: dict[str, object] = (
+        # Pi stores its raw entry; only `load` reshapes it for Chat.
+        {
+            "v": 1,
+            "t": "entry",
+            "rec": {"kind": "pi.user", "model": [{"role": "user", "content": text}]},
+        }
+        if pi_row
+        else {"type": "user", "message": {"role": "user", "content": text}}
     )
     return AgentSessionHistory(
         workspace_id=workspace_id,
         session_id=session_id,
         content=content,
         kind="chat-message",
-        origin=UserMessageOrigin.CHANNEL,
+        origin=origin,
         author_id=author_id,
     )
 
@@ -120,20 +123,11 @@ def _prompt(
 async def test_created_by_is_who_sent_the_threads_first_channel_message(
     session: AsyncSession,
     svc_role: Role,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert svc_role.workspace_id is not None
     assert svc_role.organization_id is not None
     workspace_id = svc_role.workspace_id
     organization_id = svc_role.organization_id
-    monkeypatch.setattr(
-        channel_threads, "is_org_entitled", AsyncMock(return_value=True)
-    )
-    monkeypatch.setattr(
-        channel_threads,
-        "get_channel_bot_admin",
-        lambda: Mock(thread_channel_id=Mock(return_value="C1")),
-    )
     starter, later, replier, creator, removed, outsider = [
         await _user(session) for _ in range(6)
     ]
@@ -150,70 +144,53 @@ async def test_created_by_is_who_sent_the_threads_first_channel_message(
     await _link(session, organization_id, "U-removed", removed)
     await _link(session, other_org.id, "U-outsider", outsider)
 
-    preset = AgentPreset(
-        workspace_id=workspace_id,
-        name="p",
-        slug=f"p-{uuid.uuid4().hex}",
-        model_name="m",
-        model_provider="p",
-    )
-    session.add(preset)
-    await session.flush()
-    bot = AgentChannelBot(
-        workspace_id=workspace_id,
-        agent_preset_id=preset.id,
-        provider="slack",
-        manifest_version=1,
-        encrypted_credentials=b"",
-    )
     titles = (
         "authored",
         "linked_later",
         "pi_linked_later",
         "unlinked_root",
+        "pre_origin_root",
         "removed",
+        "removed_authored",
         "outsider",
         "created",
         "workflow_started",
-        "unthreaded",
+        "not_channel",
     )
     rows = {title: _channel_session(workspace_id, title) for title in titles}
     rows["created"].created_by = creator.id
     rows["workflow_started"].source_wf_exec_id = f"wf_synthetic/exec_{uuid.uuid4().hex}"
-    session.add_all([bot, *rows.values()])
-    await session.flush()
-    session.add_all(
-        AgentSessionThread(
-            session_id=row.id,
-            workspace_id=workspace_id,
-            bot_id=bot.id,
-            provider_thread_id={
-                "provider": "slack",
-                "team_id": TEAM,
-                "channel_id": "C1",
-                "thread_ts": f"1.{i}",
-            },
-        )
-        for i, row in enumerate(rows.values())
-        if row.title != "unthreaded"
-    )
+    rows["not_channel"].entity_type = AgentSessionEntity.AGENT_PRESET.value
+    session.add_all(rows.values())
     await session.flush()
     # Inserted in order, so the first row per session is its root message.
-    for title, slack_user_id, author_id, pi in (
-        ("authored", "U-starter", starter.id, False),
-        ("authored", "U-replier", replier.id, False),
-        ("linked_later", "U-later", None, False),
-        ("pi_linked_later", "U-later", None, True),
-        ("unlinked_root", "U-nobody", None, False),
-        ("unlinked_root", "U-replier", replier.id, False),
-        ("removed", "U-removed", None, False),
-        ("outsider", "U-outsider", None, False),
-        ("created", "U-starter", starter.id, False),
-        ("workflow_started", "U-starter", starter.id, False),
-        ("unthreaded", "U-starter", starter.id, False),
+    for title, slack_user_id, author_id, pi_row, origin in (
+        ("authored", "U-starter", starter.id, False, UserMessageOrigin.CHANNEL),
+        ("authored", "U-replier", replier.id, False, UserMessageOrigin.CHANNEL),
+        ("linked_later", "U-later", None, False, UserMessageOrigin.CHANNEL),
+        ("pi_linked_later", "U-later", None, True, UserMessageOrigin.CHANNEL),
+        ("unlinked_root", "U-nobody", None, False, UserMessageOrigin.CHANNEL),
+        ("unlinked_root", "U-replier", replier.id, False, UserMessageOrigin.CHANNEL),
+        # Pre-#4262 root row without origin followed by a later channel reply stays blank.
+        ("pre_origin_root", "U-starter", None, False, None),
+        ("pre_origin_root", "U-replier", replier.id, False, UserMessageOrigin.CHANNEL),
+        ("removed", "U-removed", None, False, UserMessageOrigin.CHANNEL),
+        # A stored author stays shown after removal, like created_by and chat authors.
+        ("removed_authored", "U-removed", removed.id, False, UserMessageOrigin.CHANNEL),
+        ("outsider", "U-outsider", None, False, UserMessageOrigin.CHANNEL),
+        ("created", "U-starter", starter.id, False, UserMessageOrigin.CHANNEL),
+        ("workflow_started", "U-starter", starter.id, False, UserMessageOrigin.CHANNEL),
+        ("not_channel", "U-starter", starter.id, False, UserMessageOrigin.CHANNEL),
     ):
         session.add(
-            _prompt(workspace_id, rows[title].id, slack_user_id, author_id, pi=pi)
+            _prompt(
+                workspace_id,
+                rows[title].id,
+                slack_user_id,
+                author_id,
+                pi_row=pi_row,
+                origin=origin,
+            )
         )
         await session.flush()
     await session.commit()
@@ -229,12 +206,14 @@ async def test_created_by_is_who_sent_the_threads_first_channel_message(
         "linked_later": later.id,
         "pi_linked_later": later.id,
         "unlinked_root": None,
+        "pre_origin_root": None,
         "removed": None,
+        "removed_authored": removed.id,
         "outsider": None,
         "created": creator.id,
         # Its first channel message is a reply to the workflow's prompt.
         "workflow_started": None,
-        "unthreaded": None,
+        "not_channel": None,
     }
     # Display only: the session stays ownerless.
     assert (

@@ -17,6 +17,7 @@ from tracecat.agent.channels.messages import (
     _capped_thread,
     _dump,
 )
+from tracecat.agent.channels.types import ChannelIdentity
 
 SENDER = ChannelMessageSender(provider_user_id="U1", name="Dana")
 
@@ -439,6 +440,16 @@ def test_a_left_out_source_thread_is_only_noted() -> None:
     assert parsed is not None
     assert parsed.quoted[0].thread is None and parsed.quoted[0].thread_available
     assert '"thread_available": true' in rendered
+
+
+def test_sender_identity_requires_provider_team_id() -> None:
+    assert message().sender_identity() is None
+    with_team = message(
+        sender=ChannelMessageSender(provider_user_id="U1", provider_team_id="T9")
+    )
+    assert with_team.sender_identity() == ChannelIdentity(
+        provider="slack", provider_tenant_id="T9", provider_user_id="U1"
+    )
 
 
 _FOUND = ChannelMessage(provider=ChannelBotProvider.SLACK, text="hi", sender=SENDER)
