@@ -36,11 +36,18 @@ interface TableColumn {
   sortField?: ResponseActionSortBy
 }
 
+function usedByLabel(taskCount: number): string {
+  if (taskCount === 0) {
+    return "-"
+  }
+  return taskCount === 1 ? "1 task" : `${taskCount} tasks`
+}
+
 const COLUMNS: TableColumn[] = [
   { key: "type", label: "Type", width: 160 },
   { key: "tactics", label: "D3FEND tactics", width: 160 },
   { key: "techniques", label: "D3FEND techniques", width: 0 },
-  { key: "tasks", label: "Tasks", width: 64 },
+  { key: "tasks", label: "Used by", width: 80 },
   { key: "updated", label: "Updated", width: 88, sortField: "updated_at" },
   { key: "created", label: "Created", width: 88, sortField: "created_at" },
   { key: "menu", label: "", width: 36 },
@@ -313,7 +320,7 @@ function ResponseActionTableRow({
         role="gridcell"
         className="truncate pr-3 text-xs tabular-nums text-muted-foreground"
       >
-        {taskCount}
+        {usedByLabel(taskCount)}
       </div>
       <div role="gridcell" className="min-w-0 pr-3">
         <UpdatedAtTimestamp updatedAt={responseAction.updated_at} />
