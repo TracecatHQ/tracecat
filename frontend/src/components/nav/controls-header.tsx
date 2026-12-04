@@ -2244,7 +2244,10 @@ function CaseDetailActions({
   return (
     <>
       {caseType && caseType.ref !== "default" && (
-        <CaseTypeBadge caseType={caseType} />
+        <CaseTypeBadge
+          caseType={caseType}
+          className="max-w-24 sm:max-w-[16rem]"
+        />
       )}
       <CaseVersionHistory
         workspaceId={workspaceId}

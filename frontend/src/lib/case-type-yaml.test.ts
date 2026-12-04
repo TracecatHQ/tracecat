@@ -97,4 +97,13 @@ describe("caseTypeToYaml", () => {
       definition: caseType.definition,
     })
   })
+  it("rejects an unquoted hex color, which YAML reads as a comment", () => {
+    const { draft, problems } = parseCaseTypeYaml(
+      "ref: phishing\nname: Phishing\nicon_color: #ef4444\n"
+    )
+    expect(draft).toBeNull()
+    expect(problems.map((problem) => problem.message)).toEqual([
+      expect.stringContaining("quoted six-digit hex"),
+    ])
+  })
 })

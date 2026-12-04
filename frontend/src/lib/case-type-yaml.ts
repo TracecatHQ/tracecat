@@ -204,8 +204,9 @@ export function parseCaseTypeYaml(
       )
     }
   }
+  // An unquoted `#ef4444` is a YAML comment, so the key reads as empty.
   if (
-    iconColor != null &&
+    "icon_color" in data &&
     (typeof iconColor !== "string" || !ICON_COLOR_PATTERN.test(iconColor))
   ) {
     report(
