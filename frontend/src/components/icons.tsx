@@ -728,6 +728,10 @@ export const UDFIcons: Record<string, (props: CustomIconProps) => JSX.Element> =
       Microscope,
       "bg-violet-500/10 text-violet-600 dark:text-violet-400"
     ),
+    "tools.ip2location_io": createColoredLucideRenderer(
+      MapPin,
+      "bg-sky-500/10 text-sky-600 dark:text-sky-400"
+    ),
     "tools.ipinfo": createColoredLucideRenderer(
       MapPin,
       "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400"

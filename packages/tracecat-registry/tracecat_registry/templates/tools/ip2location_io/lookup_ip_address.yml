@@ -1,0 +1,28 @@
+type: action
+definition:
+  name: lookup_ip_address
+  namespace: tools.ip2location_io
+  title: Lookup IP address
+  description: Get IP2Location.io report for an IP address.
+  display_group: IP2Location.io
+  doc_url: https://www.ip2location.io/ip2location-documentation
+  secrets:
+    - name: ip2location_io
+      keys:
+        - IP2LOCATION_IO_API_KEY
+  expects:
+    ip_address:
+      type: str
+      description: IP address to lookup.
+  steps:
+    - ref: get_ip_info
+      action: core.http_request
+      args:
+        url: https://api.ip2location.io/
+        method: GET
+        headers:
+          Accept: application/json
+          Authorization: Bearer ${{ SECRETS.ip2location_io.IP2LOCATION_IO_API_KEY }}
+        params:
+          ip: ${{ inputs.ip_address }}
+  returns: ${{ steps.get_ip_info.result.data }}
