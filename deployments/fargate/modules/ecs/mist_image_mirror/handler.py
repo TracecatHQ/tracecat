@@ -1,4 +1,7 @@
-"""Copy images from a private ECR registry into this deployment's ECR."""
+"""Copy the mist images from Tracecat's private ECR registry into this deployment's ECR.
+
+Terraform passes the source and destination repository paths in the event.
+"""
 
 from __future__ import annotations
 
@@ -48,7 +51,7 @@ def iter_parts(stream: BinaryIO, part_size: int = PART_SIZE) -> Iterator[bytes]:
         yield bytes(buffer)
 
 
-class ImageMirror:
+class MistImageMirror:
     def __init__(self, source: Any, source_registry_id: str, destination: Any):
         self.source = source
         self.source_registry_id = source_registry_id
@@ -66,7 +69,9 @@ class ImageMirror:
                     f"{source_repo}:{tag}; tags are immutable"
                 ) from e
             raise
-        logger.info("Mirrored %s:%s to %s", source_repo, tag, destination_repo)
+        logger.info(
+            "Mirrored mist image %s:%s to %s", source_repo, tag, destination_repo
+        )
 
     def _source_image(self, repo: str, image_id: dict[str, str]) -> dict[str, Any]:
         response = self.source.batch_get_image(
@@ -77,7 +82,7 @@ class ImageMirror:
         )
         if not response["images"]:
             raise LookupError(
-                f"Source image {repo} {image_id} not found: {response.get('failures')}"
+                f"mist source image {repo} {image_id} not found: {response.get('failures')}"
             )
         return response["images"][0]
 
@@ -179,7 +184,7 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, str]:
         aws_access_key_id=credentials["aws_access_key_id"],
         aws_secret_access_key=credentials["aws_secret_access_key"],
     )
-    mirror = ImageMirror(source, registry_id, boto3.client("ecr"))
+    mirror = MistImageMirror(source, registry_id, boto3.client("ecr"))
     for image in event["images"]:
         mirror.mirror(image["source"], image["destination"], version)
     return {"tag": version}

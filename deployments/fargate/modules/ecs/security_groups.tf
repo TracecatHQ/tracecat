@@ -329,7 +329,7 @@ resource "aws_security_group" "secretsmanager_vpc_endpoint" {
         aws_security_group.core.id,
         aws_security_group.temporal.id
       ],
-      aws_security_group.image_mirror[*].id,
+      aws_security_group.mist_image_mirror[*].id,
     )
   }
 

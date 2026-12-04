@@ -2,10 +2,10 @@
 locals {
 
   # Tracecat version
-  # Mirrored images replace the configured images when enabled.
-  tracecat_image                = local.image_mirror_enabled ? aws_ecr_repository.image_mirror["app"].repository_url : var.tracecat_image
-  tracecat_ui_image             = local.image_mirror_enabled ? aws_ecr_repository.image_mirror["ui"].repository_url : var.tracecat_ui_image
-  tracecat_image_tag            = local.image_mirror_enabled ? local.image_mirror_tag : var.tracecat_image_tag
+  # Mirrored mist images replace the configured images when enabled.
+  tracecat_image                = local.mist_image_mirror_enabled ? aws_ecr_repository.mist_image_mirror["app"].repository_url : var.tracecat_image
+  tracecat_ui_image             = local.mist_image_mirror_enabled ? aws_ecr_repository.mist_image_mirror["ui"].repository_url : var.tracecat_ui_image
+  tracecat_image_tag            = local.mist_image_mirror_enabled ? local.mist_image_mirror_tag : var.tracecat_image_tag
   tracecat_migrations_image     = coalesce(var.tracecat_migrations_image, local.tracecat_image)
   tracecat_migrations_image_tag = coalesce(var.tracecat_migrations_image_tag, local.tracecat_image_tag)
 

@@ -173,46 +173,28 @@ variable "tracecat_migrations_image_tag" {
   default     = null
 }
 
-variable "image_mirror" {
+variable "mist" {
   type = object({
     version                       = string
     source_registry               = string
     source_credentials_secret_arn = string
-    source_images = object({
-      app = string
-      ui  = string
-    })
   })
-  description = "Mirror an app image and a UI image from a private ECR registry into this account and run them on every Tracecat service instead of tracecat_image and tracecat_ui_image. version is the image tag to copy (for example \"1.2.3\"), source_registry is <account>.dkr.ecr.<region>.amazonaws.com, source_credentials_secret_arn is a Secrets Manager secret whose JSON holds aws_access_key_id and aws_secret_access_key for read-only access to it, and source_images holds the app and UI repository paths in that registry (for example \"example-org/app\")."
+  description = "Run mist from Tracecat's private ECR registry. The module mirrors the tracecat/mist-api and tracecat/mist-ui images into this account and runs them on every Tracecat service instead of tracecat_image and tracecat_ui_image. version is the image tag to copy (for example \"1.2.3\"), source_registry is the registry host Tracecat provides (<account>.dkr.ecr.<region>.amazonaws.com), and source_credentials_secret_arn is a Secrets Manager secret whose JSON holds the aws_access_key_id and aws_secret_access_key of the read-only key Tracecat provides."
   default     = null
 
   validation {
-    condition     = var.image_mirror == null ? true : can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.image_mirror.version))
-    error_message = "image_mirror.version must be a valid image tag such as 1.2.3."
+    condition     = var.mist == null ? true : can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$", var.mist.version))
+    error_message = "mist.version must be a valid image tag such as 1.2.3."
   }
 
   validation {
-    condition     = var.image_mirror == null ? true : can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?$", var.image_mirror.source_registry))
-    error_message = "image_mirror.source_registry must look like <account>.dkr.ecr.<region>.amazonaws.com."
+    condition     = var.mist == null ? true : can(regex("^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com(\\.cn)?$", var.mist.source_registry))
+    error_message = "mist.source_registry must look like <account>.dkr.ecr.<region>.amazonaws.com."
   }
 
   validation {
-    condition     = var.image_mirror == null ? true : can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.image_mirror.source_credentials_secret_arn))
-    error_message = "image_mirror.source_credentials_secret_arn must be a Secrets Manager secret ARN."
-  }
-
-  validation {
-    condition = var.image_mirror == null ? true : alltrue([
-      for repository in values(var.image_mirror.source_images) :
-      length(repository) >= 2 && length(repository) <= 256 && can(regex("^([a-z0-9]+([._-][a-z0-9]+)*/)*[a-z0-9]+([._-][a-z0-9]+)*$", repository))
-    ])
-    error_message = "image_mirror.source_images.app and .ui must be ECR repository paths such as example-org/app."
-  }
-
-  validation {
-    # Destination repositories are named after the last path segment.
-    condition     = var.image_mirror == null ? true : basename(var.image_mirror.source_images.app) != basename(var.image_mirror.source_images.ui)
-    error_message = "image_mirror.source_images.app and .ui must end in different repository names."
+    condition     = var.mist == null ? true : can(regex("^arn:[a-z0-9-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$", var.mist.source_credentials_secret_arn))
+    error_message = "mist.source_credentials_secret_arn must be a Secrets Manager secret ARN."
   }
 }
 
