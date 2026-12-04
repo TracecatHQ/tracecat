@@ -75,7 +75,13 @@ export const WORKSPACE_SYNC_RESOURCE_TYPE_META: Record<
     label: "Triggers",
     abbr: "TR",
     root: "triggers",
-    summary: "Table triggers: settings, status and targets",
+    summary: "Table and object storage triggers: settings, status and targets",
+  },
+  event_source: {
+    label: "Event sources",
+    abbr: "ES",
+    root: "event_sources",
+    summary: "SNS topic or bucket; endpoint URLs never synced",
   },
   variable: {
     label: "Variables",

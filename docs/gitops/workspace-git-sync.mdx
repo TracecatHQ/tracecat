@@ -161,7 +161,7 @@ example-repo/
   ![GitLab repository tree with tracecat.json and folders for workflows, tables, variables, secret metadata, case fields, and case tags](/img/manage-platform/git-sync-repo-tree.png)
 </Frame>
 
-Exports also include agent presets, skills, case dropdowns, case durations, response actions, and table triggers when the workspace has them. Tracecat excludes schedules.
+Exports also include agent presets, skills, case dropdowns, case durations, response actions, table and object storage triggers, and event sources when the workspace has them. Tracecat excludes schedules.
 
 ### Response actions
 
@@ -206,9 +206,9 @@ args:
 - `Push` on the `Response actions` page exports every response action and the workflows they run.
 - Tracecat keeps case tasks and run history out of the repository.
 
-### Table triggers
+### Triggers
 
-Tracecat writes one file per table trigger under `triggers/`, named after the trigger. Workspaces need the `table_triggers` plan feature to push or pull them.
+Tracecat writes one file per table or object storage trigger under `triggers/`, named after the trigger. Table triggers need the `table_triggers` plan feature, and object storage triggers the `object_triggers` plan feature, to push or pull them.
 
 ```yaml triggers/New-high-severity-alerts.yml
 version: 1
@@ -236,23 +236,61 @@ bindings:
 | Field | Value |
 | --- | --- |
 | `id` | A UUID. Use any new UUID in a file you write by hand. |
-| `kind` | `table`. Other trigger kinds do not sync yet. |
+| `kind` | `table` or `object_storage`. Schedules, webhooks and case triggers do not sync. |
 | `status` | `online` or `offline`. A pull applies it as written. |
-| `settings.table` | The table's `name`, as in its `table.yml`. |
-| `settings.filter` | The table query filter, over column names. Optional. |
+| `settings.table` | Table triggers: the table's `name`, as in its `table.yml`. |
+| `settings.filter` | Table triggers: the table query filter, over column names. Optional. |
+| `settings.source` | Object storage triggers: the `id` in the event source's file. |
+| `settings.key_prefix` | Object storage triggers: only object keys starting with it fire. Optional. |
 | `bindings[].workflow` | The `id` in the workflow's `definition.yml`. |
 | `bindings[].agent`, `instruction` | The agent preset's `slug`, and what the agent does with each row. |
 
 - A push of triggers needs `trigger:read` and `table:read`, and refuses a trigger whose filter no longer fits its table (for example, after a column it uses was deleted).
 - Trigger files hold the filter's values and each agent instruction as written. Anyone who can read the repository can read them.
 - A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `trigger:read`, `trigger:create`, `trigger:update` and `table:read`, `workflow:execute` or `agent:execute` for each target it binds, turns online, or gives a new instruction, and `trigger:delete` to remove a binding the file no longer lists.
-- A trigger's table must be in the same commit, and a binding's workflow or agent preset must be too, or the binding is skipped. A push of triggers also exports the tables, workflows, and agent presets they reference.
-- The preview fails when a trigger's table is not in the commit.
+- A trigger's table or event source must be in the same commit, and a binding's workflow or agent preset must be too, or the binding is skipped. A push of triggers also exports the tables, event sources, workflows, and agent presets they reference.
+- The preview fails when a trigger's table or event source is not in the commit.
 - A pull makes a trigger's bindings exactly the targets its file names that are in the commit. It removes any other binding, including one to a target the file names but the commit does not carry. The preview shows removed binding lines in the file diff.
 - A binding whose workflow or agent preset is not in the commit does not block the pull. A pull from the app applies only changed files, so its preview lists the binding under `To fix after pulling` when the trigger's file changes, and an unchanged trigger file keeps its bindings. The pull API applies every trigger file and lists every skipped binding.
 - A pull binds each trigger only to what the commit imports into the workspace you pull into.
-- Managed resource rollouts do not carry triggers.
+- Managed resource rollouts do not carry triggers or event sources.
 - Triggers that reference a managed table, workflow or agent preset do not sync yet. A push leaves managed resources out, so a pull blocks on a managed table and skips a binding to a managed target.
+
+### Event sources
+
+Tracecat writes one file per event source under `event_sources/`, named after the source. Each object storage trigger names its source by the source's `id`.
+
+```yaml event_sources/S3-uploads.yml
+version: 1
+type: event_source
+id: 8d1e6b2a-4f3c-4a9e-b7d5-2c0f9e8a1b64
+name: S3 uploads
+kind: aws_sns_managed
+status: online
+settings:
+  bucket: uploads
+  aws_account_id: '123456789012'
+  region: us-east-1
+```
+
+| Field | Value |
+| --- | --- |
+| `kind` | `aws_sns` for your own SNS topic, or `aws_sns_managed` for a topic Tracecat provisions. |
+| `status` | `online` or `offline`. A pull applies it as written. |
+| `settings.topic_arn` | `aws_sns`: your SNS topic's ARN. |
+| `settings.bucket` | `aws_sns`: accept events for this bucket only. Optional. `aws_sns_managed`: the bucket allowed to publish. |
+| `settings.aws_account_id`, `region` | `aws_sns_managed`: the bucket's account and region. |
+
+- Files never hold a source's endpoint URL or its token, its subscription, or a managed source's topic ARN. Each workspace makes its own.
+- A pull that creates a source, or points one at another topic or bucket, lists the step to take in AWS under `To fix after pulling`:
+  - `aws_sns`: copy the source's new endpoint URL from Triggers and subscribe it to your topic.
+  - `aws_sns_managed`: wait until Triggers shows the source's topic as ready, then point the bucket's S3 event notifications at its topic ARN.
+- A workspace has one source per SNS topic. A pull updates the source that already reads the file's topic, unless another source file was pulled into it, in which case the preview fails.
+- A source's kind, and a managed source's region, cannot change. The preview fails when the file and the workspace disagree on either.
+- Without the `object_triggers` plan feature, a pull skips every event source and object storage trigger, lists them under `To fix after pulling`, and pulls the rest. A later pull brings them in once the plan has the feature. A push leaves them out.
+- A managed source this deployment can't provision (managed SNS is off, or its region is not allowed) is skipped the same way, with the object storage triggers that read it.
+- A push of a full workspace from an organization without `object_triggers` rewrites `triggers/`, so it removes object storage trigger files another workspace pushed there. Push from a workspace that has the feature to restore them.
+- A pull needs `trigger:read`, `trigger:create`, and `trigger:update`, and the right to run what an online source feeds when it turns one online or changes its feed.
 
 ### File names and identity
 

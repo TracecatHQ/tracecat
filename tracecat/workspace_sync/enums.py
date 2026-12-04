@@ -33,3 +33,4 @@ class SyncResourceType(StrEnum):
     SECRET_METADATA = "secret_metadata"
     RESPONSE_ACTION = "response_action"
     TRIGGER = "trigger"
+    EVENT_SOURCE = "event_source"

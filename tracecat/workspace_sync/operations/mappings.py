@@ -11,6 +11,7 @@ from tracecat.db.models import (
     CaseDurationDefinition,
     CaseFields,
     CaseTag,
+    EventSource,
     ResponseAction,
     Secret,
     Skill,
@@ -36,6 +37,7 @@ _ROW_MODELS = {
     SyncResourceType.SECRET_METADATA: Secret,
     SyncResourceType.RESPONSE_ACTION: ResponseAction,
     SyncResourceType.TRIGGER: Trigger,
+    SyncResourceType.EVENT_SOURCE: EventSource,
 }
 
 

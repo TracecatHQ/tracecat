@@ -44266,6 +44266,7 @@ export const $SyncResourceType = {
     "secret_metadata",
     "response_action",
     "trigger",
+    "event_source",
   ],
   title: "SyncResourceType",
   description: `Kind of workspace resource that can be synced to and from Git.

@@ -1505,26 +1505,35 @@ def _empty_spec() -> WorkspaceSpec:
 
 
 def _without_triggers(snapshot: WorkspaceRemoteSnapshot) -> WorkspaceRemoteSnapshot:
-    """Drop trigger files: managed rollouts do not carry triggers.
+    """Drop trigger and event source files: managed rollouts carry neither.
 
     A trigger starts targets in the customer's workspace, so turning one on
-    stays the customer's call, as schedules do (rollouts never sync them).
+    stays the customer's call, as schedules do (rollouts never sync them). An
+    event source only feeds triggers, and connecting it is a step in the
+    customer's AWS account.
     """
-    if not snapshot.spec.triggers:
+    if not snapshot.spec.triggers and not snapshot.spec.event_sources:
         return snapshot
-    trigger_paths = set(snapshot.paths.get(SyncResourceType.TRIGGER, {}).values())
+    dropped_types = (SyncResourceType.TRIGGER, SyncResourceType.EVENT_SOURCE)
+    dropped_paths = {
+        path
+        for resource_type in dropped_types
+        for path in snapshot.paths.get(resource_type, {}).values()
+    }
     return snapshot.model_copy(
         update={
-            "spec": snapshot.spec.model_copy(update={"triggers": {}}),
+            "spec": snapshot.spec.model_copy(
+                update={"triggers": {}, "event_sources": {}}
+            ),
             "files": {
                 path: content
                 for path, content in snapshot.files.items()
-                if path not in trigger_paths
+                if path not in dropped_paths
             },
             "paths": {
                 resource_type: paths
                 for resource_type, paths in snapshot.paths.items()
-                if resource_type != SyncResourceType.TRIGGER
+                if resource_type not in dropped_types
             },
         }
     )
