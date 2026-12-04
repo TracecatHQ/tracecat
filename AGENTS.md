@@ -99,27 +99,6 @@ changes.
 - Ask clarifying questions when the task lacks enough context to make a safe
   change.
 
-## Resource naming
-
-New resources use these keys in the database, API, MCP tools, UDFs, and Git
-sync files. Case tags, dropdowns, and case types are the reference examples.
-
-- `id`: UUID. Stable identity; people do not type it.
-- `ref`: immutable slug, unique per workspace, that callers type (for example
-  `case_type: phishing`). Only for resources that are referenced by a slug.
-- `name`: editable display label.
-- `description`: optional longer text.
-- `title`: only for resources with no `ref` that read as a heading (case
-  tasks, response actions, forms, chats).
-
-Do not use `name` for a slug when the resource also has a display label, and
-do not introduce `slug`, `alias`, `display_name`, or `label` on new resources.
-Existing resources that differ (workflows use `alias` + `title`; agent presets,
-skills, MCP integrations, and roles use `slug`; custom fields use `name` +
-`display_name`; dropdown options use `label`; registry actions use `name` +
-`default_title`; tables, variables, and secrets use `name` as the identifier)
-are public contract. Leave them as they are unless the task is to migrate them.
-
 ## MCP server coverage
 
 Customers operate Tracecat through its MCP server (`tracecat/mcp/server.py`).
