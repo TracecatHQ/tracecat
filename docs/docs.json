@@ -271,6 +271,7 @@
               "tools/hunter",
               "tools/hybrid_analysis",
               "tools/incident_io",
+              "tools/ip2location_io",
               "tools/ipinfo",
               "tools/iru",
               "tools/jamf",
