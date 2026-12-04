@@ -24,6 +24,15 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog.bundled import get_retired_platform_models
 from tracecat.agent.catalog.lifecycle import read_model_lifecycle
+from tracecat.agent.catalog.pricing import PricingSource, parse_token_rates
+from tracecat.agent.catalog.pricing_store import (
+    PricingRowValues,
+    build_pricing_row_values,
+    delete_list_rates,
+    get_customer_rates_map,
+    set_customer_rates,
+    upsert_pricing_rows,
+)
 from tracecat.agent.catalog.schemas import (
     AgentCatalogRead,
     AgentCatalogTokenRates,
@@ -38,7 +47,11 @@ from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import check_scopes, require_scope
 from tracecat.db.errors import is_unique_violation
-from tracecat.db.models import AgentCatalog, AgentCustomProvider, OrganizationSetting
+from tracecat.db.models import (
+    AgentCatalog,
+    AgentCustomProvider,
+    OrganizationSetting,
+)
 from tracecat.exceptions import (
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -62,12 +75,6 @@ UNCHANGED = Unchanged.TOKEN
 
 # Reserved to org roles, so workspace roles granted org-wide never hold it.
 CUSTOMER_RATES_SCOPE = "org:update"
-
-
-def _customer_rates_column(
-    customer_rates: AgentCatalogTokenRates | None,
-) -> dict[str, Any] | None:
-    return customer_rates.model_dump() if customer_rates else None
 
 
 class _CatalogRowValues(TypedDict):
@@ -142,10 +149,52 @@ class AgentCatalogService(BaseService):
                 "model_metadata": stmt.excluded.model_metadata,
                 "last_refreshed_at": stmt.excluded.last_refreshed_at,
             },
+        ).returning(
+            AgentCatalog.id,
+            AgentCatalog.model_provider,
+            AgentCatalog.model_name,
         )
-        await self.session.execute(stmt)
+        upserted_rows = (await self.session.execute(stmt)).tuples().all()
+        catalog_id_by_key = {
+            (provider, name): catalog_id for catalog_id, provider, name in upserted_rows
+        }
+        pricing_values: list[PricingRowValues] = []
+        unpriced_catalog_ids: list[UUID] = []
+        for entry in entries:
+            catalog_id = catalog_id_by_key.get((entry.model_provider, entry.model_name))
+            if catalog_id is None:
+                continue
+            list_rates = parse_token_rates(entry.metadata)
+            if list_rates is None:
+                unpriced_catalog_ids.append(catalog_id)
+                continue
+            pricing_values.append(
+                build_pricing_row_values(
+                    catalog_id=catalog_id,
+                    organization_id=None,
+                    source=PricingSource.LIST,
+                    rates=list_rates,
+                )
+            )
+        await upsert_pricing_rows(self.session, pricing_values)
+        await delete_list_rates(
+            self.session,
+            catalog_ids=unpriced_catalog_ids,
+            organization_id=None,
+        )
         await self.session.commit()
         return len(values)
+
+    async def get_customer_rates_map(
+        self,
+        *,
+        org_id: UUID,
+        catalog_ids: Sequence[UUID],
+    ) -> dict[UUID, AgentCatalogTokenRates]:
+        """Return an organization's customer rates keyed by ``catalog_id``."""
+        return await get_customer_rates_map(
+            self.session, org_id=org_id, catalog_ids=catalog_ids
+        )
 
     async def get_catalog_entry(
         self,
@@ -709,11 +758,18 @@ class AgentCatalogService(BaseService):
             model_provider=model_provider,
             model_name=model_name,
             model_metadata=metadata or {},
-            customer_rates=_customer_rates_column(customer_rates),
             last_refreshed_at=now,
         )
         self.session.add(row)
         try:
+            await self.session.flush()
+            if customer_rates is not None:
+                await set_customer_rates(
+                    self.session,
+                    org_id=org_id,
+                    catalog_id=row.id,
+                    customer_rates=customer_rates,
+                )
             await self.session.commit()
         except IntegrityError as err:
             await self.session.rollback()
@@ -765,17 +821,35 @@ class AgentCatalogService(BaseService):
             # A retargeted row must be re-resolved on the next Bedrock refresh.
             current_metadata.pop(BEDROCK_FOUNDATION_MODEL_METADATA_KEY, None)
             current_metadata.pop(BEDROCK_SUBSCRIPTION_METADATA_KEY, None)
-        if metadata and any(
-            key in metadata and metadata[key] != current_metadata.get(key)
-            for key in MODEL_REFERENCE_METADATA_KEYS.get(row.model_provider, ())
-        ):
-            # The next priced call re-resolves list rates for the new model.
+        retargeted = bool(
+            metadata
+            and any(
+                key in metadata and metadata[key] != current_metadata.get(key)
+                for key in MODEL_REFERENCE_METADATA_KEYS.get(row.model_provider, ())
+            )
+        )
+        if retargeted:
+            # Strip any legacy metadata list-rate keys from pre-table rows.
             for key in AgentCatalogTokenRates.model_fields:
                 current_metadata.pop(key, None)
         row.model_metadata = {**current_metadata, **(metadata or {})}
-        if customer_rates is not UNCHANGED:
-            row.customer_rates = _customer_rates_column(customer_rates)
         row.last_refreshed_at = datetime.now(UTC)
+        if retargeted:
+            # Flush agent_catalog before deleting pricing rows so both retargets
+            # and usage write-backs lock agent_catalog before agent_catalog_pricing.
+            await self.session.flush()
+            await delete_list_rates(
+                self.session,
+                catalog_ids=[row.id],
+                organization_id=org_id,
+            )
+        if customer_rates is not UNCHANGED:
+            await set_customer_rates(
+                self.session,
+                org_id=org_id,
+                catalog_id=row.id,
+                customer_rates=customer_rates,
+            )
         await self.session.commit()
         await self.session.refresh(row)
         return row
