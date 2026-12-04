@@ -1886,6 +1886,7 @@ class AgentSessionService(BaseWorkspaceService):
                 user_prompt=prompt,
                 session=self.session,
                 role=service_role,
+                agent_session_id=agent_session.id,
             )
         except (
             LLMCompletionError,
@@ -2157,6 +2158,7 @@ class AgentSessionService(BaseWorkspaceService):
                 user_prompt=prompt,
                 session=self.session,
                 role=service_role,
+                agent_session_id=session_id,
             )
         except (
             LLMCompletionError,

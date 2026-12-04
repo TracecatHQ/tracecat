@@ -3673,7 +3673,7 @@ export const agentGetWorkspaceProvidersStatus = (
  * @param data.modelName
  * @param data.cursor
  * @param data.limit
- * @returns AgentCatalogListResponse Successful Response
+ * @returns unknown Successful Response
  * @throws ApiError
  */
 export const listCatalog = (
@@ -3699,7 +3699,7 @@ export const listCatalog = (
  * Create an org-scoped catalog entry and auto-enable it at the org level.
  * @param data The data for the request.
  * @param data.requestBody
- * @returns AgentCatalogRead Successful Response
+ * @returns unknown Successful Response
  * @throws ApiError
  */
 export const createCatalogEntry = (
@@ -3721,7 +3721,7 @@ export const createCatalogEntry = (
  * Get a specific catalog entry.
  * @param data The data for the request.
  * @param data.catalogId
- * @returns AgentCatalogRead Successful Response
+ * @returns unknown Successful Response
  * @throws ApiError
  */
 export const getCatalogEntry = (
@@ -3745,7 +3745,7 @@ export const getCatalogEntry = (
  * @param data The data for the request.
  * @param data.catalogId
  * @param data.requestBody
- * @returns AgentCatalogRead Successful Response
+ * @returns unknown Successful Response
  * @throws ApiError
  */
 export const updateCatalogEntry = (

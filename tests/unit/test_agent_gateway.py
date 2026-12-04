@@ -822,7 +822,8 @@ async def test_pre_call_hook_filters_model_settings(
 
     assert result["temperature"] == 0.2
     assert result["seed"] == 7
-    assert "metadata" not in result
+    # Only the hook's own usage route lands in metadata, never model_settings'.
+    assert "unsafe" not in result["metadata"]
     assert result["api_key"] == "test-openai-key"
     assert captured_kwargs["use_workspace_credentials"] is True
 

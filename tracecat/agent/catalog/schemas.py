@@ -15,6 +15,21 @@ class ModelLifecycleRead(ModelLifecycle):
     status: ModelLifecycleStatus
 
 
+class AgentCatalogTokenRates(BaseModel):
+    """USD per-token rates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
+    output_cost_per_token: float = Field(ge=0, le=1, allow_inf_nan=False)
+    cache_read_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+    cache_creation_input_token_cost: float | None = Field(
+        default=None, ge=0, le=1, allow_inf_nan=False
+    )
+
+
 class AgentCatalogRead(BaseModel):
     """Single catalog model entry."""
 
@@ -44,6 +59,19 @@ class AgentCatalogListResponse(BaseModel):
     """List catalog entries with pagination."""
 
     items: list[AgentCatalogRead]
+    next_cursor: str | None = None
+
+
+class AgentCatalogAdminRead(AgentCatalogRead):
+    """Catalog entry with the negotiated rates only org admins may read."""
+
+    customer_rates: AgentCatalogTokenRates | None = None
+
+
+class AgentCatalogAdminListResponse(BaseModel):
+    """Org-settings catalog entries, with negotiated rates, and pagination."""
+
+    items: list[AgentCatalogAdminRead]
     next_cursor: str | None = None
 
 
@@ -80,14 +108,18 @@ class WorkspaceAgentModelListResponse(BaseModel):
 class CloudCatalogModelBase(BaseModel):
     """Shared, user-supplied fields for a cloud catalog entry.
 
-    Capability and cost hints (``max_input_tokens``, ``input_cost_per_token``,
-    ``supports_*``, ``mode``, etc.) are platform-derived and not accepted from
-    the client; they are populated by platform bootstrap or discovery jobs.
+    Capability hints (``max_input_tokens``, ``supports_*``, ``mode``, etc.) and
+    list rates (top-level ``input_cost_per_token`` and friends) are
+    platform-derived and not accepted here. ``customer_rates`` is stored in
+    its own column, apart from the metadata.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     display_name: str | None = None
+    customer_rates: AgentCatalogTokenRates | None = Field(
+        default=None, description="Rates to store; on update, null clears them."
+    )
 
 
 class BedrockCatalogCreate(CloudCatalogModelBase):

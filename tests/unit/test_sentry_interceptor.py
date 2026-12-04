@@ -1742,6 +1742,7 @@ async def test_proxy_source_capture_keeps_safe_origin_and_receipt(
                 {
                     "method": "POST",
                     "path": "/v1/messages",
+                    "route_path": "/v1/messages",
                     "headers": {"Authorization": _SENSITIVE_VALUE},
                     "body": b"{}",
                 },
@@ -1816,7 +1817,7 @@ async def test_proxy_body_failure_preserves_source_diagnostics_unless_stopping(
             },
             body_chunks=body(),
             method="POST",
-            path="/v1/messages",
+            route_path="/v1/messages",
             diagnostic_factory=lambda: diagnostic,
         )
 

@@ -334,6 +334,7 @@ async def _gateway_failure(
             {
                 "method": "POST",
                 "path": "/v1/messages",
+                "route_path": "/v1/messages",
                 "headers": {
                     "content-type": "application/json",
                     "Authorization": f"Bearer {token}",

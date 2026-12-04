@@ -89,3 +89,46 @@ class PlatformCatalogDocument(TypedDict):
 
     models: NotRequired[object]
     retired: NotRequired[object]
+
+
+CloudProviderSlug = Literal["bedrock", "azure_openai", "azure_ai", "vertex_ai"]
+
+
+@dataclass(frozen=True, slots=True)
+class CloudTargetKey:
+    """Cloud catalog metadata key and the runtime credential key it fills."""
+
+    metadata_key: str
+    credential_key: str
+    # Names a provider model LiteLLM prices; changing it retargets the row.
+    model_reference: bool = True
+
+
+CLOUD_PROVIDER_TARGET_KEYS: dict[CloudProviderSlug, tuple[CloudTargetKey, ...]] = {
+    "bedrock": (
+        CloudTargetKey("inference_profile_id", "AWS_INFERENCE_PROFILE_ID"),
+        CloudTargetKey("model_id", "AWS_MODEL_ID"),
+        CloudTargetKey(
+            "use_converse", "AWS_BEDROCK_USE_CONVERSE", model_reference=False
+        ),
+    ),
+    # A deployment name is not a model LiteLLM can price.
+    "azure_openai": (
+        CloudTargetKey(
+            "deployment_name", "AZURE_DEPLOYMENT_NAME", model_reference=False
+        ),
+    ),
+    "azure_ai": (CloudTargetKey("azure_ai_model_name", "AZURE_AI_MODEL_NAME"),),
+    "vertex_ai": (CloudTargetKey("vertex_model", "VERTEX_AI_MODEL"),),
+}
+
+# Metadata keys naming the provider model behind a cloud row, by provider.
+MODEL_REFERENCE_METADATA_KEYS: dict[str, tuple[str, ...]] = {
+    provider: model_keys
+    for provider, target_keys in CLOUD_PROVIDER_TARGET_KEYS.items()
+    if (
+        model_keys := tuple(
+            key.metadata_key for key in target_keys if key.model_reference
+        )
+    )
+}

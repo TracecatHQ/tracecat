@@ -1,0 +1,626 @@
+"""LLM usage lands on its agent session exactly once, from the gateway or the proxy."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+import orjson
+import pytest
+from litellm.caching.dual_cache import DualCache
+from litellm.proxy._types import UserAPIKeyAuth
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.unit.test_agent_llm_proxy import _direct_plan, _forward, _request
+from tracecat.agent.catalog.pricing import (
+    _litellm_cost_map,
+    parse_token_rates,
+    price_usage,
+)
+from tracecat.agent.gateway import TracecatCallbackHandler
+from tracecat.agent.sandbox.llm_usage_meter import prepare_metered_request
+from tracecat.agent.usage import service as usage_service
+from tracecat.agent.usage.service import record_llm_usage
+from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
+from tracecat.db.models import AgentCatalog, AgentSession, Workspace
+
+pytestmark = pytest.mark.usefixtures("db")
+
+_LIST = {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+_CUSTOMER = {"input_cost_per_token": 1e-5, "output_cost_per_token": 2e-5}
+_BEDROCK_MODEL_ID = "anthropic.claude-sonnet-4-5-20250929-v1:0"
+
+
+@pytest.fixture
+def recorder_uses_test_session(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @asynccontextmanager
+    async def test_session() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(
+        "tracecat.service.get_async_session_context_manager", test_session
+    )
+
+
+async def _catalog(
+    session: AsyncSession,
+    metadata: dict[str, Any],
+    *,
+    model_provider: str = "openai",
+    customer_rates: dict[str, Any] | None = None,
+    organization_id: uuid.UUID | None = None,
+) -> AgentCatalog:
+    row = AgentCatalog(
+        organization_id=organization_id,
+        model_provider=model_provider,
+        model_name=f"model-{uuid.uuid4()}",
+        model_metadata=metadata,
+        customer_rates=customer_rates,
+    )
+    session.add(row)
+    await session.commit()
+    return row
+
+
+async def _totals(session: AsyncSession, session_id: uuid.UUID) -> tuple[Any, ...]:
+    result = await session.execute(
+        select(
+            AgentSession.input_tokens,
+            AgentSession.output_tokens,
+            AgentSession.cache_read_tokens,
+            AgentSession.cache_write_tokens,
+            AgentSession.cost_usd,
+            AgentSession.unpriced_call_count,
+        )
+        .where(AgentSession.id == session_id)
+        .execution_options(populate_existing=True)
+    )
+    return tuple(result.one())
+
+
+async def _gateway_call(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    workspace: Workspace,
+    session_id: uuid.UUID,
+    provider: str,
+    catalog_id: uuid.UUID,
+    usage_object: dict[str, Any],
+) -> None:
+    """Run a managed call through the pre-call and success hooks."""
+
+    async def credentials(**_: object) -> dict[str, str]:
+        return {"API_KEY": "synthetic-key"}
+
+    monkeypatch.setattr("tracecat.agent.gateway.get_provider_credentials", credentials)
+    monkeypatch.setattr(
+        "tracecat.agent.gateway._inject_provider_credentials", lambda *_: None
+    )
+    token_metadata = {
+        "workspace_id": str(workspace.id),
+        "organization_id": str(workspace.organization_id),
+        "session_id": str(session_id),
+        "model": "upstream-model",
+        "provider": provider,
+        "catalog_id": str(catalog_id),
+    }
+    handler = TracecatCallbackHandler()
+    # LiteLLM copies the verified key's metadata into the request metadata.
+    data = await handler.async_pre_call_hook(
+        user_api_key_dict=UserAPIKeyAuth(api_key="llm-token", metadata=token_metadata),
+        cache=cast(DualCache, object()),
+        data={
+            "model": "route-model",
+            "metadata": {"user_api_key_metadata": token_metadata},
+        },
+        call_type="completion",
+    )
+    await handler.async_log_success_event(
+        kwargs={
+            "litellm_params": {"metadata": data["metadata"]},
+            "standard_logging_object": {"metadata": {"usage_object": usage_object}},
+        },
+        response_obj=None,
+        start_time=None,
+        end_time=None,
+    )
+
+
+# Chat-shaped usage as LiteLLM logs it: prompt_tokens includes cache reads.
+_CHAT_USAGE_OBJECT = {
+    "prompt_tokens": 70,
+    "completion_tokens": 30,
+    "prompt_tokens_details": {"cached_tokens": 20},
+}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "usage_cost", "customer_rates", "expected_cost", "unpriced"),
+    [
+        pytest.param("openrouter", {"cost": 0.5}, _CUSTOMER, "0.5", 0, id="openrouter"),
+        pytest.param(
+            "openrouter",
+            {"cost": 0.5, "cost_details": {"upstream_inference_cost": 0.5}},
+            _CUSTOMER,
+            "0.5",
+            0,
+            id="openrouter-upstream-in-cost",
+        ),
+        pytest.param(
+            "openrouter",
+            {
+                "cost": 0.5,
+                "is_byok": True,
+                "cost_details": {"upstream_inference_cost": 0.25},
+            },
+            _CUSTOMER,
+            "0.75",
+            0,
+            id="openrouter-byok",
+        ),
+        pytest.param("openai", {"cost": 0.5}, _CUSTOMER, "0.0013", 0, id="customer"),
+        pytest.param("openai", {}, None, "0.00013", 0, id="list"),
+        pytest.param("anthropic", {}, None, "0", 1, id="unpriced"),
+    ],
+)
+async def test_gateway_success_hook_records_managed_call_once(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
+    usage_cost: dict[str, Any],
+    customer_rates: dict[str, Any] | None,
+    expected_cost: str,
+    unpriced: int,
+) -> None:
+    catalog = await _catalog(
+        session, _LIST if unpriced == 0 else {}, customer_rates=customer_rates
+    )
+
+    await _gateway_call(
+        monkeypatch,
+        workspace=svc_workspace,
+        session_id=mock_agent_session.id,
+        provider=provider,
+        catalog_id=catalog.id,
+        usage_object={**_CHAT_USAGE_OBJECT, **usage_cost},
+    )
+
+    assert await _totals(session, mock_agent_session.id) == (
+        50,
+        30,
+        20,
+        0,
+        Decimal(expected_cost),
+        unpriced,
+    )
+
+
+@pytest.mark.anyio
+async def test_first_priced_call_writes_list_rates_back_to_cloud_row(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+) -> None:
+    catalog = await _catalog(
+        session,
+        {"model_id": _BEDROCK_MODEL_ID},
+        model_provider="bedrock",
+        organization_id=svc_workspace.organization_id,
+    )
+    list_rates = _litellm_cost_map()[_BEDROCK_MODEL_ID]
+
+    await record_llm_usage(
+        _attribution(svc_workspace, mock_agent_session.id),
+        service_id="tracecat-agent-executor",
+        model_provider="bedrock",
+        catalog_id=catalog.id,
+        usage=LLMUsage(input_tokens=1000),
+    )
+
+    await session.refresh(catalog)
+    metadata = catalog.model_metadata or {}
+    assert metadata["model_id"] == _BEDROCK_MODEL_ID
+    assert metadata["input_cost_per_token"] == list_rates["input_cost_per_token"]
+    assert metadata["output_cost_per_token"] == list_rates["output_cost_per_token"]
+    expected = 1000 * Decimal(str(list_rates["input_cost_per_token"]))
+    assert (await _totals(session, mock_agent_session.id))[4] == expected
+
+
+@pytest.mark.anyio
+async def test_list_rate_write_back_skips_row_retargeted_mid_call(
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalog = await _catalog(
+        session,
+        {"model_id": _BEDROCK_MODEL_ID},
+        model_provider="bedrock",
+        organization_id=svc_workspace.organization_id,
+    )
+    retargeted = {
+        "model_id": _BEDROCK_MODEL_ID,
+        "inference_profile_id": f"us.{_BEDROCK_MODEL_ID}",
+    }
+
+    def retarget_then_lookup(*_: object) -> Any:
+        # The retarget keeps model_id and flushes before the write-back runs.
+        catalog.model_metadata = retargeted
+        return parse_token_rates(_LIST)
+
+    monkeypatch.setattr(usage_service, "lookup_list_rates", retarget_then_lookup)
+    await record_llm_usage(
+        _attribution(svc_workspace, mock_agent_session.id),
+        service_id="tracecat-agent-executor",
+        model_provider="bedrock",
+        catalog_id=catalog.id,
+        usage=LLMUsage(input_tokens=1000),
+    )
+
+    await session.refresh(catalog)
+    assert catalog.model_metadata == retargeted
+
+
+@pytest.mark.parametrize(
+    ("customer_rates", "list_rates", "cache_rates"),
+    [
+        pytest.param(
+            _CUSTOMER,
+            {**_LIST, "cache_read_input_token_cost": 1e-7},
+            (Decimal("1E-7"), Decimal("0.00001")),
+            id="customer-falls-back-to-list-cache-rate",
+        ),
+        pytest.param(
+            {**_CUSTOMER, "cache_creation_input_token_cost": 3e-5},
+            _LIST,
+            (Decimal("0.00001"), Decimal("0.00003")),
+            id="customer-cache-rate-wins",
+        ),
+        pytest.param(
+            None,
+            _LIST,
+            (Decimal("0.000001"), Decimal("0.000001")),
+            id="list-falls-back-to-input-rate",
+        ),
+    ],
+)
+def test_missing_cache_rates_fall_back_to_list_cache_then_input_rate(
+    customer_rates: dict[str, Any] | None,
+    list_rates: dict[str, Any],
+    cache_rates: tuple[Decimal, Decimal],
+) -> None:
+    def price(usage: LLMUsage) -> Decimal | None:
+        return price_usage(
+            usage,
+            customer_rates=parse_token_rates(customer_rates),
+            list_rates=parse_token_rates(list_rates),
+        )
+
+    assert (
+        price(LLMUsage(cache_read_tokens=1)),
+        price(LLMUsage(cache_write_tokens=1)),
+    ) == cache_rates
+
+
+def _sse(*events: dict[str, Any]) -> bytes:
+    return b"".join(b"data: " + orjson.dumps(event) + b"\n\n" for event in events)
+
+
+_MESSAGES_STREAM = _sse(
+    {
+        "type": "message_start",
+        "message": {
+            "usage": {
+                "input_tokens": 50,
+                "cache_read_input_tokens": 20,
+                "cache_creation_input_tokens": 10,
+                "output_tokens": 1,
+            }
+        },
+    },
+    {"type": "message_delta", "usage": {"output_tokens": 30}},
+    {"type": "message_stop"},
+)
+_RESPONSES_USAGE = {
+    "input_tokens": 70,
+    "input_tokens_details": {"cached_tokens": 20},
+    "output_tokens": 30,
+}
+_CHAT_USAGE = {
+    "prompt_tokens": 80,
+    "completion_tokens": 30,
+    "prompt_tokens_details": {"cached_tokens": 20},
+    "cache_creation_input_tokens": 10,
+}
+_CHAT_STREAM = (
+    _sse(
+        {"choices": [{"delta": {"content": "hi"}}]},
+        {"choices": [], "usage": _CHAT_USAGE},
+    )
+    + b"data: [DONE]\n\n"
+)
+_DIRECT_CASES = [
+    # (path, request stream flag, response content type, body, expected cache writes)
+    pytest.param(
+        "/v1/messages",
+        True,
+        "text/event-stream",
+        _MESSAGES_STREAM,
+        10,
+        id="messages-stream",
+    ),
+    pytest.param(
+        "/v1/responses",
+        True,
+        "text/event-stream",
+        _sse(
+            {"type": "response.created", "response": {"usage": None}},
+            {"type": "response.completed", "response": {"usage": _RESPONSES_USAGE}},
+        ),
+        0,
+        id="responses-stream",
+    ),
+    pytest.param(
+        "/v1/responses",
+        True,
+        "text/event-stream",
+        _sse(
+            {"type": "response.created", "response": {"usage": None}},
+            {"type": "response.incomplete", "response": {"usage": _RESPONSES_USAGE}},
+        ),
+        0,
+        id="responses-incomplete-stream",
+    ),
+    pytest.param(
+        "/v1/chat/completions",
+        True,
+        "text/event-stream",
+        _CHAT_STREAM,
+        10,
+        id="chat-stream",
+    ),
+    pytest.param(
+        "/v1/chat/completions",
+        True,
+        "text/event-stream",
+        _CHAT_STREAM.replace(b"\n\n", b"\r\n\r\n"),
+        10,
+        id="chat-stream-crlf",
+    ),
+    pytest.param(
+        "/v1/chat/completions",
+        False,
+        "application/json",
+        orjson.dumps({"choices": [], "usage": _CHAT_USAGE}),
+        10,
+        id="chat-json",
+    ),
+]
+
+
+def _metered_plan(catalog_id: uuid.UUID):
+    return _direct_plan(
+        "https://provider.example", alias="direct-model", catalog_id=catalog_id
+    )
+
+
+def _attribution(workspace: Workspace, session_id: uuid.UUID) -> LLMUsageAttribution:
+    return LLMUsageAttribution(
+        session_id=session_id,
+        workspace_id=workspace.id,
+        organization_id=workspace.organization_id,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("path", "streaming", "content_type", "body", "cache_writes"), _DIRECT_CASES
+)
+async def test_proxy_records_direct_call_once(
+    tmp_path: Path,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    path: str,
+    streaming: bool,
+    content_type: str,
+    body: bytes,
+    cache_writes: int,
+) -> None:
+    catalog = await _catalog(session, _LIST)
+
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": content_type}, content=body
+        ),
+        _request({"model": "direct-model", "stream": streaming}, path=path),
+        routing_plan=_metered_plan(catalog.id),
+        usage_attribution=_attribution(svc_workspace, mock_agent_session.id),
+    )
+
+    assert await _totals(session, mock_agent_session.id) == (
+        50,
+        30,
+        20,
+        cache_writes,
+        Decimal("0.00011") + Decimal("0.000001") * (20 + cache_writes),
+        0,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("model", "path", "body", "attributed"),
+    [
+        pytest.param(
+            "managed-model", "/v1/messages", _MESSAGES_STREAM, True, id="managed"
+        ),
+        pytest.param(
+            "direct-model",
+            "/v1/messages/count_tokens",
+            orjson.dumps({"input_tokens": 50}),
+            True,
+            id="count-tokens",
+        ),
+        pytest.param(
+            "direct-model",
+            "/v1/messages",
+            _MESSAGES_STREAM.rsplit(b"data: ", 1)[0],
+            True,
+            id="dropped-stream",
+        ),
+        pytest.param(
+            "direct-model",
+            "/v1/messages",
+            _MESSAGES_STREAM,
+            False,
+            id="no-attribution",
+        ),
+    ],
+)
+async def test_proxy_skips_calls_it_must_not_record(
+    tmp_path: Path,
+    session: AsyncSession,
+    svc_workspace: Workspace,
+    recorder_uses_test_session: None,
+    mock_agent_session: AgentSession,
+    model: str,
+    path: str,
+    body: bytes,
+    attributed: bool,
+) -> None:
+    catalog = await _catalog(session, _LIST)
+    content_type = (
+        "text/event-stream" if b"message_start" in body else "application/json"
+    )
+
+    await _forward(
+        tmp_path,
+        lambda _: httpx.Response(
+            200, headers={"Content-Type": content_type}, content=body
+        ),
+        _request({"model": model}, path=path),
+        routing_plan=_metered_plan(catalog.id),
+        usage_attribution=_attribution(svc_workspace, mock_agent_session.id)
+        if attributed
+        else None,
+    )
+
+    assert await _totals(session, mock_agent_session.id) == (0, 0, 0, 0, Decimal(0), 0)
+
+
+_CHAT = "/v1/chat/completions?beta=true"
+
+
+@pytest.mark.parametrize(
+    ("route_path", "body", "expected"),
+    [
+        pytest.param(
+            "/v1/chat/completions",
+            {"stream": True, "stream_options": {"x": 1}},
+            {"x": 1, "include_usage": True},
+            id="stream-without-flag",
+        ),
+        pytest.param(
+            "/v1/chat/completions",
+            {"stream": True, "stream_options": {"include_usage": False}},
+            {"include_usage": False},
+            id="caller-choice-kept",
+        ),
+        pytest.param("/v1/chat/completions", {"stream": False}, None, id="no-stream"),
+        pytest.param("/v1/responses", {"stream": True}, None, id="other-route"),
+    ],
+)
+def test_prepare_metered_request_asks_only_chat_streams_for_usage(
+    route_path: str,
+    body: dict[str, Any],
+    expected: dict[str, Any] | None,
+) -> None:
+    original = orjson.loads(orjson.dumps(body))
+
+    prepared = prepare_metered_request(route_path, body)
+
+    assert prepared.get("stream_options") == expected
+    assert body == original
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("model", "path", "attributed", "expected"),
+    [
+        pytest.param(
+            "direct-model", _CHAT, True, {"include_usage": True}, id="metered"
+        ),
+        pytest.param("direct-model", "/v1/responses", True, None, id="other-route"),
+        pytest.param("managed-model", _CHAT, True, None, id="managed"),
+        pytest.param("direct-model", _CHAT, False, None, id="no-recorder"),
+    ],
+)
+async def test_proxy_requests_usage_only_for_metered_chat_completions(
+    tmp_path: Path,
+    model: str,
+    path: str,
+    attributed: bool,
+    expected: dict[str, Any] | None,
+) -> None:
+    upstream_bodies: list[dict[str, Any]] = []
+
+    def capture(request: httpx.Request) -> httpx.Response:
+        upstream_bodies.append(orjson.loads(request.content))
+        return httpx.Response(
+            200, headers={"Content-Type": "application/json"}, json={"choices": []}
+        )
+
+    attribution = LLMUsageAttribution(
+        session_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+    )
+    await _forward(
+        tmp_path,
+        capture,
+        _request({"model": model, "stream": True}, path=path),
+        routing_plan=_metered_plan(uuid.uuid4()),
+        usage_attribution=attribution if attributed else None,
+    )
+
+    [upstream_body] = upstream_bodies
+    assert upstream_body.get("stream_options") == expected
+
+
+@pytest.mark.anyio
+async def test_record_llm_usage_swallows_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail(*_: object, **__: object) -> None:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(usage_service.AgentSessionUsageService, "add_llm_call", fail)
+    await record_llm_usage(
+        LLMUsageAttribution(
+            session_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+        ),
+        service_id="tracecat-agent-executor",
+        model_provider="openai",
+        catalog_id=None,
+        usage=LLMUsage(input_tokens=1),
+    )

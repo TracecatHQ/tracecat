@@ -86,6 +86,11 @@ from tracecat.agent.authoring_context import (
 from tracecat.agent.authoring_context import (
     WorkflowAuthoringContextResponse as SharedWorkflowAuthoringContextResponse,
 )
+from tracecat.agent.catalog.schemas import (
+    AgentCatalogAdminRead,
+    AgentCatalogTokenRates,
+)
+from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.common.stream_types import StreamEventType, UnifiedStreamEvent
 from tracecat.agent.folders.service import AgentFolderService
 from tracecat.agent.preset.approvers import AgentPresetApproverService
@@ -4223,6 +4228,58 @@ async def get_concurrency_limits(
     except Exception as e:
         logger.error("Failed to get concurrency limits", error=str(e))
         raise ToolError(f"Failed to get concurrency limits: {e}") from None
+
+
+@mcp.tool()
+async def set_agent_catalog_customer_rates(
+    catalog_id: uuid.UUID,
+    customer_rates: AgentCatalogTokenRates | None,
+    org_id: uuid.UUID | None = None,
+) -> AgentCatalogAdminRead:
+    """Set or clear negotiated per-token USD rates on an organization model.
+
+    Agent session cost totals price this model's LLM calls with these rates
+    instead of the list rates, which do not reflect enterprise discounts
+    or provisioned throughput. Model refreshes never overwrite them. Works on
+    organization-scoped catalog rows (cloud, gateway, and custom-provider
+    models), not platform models. Requires the `agent:update` and
+    `org:update` scopes.
+
+    Args:
+        catalog_id: Catalog row ID, such as an `enabled_models[].catalog_id`
+            from `get_workflow_authoring_context`.
+        customer_rates: USD per token, each between 0 and 1.
+            `input_cost_per_token` and `output_cost_per_token` are required; a
+            missing cache read or cache creation rate falls back to the list
+            cache rate, then the input rate. Required; pass null to clear.
+        org_id: Organization ID. Required when the connection covers more than
+            one organization; may be omitted for single-org connections.
+    """
+    try:
+        role = await _resolve_org_role(org_id)
+        organization_id = _role_organization_id(role)
+        async with AgentCatalogService.with_session() as svc:
+            row = await svc.get_catalog_entry(
+                org_id=organization_id, catalog_id=catalog_id
+            )
+            updated = await svc.update_catalog_entry(
+                row,
+                org_id=organization_id,
+                expected_provider=row.model_provider,
+                metadata=None,
+                customer_rates=customer_rates,
+            )
+            return AgentCatalogAdminRead.model_validate(updated)
+    except ToolError:
+        raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatNotFoundError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to set catalog customer rates", error=str(e))
+        raise ToolError(f"Failed to set catalog customer rates: {e}") from None
 
 
 @mcp.tool()

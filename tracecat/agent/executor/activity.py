@@ -128,6 +128,7 @@ from tracecat.agent.skill.builtin.staging import stage_platform_skill_plugin
 from tracecat.agent.skill.library.catalog import get_library_skills
 from tracecat.agent.skill.service import SkillService
 from tracecat.agent.types import AgentConfig, clamp_agent_timeout_seconds
+from tracecat.agent.usage.types import LLMUsageAttribution
 from tracecat.auth.types import Role
 from tracecat.chat.schemas import ChatMessage
 from tracecat.config import (
@@ -581,11 +582,24 @@ class SandboxedAgentExecutor:
             passthrough=bool(routing_plan.direct_routes),
         )
 
+        usage_attribution: LLMUsageAttribution | None = None
+        if (organization_id := self.input.role.organization_id) is None:
+            logger.warning(
+                "Organization context is missing; LLM usage will not be recorded",
+                session_id=self.input.session_id,
+            )
+        else:
+            usage_attribution = LLMUsageAttribution(
+                session_id=self.input.session_id,
+                workspace_id=self.input.workspace_id,
+                organization_id=organization_id,
+            )
         return LLMSocketProxy(
             socket_path=socket_path,
             routing_plan=runtime_routing_plan,
             on_error=on_error,
             backend=_CLAUDE_CODE_BACKEND,
+            usage_attribution=usage_attribution,
         )
 
     async def _resolve_agent_otel_config(self) -> ResolvedAgentOtelConfig:

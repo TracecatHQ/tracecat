@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from tracecat.agent.llm import LLMCompletionError, _extract_chat_completion_content
+from tracecat.agent.llm import LLMCompletionError, _read_chat_completion
 from tracecat.agent.session.service import AgentSessionService
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import SERVICE_PRINCIPAL_SCOPES
@@ -322,9 +322,7 @@ async def test_auto_title_falls_back_on_reasoning_only_empty_response(
 
     with patch(
         "tracecat.agent.session.title_generator.llm_complete",
-        AsyncMock(
-            return_value=_extract_chat_completion_content(reasoning_only_response)
-        ),
+        AsyncMock(return_value=_read_chat_completion(reasoning_only_response)[0]),
     ):
         await service.auto_title_session_on_first_prompt(
             agent_session,
