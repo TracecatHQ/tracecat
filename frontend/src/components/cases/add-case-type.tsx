@@ -4,10 +4,16 @@ import { Plus } from "lucide-react"
 import { useState } from "react"
 import { CaseTypeDialog } from "@/components/cases/case-type-dialog"
 import { Button } from "@/components/ui/button"
+import { useEntitlements } from "@/hooks/use-entitlements"
 
 /** Header button that opens the create case type dialog. */
 export function AddCaseType() {
   const [dialogOpen, setDialogOpen] = useState(false)
+  const { hasEntitlement, isLoading } = useEntitlements()
+
+  if (isLoading || !hasEntitlement("case_addons")) {
+    return null
+  }
 
   return (
     <>
