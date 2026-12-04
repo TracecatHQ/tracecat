@@ -69,10 +69,8 @@ Each table or case you add gives the agent tools fixed to that one resource.
 
 Set each resource to `Read` or `Read & write`:
 
-- Table, `Read`: `search_rows` and `lookup_rows`.
-- Table, `Read & write`: adds `insert_row` and `update_row`.
-- Case, `Read`: `get` and `list_comments`.
-- Case, `Read & write`: adds `update` and `add_comment`.
+- Tables: `Read` lets the agent search and look up rows. `Read & write` also lets it insert and update rows.
+- Cases: `Read` lets the agent read the case and its comments. `Read & write` also lets it update the case and add comments.
 
 Click `Publish version`, then expand a resource to set each tool to `Auto` or `Needs approval`.
 A tool without its own rule follows the rule or registry default for the action it runs,
