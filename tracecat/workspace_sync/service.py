@@ -112,7 +112,10 @@ from tracecat.workspace_sync.adapters.trigger import (
     with_workflow_source_ids,
 )
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
-from tracecat.workspace_sync.exceptions import WorkflowExportValidationError
+from tracecat.workspace_sync.exceptions import (
+    PushPathConflictError,
+    WorkflowExportValidationError,
+)
 from tracecat.workspace_sync.export_diagnostics import WorkflowExportDiagnosticsService
 from tracecat.workspace_sync.importer import (
     ImportedResource,
@@ -1643,14 +1646,22 @@ class WorkspaceSyncService(SyncMappingService):
         return any(entitled) if adapter.entitled_by_any else all(entitled)
 
     async def _owned_trigger_paths(
-        self, root: str, base: VcsTreeSnapshot | None
-    ) -> list[str]:
-        """Return what a full push owns under the trigger root.
+        self,
+        projection: WorkspaceProjection,
+        root: str,
+        base: VcsTreeSnapshot | None,
+    ) -> tuple[list[str], set[str]]:
+        """Return what a full push owns under the trigger root, and the read
+        scopes deleting it needs.
 
         The whole root when the organization may sync every trigger kind.
         Otherwise only the base files of the kinds it may sync: it can't
         project the others, so a file of another kind, which another
         workspace may have pushed, stays.
+
+        Raises:
+            PushPathConflictError: The push would write over a file of a kind
+                the organization can't sync.
         """
         kinds = [
             kind
@@ -1659,10 +1670,19 @@ class WorkspaceSyncService(SyncMappingService):
             or await self.has_entitlement(entitlement)
         ]
         if len(kinds) == len(SYNCED_TRIGGER_KINDS):
-            return [root]
+            return [root], set()
         if base is None:
-            return []
-        return trigger_files_of_kinds(base.files, root, kinds)
+            return [], set()
+        others = [kind for kind in SYNCED_TRIGGER_KINDS if kind not in kinds]
+        kept = {
+            path.casefold() for path in trigger_files_of_kinds(base.files, root, others)
+        }
+        written = projection.paths.get(SyncResourceType.TRIGGER, {}).values()
+        if conflicts := sorted(path for path in written if path.casefold() in kept):
+            raise PushPathConflictError(conflicts)
+        owned = trigger_files_of_kinds(base.files, root, kinds)
+        scopes = {scope for kind in kinds if (scope := get_handler(kind).read_scope)}
+        return owned, scopes if owned else set()
 
     def _raise_adapter_entitlement_required(self, adapter: ResourceAdapter) -> None:
         """Raise the first entitlement required by ``adapter``."""
@@ -1694,6 +1714,7 @@ class WorkspaceSyncService(SyncMappingService):
         """
         if full_workspace_export:
             roots: list[str] = []
+            scopes: set[str] = set()
             for adapter in WORKSPACE_RESOURCE_ADAPTERS:
                 if not await self._adapter_entitled(adapter):
                     continue
@@ -1701,12 +1722,15 @@ class WorkspaceSyncService(SyncMappingService):
                 if not (cleaned := root.strip("/")):
                     continue
                 if adapter is TRIGGER_RESOURCE_ADAPTER:
-                    roots.extend(await self._owned_trigger_paths(cleaned, base))
+                    owned, owned_scopes = await self._owned_trigger_paths(
+                        projection, cleaned, base
+                    )
+                    roots.extend(owned)
+                    scopes.update(owned_scopes)
                 else:
                     roots.append(cleaned)
-            self._enforce_required_scopes(
-                sorted(_export_read_scopes_for_projection(projection, roots))
-            )
+            scopes.update(_export_read_scopes_for_projection(projection, roots))
+            self._enforce_required_scopes(sorted(scopes))
             return tuple(roots)
 
         roots = []
@@ -3401,10 +3425,17 @@ def _export_read_scopes_for_projection(
     roots = projection.manifest.resources.model_dump()
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         root = roots[adapter.spec_attr].strip("/")
-        if any(path == root or path.startswith(root + "/") for path in delete_roots):
+        if root in delete_roots:
+            # The whole root: every file under it, whatever it holds.
             if adapter.read_scope:
                 scopes.add(adapter.read_scope)
             scopes.update(adapter.root_read_scopes)
+        elif any(path.startswith(root + "/") for path in delete_roots):
+            # Files of resources this push writes; a full push adds the
+            # scopes of the other files it owns.
+            if adapter.read_scope:
+                scopes.add(adapter.read_scope)
+            scopes.update(adapter.spec_read_scopes(projection.spec))
     return scopes
 
 

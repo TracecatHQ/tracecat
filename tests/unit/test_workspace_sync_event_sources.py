@@ -59,6 +59,7 @@ from tracecat.workspace_sync.adapters import (
 from tracecat.workspace_sync.adapters.base import SyncMappingService
 from tracecat.workspace_sync.adapters.registry import workspace_spec_from_maps
 from tracecat.workspace_sync.enums import SyncResourceType
+from tracecat.workspace_sync.exceptions import PushPathConflictError
 from tracecat.workspace_sync.operations.domain import durable_pull_preview
 from tracecat.workspace_sync.schemas import (
     EVENT_SOURCE_ROOT,
@@ -69,16 +70,19 @@ from tracecat.workspace_sync.schemas import (
     TableTriggerSettingsSpec,
     TriggerResourceSpec,
     WorkspaceManifest,
+    WorkspaceProjection,
     WorkspaceRemoteSnapshot,
     WorkspaceSpec,
 )
 from tracecat.workspace_sync.serialization import canonical_json_text
 from tracecat.workspace_sync.service import (
     WorkspaceSyncService,
+    _export_read_scopes_for_projection,
     _export_read_scopes_for_spec,
     _pull_scopes_for_spec,
 )
 from tracecat.workspace_sync.transport import VcsTreeSnapshot
+from tracecat.workspace_sync.types import PushProjection
 
 pytestmark = [pytest.mark.usefixtures("db"), pytest.mark.anyio]
 
@@ -290,6 +294,24 @@ async def _triggers(session: AsyncSession, role: Role) -> list[Trigger]:
         await session.scalars(
             select(Trigger).where(Trigger.workspace_id == role.workspace_id)
         )
+    )
+
+
+async def _full_push(
+    session: AsyncSession, role: Role, base: VcsTreeSnapshot
+) -> PushProjection:
+    """What a full push of ``role``'s workspace onto ``base`` writes and deletes."""
+
+    async def no_include() -> str | None:
+        return None
+
+    return await WorkspaceSyncService(session, role).project_push(
+        resources=None,
+        include_schedules=False,
+        package_include=None,
+        remote_include=no_include,
+        create_missing_mappings=False,
+        base=base,
     )
 
 
@@ -610,19 +632,63 @@ async def test_full_push_deletes_only_trigger_files_of_entitled_kinds(
         },
     )
 
-    async def no_include() -> str | None:
-        return None
-
-    push = await WorkspaceSyncService(session, svc_role).project_push(
-        resources=None,
-        include_schedules=False,
-        package_include=None,
-        remote_include=no_include,
-        create_missing_mappings=False,
-        base=base,
-    )
+    push = await _full_push(session, svc_role, base)
 
     assert [root for root in push.delete_roots if root.startswith("triggers")] == owned
+
+
+async def test_full_push_refuses_to_write_over_a_trigger_of_a_kind_it_cant_sync(
+    session: AsyncSession, svc_role: Role, entitlements: set[Entitlement]
+) -> None:
+    """After losing ``object_triggers``, a table trigger named like an object
+    storage trigger on the branch would replace its file: refuse instead."""
+    table = await _table(session, svc_role)
+    trigger = TriggerResourceSpec(
+        id=str(uuid.uuid4()),
+        name="Uploads",
+        kind=TriggerKind.TABLE,
+        status=TriggerStatus.OFFLINE,
+        settings=TableTriggerSettingsSpec(
+            table=table.name, operations=[TableTriggerOperation.INSERT]
+        ),
+    )
+    files = _files_of(
+        workspace_spec_from_maps(
+            {
+                "tables": await _table_specs(session, svc_role),
+                "triggers": {trigger.id: trigger},
+            }
+        )
+    )
+    assert (await _pull(session, svc_role, files)).success
+    entitlements.discard(Entitlement.OBJECT_TRIGGERS)
+    base = VcsTreeSnapshot(
+        commit_sha="b" * 40,
+        tree_sha=None,
+        files={"triggers/Uploads.yml": "type: trigger\nkind: object_storage\n"},
+    )
+
+    with pytest.raises(PushPathConflictError, match="triggers/Uploads.yml"):
+        await _full_push(session, svc_role, base)
+
+
+def test_deleting_object_trigger_files_needs_no_table_scope() -> None:
+    """A push that moves an object storage trigger deletes its old file."""
+    source = _source_spec()
+    trigger = _trigger_on(source)
+    projection = WorkspaceProjection(
+        manifest=WorkspaceManifest(),
+        spec=WorkspaceSpec(
+            event_sources={source.id: source}, triggers={trigger.id: trigger}
+        ),
+        files={},
+    )
+
+    scopes = _export_read_scopes_for_projection(projection, ["triggers/Old-name.yml"])
+
+    assert "trigger:read" in scopes
+    assert "table:read" not in scopes
+    assert "table:read" in _export_read_scopes_for_projection(projection, ["triggers"])
 
 
 async def test_managed_source_this_deployment_cant_provision_is_skipped(
