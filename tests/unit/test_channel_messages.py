@@ -17,6 +17,7 @@ from tracecat.agent.channels.messages import (
     _capped_thread,
     _dump,
 )
+from tracecat.agent.channels.types import ChannelIdentity
 
 SENDER = ChannelMessageSender(provider_user_id="U1", name="Dana")
 
@@ -439,3 +440,44 @@ def test_a_left_out_source_thread_is_only_noted() -> None:
     assert parsed is not None
     assert parsed.quoted[0].thread is None and parsed.quoted[0].thread_available
     assert '"thread_available": true' in rendered
+
+
+def test_sender_identity_requires_provider_team_id() -> None:
+    assert message().sender_identity() is None
+    with_team = message(
+        sender=ChannelMessageSender(provider_user_id="U1", provider_team_id="T9")
+    )
+    assert with_team.sender_identity() == ChannelIdentity(
+        provider="slack", provider_tenant_id="T9", provider_user_id="U1"
+    )
+
+
+_FOUND = ChannelMessage(provider=ChannelBotProvider.SLACK, text="hi", sender=SENDER)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        _FOUND.render(),
+        {"type": "user", "message": {"role": "user", "content": _FOUND.render()}},
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": _FOUND.render()}],
+            },
+        },
+        {
+            "t": "entry",
+            "rec": {"kind": "pi.user", "model": [{"content": _FOUND.render()}]},
+        },
+    ],
+    ids=["string", "claude", "claude-blocks", "pi"],
+)
+def test_find_reads_a_stored_row_in_any_harness_shape(stored: object) -> None:
+    assert ChannelMessage.find(stored) == _FOUND
+
+
+@pytest.mark.parametrize("stored", ["hi", {"content": ["hi", 1, None]}, 1, None])
+def test_find_returns_none_without_a_rendered_message(stored: object) -> None:
+    assert ChannelMessage.find(stored) is None

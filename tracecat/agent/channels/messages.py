@@ -11,6 +11,7 @@ import orjson
 from pydantic import BaseModel, ValidationError
 
 from tracecat.agent.channels.enums import ChannelBotProvider
+from tracecat.agent.channels.types import ChannelIdentity
 from tracecat.logger import logger
 
 CHANNEL_MESSAGE_VERSION = "1"
@@ -120,6 +121,30 @@ class ChannelMessage(BaseModel):
         if _dumped_length(text) > budget:
             payload |= {"text": _fit(text, budget), "text_truncated": True}
         return _wrap(payload)
+
+    def sender_identity(self) -> ChannelIdentity | None:
+        """The sender as a linkable identity; None without the provider tenant."""
+        if not self.sender.provider_team_id:
+            return None
+        return ChannelIdentity(
+            provider=self.provider.value,
+            provider_tenant_id=self.sender.provider_team_id,
+            provider_user_id=self.sender.provider_user_id,
+        )
+
+    @classmethod
+    def find(cls, stored: object) -> ChannelMessage | None:
+        """The rendered message anywhere in a stored history row, in any harness's shape."""
+        match stored:
+            case str():
+                return cls.parse(stored)
+            case dict():
+                items = stored.values()
+            case list():
+                items = stored
+            case _:
+                return None
+        return next((m for item in items if (m := cls.find(item))), None)
 
     @classmethod
     def parse(cls, stored: str) -> ChannelMessage | None:

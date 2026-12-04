@@ -18,6 +18,7 @@ from tracecat.agent.approvals.enums import ApprovalStatus
 from tracecat.agent.backends.registry import DEFAULT_AGENT_BACKEND, find_agent_backend
 from tracecat.agent.channels.threads import channel_threads_by_session
 from tracecat.agent.common.stream_types import HarnessType
+from tracecat.agent.session.creators import resolve_session_creators
 from tracecat.agent.session.search_schemas import (
     AgentSessionSearchItem,
     TriggerSummary,
@@ -41,7 +42,6 @@ from tracecat.db.models import (
     Approval,
     CaseAgentSessionInteraction,
     Trigger,
-    User,
     Workflow,
 )
 from tracecat.dsl.client import get_temporal_client
@@ -1109,15 +1109,12 @@ class AgentSessionSearchService(BaseCursorPaginator):
             workflows = workflow_result.scalars().all()
             workflows_by_id = {w.id: w for w in workflows}
 
-        # Fetch creators for user-initiated sessions
-        creator_ids = {s.created_by for s in sessions if s.created_by}
-        users_by_id: dict[uuid.UUID, User] = {}
-        if creator_ids:
-            user_stmt = select(User).where(
-                User.id.in_(list(creator_ids))  # pyright: ignore[reportAttributeAccessIssue]
-            )
-            user_result = await self.session.execute(user_stmt)
-            users_by_id = {u.id: u for u in user_result.scalars().all()}
+        # Fetch creators for user-initiated sessions, else who started the thread
+        creators_by_session = await resolve_session_creators(
+            self.session,
+            self.role,
+            sessions,
+        )
 
         # Transform to AgentSessionSearchItem
         items: list[AgentSessionSearchItem] = []
@@ -1175,8 +1172,7 @@ class AgentSessionSearchService(BaseCursorPaginator):
 
             # Get creator info
             created_by: UserSummary | None = None
-            if session.created_by and session.created_by in users_by_id:
-                user = users_by_id[session.created_by]
+            if user := creators_by_session.get(session.id):
                 created_by = UserSummary(
                     id=user.id,
                     email=user.email,
