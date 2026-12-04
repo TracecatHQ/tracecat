@@ -2,7 +2,7 @@
 
 import {
   BrickWallIcon,
-  LogOutIcon,
+  createLucideIcon,
   type LucideIcon,
   NetworkIcon,
   PlusIcon,
@@ -47,6 +47,19 @@ export const D3FEND_TACTICS: D3FENDTactic[] = [
   "Restore",
 ]
 
+// lucide `square-arrow-right-exit`, which is newer than the installed lucide-react
+const SquareArrowRightExitIcon = createLucideIcon("square-arrow-right-exit", [
+  ["path", { d: "M11 12h10", key: "1" }],
+  ["path", { d: "m17 16 4-4-4-4", key: "2" }],
+  [
+    "path",
+    {
+      d: "M21 6.33V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-1.33",
+      key: "3",
+    },
+  ],
+])
+
 /** Icon for each D3FEND tactic. */
 export const D3FEND_TACTIC_ICONS: Record<D3FENDTactic, LucideIcon> = {
   Model: NetworkIcon,
@@ -54,7 +67,7 @@ export const D3FEND_TACTIC_ICONS: Record<D3FENDTactic, LucideIcon> = {
   Detect: RadarIcon,
   Isolate: BrickWallIcon,
   Deceive: VenetianMaskIcon,
-  Evict: LogOutIcon,
+  Evict: SquareArrowRightExitIcon,
   Restore: RotateCcwIcon,
 }
 
