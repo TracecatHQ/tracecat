@@ -56,6 +56,7 @@ import { useScopeCheck } from "@/components/auth/scope-guard"
 import { AddCaseDropdown } from "@/components/cases/add-case-dropdown"
 import { AddCaseDuration } from "@/components/cases/add-case-duration"
 import { AddCaseTag } from "@/components/cases/add-case-tag"
+import { AddCaseType } from "@/components/cases/add-case-type"
 import { AddCustomField } from "@/components/cases/add-custom-field"
 import {
   getCategoryTextClass,
@@ -940,17 +941,19 @@ function CasesActions() {
   const workspaceId = useWorkspaceId()
   const [dialogOpen, setDialogOpen] = useState(false)
 
-  const view = pathname?.includes("/cases/custom-fields")
-    ? CasesViewMode.CustomFields
-    : pathname?.includes("/cases/closure-requirements")
-      ? CasesViewMode.ClosureRequirements
-      : pathname?.includes("/cases/durations")
-        ? CasesViewMode.Durations
-        : pathname?.includes("/cases/tags")
-          ? CasesViewMode.Tags
-          : pathname?.includes("/cases/dropdowns")
-            ? CasesViewMode.Dropdowns
-            : CasesViewMode.Cases
+  const view = pathname?.includes("/cases/case-types")
+    ? CasesViewMode.CaseTypes
+    : pathname?.includes("/cases/custom-fields")
+      ? CasesViewMode.CustomFields
+      : pathname?.includes("/cases/closure-requirements")
+        ? CasesViewMode.ClosureRequirements
+        : pathname?.includes("/cases/durations")
+          ? CasesViewMode.Durations
+          : pathname?.includes("/cases/tags")
+            ? CasesViewMode.Tags
+            : pathname?.includes("/cases/dropdowns")
+              ? CasesViewMode.Dropdowns
+              : CasesViewMode.Cases
 
   const casesHref = workspaceId ? `/workspaces/${workspaceId}/cases` : undefined
   const tagsHref = workspaceId
@@ -968,8 +971,19 @@ function CasesActions() {
   const durationsHref = workspaceId
     ? `/workspaces/${workspaceId}/cases/durations`
     : undefined
+  const caseTypesHref = workspaceId
+    ? `/workspaces/${workspaceId}/cases/case-types`
+    : undefined
   let syncActions: ReactNode = null
-  if (view === CasesViewMode.CustomFields) {
+  if (view === CasesViewMode.CaseTypes) {
+    syncActions = (
+      <WorkspaceResourceSyncActions
+        label="case types"
+        branchSlug="case-types"
+        resources={["case_type"]}
+      />
+    )
+  } else if (view === CasesViewMode.CustomFields) {
     syncActions = (
       <WorkspaceResourceSyncActions
         label="case custom fields"
@@ -1029,6 +1043,7 @@ function CasesActions() {
       <CasesViewToggle
         view={view}
         casesHref={casesHref}
+        caseTypesHref={caseTypesHref}
         tagsHref={tagsHref}
         customFieldsHref={customFieldsHref}
         dropdownsHref={dropdownsHref}
@@ -1036,7 +1051,9 @@ function CasesActions() {
         durationsHref={durationsHref}
       />
       {syncActions}
-      {view === CasesViewMode.CustomFields ? (
+      {view === CasesViewMode.CaseTypes ? (
+        <AddCaseType />
+      ) : view === CasesViewMode.CustomFields ? (
         <AddCustomField />
       ) : view === CasesViewMode.Durations ? (
         <AddCaseDuration />
