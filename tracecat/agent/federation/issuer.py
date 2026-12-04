@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from typing import NotRequired, TypedDict
 
 from tracecat.auth.signing_keys import SigningKey, load_signing_key
 from tracecat.config import TRACECAT__PUBLIC_API_URL
@@ -17,6 +18,18 @@ ISSUER_PATH_PREFIX = "/oauth/llm-federation"
 ASSERTION_LIFETIME_SECONDS = 5 * 60
 _HKDF_SALT = b"tracecat-llm-federation-issuer-v1"
 _HKDF_INFO = b"ec-p256-signing-key"
+
+
+class AssertionClaims(TypedDict):
+    iss: str
+    sub: str
+    aud: str
+    iat: int
+    nbf: int
+    exp: int
+    jti: str
+    organization_id: str
+    workspace_id: NotRequired[str]
 
 
 def get_issuer_url() -> str:
@@ -44,9 +57,9 @@ def mint_assertion(
     workspace_id: WorkspaceID | None,
     audience: str,
 ) -> str:
-    """Mint a single-use JWT for the org; ``workspace_id`` is an informational claim."""
+    """Mint a short-lived JWT with a fresh ``jti``; ``workspace_id`` is informational."""
     now = int(time.time())
-    claims: dict[str, str | int] = {
+    claims: AssertionClaims = {
         "iss": get_issuer_url(),
         "sub": build_subject(organization_id),
         "aud": audience,

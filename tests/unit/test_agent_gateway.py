@@ -1,6 +1,6 @@
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -1359,6 +1359,39 @@ async def test_pre_call_hook_pins_federated_tokens_to_official_host(
     assert exc_info.value.type == "config_error"
 
 
+_OPENAI_FEDERATED = {
+    "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+    "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+}
+
+
+def _patch_federated_exchange(
+    monkeypatch: pytest.MonkeyPatch,
+    fetch: Callable[..., Awaitable[dict[str, str]]],
+) -> None:
+    class _CatalogService:
+        async def get_catalog_credentials(self, _: uuid.UUID) -> dict[str, str]:
+            return dict(_OPENAI_FEDERATED)
+
+    @asynccontextmanager
+    async def _with_session(**_: object) -> AsyncIterator[_CatalogService]:
+        yield _CatalogService()
+
+    monkeypatch.setattr(
+        "tracecat.agent.gateway.AgentManagementService.with_session", _with_session
+    )
+    monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", fetch)
+
+
+def _patch_federated_exchange_error(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    async def fetch(**_: object) -> dict[str, str]:
+        raise error
+
+    _patch_federated_exchange(monkeypatch, fetch)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("retryable", "error_type", "code", "disposition"),
@@ -1384,7 +1417,7 @@ async def test_token_exchange_failures_map_by_retryability(
     code: str,
     disposition: RetryDisposition,
 ) -> None:
-    _patch_catalog_credentials_error(
+    _patch_federated_exchange_error(
         monkeypatch,
         ProviderTokenExchangeError("OpenAI", "boom", retryable=retryable),
     )
@@ -1410,29 +1443,14 @@ async def test_token_exchange_failures_map_by_retryability(
 async def test_federated_catalog_credentials_are_exchanged_by_the_api(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stored = {
-        "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
-        "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
-    }
     catalog_id = uuid.uuid4()
     calls: list[dict[str, Any]] = []
-
-    class _CatalogService:
-        async def get_catalog_credentials(self, _: uuid.UUID) -> dict[str, str]:
-            return dict(stored)
-
-    @asynccontextmanager
-    async def _with_session(**_: object) -> AsyncIterator[_CatalogService]:
-        yield _CatalogService()
 
     async def fetch(**kwargs: Any) -> dict[str, str]:
         calls.append(kwargs)
         return {"OPENAI_API_KEY": "exchanged"}
 
-    monkeypatch.setattr(
-        "tracecat.agent.gateway.AgentManagementService.with_session", _with_session
-    )
-    monkeypatch.setattr("tracecat.agent.gateway.fetch_federated_credentials", fetch)
+    _patch_federated_exchange(monkeypatch, fetch)
 
     creds = await get_provider_credentials(
         workspace_id=uuid.uuid4(),
@@ -1441,7 +1459,7 @@ async def test_federated_catalog_credentials_are_exchanged_by_the_api(
         catalog_id=catalog_id,
     )
 
-    assert creds == {**stored, "OPENAI_API_KEY": "exchanged"}
+    assert creds == {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "exchanged"}
     [call] = calls
     assert (call["provider"], call["catalog_id"]) == ("openai", catalog_id)
     assert call["role"].service_id == "tracecat-llm-gateway"
@@ -1451,7 +1469,7 @@ async def test_federated_catalog_credentials_are_exchanged_by_the_api(
 async def test_federated_credential_route_failure_is_platform_owned(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _patch_catalog_credentials_error(
+    _patch_federated_exchange_error(
         monkeypatch, FederatedCredentialRouteError("Tracecat API unreachable")
     )
 

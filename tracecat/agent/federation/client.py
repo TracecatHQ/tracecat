@@ -17,6 +17,7 @@ from tracecat.agent.federation.schemas import (
     FederatedCredentialsRequest,
     FederatedCredentialsResponse,
     FederatedExchangeErrorDetail,
+    FederatedModelAccessErrorDetail,
     FederatedSettingsErrorDetail,
 )
 from tracecat.auth.types import Role
@@ -68,8 +69,9 @@ async def fetch_federated_credentials(
                 raise ProviderFederationSettingsError(
                     settings.message, field=settings.field
                 )
-            case httpx.codes.FORBIDDEN if isinstance(detail, str):
-                raise AgentModelNotEnabledError(detail)
+            case httpx.codes.FORBIDDEN:
+                denied = FederatedModelAccessErrorDetail.model_validate(detail)
+                raise AgentModelNotEnabledError(denied.message)
             case httpx.codes.NOT_FOUND:
                 raise ProviderFederationSettingsError(
                     "Provider credentials are not configured.", field=""

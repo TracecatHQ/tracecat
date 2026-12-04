@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -32,3 +33,10 @@ class FederatedExchangeErrorDetail(BaseModel):
     provider: str
     reason: str
     retryable: bool
+
+
+class FederatedModelAccessErrorDetail(BaseModel):
+    """403 detail: the workspace cannot use the catalog row."""
+
+    kind: Literal["model_not_enabled"]
+    message: str

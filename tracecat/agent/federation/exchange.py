@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 import httpx
@@ -67,12 +68,19 @@ async def exchange_anthropic(
 async def exchange_azure(credentials: dict[str, str], assertion: str) -> dict[str, str]:
     """Exchange an assertion for an Entra token via a federated app credential."""
     try:
-        async with ClientAssertionCredential(
-            tenant_id=credentials["AZURE_TENANT_ID"],
-            client_id=credentials["AZURE_CLIENT_ID"],
-            func=lambda: assertion,
-        ) as credential:
+        async with (
+            asyncio.timeout(_EXCHANGE_TIMEOUT_SECONDS),
+            ClientAssertionCredential(
+                tenant_id=credentials["AZURE_TENANT_ID"],
+                client_id=credentials["AZURE_CLIENT_ID"],
+                func=lambda: assertion,
+            ) as credential,
+        ):
             token = await credential.get_token(_AZURE_COGNITIVE_SCOPE)
+    except TimeoutError as exc:
+        raise ProviderTokenExchangeError(
+            "Azure", "Entra token request timed out", retryable=True
+        ) from exc
     except AzureError as exc:
         status = exc.status_code if isinstance(exc, HttpResponseError) else None
         raise ProviderTokenExchangeError(
@@ -90,6 +98,11 @@ _EXCHANGES: dict[str, tuple[str, _Exchange]] = {
     "azure_openai": (AZURE_AUDIENCE, exchange_azure),
     "azure_ai": (AZURE_AUDIENCE, exchange_azure),
 }
+
+
+def get_federation_audience(provider: str) -> str:
+    """Return the ``aud`` a federating provider's trust rule expects."""
+    return _EXCHANGES[provider][0]
 
 
 async def resolve_federated_credentials(

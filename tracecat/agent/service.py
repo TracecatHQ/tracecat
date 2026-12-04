@@ -51,13 +51,22 @@ from tracecat.agent.exceptions import (
     ProviderKeyCheckErrorCode,
 )
 from tracecat.agent.federation.credentials import (
-    drop_replaced_credentials,
-    keep_unchanged_federation_flag,
+    _require_federation_fields,
+    apply_auth_method,
+    field_auth_method,
     reject_workspace_federation,
     static_credential_fields,
+    stored_auth_method,
+    supports_workload_identity,
     uses_workload_identity,
     validate_credential_settings,
     validate_federation_settings,
+)
+from tracecat.agent.federation.exchange import get_federation_audience
+from tracecat.agent.federation.issuer import (
+    build_subject,
+    get_issuer_url,
+    get_signing_key,
 )
 from tracecat.agent.gateway_providers import (
     GATEWAY_PROVIDER_SPECS,
@@ -74,7 +83,10 @@ from tracecat.agent.schemas import (
     ModelConfig,
     ModelCredentialCreate,
     ModelCredentialUpdate,
+    ProviderAuthMethod,
     ProviderCredentialConfig,
+    ProviderCredentialConfigRead,
+    WorkloadIdentitySetupRead,
 )
 from tracecat.agent.types import AgentConfig
 from tracecat.auth.secrets import get_db_encryption_key
@@ -91,6 +103,7 @@ from tracecat.db.models import (
 from tracecat.exceptions import (
     AgentModelNotEnabledError,
     AgentProviderCredentialsNotFoundError,
+    ScopeDeniedError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
 )
@@ -323,12 +336,13 @@ async def _resolve_azure_ad_token(
     return augmented
 
 
-async def _check_credentials_on_save(
-    provider: str, credentials: dict[str, str]
-) -> None:
-    """Reject invalid credential settings, then live-check a static API key."""
+async def _credentials_to_save(
+    provider: str, auth_method: ProviderAuthMethod, credentials: dict[str, str]
+) -> dict[str, str]:
+    """Keep the chosen method's fields, validate them, and live-check a static key."""
     try:
-        validate_credential_settings(provider, credentials)
+        credentials = apply_auth_method(provider, auth_method, credentials)
+        validate_credential_settings(provider, auth_method, credentials)
     except ProviderFederationSettingsError as exc:
         raise ProviderKeyCheckError(
             str(exc),
@@ -336,8 +350,21 @@ async def _check_credentials_on_save(
             field=exc.field,
         ) from exc
     # Federated credentials have no stored key; the exchange is their check.
-    if not uses_workload_identity(provider, credentials):
+    if auth_method == "api_key":
         await check_provider_key(provider, credentials)
+    return credentials
+
+
+def _with_field_auth_methods(
+    config: ProviderCredentialConfig,
+) -> ProviderCredentialConfig:
+    fields = [
+        field.model_copy(
+            update={"auth_method": field_auth_method(config.provider, field.key)}
+        )
+        for field in config.fields
+    ]
+    return config.model_copy(update={"fields": fields})
 
 
 class AgentManagementService(BaseOrgService):
@@ -436,17 +463,56 @@ class AgentManagementService(BaseOrgService):
     ) -> list[ProviderCredentialConfig]:
         """List all provider credential configurations in display order."""
         return sorted(
-            PROVIDER_CREDENTIAL_CONFIGS.values(),
+            map(_with_field_auth_methods, PROVIDER_CREDENTIAL_CONFIGS.values()),
             key=lambda config: provider_display_rank(config.provider),
         )
 
     async def get_provider_credential_config(
         self, provider: str
-    ) -> ProviderCredentialConfig:
-        """Get credential configuration for a specific provider."""
+    ) -> ProviderCredentialConfigRead:
+        """Get a provider's credential configuration and its stored auth method."""
         if provider not in PROVIDER_CREDENTIAL_CONFIGS:
             raise TracecatNotFoundError(f"Provider {provider} not found")
-        return PROVIDER_CREDENTIAL_CONFIGS[provider]
+        config = _with_field_auth_methods(PROVIDER_CREDENTIAL_CONFIGS[provider])
+        return ProviderCredentialConfigRead(
+            **config.model_dump(),
+            supports_workload_identity=supports_workload_identity(provider),
+            auth_method=await self._stored_auth_method(provider),
+        )
+
+    async def _stored_auth_method(self, provider: str) -> ProviderAuthMethod | None:
+        """Return the stored method; None when unset or the secret is unreadable."""
+        if not supports_workload_identity(provider):
+            return None
+        try:
+            stored = await self.get_provider_credentials(provider)
+        except ScopeDeniedError:
+            # Roles without org:secret:read can still open the dialog.
+            return None
+        except (InvalidToken, ValidationError, ValueError):
+            # An unreadable secret must not block reopening the dialog to fix it.
+            return None
+        return stored_auth_method(provider, stored) if stored else None
+
+    @require_scope("agent:read")
+    async def get_workload_identity_setup(
+        self, provider: str
+    ) -> WorkloadIdentitySetupRead:
+        """Return the public values a provider needs to trust this organization.
+
+        Raises:
+            TracecatNotFoundError: Unknown provider.
+            ProviderFederationSettingsError: The provider has no workload identity.
+        """
+        if provider not in PROVIDER_CREDENTIAL_CONFIGS:
+            raise TracecatNotFoundError(f"Provider {provider} not found")
+        _require_federation_fields(provider)
+        return WorkloadIdentitySetupRead(
+            issuer_url=get_issuer_url(),
+            subject=build_subject(self.organization_id),
+            audience=get_federation_audience(provider),
+            jwks_keys=[get_signing_key().public_jwk],
+        )
 
     @require_scope("agent:update")
     async def create_provider_credentials(
@@ -460,15 +526,20 @@ class AgentManagementService(BaseOrgService):
             pass
         else:
             return await self.update_provider_credentials(
-                params.provider, ModelCredentialUpdate(credentials=params.credentials)
+                params.provider,
+                ModelCredentialUpdate(
+                    credentials=params.credentials, auth_method=params.auth_method
+                ),
             )
 
-        await _check_credentials_on_save(params.provider, params.credentials)
-        if uses_workload_identity(params.provider, params.credentials):
+        auth_method = params.auth_method or "api_key"
+        credentials = await _credentials_to_save(
+            params.provider, auth_method, params.credentials
+        )
+        if auth_method == "workload_identity":
             await self._drop_catalog_static_credentials(params.provider)
         keys = [
-            SecretKeyValue(key=k, value=SecretStr(v))
-            for k, v in params.credentials.items()
+            SecretKeyValue(key=k, value=SecretStr(v)) for k, v in credentials.items()
         ]
         create_params = SecretCreate(
             name=secret_name,
@@ -489,20 +560,26 @@ class AgentManagementService(BaseOrgService):
         """Update existing credentials for an AI provider."""
         secret_name = self._get_credential_secret_name(provider)
         secret = await self.secrets_service.get_org_secret_by_name(secret_name)
-        submitted = keep_unchanged_federation_flag(provider, params.credentials)
-        keys = self.secrets_service.merge_key_values(
+        auth_method = (
+            params.auth_method or await self._stored_auth_method(provider) or "api_key"
+        )
+        merged = self.secrets_service.merge_key_values(
             secret,
-            [SecretKeyValue(key=k, value=SecretStr(v)) for k, v in submitted.items()],
+            [
+                SecretKeyValue(key=k, value=SecretStr(v))
+                for k, v in params.credentials.items()
+            ],
         )
-        merged = drop_replaced_credentials(
+        credentials = await _credentials_to_save(
             provider,
-            {kv.key: kv.value.get_secret_value() for kv in keys},
-            submitted,
+            auth_method,
+            {kv.key: kv.value.get_secret_value() for kv in merged},
         )
-        keys = [kv for kv in keys if kv.key in merged]
-        await _check_credentials_on_save(provider, merged)
-        if uses_workload_identity(provider, merged):
+        if auth_method == "workload_identity":
             await self._drop_catalog_static_credentials(provider)
+        keys = [
+            SecretKeyValue(key=k, value=SecretStr(v)) for k, v in credentials.items()
+        ]
         await self.secrets_service.update_org_secret(secret, SecretUpdate(keys=keys))
         await self._refresh_gateway_provider_catalog_best_effort(provider)
         await self._auto_grant_provider_access(provider)
@@ -520,6 +597,10 @@ class AgentManagementService(BaseOrgService):
         )
         key = get_db_encryption_key()
         for row in rows:
+            # Direct rows read the live org secret only once their copy is gone.
+            if not _is_cloud_provider(provider):
+                row.encrypted_config = None
+                continue
             if (config := row.encrypted_config) is None:
                 continue
             try:

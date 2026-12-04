@@ -234,6 +234,8 @@ import type {
   AgentGetProviderCredentialConfigData,
   AgentGetProviderCredentialConfigResponse,
   AgentGetProvidersStatusResponse,
+  AgentGetProviderWorkloadIdentitySetupData,
+  AgentGetProviderWorkloadIdentitySetupResponse,
   AgentGetWorkspaceProvidersStatusData,
   AgentGetWorkspaceProvidersStatusResponse,
   AgentListModelsResponse,
@@ -3432,7 +3434,7 @@ export const agentListProviderCredentialConfigs =
  * Get credential field configuration for a specific provider.
  * @param data The data for the request.
  * @param data.provider
- * @returns ProviderCredentialConfig Successful Response
+ * @returns ProviderCredentialConfigRead Successful Response
  * @throws ApiError
  */
 export const agentGetProviderCredentialConfig = (
@@ -3441,6 +3443,29 @@ export const agentGetProviderCredentialConfig = (
   return __request(OpenAPI, {
     method: "GET",
     url: "/agent/providers/{provider}/config",
+    path: {
+      provider: data.provider,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Provider Workload Identity Setup
+ * Get the issuer, subject, audience, and keys a provider must trust.
+ * @param data The data for the request.
+ * @param data.provider
+ * @returns WorkloadIdentitySetupRead Successful Response
+ * @throws ApiError
+ */
+export const agentGetProviderWorkloadIdentitySetup = (
+  data: AgentGetProviderWorkloadIdentitySetupData
+): CancelablePromise<AgentGetProviderWorkloadIdentitySetupResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/agent/providers/{provider}/workload-identity",
     path: {
       provider: data.provider,
     },

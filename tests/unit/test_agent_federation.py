@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import jwt
@@ -16,6 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from tracecat.agent.config import PROVIDER_CREDENTIAL_CONFIGS
 from tracecat.agent.exceptions import (
     FederatedCredentialRouteError,
     ProviderFederationSettingsError,
@@ -26,10 +29,12 @@ from tracecat.agent.federation import credentials as credentials_module
 from tracecat.agent.federation import exchange as exchange_module
 from tracecat.agent.federation import internal_router, issuer
 from tracecat.agent.federation.router import router
+from tracecat.agent.schemas import ProviderAuthMethod
+from tracecat.agent.service import AgentManagementService
 from tracecat.auth.secrets import get_db_encryption_key
 from tracecat.auth.signing_keys import load_signing_key
 from tracecat.auth.types import Role
-from tracecat.exceptions import AgentModelNotEnabledError
+from tracecat.exceptions import AgentModelNotEnabledError, TracecatNotFoundError
 from tracecat.mcp.oidc import signing as mcp_signing
 from tracecat.mcp.oidc.config import get_issuer_url as get_mcp_issuer_url
 from tracecat.search.embeddings.selection import select_configuration
@@ -276,71 +281,106 @@ def test_uses_workload_identity(
 
 
 @pytest.mark.parametrize(
-    ("provider", "credentials", "field", "message"),
+    ("provider", "auth_method", "credentials", "field", "message"),
     [
         (
             "openai",
+            "workload_identity",
             {**_OPENAI_FEDERATED, "OPENAI_API_KEY": "sk-1"},
             "OPENAI_API_KEY",
             "OpenAI workload identity cannot be combined with OPENAI_API_KEY",
         ),
         (
             "openai",
+            "workload_identity",
             {"OPENAI_IDENTITY_PROVIDER_ID": "idp_1"},
             "OPENAI_SERVICE_ACCOUNT_ID",
             "requires OPENAI_SERVICE_ACCOUNT_ID",
         ),
         (
             "openai",
+            "workload_identity",
+            {"OPENAI_IDENTITY_PROVIDER_ID": "", "OPENAI_SERVICE_ACCOUNT_ID": ""},
+            "OPENAI_IDENTITY_PROVIDER_ID",
+            "requires OPENAI_IDENTITY_PROVIDER_ID, OPENAI_SERVICE_ACCOUNT_ID",
+        ),
+        (
+            "openai",
+            "workload_identity",
             {**_OPENAI_FEDERATED, "OPENAI_BASE_URL": "https://proxy.example.com/v1"},
             "OPENAI_BASE_URL",
             "official base URL",
         ),
         (
             "anthropic",
+            "workload_identity",
             {"ANTHROPIC_FEDERATION_RULE_ID": "fdrl_1"},
             "ANTHROPIC_ORGANIZATION_ID",
             "requires ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID",
         ),
         (
             "azure_openai",
+            "workload_identity",
+            {"AZURE_USE_WORKLOAD_IDENTITY": "true", "AZURE_CLIENT_ID": "client"},
+            "AZURE_TENANT_ID",
+            "requires AZURE_TENANT_ID",
+        ),
+        (
+            "azure_openai",
+            "workload_identity",
             {**_AZURE_FEDERATED, "AZURE_CLIENT_SECRET": "s"},
             "AZURE_CLIENT_SECRET",
             "cannot be combined with AZURE_CLIENT_SECRET",
         ),
         (
             "openai",
+            "api_key",
             {"OPENAI_API_KEY": ""},
             "OPENAI_API_KEY",
-            "OpenAI requires an API key or workload identity",
+            "OpenAI requires an API key",
         ),
         (
-            "anthropic",
-            {},
-            "ANTHROPIC_API_KEY",
-            "Anthropic requires an API key or workload identity",
+            "azure_ai",
+            "api_key",
+            {"AZURE_TENANT_ID": "tenant"},
+            "AZURE_API_KEY",
+            "requires an API key, Entra token, or client secret",
         ),
     ],
 )
-def test_invalid_federation_settings_fail_loudly(
-    provider: str, credentials: dict[str, str], field: str, message: str
+def test_invalid_credential_settings_name_the_field(
+    provider: str,
+    auth_method: ProviderAuthMethod,
+    credentials: dict[str, str],
+    field: str,
+    message: str,
 ) -> None:
     with pytest.raises(ProviderFederationSettingsError, match=message) as exc_info:
-        credentials_module.validate_credential_settings(provider, credentials)
+        credentials_module.validate_credential_settings(
+            provider, auth_method, credentials
+        )
 
     assert exc_info.value.field == field
 
 
 @pytest.mark.parametrize(
-    "credentials",
+    ("auth_method", "credentials"),
     [
-        {"OPENAI_API_KEY": "sk-1", "OPENAI_BASE_URL": "https://proxy.example.com"},
-        {**_OPENAI_FEDERATED, "OPENAI_BASE_URL": "https://api.openai.com/v1"},
-        _OPENAI_FEDERATED,
+        (
+            "api_key",
+            {"OPENAI_API_KEY": "sk-1", "OPENAI_BASE_URL": "https://proxy.example.com"},
+        ),
+        (
+            "workload_identity",
+            {**_OPENAI_FEDERATED, "OPENAI_BASE_URL": "https://api.openai.com/v1"},
+        ),
+        ("workload_identity", _OPENAI_FEDERATED),
     ],
 )
-def test_valid_settings_pass(credentials: dict[str, str]) -> None:
-    credentials_module.validate_credential_settings("openai", credentials)
+def test_valid_settings_pass(
+    auth_method: ProviderAuthMethod, credentials: dict[str, str]
+) -> None:
+    credentials_module.validate_credential_settings("openai", auth_method, credentials)
 
 
 @pytest.mark.parametrize(
@@ -607,6 +647,37 @@ async def test_internal_exchange_rejects(
 
 
 @pytest.mark.anyio
+async def test_internal_exchange_types_model_access_denial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _CatalogService:
+        async def get_catalog_credentials(self, _: uuid.UUID) -> dict[str, str]:
+            raise AgentModelNotEnabledError("Catalog row is not enabled")
+
+    @asynccontextmanager
+    async def with_session(**_: object) -> AsyncIterator[_CatalogService]:
+        yield _CatalogService()
+
+    monkeypatch.setattr(
+        internal_router.AgentManagementService, "with_session", with_session
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await internal_router.exchange_federated_credentials(
+            _internal_request(),
+            _gateway_role(),
+            internal_router.FederatedCredentialsRequest(
+                provider="openai", catalog_id=uuid.uuid4()
+            ),
+        )
+    assert exc_info.value.status_code == 403
+    assert exc_info.value.detail == {
+        "kind": "model_not_enabled",
+        "message": "Catalog row is not enabled",
+    }
+
+
+@pytest.mark.anyio
 async def test_internal_exchange_reports_provider_failure(
     monkeypatch: pytest.MonkeyPatch, token_endpoint: _TokenEndpoint
 ) -> None:
@@ -719,8 +790,16 @@ def _refuse(_: httpx.Request) -> httpx.Response:
             None,
         ),
         (
-            lambda _: httpx.Response(403, json={"detail": "not enabled"}),
+            lambda _: httpx.Response(
+                403,
+                json={"detail": {"kind": "model_not_enabled", "message": "off"}},
+            ),
             AgentModelNotEnabledError,
+            None,
+        ),
+        (
+            lambda _: httpx.Response(403, json={"detail": "Not allowed"}),
+            FederatedCredentialRouteError,
             None,
         ),
         (
@@ -753,59 +832,6 @@ async def test_gateway_client_maps_failures(
         assert exc_info.value.retryable is retryable
 
 
-@pytest.mark.parametrize(
-    ("provider", "stored", "submitted", "expected"),
-    [
-        (
-            "openai",
-            {"OPENAI_API_KEY": "sk-old"},
-            {"OPENAI_API_KEY": "", **_OPENAI_FEDERATED},
-            _OPENAI_FEDERATED,
-        ),
-        (
-            "anthropic",
-            {**_ANTHROPIC_FEDERATED, "ANTHROPIC_WORKSPACE_ID": "wrkspc_1"},
-            {"ANTHROPIC_API_KEY": "sk-ant-new", "ANTHROPIC_FEDERATION_RULE_ID": ""},
-            {"ANTHROPIC_API_KEY": "sk-ant-new"},
-        ),
-        (
-            "openai",
-            _OPENAI_FEDERATED,
-            {"OPENAI_API_KEY": "sk-new", "OPENAI_SERVICE_ACCOUNT_ID": "sa_2"},
-            {
-                **_OPENAI_FEDERATED,
-                "OPENAI_SERVICE_ACCOUNT_ID": "sa_2",
-                "OPENAI_API_KEY": "sk-new",
-            },
-        ),
-        (
-            "azure_openai",
-            {**_AZURE_FEDERATED, "AZURE_CLIENT_SECRET": "old"},
-            {"AZURE_USE_WORKLOAD_IDENTITY": "true"},
-            _AZURE_FEDERATED,
-        ),
-        (
-            "openai",
-            {"OPENAI_API_KEY": "sk-1"},
-            {"OPENAI_API_KEY": ""},
-            {"OPENAI_API_KEY": "sk-1"},
-        ),
-    ],
-)
-def test_update_drops_fields_of_the_replaced_auth_method(
-    provider: str,
-    stored: dict[str, str],
-    submitted: dict[str, str],
-    expected: dict[str, str],
-) -> None:
-    merged = stored | {k: v for k, v in submitted.items() if v}
-
-    assert (
-        credentials_module.drop_replaced_credentials(provider, merged, submitted)
-        == expected
-    )
-
-
 def test_every_federated_provider_has_an_exchange() -> None:
     assert set(exchange_module._EXCHANGES) == set(credentials_module._FEDERATION_FIELDS)
 
@@ -824,4 +850,194 @@ async def test_azure_exchange_does_not_mask_unexpected_errors(
             organization_id=ORG_ID,
             workspace_id=None,
         )
+    assert fake.closed
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [
+        (
+            "openai",
+            {
+                "OPENAI_API_KEY": "api_key",
+                "OPENAI_IDENTITY_PROVIDER_ID": "workload_identity",
+                "OPENAI_SERVICE_ACCOUNT_ID": "workload_identity",
+                "OPENAI_BASE_URL": "api_key",
+            },
+        ),
+        (
+            "anthropic",
+            {
+                "ANTHROPIC_API_KEY": "api_key",
+                "ANTHROPIC_ORGANIZATION_ID": "workload_identity",
+                "ANTHROPIC_FEDERATION_RULE_ID": "workload_identity",
+                "ANTHROPIC_SERVICE_ACCOUNT_ID": "workload_identity",
+                "ANTHROPIC_WORKSPACE_ID": "workload_identity",
+                "ANTHROPIC_BASE_URL": "api_key",
+            },
+        ),
+        (
+            "azure_openai",
+            {
+                "AZURE_API_KEY": "api_key",
+                "AZURE_AD_TOKEN": "api_key",
+                "AZURE_TENANT_ID": None,
+                "AZURE_CLIENT_ID": None,
+                "AZURE_CLIENT_SECRET": "api_key",
+                "AZURE_API_BASE": None,
+            },
+        ),
+    ],
+)
+def test_field_auth_methods_follow_federation_fields(
+    provider: str, expected: dict[str, ProviderAuthMethod | None]
+) -> None:
+    tags = {
+        key: credentials_module.field_auth_method(provider, key)
+        for key in (field.key for field in PROVIDER_CREDENTIAL_CONFIGS[provider].fields)
+    }
+
+    assert tags.items() >= expected.items()
+
+
+def test_providers_without_workload_identity_have_no_field_auth_methods() -> None:
+    for provider, config in PROVIDER_CREDENTIAL_CONFIGS.items():
+        if credentials_module.supports_workload_identity(provider):
+            continue
+        assert all(
+            credentials_module.field_auth_method(provider, field.key) is None
+            for field in config.fields
+        ), provider
+
+
+@pytest.mark.parametrize(
+    ("provider", "auth_method", "credentials", "expected"),
+    [
+        (
+            "openai",
+            "workload_identity",
+            {
+                "OPENAI_API_KEY": "sk-1",
+                "OPENAI_BASE_URL": "https://proxy.example.com/v1",
+                **_OPENAI_FEDERATED,
+            },
+            _OPENAI_FEDERATED,
+        ),
+        (
+            "anthropic",
+            "api_key",
+            {**_ANTHROPIC_FEDERATED, "ANTHROPIC_API_KEY": "sk-ant"},
+            {"ANTHROPIC_API_KEY": "sk-ant"},
+        ),
+        (
+            "azure_ai",
+            "workload_identity",
+            {"AZURE_TENANT_ID": "tenant", "AZURE_CLIENT_SECRET": "secret"},
+            {"AZURE_TENANT_ID": "tenant", "AZURE_USE_WORKLOAD_IDENTITY": "true"},
+        ),
+        (
+            "azure_openai",
+            "api_key",
+            {**_AZURE_FEDERATED, "AZURE_CLIENT_SECRET": "secret"},
+            {
+                "AZURE_TENANT_ID": "tenant",
+                "AZURE_CLIENT_ID": "client",
+                "AZURE_CLIENT_SECRET": "secret",
+                "AZURE_USE_WORKLOAD_IDENTITY": "false",
+            },
+        ),
+    ],
+)
+def test_apply_auth_method_keeps_only_its_fields(
+    provider: str,
+    auth_method: ProviderAuthMethod,
+    credentials: dict[str, str],
+    expected: dict[str, str],
+) -> None:
+    assert (
+        credentials_module.apply_auth_method(provider, auth_method, credentials)
+        == expected
+    )
+
+
+def test_apply_auth_method_on_providers_without_workload_identity() -> None:
+    credentials = {"GEMINI_API_KEY": "key"}
+
+    assert (
+        credentials_module.apply_auth_method("gemini", "api_key", credentials)
+        == credentials
+    )
+    with pytest.raises(ProviderFederationSettingsError):
+        credentials_module.apply_auth_method("gemini", "workload_identity", credentials)
+
+
+def _setup_service(organization_id: uuid.UUID = ORG_ID) -> AgentManagementService:
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=None,
+        organization_id=organization_id,
+        scopes=frozenset({"agent:read"}),
+    )
+    return AgentManagementService(AsyncMock(), role=role)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "audience"),
+    [
+        ("openai", exchange_module.OPENAI_AUDIENCE),
+        ("anthropic", exchange_module.ANTHROPIC_AUDIENCE),
+        ("azure_openai", exchange_module.AZURE_AUDIENCE),
+        ("azure_ai", exchange_module.AZURE_AUDIENCE),
+    ],
+)
+async def test_workload_identity_setup_matches_minted_assertions(
+    provider: str, audience: str
+) -> None:
+    setup = await _setup_service().get_workload_identity_setup(provider)
+    claims = _decode(_assertion(audience), audience)
+
+    assert setup.issuer_url == claims["iss"]
+    assert setup.subject == claims["sub"]
+    assert setup.audience == audience
+    assert setup.jwks_keys == [issuer.get_signing_key().public_jwk]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("provider", "error"),
+    [
+        ("gemini", ProviderFederationSettingsError),
+        ("not-a-provider", TracecatNotFoundError),
+    ],
+)
+async def test_workload_identity_setup_rejects_other_providers(
+    provider: str, error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        await _setup_service().get_workload_identity_setup(provider)
+
+
+@pytest.mark.anyio
+async def test_azure_exchange_timeout_is_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _HangingEntraCredential(_FakeEntraCredential):
+        async def get_token(self, *_: str) -> _EntraToken:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+    fake = _HangingEntraCredential()
+    monkeypatch.setattr(exchange_module, "ClientAssertionCredential", lambda **_: fake)
+    monkeypatch.setattr(exchange_module, "_EXCHANGE_TIMEOUT_SECONDS", 0.01)
+
+    with pytest.raises(ProviderTokenExchangeError, match="timed out") as exc_info:
+        await exchange_module.resolve_federated_credentials(
+            "azure_openai",
+            dict(_AZURE_FEDERATED),
+            organization_id=ORG_ID,
+            workspace_id=None,
+        )
+    assert exc_info.value.retryable
     assert fake.closed

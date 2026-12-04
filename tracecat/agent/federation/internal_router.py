@@ -17,6 +17,7 @@ from tracecat.agent.federation.schemas import (
     FederatedCredentialsRequest,
     FederatedCredentialsResponse,
     FederatedExchangeErrorDetail,
+    FederatedModelAccessErrorDetail,
     FederatedSettingsErrorDetail,
 )
 from tracecat.agent.service import AgentManagementService
@@ -51,7 +52,12 @@ async def exchange_federated_credentials(
             organization_id=role.organization_id,
             workspace_id=role.workspace_id,
         )
-    except (AgentModelNotEnabledError, TracecatAuthorizationError) as exc:
+    except AgentModelNotEnabledError as exc:
+        detail = FederatedModelAccessErrorDetail(
+            kind="model_not_enabled", message=str(exc)
+        )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail.model_dump()) from exc
+    except TracecatAuthorizationError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     except ProviderFederationSettingsError as exc:
         detail = FederatedSettingsErrorDetail(message=str(exc), field=exc.field)

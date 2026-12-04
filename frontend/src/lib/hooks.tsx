@@ -27,6 +27,7 @@ import {
   agentGetDefaultModelSelection,
   agentGetProviderCredentialConfig,
   agentGetProvidersStatus,
+  agentGetProviderWorkloadIdentitySetup,
   agentListProviderCredentialConfigs,
   agentSessionsListSessions,
   agentSetDefaultModel,
@@ -348,6 +349,7 @@ import {
   type WorkflowsMoveWorkflowToFolderData,
   type WorkflowsRemoveTagData,
   type WorkflowsUpdateWorkflowData,
+  type WorkloadIdentitySetupRead,
   type WorkspaceAgentModelListResponse,
   type WorkspaceCreate,
   type WorkspaceReadMinimal,
@@ -6141,6 +6143,29 @@ export function useProviderCredentialConfig(provider: string | null) {
     providerConfig,
     providerConfigLoading,
     providerConfigError,
+  }
+}
+
+export function useProviderWorkloadIdentitySetup(provider: string | null) {
+  const {
+    data: workloadIdentitySetup,
+    isLoading: workloadIdentitySetupLoading,
+    error: workloadIdentitySetupError,
+  } = useQuery<WorkloadIdentitySetupRead>({
+    queryKey: ["agent-provider-workload-identity-setup", provider],
+    queryFn: async () => {
+      if (!provider) {
+        throw new Error("Provider is required")
+      }
+      return await agentGetProviderWorkloadIdentitySetup({ provider })
+    },
+    enabled: !!provider,
+  })
+
+  return {
+    workloadIdentitySetup,
+    workloadIdentitySetupLoading,
+    workloadIdentitySetupError,
   }
 }
 
