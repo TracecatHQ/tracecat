@@ -6,7 +6,11 @@ from unittest.mock import Mock
 
 import orjson
 import pytest
-from asyncpg import CharacterNotInRepertoireError
+from asyncpg import (
+    CharacterNotInRepertoireError,
+    ConnectionDoesNotExistError,
+    UndefinedColumnError,
+)
 from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
@@ -361,6 +365,81 @@ def test_unexpected_scim_errors_are_sanitized(exc: Exception, scim: bool) -> Non
         }
     else:
         assert response.json() == {"message": detail}
+
+
+class _TranslatedInterfaceError(Exception):
+    """Stands in for SQLAlchemy's translated asyncpg error, whose cause is the driver's."""
+
+
+def _translated(orig: Exception) -> Exception:
+    try:
+        raise _TranslatedInterfaceError("translated") from orig
+    except _TranslatedInterfaceError as exc:
+        return exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                ConnectionDoesNotExistError(
+                    "connection was closed in the middle of operation"
+                ),
+            ),
+            id="driver-error-as-orig",
+        ),
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                _translated(
+                    ConnectionDoesNotExistError(
+                        "connection was closed in the middle of operation"
+                    )
+                ),
+            ),
+            id="driver-error-as-cause",
+        ),
+        pytest.param(
+            DBAPIError(
+                "SELECT private",
+                {},
+                _TranslatedInterfaceError("connection is closed"),
+                connection_invalidated=True,
+            ),
+            id="connection-invalidated",
+        ),
+    ],
+)
+def test_lost_database_connection_returns_coded_503(exc: Exception) -> None:
+    response = _get(exc)
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert response.json()["detail"]["code"] == "db_connection_lost"
+    assert "private" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("orig", "expected_status"),
+    [
+        pytest.param(CharacterNotInRepertoireError("nul"), 422, id="data-error"),
+        pytest.param(UndefinedColumnError("server bug"), 500, id="other-db-error"),
+    ],
+)
+def test_other_database_errors_are_unchanged(
+    orig: Exception, expected_status: int
+) -> None:
+    app = _build_app(DBAPIError("SELECT private", {}, orig))
+    app.add_exception_handler(Exception, generic_exception_handler)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/boom")
+
+    assert response.status_code == expected_status
+    assert "db_connection_lost" not in response.text
 
 
 def test_scim_unstorable_input_uses_scim_envelope() -> None:

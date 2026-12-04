@@ -27,7 +27,7 @@ from tenacity import (
 from tracecat.auth.types import Role
 from tracecat.config import TEMPORAL__CLUSTER_NAMESPACE
 from tracecat.contexts import ctx_role
-from tracecat.db.errors import is_data_error
+from tracecat.db.errors import is_connection_lost, is_data_error
 from tracecat.db.exceptions import AuthPoolExhaustedError
 from tracecat.dsl.client import get_temporal_client
 from tracecat.exceptions import TracecatException
@@ -54,6 +54,11 @@ _SEARCH_ATTRIBUTE_TYPES: dict[str, IndexedValueType.ValueType] = {
 
 TEMPORAL_UNAVAILABLE_RETRY_AFTER_SECONDS = 5
 """`Retry-After` seconds sent with a 503 when Temporal can't take a call."""
+
+DB_CONNECTION_LOST_ERROR_CODE = "db_connection_lost"
+"""503 code for a dropped database connection. The registry SDK retries a GET
+once on it; the request may have run, so writes are never retried."""
+DB_CONNECTION_LOST_RETRY_AFTER_SECONDS = 1
 
 _TRANSIENT_TEMPORAL_RPC_STATUSES = frozenset(
     {
@@ -104,7 +109,10 @@ def _replace_surrogates(value: Any) -> Any:
 
 
 async def database_exception_handler(request: Request, exc: Exception) -> Response:
-    # Handled here, not in the catch-all, so rejected client data does not page.
+    # Handled here, not in the catch-all, so rejected client data and dropped
+    # connections do not page.
+    if is_connection_lost(exc):
+        return _db_connection_lost_response(request, exc)
     if not is_data_error(exc):
         raise exc
     logger.warning(
@@ -115,6 +123,30 @@ async def database_exception_handler(request: Request, exc: Exception) -> Respon
     return ORJSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={"detail": "Request contains a value that cannot be stored"},
+    )
+
+
+def _db_connection_lost_response(request: Request, exc: Exception) -> Response:
+    """Return a retryable 503 for a dropped database connection, at low priority."""
+    capture_api_exception(exc, priority=AlertPriority.LOW, level="warning")
+    # Log the route template: webhook paths carry a credential.
+    route = request.scope.get("route")
+    logger.warning(
+        "Database connection lost",
+        error_type=type(exc).__name__,
+        route=route.path if isinstance(route, APIRoute) else "unmatched",
+        method=request.method,
+        role=ctx_role.get(),
+    )
+    return ORJSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={
+            "detail": {
+                "code": DB_CONNECTION_LOST_ERROR_CODE,
+                "message": "The database connection was lost. Please retry.",
+            }
+        },
+        headers={"Retry-After": str(DB_CONNECTION_LOST_RETRY_AFTER_SECONDS)},
     )
 
 

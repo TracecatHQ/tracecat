@@ -8,12 +8,14 @@ import httpx
 import pytest
 from tracecat_registry.sdk import client as sdk_client
 from tracecat_registry.sdk.client import (
+    DB_CONNECTION_LOST_ERROR_CODE,
     TENANT_BUSY_ERROR_CODE,
     TracecatClient,
     _retry_after_seconds,
 )
 from tracecat_registry.sdk.exceptions import TracecatAPIError
 
+from tracecat.api import common as api_common
 from tracecat.executor.action_gateway import db_gate
 
 pytestmark = pytest.mark.anyio
@@ -49,11 +51,99 @@ def _client_with(
     # Sleep 0 s between retries.
     monkeypatch.setattr(sdk_client, "TENANT_BUSY_MIN_RETRY_AFTER_SECONDS", 0.0)
     monkeypatch.setattr(sdk_client, "TENANT_BUSY_MAX_RETRY_AFTER_SECONDS", 0.0)
+    monkeypatch.setattr(sdk_client, "DB_CONNECTION_LOST_MIN_RETRY_SECONDS", 0.0)
+    monkeypatch.setattr(sdk_client, "DB_CONNECTION_LOST_MAX_RETRY_SECONDS", 0.0)
     return client, requests
+
+
+def _connection_lost() -> httpx.Response:
+    return httpx.Response(
+        503,
+        headers={"Retry-After": "1"},
+        json={"detail": {"code": DB_CONNECTION_LOST_ERROR_CODE, "message": "lost"}},
+    )
 
 
 def test_sdk_and_gateway_share_the_error_code() -> None:
     assert TENANT_BUSY_ERROR_CODE == db_gate.TENANT_BUSY_ERROR_CODE
+    assert DB_CONNECTION_LOST_ERROR_CODE == api_common.DB_CONNECTION_LOST_ERROR_CODE
+
+
+async def test_connection_lost_get_is_retried_once_then_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = [_connection_lost(), httpx.Response(200, json={"ok": 1})]
+    client, requests = _client_with(monkeypatch, lambda _: responses.pop(0))
+
+    assert await client.get("/cases/c1") == {"ok": 1}
+    assert len(requests) == 2
+
+
+async def test_connection_lost_get_is_retried_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, requests = _client_with(monkeypatch, lambda _: _connection_lost())
+
+    with pytest.raises(TracecatAPIError) as exc_info:
+        await client.get("/cases/c1")
+
+    assert len(requests) == 2
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+async def test_connection_lost_write_is_not_retried(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+) -> None:
+    client, requests = _client_with(monkeypatch, lambda _: _connection_lost())
+
+    with pytest.raises(TracecatAPIError):
+        await client.request(method, "/cases", json={"a": 1})
+
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param(httpx.Response(503, text="upstream down"), id="non-json-503"),
+        pytest.param(
+            httpx.Response(503, json={"detail": "unavailable"}), id="uncoded-503"
+        ),
+        pytest.param(
+            httpx.Response(
+                500, json={"detail": {"code": DB_CONNECTION_LOST_ERROR_CODE}}
+            ),
+            id="code-on-500",
+        ),
+    ],
+)
+async def test_get_is_not_retried_on_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    response: httpx.Response,
+) -> None:
+    client, requests = _client_with(monkeypatch, lambda _: response)
+
+    with pytest.raises(TracecatAPIError):
+        await client.get("/cases/c1")
+
+    assert len(requests) == 1
+
+
+async def test_tenant_busy_still_retries_after_a_connection_lost_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = [
+        _connection_lost(),
+        _tenant_busy(),
+        _tenant_busy(),
+        httpx.Response(200, json={"ok": 1}),
+    ]
+    client, requests = _client_with(monkeypatch, lambda _: responses.pop(0))
+
+    assert await client.get("/cases/c1") == {"ok": 1}
+    assert len(requests) == 4
 
 
 async def test_tenant_busy_is_retried_then_succeeds(
