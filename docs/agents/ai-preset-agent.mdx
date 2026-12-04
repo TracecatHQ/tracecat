@@ -62,7 +62,7 @@ A preset with its own subagents cannot be attached.
 A preset with tools set to `Needs approval` can be attached only when an enabled agent backend supports subagent approvals.
 The picker flags a preset that cannot be attached. Hover the row to see the reason.
 
-## Bind tables and cases
+## Add tables and cases
 
 In the `Resources` tab, click `Add table` or `Add case` and choose the resource.
 Each bound resource gives the agent tools fixed to that one table or case.
@@ -82,7 +82,7 @@ Binding a resource requires `table:read` or `case:read`, plus `table:update` or
 `case:update` for `Read & write`. Every user who runs the preset gets the bound resources.
 
 The tab also lists resources that attached skills declare, marked `via skill <name>`.
-See [Attach tables and cases](/agents/skills#attach-tables-and-cases) to bind resources
+See [Add tables and cases](/agents/skills#add-tables-and-cases) to bind resources
 through a skill.
 
 Bedrock agents can bind at most 8 tables and cases in total, including those from skills.
@@ -113,7 +113,7 @@ Three sources on the preset side make up what the agent can call:
   skill's instructions, so a group several agents reuse stays in one place.
 
 The effective tool set is the union of the three, plus the tools generated for
-[bound tables and cases](#bind-tables-and-cases). A `namespaces` filter set on the preset
+[bound tables and cases](#add-tables-and-cases). A `namespaces` filter set on the preset
 through the API narrows the registry actions in that set; MCP tools are not filtered by it.
 The `Tools` tab shows how many listed tools the filter blocks, with `Clear` to remove it.
 
