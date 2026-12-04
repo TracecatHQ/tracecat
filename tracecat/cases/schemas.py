@@ -205,7 +205,7 @@ class CaseSearchAggregateRead(Schema):
         return self
 
 
-CASE_TYPE_NAME_MAX_LENGTH = 60
+CASE_TYPE_NAME_MAX_LENGTH = 64
 CaseTypeIcon = Annotated[
     str, StringConstraints(max_length=255, pattern=r"^lucide:[a-z0-9-]+$")
 ]

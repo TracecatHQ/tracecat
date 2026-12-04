@@ -43,10 +43,10 @@ describe("parseCaseTypeYaml", () => {
     expect(problems.length).toBeGreaterThan(0)
   })
 
-  it("caps the name at 60 characters", () => {
-    expect(messages(VALID.replace("Phishing", "x".repeat(60)))).toEqual([])
-    expect(messages(VALID.replace("Phishing", "x".repeat(61)))[0]).toContain(
-      "at most 60"
+  it("caps the name at 64 characters", () => {
+    expect(messages(VALID.replace("Phishing", "x".repeat(64)))).toEqual([])
+    expect(messages(VALID.replace("Phishing", "x".repeat(65)))[0]).toContain(
+      "at most 64"
     )
   })
 

@@ -15377,7 +15377,7 @@ export const $CaseTypeCreate = {
     },
     name: {
       type: "string",
-      maxLength: 60,
+      maxLength: 64,
       minLength: 1,
       title: "Name",
       description: "Display name.",
@@ -16091,7 +16091,7 @@ export const $CaseTypeUpdate = {
       anyOf: [
         {
           type: "string",
-          maxLength: 60,
+          maxLength: 64,
           minLength: 1,
         },
         {

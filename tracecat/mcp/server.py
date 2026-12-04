@@ -9963,7 +9963,7 @@ async def create_case_type(
         workspace_id: The workspace ID.
         ref: Immutable slug, such as ``phishing``. Lowercase letters, digits
             and underscores.
-        name: Display name, at most 60 characters.
+        name: Display name, at most 64 characters.
         definition: ``fields`` (custom field IDs from ``list_case_fields``),
             ``tables`` (table names always shown on the case), ``task_groups``
             (each with ``title`` and ``tasks``) and ungrouped ``tasks``. A task

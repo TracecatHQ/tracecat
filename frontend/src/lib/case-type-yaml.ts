@@ -10,7 +10,7 @@ import type { CaseTypeDefinition_Input, CaseTypeRead } from "@/client"
 import { isValidIconName } from "@/components/dynamic-lucide-icon"
 
 /** Longest case type name the API accepts. */
-export const CASE_TYPE_NAME_MAX_LENGTH = 60
+export const CASE_TYPE_NAME_MAX_LENGTH = 64
 
 const REF_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
 const ICON_PREFIX = "lucide:"

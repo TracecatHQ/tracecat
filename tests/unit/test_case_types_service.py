@@ -246,7 +246,7 @@ async def test_versions_are_immutable_and_cases_keep_theirs(
     # The case reports its type's current icon.
     assert (await cases.get_case(case.id)) is not None
     with pytest.raises(ValidationError):
-        CaseTypeUpdate(name="x" * 61)
+        CaseTypeUpdate(name="x" * 65)
     with pytest.raises(ValidationError):
         CaseTypeUpdate(icon="shield")
     with pytest.raises(ValidationError):
