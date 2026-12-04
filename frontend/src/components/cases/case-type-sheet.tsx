@@ -295,8 +295,17 @@ function CaseTypeYamlEditor({
       setDiagnostics(
         view.state,
         diagnostics.map((problem) => {
-          const from = Math.min(problem.from, length)
-          const to = Math.max(from, Math.min(problem.to, length))
+          let from = Math.min(problem.from, length)
+          let to = Math.max(from, Math.min(problem.to, length))
+          // An empty range (e.g. a syntax error at the end) has nothing to
+          // underline or hover, so cover the character beside it.
+          if (to === from) {
+            if (to < length) {
+              to += 1
+            } else {
+              from = Math.max(0, from - 1)
+            }
+          }
           return { ...problem, from, to }
         })
       )

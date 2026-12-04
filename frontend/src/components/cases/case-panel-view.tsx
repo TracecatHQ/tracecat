@@ -445,7 +445,9 @@ export function CasePanelView({
               ] as const
             ).map(([label, timestamp]) => (
               <div key={label} className={panelFieldRowClassName}>
-                <span className={panelLabelClassName}>{label}</span>
+                <span className={cn(panelLabelClassName, "shrink-0")}>
+                  {label}
+                </span>
                 <span
                   title={format(new Date(timestamp), "PPpp")}
                   className="ml-auto min-w-0 truncate px-2 text-sm"
@@ -560,7 +562,9 @@ export function CasePanelView({
             </div>
             {caseType && (
               <div className={panelFieldRowClassName}>
-                <span className={panelLabelClassName}>Case type</span>
+                <span className={cn(panelLabelClassName, "shrink-0")}>
+                  Case type
+                </span>
                 <span
                   title={caseType.name}
                   className="ml-auto flex min-w-0 items-center gap-1.5 px-2 text-sm"
