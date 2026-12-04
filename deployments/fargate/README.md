@@ -134,46 +134,89 @@ ECR pull permissions for the repository.
 ECS in your account, including AWS GovCloud, cannot pull from Tracecat's private
 ECR registry, which lives in another account and partition. The module can copy
 the mist images into your account instead. Tracecat provides the registry host
-and a read-only access key. Write the key to a file as
-`{"aws_access_key_id":"...","aws_secret_access_key":"..."}`, store it in Secrets
-Manager in the deployment's region, then delete the file. Reading it from a file
-keeps the key out of shell history and process arguments:
+and a read-only access key.
+
+### Store the access key
+
+Store the key as a Secrets Manager secret in the deployment's region. The module
+reads the secret by ARN; it does not create it.
+
+With the AWS CLI, write the key to a file as
+`{"aws_access_key_id":"...","aws_secret_access_key":"..."}`, store it, then
+delete the file. Reading it from a file keeps the key out of shell history and
+process arguments:
 
 ```bash
 aws secretsmanager create-secret \
   --name tracecat/mist-source-credentials \
-  --secret-string file://mist-source-credentials.json
-rm mist-source-credentials.json
+  --secret-string file://mist-source-credentials.json \
+  && rm mist-source-credentials.json
 ```
 
-Then set `mist`:
+In the console, choose "Other type of secret" and add two key/value pairs named
+exactly `aws_access_key_id` and `aws_secret_access_key`.
+
+The default `aws/secretsmanager` KMS key needs nothing else. If the secret uses
+a customer-managed KMS key, set `source_credentials_kms_key_arn` and the module
+grants `<iam_name_prefix>MistImageMirrorRole` `kms:Decrypt` on that key. The
+key policy must let IAM policies grant access, as the default "Enable IAM User
+Permissions" statement does, or name that role itself.
+
+### Configure mist
 
 ```hcl
 mist = {
   version                       = "1.2.3"
   source_registry               = "<account>.dkr.ecr.<region>.amazonaws.com"
-  source_credentials_secret_arn = "arn:aws-us-gov:secretsmanager:<region>:<account>:secret:tracecat/mist-source-credentials-AbCdEf"
+  source_credentials_secret_arn = "arn:<partition>:secretsmanager:<region>:<account>:secret:tracecat/mist-source-credentials-AbCdEf"
+  # Only for a customer-managed KMS key.
+  # source_credentials_kms_key_arn = "arn:<partition>:kms:<region>:<account>:key/<key-id>"
 }
 ```
 
-- `version`: the mist image tag to copy.
+- `version`: the mist image tag to copy. It also sets the image tag of every
+  Tracecat service, so `tracecat_image_tag`, and the migrations tag that falls
+  back to it, are ignored while `mist` is set. Leave `tracecat_migrations_image`
+  unset: an older Tracecat image there lets migrations succeed against an older
+  schema, and the mist API then fails at runtime.
 - `source_registry`: the registry host Tracecat provides.
 - `source_credentials_secret_arn`: the ARN of the secret above.
+- `source_credentials_kms_key_arn`: optional, the customer-managed KMS key that
+  encrypts the secret.
+
+Before the first apply with `mist`, snapshot the core database. That apply
+migrates the database to the Alembic revision of the Tracecat build inside the
+mist image, and the snapshot is the only way back to an older Tracecat release.
+Use your `core_db_identifier` if you changed it:
+
+```bash
+aws rds create-db-snapshot \
+  --db-instance-identifier core-database \
+  --db-snapshot-identifier core-database-before-mist
+aws rds wait db-snapshot-available \
+  --db-snapshot-identifier core-database-before-mist
+```
 
 On apply, the module creates two immutable ECR repositories,
 `<name_prefix>/mist-api` and `<name_prefix>/mist-ui`, a Lambda function that
 copies `mist.version` from `tracecat/mist-api` and `tracecat/mist-ui` into them
 by digest, and execution-role pull permissions. Every Tracecat service then runs
 the copied images instead of `tracecat_image` and `tracecat_ui_image`, and ECS
-rolls out only after the copy succeeds. The migrations container also runs the
-copied app image unless `tracecat_migrations_image` is set. If you override
-`tracecat_migrations_image_tag`, use only a version that is already mirrored.
+rolls out only after the copy succeeds.
+
+### Upgrades and rollbacks
 
 To upgrade, change `mist.version` and run `terraform apply`. Tags already
 copied are kept, so a rollback copies nothing. Rolling back `mist.version` also
-rolls back the migrations image, so pin `tracecat_migrations_image_tag` to a
-mirrored version that understands the current Alembic revision first. Removing
-`mist` deletes the repositories and every image in them.
+rolls back the migrations image, so first pin `tracecat_migrations_image_tag` to
+a mirrored version that understands the current Alembic revision.
+
+To return to the standard Tracecat images without restoring the snapshot,
+remove `mist`, set `tracecat_image_tag` to the Tracecat release whose Alembic
+head matches the Tracecat build in your mist release (Tracecat provides it), and
+unset `tracecat_migrations_image_tag` or set it to that same release. An older
+Tracecat release needs the snapshot. Removing `mist` deletes the mirrored
+repositories and every image in them.
 
 If a mirrored tag is deleted or the repositories are recreated, copy it again:
 
@@ -181,15 +224,33 @@ If a mirrored tag is deleted or the repositories are recreated, copy it again:
 terraform apply -replace='module.ecs.aws_lambda_invocation.mist_image_mirror[0]'
 ```
 
+### Network and packaging
+
 The Lambda package is built at plan time by `archive_file` into the module
 directory, so run `terraform plan` and `terraform apply` from the same working
 directory.
 
 The Lambda function runs in the private subnets and needs outbound HTTPS through
 the NAT gateways to the source registry's ECR API and S3 layer URLs. If you
-restrict egress, allow those endpoints in the registry's region. If the secret
-uses a customer-managed KMS key, grant `<iam_name_prefix>MistImageMirrorRole`
-`kms:Decrypt` on it.
+restrict egress, allow those endpoints in the registry's region. Without that
+route the copy times out; fix it and apply again, and the copy skips layers it
+already copied.
+
+### Troubleshooting
+
+The copy runs during `terraform apply`. Its errors appear in the apply output
+and in the `/aws/lambda/<name_prefix>-mist-image-mirror` log group.
+
+- `must be a JSON object`: the secret's keys have other names. See
+  [Store the access key](#store-the-access-key).
+- `AccessDeniedException` from `GetSecretValue`: the ARN is wrong or the secret
+  is in another region. If the message mentions KMS, set
+  `source_credentials_kms_key_arn` and check the key policy.
+- `UnrecognizedClientException` or `InvalidSignatureException` from the source
+  ECR: the access key is wrong or was rotated. Update the secret with the key
+  Tracecat provides.
+- `mist source image ... not found`: `mist.version` is not published. Check the
+  version with Tracecat.
 
 ## Extra environment variables
 
