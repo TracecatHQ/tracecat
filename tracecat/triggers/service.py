@@ -329,8 +329,14 @@ class TriggersService(BaseWorkspaceService):
         return source
 
     @audit_log(resource_type="event_source", action="create")
-    async def create_event_source(self, params: EventSourceCreate) -> EventSource:
+    async def create_event_source(
+        self, params: EventSourceCreate, *, commit: bool = True
+    ) -> EventSource:
         """Create a source with a new endpoint token.
+
+        With ``commit=False`` it flushes and leaves the commit, or the
+        rollback, to the caller. A managed source then starts provisioning
+        once the caller commits, as the reconciler picks up pending rows.
 
         Raises:
             TriggerError: ``invalid`` if managed SNS is disabled or the region
@@ -378,7 +384,7 @@ class TriggersService(BaseWorkspaceService):
             endpoint_token=secrets.token_urlsafe(32),
         )
         self.session.add(source)
-        await self._commit_source()
+        await self._commit_source(commit=commit)
         await self.session.refresh(source)
         return source
 
@@ -386,9 +392,15 @@ class TriggersService(BaseWorkspaceService):
         resource_type="event_source", action="update", resource_id_attr="source_id"
     )
     async def update_event_source(
-        self, source_id: uuid.UUID, params: EventSourceUpdate
+        self,
+        source_id: uuid.UUID,
+        params: EventSourceUpdate,
+        *,
+        commit: bool = True,
     ) -> EventSource:
         """Rename a source, change its feed, or take it online or offline.
+
+        ``commit=False`` works as in ``create_event_source``.
 
         Changing where events come from resets the subscription: the new feed
         has to confirm again. Turning an online source's feed on, pointing it
@@ -456,7 +468,7 @@ class TriggersService(BaseWorkspaceService):
                     source.subscription_status = SubscriptionStatus.PENDING.value
                     source.subscription_ref = None
                 source.config = _stored_source_config(params.config)
-        await self._commit_source()
+        await self._commit_source(commit=commit)
         await self.session.refresh(source)
         return source
 
@@ -533,11 +545,16 @@ class TriggersService(BaseWorkspaceService):
                 ) from e
             raise
 
-    async def _commit_source(self) -> None:
+    async def _commit_source(self, *, commit: bool = True) -> None:
+        """Commit a source write, or only flush it when the caller commits."""
         try:
-            await self.session.commit()
+            if commit:
+                await self.session.commit()
+            else:
+                await self.session.flush()
         except IntegrityError as e:
-            await self.session.rollback()
+            if commit:
+                await self.session.rollback()
             if is_unique_violation(e, _UQ_SNS_TOPIC):
                 raise TriggerError(
                     TriggerErrorCode.CONFLICT,

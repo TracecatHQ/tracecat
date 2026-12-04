@@ -320,7 +320,8 @@ def test_unsupported_kind_reads_as_plain_text_in_the_preview() -> None:
     with pytest.raises(ValidationError) as exc_info:
         TriggerResourceSpec.model_validate({**data, "kind": "s3"})
     assert validation_summary(exc_info.value) == (
-        "kind: Trigger kind 's3' isn't supported in Git sync. Supported kinds: table."
+        "kind: Trigger kind 's3' isn't supported in Git sync. "
+        "Supported kinds: table, object_storage."
     )
 
 

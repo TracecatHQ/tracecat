@@ -69,6 +69,10 @@ from tracecat.sync import (
     SyncPreviewResource,
     first_diff_per_resource,
 )
+from tracecat.tiers.enums import Entitlement
+from tracecat.triggers.enums import TriggerKind
+from tracecat.triggers.handlers import get_handler
+from tracecat.triggers.service import managed_sns_settings
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 from tracecat.workflow.management.management import WorkflowsManagementService
 from tracecat.workflow.store.import_service import (
@@ -83,6 +87,7 @@ from tracecat.workspace_sync.adapters import (
     AGENT_PRESET_RESOURCE_ADAPTER,
     BUNDLED_RESOURCE_ADAPTERS,
     CASE_TAG_RESOURCE_ADAPTER,
+    EVENT_SOURCE_RESOURCE_ADAPTER,
     NON_WORKFLOW_RESOURCE_ADAPTERS,
     RESOURCE_ADAPTERS_BY_TYPE,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
@@ -98,9 +103,19 @@ from tracecat.workspace_sync.adapters.base import (
     SyncMappingService,
 )
 from tracecat.workspace_sync.adapters.bundled import BundledManifestAdapter
-from tracecat.workspace_sync.adapters.trigger import with_workflow_source_ids
+from tracecat.workspace_sync.adapters.event_source import (
+    without_unavailable_sources,
+)
+from tracecat.workspace_sync.adapters.trigger import (
+    SYNCED_TRIGGER_KINDS,
+    trigger_files_of_kinds,
+    with_workflow_source_ids,
+)
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
-from tracecat.workspace_sync.exceptions import WorkflowExportValidationError
+from tracecat.workspace_sync.exceptions import (
+    PushPathConflictError,
+    WorkflowExportValidationError,
+)
 from tracecat.workspace_sync.export_diagnostics import WorkflowExportDiagnosticsService
 from tracecat.workspace_sync.importer import (
     ImportedResource,
@@ -137,6 +152,7 @@ from tracecat.workspace_sync.resources import (
 )
 from tracecat.workspace_sync.schemas import (
     MANIFEST_FILENAME,
+    TRIGGER_ROOT,
     AgentPresetResourceSpec,
     AgentPresetSkillBinding,
     AgentPresetSubagentRef,
@@ -288,7 +304,7 @@ class WorkspaceSyncService(SyncMappingService):
             url=url,
             branch=params.branch,
             base_branch=params.pr_base_branch,
-            resource_filter=is_primary_resource_path if partial else _no_resource_files,
+            resource_filter=is_primary_resource_path if partial else _trigger_files,
         )
         push = await self.project_push(
             resources=params.resources,
@@ -630,6 +646,40 @@ class WorkspaceSyncService(SyncMappingService):
             sorted(skipped),
         )
 
+    async def _skip_unavailable_sources(
+        self, snapshot: WorkspaceRemoteSnapshot
+    ) -> tuple[WorkspaceRemoteSnapshot, list[PullDiagnostic]]:
+        """Drop incoming event sources and object storage triggers this
+        workspace can't create, and list each one.
+
+        Without the ``object_triggers`` entitlement that is all of them; with
+        it, managed sources this deployment can't provision and the triggers
+        that read them. The pull goes ahead without them.
+        """
+        spec = snapshot.spec
+        if not spec.event_sources and not any(
+            trigger.kind == TriggerKind.OBJECT_STORAGE
+            for trigger in spec.triggers.values()
+        ):
+            return snapshot, []
+        kept, skipped = without_unavailable_sources(
+            spec,
+            _snapshot_paths(snapshot),
+            entitled=await self.has_entitlement(Entitlement.OBJECT_TRIGGERS),
+            managed_sns=managed_sns_settings(),
+        )
+        if not skipped:
+            return snapshot, []
+        return (
+            snapshot.model_copy(
+                update={
+                    "spec": kept,
+                    "paths": plan_resource_paths(kept, fixed=snapshot.paths),
+                }
+            ),
+            skipped,
+        )
+
     async def _managed_source_id_keys(
         self, managed: Mapping[SyncResourceType, set[uuid.UUID]]
     ) -> dict[SyncResourceType, set[str]]:
@@ -913,8 +963,12 @@ class WorkspaceSyncService(SyncMappingService):
                     snapshot.spec, paths=snapshot.paths
                 ),
             )
-        await self._require_spec_entitlements(snapshot.spec)
-        self._require_pull_scopes(snapshot.spec, dry_run=options.dry_run)
+        # Check what the pull would write: not the resources it skips, which
+        # the preview and the import strip again and list.
+        written, _ = await self._skip_managed_incoming(snapshot)
+        written, _ = await self._skip_unavailable_sources(written)
+        await self._require_spec_entitlements(written.spec)
+        self._require_pull_scopes(written.spec, dry_run=options.dry_run)
         # A dry run previews the diff and validates workflows but never writes.
         if options.dry_run:
             prepared = await self.prepare_pull_preview(
@@ -955,6 +1009,7 @@ class WorkspaceSyncService(SyncMappingService):
                 ),
             )
         snapshot, skipped_managed = await self._skip_managed_incoming(snapshot)
+        snapshot, skipped_sources = await self._skip_unavailable_sources(snapshot)
         await self._require_spec_entitlements(snapshot.spec)
         self._require_pull_scopes(snapshot.spec, dry_run=True)
         resource_counts = self._resource_counts_from_spec(snapshot.spec)
@@ -1005,7 +1060,7 @@ class WorkspaceSyncService(SyncMappingService):
             secret_store_mapping_requirements=prepared.secret_store_mapping_requirements,
             library_skill_installs=prepared.library_skill_installs,
             skipped_managed=skipped_managed,
-            warnings=prepared.warnings,
+            warnings=[*skipped_sources, *prepared.warnings],
         )
         return PreparedPullPreview(snapshot=prepared.snapshot, preview=preview)
 
@@ -1566,21 +1621,72 @@ class WorkspaceSyncService(SyncMappingService):
         return entitled
 
     async def _require_spec_entitlements(self, spec: WorkspaceSpec) -> None:
-        """Require entitlements for every resource type present in ``spec``."""
+        """Require the entitlements a pull of ``spec`` needs (``pull_entitlements``).
+
+        Event sources and object storage triggers need none here: a pull
+        without their entitlement skips them (``_skip_unavailable_sources``).
+        """
         for adapter in WORKSPACE_RESOURCE_ADAPTERS:
-            if adapter.specs(spec) and not await self._adapter_entitled(adapter):
-                self._raise_adapter_entitlement_required(adapter)
+            for entitlement in sorted(adapter.pull_entitlements(spec)):
+                if not await self.has_entitlement(entitlement):
+                    raise EntitlementRequired(entitlement.value)
 
     async def _adapter_entitled(self, adapter: ResourceAdapter) -> bool:
-        """Return whether all adapter-declared entitlements are available."""
-        for entitlement in adapter.required_entitlements:
-            if not await self.has_entitlement(entitlement):
-                return False
-        return True
+        """Return whether the organization may sync the adapter's type.
+
+        That takes every declared entitlement, or any one of them for an
+        adapter with ``entitled_by_any``.
+        """
+        if not adapter.required_entitlements:
+            return True
+        entitled = [
+            await self.has_entitlement(entitlement)
+            for entitlement in sorted(adapter.required_entitlements)
+        ]
+        return any(entitled) if adapter.entitled_by_any else all(entitled)
+
+    async def _owned_trigger_paths(
+        self,
+        projection: WorkspaceProjection,
+        root: str,
+        base: VcsTreeSnapshot | None,
+    ) -> tuple[list[str], set[str]]:
+        """Return what a push of every trigger owns under the trigger root, and
+        the read scopes deleting it needs.
+
+        The whole root when the organization may sync every trigger kind.
+        Otherwise only the base files of the kinds it may sync: it can't
+        project the others, so a file of another kind, which another
+        workspace may have pushed, stays.
+
+        Raises:
+            PushPathConflictError: The push would write over a file of a kind
+                the organization can't sync.
+        """
+        kinds = [
+            kind
+            for kind in SYNCED_TRIGGER_KINDS
+            if (entitlement := get_handler(kind).entitlement) is None
+            or await self.has_entitlement(entitlement)
+        ]
+        if len(kinds) == len(SYNCED_TRIGGER_KINDS):
+            return [root], set()
+        if base is None:
+            return [], set()
+        others = [kind for kind in SYNCED_TRIGGER_KINDS if kind not in kinds]
+        kept = {
+            path.casefold() for path in trigger_files_of_kinds(base.files, root, others)
+        }
+        written = projection.paths.get(SyncResourceType.TRIGGER, {}).values()
+        if conflicts := sorted(path for path in written if path.casefold() in kept):
+            raise PushPathConflictError(conflicts)
+        owned = trigger_files_of_kinds(base.files, root, kinds)
+        scopes = {scope for kind in kinds if (scope := get_handler(kind).read_scope)}
+        return owned, scopes if owned else set()
 
     def _raise_adapter_entitlement_required(self, adapter: ResourceAdapter) -> None:
         """Raise the first entitlement required by ``adapter``."""
-        entitlement = next(iter(adapter.required_entitlements), None)
+        entitlement = next(iter(sorted(adapter.required_entitlements)), None)
         if entitlement is None:
             raise TracecatValidationError(
                 f"Resource type {adapter.resource_type.value!r} is not syncable"
@@ -1608,18 +1714,27 @@ class WorkspaceSyncService(SyncMappingService):
         """
         if full_workspace_export:
             roots: list[str] = []
+            scopes: set[str] = set()
             for adapter in WORKSPACE_RESOURCE_ADAPTERS:
                 if not await self._adapter_entitled(adapter):
                     continue
                 root = str(getattr(projection.manifest.resources, adapter.spec_attr))
-                if cleaned := root.strip("/"):
+                if not (cleaned := root.strip("/")):
+                    continue
+                if adapter is TRIGGER_RESOURCE_ADAPTER:
+                    owned, owned_scopes = await self._owned_trigger_paths(
+                        projection, cleaned, base
+                    )
+                    roots.extend(owned)
+                    scopes.update(owned_scopes)
+                else:
                     roots.append(cleaned)
-            self._enforce_required_scopes(
-                sorted(_export_read_scopes_for_projection(projection, roots))
-            )
+            scopes.update(_export_read_scopes_for_projection(projection, roots))
+            self._enforce_required_scopes(sorted(scopes))
             return tuple(roots)
 
         roots = []
+        scopes = set()
         for resource_type, local_ids in (resource_ids or {}).items():
             if local_ids:
                 continue
@@ -1627,14 +1742,21 @@ class WorkspaceSyncService(SyncMappingService):
             if resource_type == SyncResourceType.SKILL:
                 continue
             root = str(getattr(projection.manifest.resources, adapter.spec_attr))
-            if cleaned := root.strip("/"):
+            if not (cleaned := root.strip("/")):
+                continue
+            if adapter is TRIGGER_RESOURCE_ADAPTER:
+                owned, owned_scopes = await self._owned_trigger_paths(
+                    projection, cleaned, base
+                )
+                roots.extend(owned)
+                scopes.update(owned_scopes)
+            else:
                 roots.append(cleaned)
 
         roots.extend(_resource_folders(projection, WORKSPACE_RESOURCE_ADAPTERS))
         roots.extend(_moved_resource_roots(projection, base))
-        self._enforce_required_scopes(
-            sorted(_export_read_scopes_for_projection(projection, roots))
-        )
+        scopes.update(_export_read_scopes_for_projection(projection, roots))
+        self._enforce_required_scopes(sorted(scopes))
         return tuple(sorted(set(roots)))
 
     async def _validate_workflow_export_dependencies(
@@ -1772,6 +1894,9 @@ class WorkspaceSyncService(SyncMappingService):
         trigger_references = TRIGGER_RESOURCE_ADAPTER.reference_check(
             snapshot.spec, paths=paths
         )
+        event_sources = await EVENT_SOURCE_RESOURCE_ADAPTER.check(
+            self, snapshot.spec, paths=paths
+        )
         requested_library_skills = normalize_library_slugs(
             slug
             for spec in correlated_mcp.presets.values()
@@ -1799,12 +1924,13 @@ class WorkspaceSyncService(SyncMappingService):
                 *library_diagnostics,
                 *response_action_diagnostics,
                 *trigger_references.errors,
+                *event_sources.errors,
             ],
             catalog_mapping_requirements=correlated.requirements,
             mcp_integration_mapping_requirements=correlated_mcp.requirements,
             secret_store_mapping_requirements=correlated_stores.requirements,
             library_skill_installs=library_skill_installs,
-            warnings=trigger_references.warnings,
+            warnings=[*event_sources.warnings, *trigger_references.warnings],
         )
 
     async def _import_snapshot(
@@ -1827,6 +1953,7 @@ class WorkspaceSyncService(SyncMappingService):
         counts per resource type.
         """
         snapshot, skipped_managed = await self._skip_managed_incoming(snapshot)
+        snapshot, skipped_sources = await self._skip_unavailable_sources(snapshot)
         prepared = await self._prepare_snapshot_for_import(
             snapshot,
             requested_catalog_mappings=requested_catalog_mappings,
@@ -1860,7 +1987,9 @@ class WorkspaceSyncService(SyncMappingService):
                 commit=commit,
             )
             return replace(
-                result, skipped_managed=skipped_managed, warnings=prepared.warnings
+                result,
+                skipped_managed=skipped_managed,
+                warnings=[*skipped_sources, *prepared.warnings],
             )
         except Exception as e:
             await self.session.rollback()
@@ -2021,12 +2150,14 @@ class WorkspaceSyncService(SyncMappingService):
                 with queue.deferred():
                     async with self.session.begin_nested():
                         if (
-                            sync_schedules or import_spec.triggers
+                            sync_schedules
+                            or import_spec.triggers
+                            or import_spec.event_sources
                         ) and self.workspace_id is not None:
                             # Before any resource row lock (presets, workflows):
-                            # trigger binding writes take it first too, so they
-                            # serialize with a sync that replaces schedules or
-                            # writes triggers instead of deadlocking with it.
+                            # trigger and event source writes take it first
+                            # too, so they serialize with a sync that replaces
+                            # schedules or writes them instead of deadlocking.
                             await lock_trigger_config(self.session, self.workspace_id)
                         # Reconcile every required slug, including installs removed
                         # after preview, before lock-validating the preset bindings.
@@ -3290,7 +3421,7 @@ def _export_read_scopes_for_spec(spec: WorkspaceSpec) -> set[str]:
             continue
         if scope := adapter.read_scope:
             scopes.add(scope)
-        scopes.update(adapter.root_read_scopes)
+        scopes.update(adapter.spec_read_scopes(spec))
     return scopes
 
 
@@ -3302,10 +3433,17 @@ def _export_read_scopes_for_projection(
     roots = projection.manifest.resources.model_dump()
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         root = roots[adapter.spec_attr].strip("/")
-        if any(path == root or path.startswith(root + "/") for path in delete_roots):
+        if root in delete_roots:
+            # The whole root: every file under it, whatever it holds.
             if adapter.read_scope:
                 scopes.add(adapter.read_scope)
             scopes.update(adapter.root_read_scopes)
+        elif any(path.startswith(root + "/") for path in delete_roots):
+            # Files of resources this push writes; a full push adds the
+            # scopes of the other files it owns.
+            if adapter.read_scope:
+                scopes.add(adapter.read_scope)
+            scopes.update(adapter.spec_read_scopes(projection.spec))
     return scopes
 
 
@@ -3326,7 +3464,7 @@ def _pull_scopes_for_spec(spec: WorkspaceSpec, *, dry_run: bool) -> set[str]:
         if not adapter.specs(spec):
             continue
         # A preview shows the files' text; an apply reads them too.
-        scopes.update(adapter.root_read_scopes)
+        scopes.update(adapter.spec_read_scopes(spec))
         if dry_run:
             if adapter.read_scope:
                 scopes.add(adapter.read_scope)
@@ -3531,9 +3669,9 @@ def _resource_folders(
     ]
 
 
-def _no_resource_files(path: str) -> bool:
-    """Read no resource file contents, only the manifest and include file."""
-    return False
+def _trigger_files(path: str) -> bool:
+    """Read only trigger files: a full push deletes stale ones by kind."""
+    return path.startswith(f"{TRIGGER_ROOT}/")
 
 
 def _unified_resource_diff(

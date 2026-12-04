@@ -13742,6 +13742,7 @@ export type SyncResourceType =
   | "secret_metadata"
   | "response_action"
   | "trigger"
+  | "event_source"
 
 export type SyncStage =
   | "fetching"

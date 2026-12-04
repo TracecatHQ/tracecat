@@ -32,7 +32,17 @@ from tracecat.secrets.schemas import (
     SecretKeyMapping,
 )
 from tracecat.sync import CommitInfo, PullResourceDiff
-from tracecat.triggers.enums import TableTriggerOperation, TriggerKind, TriggerStatus
+from tracecat.triggers.enums import (
+    EventSourceKind,
+    TableTriggerOperation,
+    TriggerKind,
+    TriggerStatus,
+)
+from tracecat.triggers.schemas import (
+    AwsSnsManagedSourceConfig,
+    AwsSnsSourceConfig,
+    EventSourceConfig,
+)
 from tracecat.workflow.store.schemas import (
     RemoteCaseTrigger,
     RemoteForm,
@@ -62,6 +72,7 @@ VARIABLE_ROOT = "variables"
 SECRET_METADATA_ROOT = "secret_metadata"
 RESPONSE_ACTION_ROOT = "response_actions"
 TRIGGER_ROOT = "triggers"
+EVENT_SOURCE_ROOT = "event_sources"
 WORKFLOW_DEFINITION_FILENAME = "definition.yml"
 
 
@@ -117,6 +128,10 @@ class WorkspaceManifestResources(BaseModel):
     triggers: str = Field(
         default=f"{TRIGGER_ROOT}/",
         description="Repository-relative root directory for trigger files.",
+    )
+    event_sources: str = Field(
+        default=f"{EVENT_SOURCE_ROOT}/",
+        description="Repository-relative root directory for event source files.",
     )
 
 
@@ -775,12 +790,39 @@ class TableTriggerSettingsSpec(BaseModel):
         return sorted(set(value))
 
 
+class ObjectStorageTriggerSettingsSpec(BaseModel):
+    """Settings of an ``object_storage`` trigger, with its event source by Git id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(
+        description="Git id of the event source (its event source file's `id`)."
+    )
+    key_prefix: str = Field(
+        default="",
+        max_length=1024,
+        description="Only object keys starting with this fire. Empty matches all.",
+    )
+
+    @field_validator("source")
+    @classmethod
+    def validate_source(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("source must be an event source id (a UUID)") from e
+
+
+type TriggerSettingsSpec = TableTriggerSettingsSpec | ObjectStorageTriggerSettingsSpec
+
+
 class TriggerResourceSpec(BaseModel):
     """Canonical Git-owned desired state for one trigger and its bindings.
 
-    ``kind`` selects the shape of ``settings``. Only ``table`` triggers sync
-    today. Credentials and other deployment-local values never appear here:
-    the destination creates its own.
+    ``kind`` selects the shape of ``settings``. ``table`` and
+    ``object_storage`` triggers sync. Credentials and other deployment-local
+    values never appear here: the destination creates its own.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -795,12 +837,14 @@ class TriggerResourceSpec(BaseModel):
     name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
     ] = Field(description="Trigger name.")
-    kind: Literal[TriggerKind.TABLE] = Field(description="What the trigger listens to.")
+    kind: Literal[TriggerKind.TABLE, TriggerKind.OBJECT_STORAGE] = Field(
+        description="What the trigger listens to."
+    )
     status: TriggerStatus = Field(
         default=TriggerStatus.OFFLINE,
         description="Whether the trigger fires. A pull applies it as written.",
     )
-    settings: TableTriggerSettingsSpec = Field(description="The kind's settings.")
+    settings: TriggerSettingsSpec = Field(description="The kind's settings.")
     bindings: list[TriggerBindingSpec] = Field(
         default_factory=list, description="Targets the trigger starts."
     )
@@ -818,20 +862,140 @@ class TriggerResourceSpec(BaseModel):
     @classmethod
     def validate_kind(cls, value: Any) -> Any:
         """Name the unsupported kind in plain text, not the enum repr."""
-        if value != TriggerKind.TABLE:
+        if value not in _TRIGGER_SETTINGS_BY_KIND:
+            supported = ", ".join(kind.value for kind in _TRIGGER_SETTINGS_BY_KIND)
             raise ValueError(
                 f"Trigger kind {value!r} isn't supported in Git sync. "
-                f"Supported kinds: {TriggerKind.TABLE.value}."
+                f"Supported kinds: {supported}."
             )
         return value
 
     @model_validator(mode="after")
     def validate_bindings(self) -> TriggerResourceSpec:
-        """Reject two bindings to the same target."""
+        """Require settings of the trigger's kind; reject two bindings to the
+        same target."""
+        expected = _TRIGGER_SETTINGS_BY_KIND[self.kind]
+        if not isinstance(self.settings, expected):
+            raise ValueError(f"settings do not fit a {self.kind.value!r} trigger")
         keys = [binding.target_key() for binding in self.bindings]
         if len(keys) != len(set(keys)):
             raise ValueError("A trigger can bind each target once")
         return self
+
+
+_TRIGGER_SETTINGS_BY_KIND: dict[TriggerKind, type[BaseModel]] = {
+    TriggerKind.TABLE: TableTriggerSettingsSpec,
+    TriggerKind.OBJECT_STORAGE: ObjectStorageTriggerSettingsSpec,
+}
+
+
+class AwsSnsSourceSettingsSpec(BaseModel):
+    """Settings of a bring-your-own SNS source: the customer's topic.
+
+    The destination subscribes its own endpoint URL to this topic; the URL
+    and its token are never written to Git.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    topic_arn: str = Field(description="ARN of the customer's SNS topic.")
+    bucket: str | None = Field(
+        default=None,
+        description="Accept events for this S3 bucket only. Omitted accepts all.",
+    )
+
+
+class AwsSnsManagedSourceSettingsSpec(BaseModel):
+    """Settings of a managed SNS source: the S3 bucket allowed to publish.
+
+    The destination provisions its own topic, so the source workspace's topic
+    ARN is never written to Git.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    bucket: str = Field(description="S3 bucket allowed to publish to the topic.")
+    aws_account_id: str = Field(description="12-digit AWS account that owns it.")
+    region: str = Field(description="AWS region of the bucket and the topic.")
+
+
+type EventSourceSettingsSpec = (
+    AwsSnsSourceSettingsSpec | AwsSnsManagedSourceSettingsSpec
+)
+
+
+class EventSourceResourceSpec(BaseModel):
+    """Canonical Git-owned desired state for one event source.
+
+    ``kind`` selects the shape of ``settings``. Endpoint URLs and tokens,
+    subscription state and a managed source's topic ARN are local to each
+    workspace and never appear here: the destination makes its own.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = Field(default=1, description="Spec schema version.")
+    type: Literal["event_source"] = Field(
+        default="event_source", description="Resource type discriminator."
+    )
+    id: str = Field(
+        description="Stable UUID. It identifies the source; its name and path do not.",
+    )
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ] = Field(description="Event source name.")
+    kind: EventSourceKind = Field(description="How the source's events arrive.")
+    status: TriggerStatus = Field(
+        default=TriggerStatus.OFFLINE,
+        description="Whether the source accepts events. A pull applies it as written.",
+    )
+    settings: EventSourceSettingsSpec = Field(description="The kind's settings.")
+
+    @field_validator("id")
+    @classmethod
+    def validate_id(cls, value: str) -> str:
+        """Require a UUID and store its canonical lowercase form."""
+        try:
+            return str(uuid.UUID(value))
+        except ValueError as e:
+            raise ValueError("id must be a UUID") from e
+
+    @model_validator(mode="after")
+    def validate_settings(self) -> EventSourceResourceSpec:
+        """Validate the settings as the trigger service does, and keep them in
+        the service's normalized form (a bucket ARN becomes its name)."""
+        config = self.source_config()
+        match config:
+            case AwsSnsSourceConfig():
+                self.settings = AwsSnsSourceSettingsSpec(
+                    topic_arn=config.topic_arn, bucket=config.bucket
+                )
+            case AwsSnsManagedSourceConfig():
+                self.settings = AwsSnsManagedSourceSettingsSpec(
+                    bucket=config.bucket,
+                    aws_account_id=config.aws_account_id,
+                    region=config.region,
+                )
+        return self
+
+    def source_config(self) -> EventSourceConfig:
+        """Return the settings as the trigger service's source config.
+
+        Raises:
+            ValueError: If the settings do not fit the kind, or the service
+                would refuse them.
+        """
+        match self.kind, self.settings:
+            case EventSourceKind.AWS_SNS, AwsSnsSourceSettingsSpec():
+                return AwsSnsSourceConfig.model_validate(
+                    {"kind": self.kind, **self.settings.model_dump()}
+                )
+            case EventSourceKind.AWS_SNS_MANAGED, AwsSnsManagedSourceSettingsSpec():
+                return AwsSnsManagedSourceConfig.model_validate(
+                    {"kind": self.kind, **self.settings.model_dump()}
+                )
+            case _:
+                raise ValueError(f"settings do not fit a {self.kind.value!r} source")
 
 
 class CaseFieldResourceSpec(BaseModel):
@@ -1017,6 +1181,7 @@ _RESOURCE_FIELDS: tuple[tuple[SyncResourceType, str, str], ...] = (
     (SyncResourceType.SECRET_METADATA, "secret_metadata", "Secret metadata"),
     (SyncResourceType.RESPONSE_ACTION, "response_actions", "Response action"),
     (SyncResourceType.TRIGGER, "triggers", "Trigger"),
+    (SyncResourceType.EVENT_SOURCE, "event_sources", "Event source"),
 )
 
 
@@ -1063,6 +1228,9 @@ class WorkspaceSpec(BaseModel):
     )
     triggers: dict[str, TriggerResourceSpec] = Field(
         default_factory=dict, description="Trigger specs keyed by source id."
+    )
+    event_sources: dict[str, EventSourceResourceSpec] = Field(
+        default_factory=dict, description="Event source specs keyed by source id."
     )
 
     @model_validator(mode="after")

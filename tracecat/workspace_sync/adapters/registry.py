@@ -12,6 +12,7 @@ from tracecat.workspace_sync.adapters.case_dropdown import CaseDropdownAdapter
 from tracecat.workspace_sync.adapters.case_duration import CaseDurationAdapter
 from tracecat.workspace_sync.adapters.case_field import CaseFieldAdapter
 from tracecat.workspace_sync.adapters.case_tag import CaseTagAdapter
+from tracecat.workspace_sync.adapters.event_source import EventSourceAdapter
 from tracecat.workspace_sync.adapters.response_action import ResponseActionAdapter
 from tracecat.workspace_sync.adapters.secret_metadata import SecretMetadataAdapter
 from tracecat.workspace_sync.adapters.skill import SkillAdapter
@@ -37,6 +38,7 @@ VARIABLE_RESOURCE_ADAPTER = VariableAdapter()
 SECRET_METADATA_RESOURCE_ADAPTER = SecretMetadataAdapter()
 RESPONSE_ACTION_RESOURCE_ADAPTER = ResponseActionAdapter()
 TRIGGER_RESOURCE_ADAPTER = TriggerAdapter()
+EVENT_SOURCE_RESOURCE_ADAPTER = EventSourceAdapter()
 
 # Projection order (mirrors the historical projector method order).
 NON_WORKFLOW_RESOURCE_ADAPTERS: tuple[ResourceAdapter, ...] = (
@@ -51,6 +53,7 @@ NON_WORKFLOW_RESOURCE_ADAPTERS: tuple[ResourceAdapter, ...] = (
     SECRET_METADATA_RESOURCE_ADAPTER,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     TRIGGER_RESOURCE_ADAPTER,
+    EVENT_SOURCE_RESOURCE_ADAPTER,
 )
 
 # Import order (dependencies first: skills before presets, etc.).
@@ -64,6 +67,8 @@ NON_WORKFLOW_IMPORT_ADAPTERS: tuple[ResourceAdapter, ...] = (
     TABLE_RESOURCE_ADAPTER,
     SKILL_RESOURCE_ADAPTER,
     AGENT_PRESET_RESOURCE_ADAPTER,
+    # Mapped before triggers, which read them.
+    EVENT_SOURCE_RESOURCE_ADAPTER,
 )
 
 # Imported after workflows, which they reference.
