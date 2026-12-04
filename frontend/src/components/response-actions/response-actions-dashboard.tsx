@@ -29,7 +29,10 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import { D3FEND_TACTICS } from "@/components/response-actions/d3fend-techniques"
+import {
+  D3FEND_TACTIC_ICONS,
+  D3FEND_TACTICS,
+} from "@/components/response-actions/d3fend-techniques"
 import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
@@ -132,7 +135,11 @@ export function ResponseActionsDashboard() {
       allValue: "all",
       options: [
         { value: "all", label: "All tactics", icon: ShieldIcon },
-        ...D3FEND_TACTICS.map((tactic) => ({ value: tactic, label: tactic })),
+        ...D3FEND_TACTICS.map((tactic) => ({
+          value: tactic,
+          label: tactic,
+          icon: D3FEND_TACTIC_ICONS[tactic],
+        })),
       ],
       widthClassName: "w-[150px]",
     },

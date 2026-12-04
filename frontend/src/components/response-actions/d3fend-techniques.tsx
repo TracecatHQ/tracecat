@@ -1,6 +1,17 @@
 "use client"
 
-import { PlusIcon, XIcon } from "lucide-react"
+import {
+  BrickWallIcon,
+  type LucideIcon,
+  NetworkIcon,
+  PlusIcon,
+  RadarIcon,
+  RotateCcwIcon,
+  ShieldCheckIcon,
+  UserXIcon,
+  VenetianMaskIcon,
+  XIcon,
+} from "lucide-react"
 import { useMemo, useState } from "react"
 import type { D3FENDTactic, D3FENDTechniqueRead } from "@/client"
 import { Badge } from "@/components/ui/badge"
@@ -35,6 +46,28 @@ export const D3FEND_TACTICS: D3FENDTactic[] = [
   "Evict",
   "Restore",
 ]
+
+/** Icon for each D3FEND tactic. */
+export const D3FEND_TACTIC_ICONS: Record<D3FENDTactic, LucideIcon> = {
+  Model: NetworkIcon,
+  Harden: ShieldCheckIcon,
+  Detect: RadarIcon,
+  Isolate: BrickWallIcon,
+  Deceive: VenetianMaskIcon,
+  Evict: UserXIcon,
+  Restore: RotateCcwIcon,
+}
+
+/** A D3FEND tactic's icon and name. */
+export function D3fendTacticLabel({ tactic }: { tactic: D3FENDTactic }) {
+  const Icon = D3FEND_TACTIC_ICONS[tactic]
+  return (
+    <span className="flex items-center gap-1.5">
+      <Icon className="size-3 shrink-0" />
+      {tactic}
+    </span>
+  )
+}
 
 const MAX_ROW_BADGES = 2
 const badgeFocusClassName =
@@ -74,7 +107,13 @@ export interface D3fendBadgesProps {
 function OverflowBadges({
   items,
 }: {
-  items: { key: string; prefix?: string; label: string; tooltip?: string }[]
+  items: {
+    key: string
+    icon?: LucideIcon
+    prefix?: string
+    label: string
+    tooltip?: string
+  }[]
 }) {
   if (items.length === 0) {
     return null
@@ -91,6 +130,9 @@ function OverflowBadges({
               tabIndex={item.tooltip ? 0 : undefined}
               className={badgeClassName}
             >
+              {item.icon ? (
+                <item.icon className="mr-1 size-3 shrink-0 text-muted-foreground" />
+              ) : null}
               {item.prefix ? (
                 <span className="mr-1 shrink-0 font-mono text-muted-foreground">
                   {item.prefix}
@@ -149,7 +191,11 @@ export function D3fendTacticBadges({ techniques }: D3fendBadgesProps) {
   return (
     <OverflowBadges
       items={D3FEND_TACTICS.filter((tactic) => tactics.has(tactic)).map(
-        (tactic) => ({ key: tactic, label: tactic })
+        (tactic) => ({
+          key: tactic,
+          icon: D3FEND_TACTIC_ICONS[tactic],
+          label: tactic,
+        })
       )}
     />
   )
@@ -257,7 +303,10 @@ export function D3fendTechniquePicker({
                   return null
                 }
                 return (
-                  <CommandGroup key={tactic} heading={tactic}>
+                  <CommandGroup
+                    key={tactic}
+                    heading={<D3fendTacticLabel tactic={tactic} />}
+                  >
                     {inTactic.map((technique) => {
                       const checked = selected.has(technique.id)
                       return (
