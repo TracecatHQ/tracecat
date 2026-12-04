@@ -111,6 +111,8 @@ interface ReactFlowContextType {
   sidebarRef: React.RefObject<EventsSidebarRef>
   actionPanelRef: React.RefObject<ActionPanelRef>
   isSidebarCollapsed: boolean
+  /** Mirrors the events sidebar panel; set only from its collapse callbacks. */
+  setIsSidebarCollapsed: React.Dispatch<SetStateAction<boolean>>
   isActionPanelCollapsed: boolean
   toggleSidebar: () => void
   toggleActionPanel: () => void
@@ -159,7 +161,8 @@ export const WorkflowBuilderProvider: React.FC<
   const [selectedActionEventRef, setSelectedActionEventRef] = useState<
     string | undefined
   >(undefined)
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = React.useState(false)
+  // Collapsed until the panel reports its restored layout on mount.
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = React.useState(true)
   const [isActionPanelCollapsed, setIsActionPanelCollapsed] =
     React.useState(false)
   const [triggerPanelTab, setTriggerPanelTab] = useState<TriggerPanelTab>(
@@ -392,17 +395,15 @@ export const WorkflowBuilderProvider: React.FC<
   })
 
   const toggleSidebar = React.useCallback(() => {
-    setIsSidebarCollapsed((prev: boolean) => {
-      const newState = !prev
-      if (sidebarRef.current) {
-        if (newState) {
-          sidebarRef.current.collapse()
-        } else {
-          sidebarRef.current.expand()
-        }
-      }
-      return newState
-    })
+    const sidebar = sidebarRef.current
+    if (!sidebar) {
+      return
+    }
+    if (sidebar.isCollapsed()) {
+      sidebar.expand()
+    } else {
+      sidebar.collapse()
+    }
   }, [sidebarRef])
 
   const toggleActionPanel = React.useCallback(() => {
@@ -420,7 +421,6 @@ export const WorkflowBuilderProvider: React.FC<
   }, [actionPanelRef])
 
   const expandSidebarAndFocusEvents = React.useCallback(() => {
-    setIsSidebarCollapsed(false)
     sidebarRef.current?.expand()
   }, [sidebarRef])
 
@@ -440,6 +440,7 @@ export const WorkflowBuilderProvider: React.FC<
       canvasRef,
       sidebarRef,
       isSidebarCollapsed,
+      setIsSidebarCollapsed,
       toggleSidebar,
       expandSidebarAndFocusEvents,
       triggerPanelTab,

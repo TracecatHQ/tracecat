@@ -1,7 +1,7 @@
 import Cookies from "js-cookie"
 import { AlertTriangleIcon, CircleCheck } from "lucide-react"
 import { useRouter } from "next/navigation"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   type ActionLockStatus,
   type ActionRead,
@@ -1224,21 +1224,49 @@ export function useWorkflowExecution(
   }
 }
 
-export function useCompactWorkflowExecution(workflowExecutionId?: string) {
+/**
+ * Fetch a compact workflow execution, polling while it runs.
+ *
+ * With `trackView`, the first successful fetch per run while tracking records a
+ * run view; polls and reopening the last tracked run do not.
+ */
+export function useCompactWorkflowExecution(
+  workflowExecutionId?: string,
+  options?: { trackView?: boolean }
+) {
   const workspaceId = useWorkspaceId()
+  const trackView = options?.trackView ?? false
+  const trackedExecutionIdRef = useRef<string | null>(null)
   const {
     data: execution,
     isLoading: executionIsLoading,
+    isFetching: executionIsFetching,
     error: executionError,
+    refetch,
   } = useQuery<WorkflowExecutionReadCompact | null, ApiError>({
     enabled: !!workflowExecutionId,
     queryKey: ["compact-workflow-execution", workflowExecutionId],
     queryFn: async () => {
       if (!workflowExecutionId) return null
-      return await workflowExecutionsGetWorkflowExecutionCompact({
-        workspaceId,
-        executionId: workflowExecutionId,
-      })
+      const shouldTrackView =
+        trackView && trackedExecutionIdRef.current !== workflowExecutionId
+      // Mark before the request so the effect below does not send a duplicate.
+      if (shouldTrackView) {
+        trackedExecutionIdRef.current = workflowExecutionId
+      }
+      try {
+        return await workflowExecutionsGetWorkflowExecutionCompact({
+          workspaceId,
+          executionId: workflowExecutionId,
+          trackView: shouldTrackView,
+        })
+      } catch (error) {
+        // A failed request recorded nothing; let the 404 retry or next fetch track.
+        if (shouldTrackView) {
+          trackedExecutionIdRef.current = null
+        }
+        throw error
+      }
     },
     // Add retry logic for potential 404s when the execution hasn't been fully registered
     retry: (failureCount, error) => error?.status === 404 && failureCount < 10,
@@ -1261,6 +1289,27 @@ export function useCompactWorkflowExecution(workflowExecutionId?: string) {
     // Don't cache stale data in this context
     // staleTime: 0,
   })
+
+  // Cached data skips the fetch when tracking turns on, so fetch once to record it.
+  // Wait for an in-flight fetch: refetch would join it and it may not track.
+  // Skip after a failed fetch so exhausted retries do not loop.
+  useEffect(() => {
+    if (
+      trackView &&
+      workflowExecutionId &&
+      !executionIsFetching &&
+      !executionError &&
+      trackedExecutionIdRef.current !== workflowExecutionId
+    ) {
+      void refetch()
+    }
+  }, [
+    trackView,
+    workflowExecutionId,
+    executionIsFetching,
+    executionError,
+    refetch,
+  ])
 
   return {
     execution,

@@ -55,15 +55,17 @@ function runFallbackName(run: TriggerRunRead): string {
     : "Deleted workflow"
 }
 
-const RUN_STATUS_OPTIONS: { value: TriggerRunStatus; label: string }[] = [
-  { value: "RUNNING", label: "Running" },
-  { value: "COMPLETED", label: "Completed" },
-  { value: "FAILED", label: "Failed" },
-  { value: "CANCELED", label: "Canceled" },
-  { value: "TERMINATED", label: "Terminated" },
-  { value: "TIMED_OUT", label: "Timed out" },
-  { value: "CONTINUED_AS_NEW", label: "Continued as new" },
-]
+/** Display labels for run statuses, in filter order. */
+export const RUN_STATUS_OPTIONS: { value: TriggerRunStatus; label: string }[] =
+  [
+    { value: "RUNNING", label: "Running" },
+    { value: "COMPLETED", label: "Completed" },
+    { value: "FAILED", label: "Failed" },
+    { value: "CANCELED", label: "Canceled" },
+    { value: "TERMINATED", label: "Terminated" },
+    { value: "TIMED_OUT", label: "Timed out" },
+    { value: "CONTINUED_AS_NEW", label: "Continued as new" },
+  ]
 
 const RUN_STATUS_FILTER_OPTIONS: FilterOption<TriggerRunStatus>[] =
   RUN_STATUS_OPTIONS.map(({ value, label }) => ({

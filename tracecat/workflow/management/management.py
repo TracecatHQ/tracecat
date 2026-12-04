@@ -12,11 +12,13 @@ import yaml
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 from sqlalchemy import and_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from temporalio import activity
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.audit.logger import AuditEventDetails, audit_log
+from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.contexts import ctx_logical_time
 from tracecat.db.models import (
@@ -64,6 +66,7 @@ from tracecat.identifiers.workflow import (
     exec_id_to_parts,
 )
 from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.values import changed_fields
 from tracecat.pagination import (
     BaseCursorPaginator,
     CursorPaginatedResponse,
@@ -92,6 +95,15 @@ from tracecat.workflow.actions.schemas import (
     validate_control_flows,
 )
 from tracecat.workflow.case_triggers.service import CaseTriggersService
+from tracecat.workflow.events.enums import WorkflowUpdateSection
+from tracecat.workflow.events.schemas import (
+    WorkflowCreatedEvent,
+    WorkflowPublishedEvent,
+)
+from tracecat.workflow.events.service import (
+    WorkflowEventsService,
+    workflow_update_sections,
+)
 from tracecat.workflow.executions.enums import ExecutionType, TriggerType
 from tracecat.workflow.executions.rerun import (
     WorkflowRerunPlan,
@@ -159,6 +171,10 @@ class WorkflowsManagementService(BaseWorkspaceService):
     """Manages CRUD operations for Workflows."""
 
     service_name = "workflows"
+
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
 
     def _workflow_update_audit_details(
         self, workflow_id: WorkflowID, params: WorkflowUpdate
@@ -624,6 +640,17 @@ class WorkflowsManagementService(BaseWorkspaceService):
             has_previous=params.cursor is not None,
         )
 
+    async def workflow_exists(self, workflow_id: WorkflowID) -> bool:
+        """Return whether a workflow exists in the current workspace."""
+        workflow_uuid = WorkflowUUID.new(workflow_id)
+        result = await self.session.execute(
+            select(Workflow.id).where(
+                Workflow.workspace_id == self.workspace_id,
+                Workflow.id == workflow_uuid,
+            )
+        )
+        return result.scalar_one_or_none() is not None
+
     async def get_workflow(
         self,
         workflow_id: WorkflowID,
@@ -833,10 +860,16 @@ class WorkflowsManagementService(BaseWorkspaceService):
         if "expects" in set_fields:
             workflow.expects_order = expects_key_order(set_fields["expects"])
 
+        # getattr: WorkflowUpdate keys name Workflow columns dynamically.
+        current = {key: getattr(workflow, key) for key in set_fields}
+        changed = changed_fields(set_fields, current)
         for key, value in set_fields.items():
             # Safe because params has been validated
             setattr(workflow, key, value)
         self.session.add(workflow)
+        await self.events.record_workflow_updated(
+            workflow_uuid, workflow_update_sections(changed)
+        )
         await self.session.commit()
         await self.session.refresh(workflow)
         return workflow
@@ -936,6 +969,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         case_trigger.workflow = workflow
         self.session.add(case_trigger)
         workflow.case_trigger = case_trigger
+        self.events.add_event(WorkflowUUID.new(workflow.id), WorkflowCreatedEvent())
 
         await self.session.commit()
         await self.session.refresh(workflow)
@@ -1103,6 +1137,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
         workflow.version = defn.version
         self.session.add(workflow)
         self.session.add(defn)
+        self.events.add_event(
+            WorkflowUUID.new(workflow.id), WorkflowPublishedEvent(version=defn.version)
+        )
         await self.session.commit()
         await self.session.refresh(workflow)
         await self.session.refresh(defn)
@@ -1504,6 +1541,9 @@ class WorkflowsManagementService(BaseWorkspaceService):
             for item in layout["actions"]
             if item["ref"] in ref_to_action_id
         ]
+        await self.events.record_workflow_updated(
+            WorkflowUUID.new(workflow.id), [WorkflowUpdateSection.DEFINITION]
+        )
         graph_service = WorkflowGraphService(self.session, role=self.role)
         await graph_service.apply_operations_to_locked_workflow(
             workflow,
@@ -1821,6 +1861,7 @@ class WorkflowsManagementService(BaseWorkspaceService):
         # Create actions from DSL (actions have workflow_id set, relationship managed by FK)
         await self.create_actions_from_dsl(dsl, workflow.id, action_positions)
 
+        self.events.add_event(WorkflowUUID.new(workflow.id), WorkflowCreatedEvent())
         # Commit the transaction
         if commit:
             await self.session.commit()

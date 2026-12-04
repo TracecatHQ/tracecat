@@ -2,8 +2,10 @@ from collections.abc import Sequence
 
 from sqlalchemy import column, delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.types import clamp_agent_timeout_seconds
+from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.db.models import Action, Workflow
 from tracecat.dsl.enums import PlatformAction
@@ -12,6 +14,7 @@ from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.identifiers import ActionID, WorkflowID, WorkflowUUID
 from tracecat.identifiers.workflow import exec_id_to_parts
 from tracecat.managed_resources.guard import ensure_unmanaged
+from tracecat.managed_resources.values import changed_fields
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.actions.schemas import (
     ActionControlFlow,
@@ -20,13 +23,21 @@ from tracecat.workflow.actions.schemas import (
     ActionPositionUpdate,
     ActionUpdate,
 )
+from tracecat.workflow.events.enums import WorkflowUpdateSection
+from tracecat.workflow.events.service import WorkflowEventsService
 from tracecat.workspace_sync.enums import SyncResourceType
+
+_ACTION_LAYOUT_FIELDS = frozenset({"position_x", "position_y"})
 
 
 class WorkflowActionService(BaseWorkspaceService):
     """Service for managing actions."""
 
     service_name = "workflow_actions"
+
+    def __init__(self, session: AsyncSession, role: Role | None = None):
+        super().__init__(session, role)
+        self.events = WorkflowEventsService(session, role=self.role)
 
     async def list_actions(self, workflow_id: WorkflowID) -> Sequence[Action]:
         statement = select(Action).where(
@@ -132,6 +143,9 @@ class WorkflowActionService(BaseWorkspaceService):
             upstream_edges=params.upstream_edges,
         )
         self.session.add(action)
+        await self.events.record_workflow_updated(
+            workflow_id, [WorkflowUpdateSection.DEFINITION]
+        )
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -154,9 +168,18 @@ class WorkflowActionService(BaseWorkspaceService):
                 raise TracecatValidationError(
                     "An action can only be locked to a run of its own workflow."
                 )
+        # getattr: ActionUpdate keys name Action columns dynamically.
+        current = {field: getattr(action, field) for field in set_fields}
+        changed_definition = bool(
+            changed_fields(set_fields, current) - _ACTION_LAYOUT_FIELDS
+        )
         for field, value in set_fields.items():
             setattr(action, field, value)
         self.session.add(action)
+        if changed_definition:
+            await self.events.record_workflow_updated(
+                WorkflowUUID.new(action.workflow_id), [WorkflowUpdateSection.DEFINITION]
+            )
         await self.session.commit()
         await self.session.refresh(action)
         return action
@@ -221,7 +244,9 @@ class WorkflowActionService(BaseWorkspaceService):
             Action.id == action.id,
         )
         await self.session.execute(delete_stmt)
-
+        await self.events.record_workflow_updated(
+            WorkflowUUID.new(workflow_id), [WorkflowUpdateSection.DEFINITION]
+        )
         await self.session.commit()
 
     @require_scope("workflow:update")

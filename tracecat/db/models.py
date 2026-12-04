@@ -4338,6 +4338,49 @@ class CaseEvent(WorkspaceModel):
     case: Mapped[Case] = relationship("Case", back_populates="events")
 
 
+class WorkflowEvent(WorkspaceModel):
+    """An activity record for a workflow.
+
+    ``type`` names the kind of activity and ``data`` holds its variant fields,
+    mirroring ``CaseEvent``. Runs are read from Temporal and not stored here.
+    """
+
+    __tablename__ = "workflow_event"
+    __table_args__ = (
+        Index(
+            "ix_workflow_event_workflow_created_at",
+            "workspace_id",
+            "workflow_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    type: Mapped[str] = mapped_column(String(64), nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        default=dict,
+        nullable=False,
+        doc="Variant-specific data for this event type",
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        nullable=True,
+        doc="The user who caused the event. Null when system generated.",
+    )
+    workflow_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("workflow.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+
 class CaseTriggerOutbox(WorkspaceModel):
     """A committed case event that still has to start its case-triggered runs.
 

@@ -11770,6 +11770,42 @@ export type RunContext = {
   trigger_chain?: TriggerChain
 }
 
+export type RunStartedActivity = {
+  /**
+   * The user who caused the activity. Null when system generated.
+   */
+  user_id?: string | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+  type?: "run_started"
+  /**
+   * The workflow execution ID.
+   */
+  wf_exec_id: string
+  /**
+   * The current status of the run.
+   */
+  status?:
+    | "RUNNING"
+    | "COMPLETED"
+    | "FAILED"
+    | "CANCELED"
+    | "TERMINATED"
+    | "CONTINUED_AS_NEW"
+    | "TIMED_OUT"
+    | null
+  /**
+   * How the run was started.
+   */
+  trigger_type: TriggerType
+  /**
+   * When the run finished, if it has.
+   */
+  close_time?: string | null
+}
+
 /**
  * LLM usage associated with an agent run.
  */
@@ -11778,6 +11814,22 @@ export type RunUsage = {
   tool_calls?: number
   input_tokens?: number
   output_tokens?: number
+}
+
+export type RunViewedActivity = {
+  type?: "run_viewed"
+  /**
+   * The workflow execution that was viewed.
+   */
+  wf_exec_id: string
+  /**
+   * The user who caused the activity. Null when system generated.
+   */
+  user_id?: string | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
 }
 
 /**
@@ -15918,6 +15970,47 @@ export type WebhookWaitFailureDetail = {
   message?: string
 }
 
+/**
+ * A page of workflow activity in the window, newest first, with its users.
+ */
+export type WorkflowActivityPage = {
+  items: Array<
+    | WorkflowCreatedActivity
+    | WorkflowUpdatedActivity
+    | WorkflowPublishedActivity
+    | RunViewedActivity
+    | RunStartedActivity
+  >
+  /**
+   * Cursor for next page
+   */
+  next_cursor?: string | null
+  /**
+   * Cursor for previous page
+   */
+  prev_cursor?: string | null
+  /**
+   * Whether more items exist
+   */
+  has_more?: boolean
+  /**
+   * Whether previous items exist
+   */
+  has_previous?: boolean
+  /**
+   * Estimated total count from table statistics
+   */
+  total_estimate?: number | null
+  /**
+   * Users referenced by this page's activity.
+   */
+  users: Array<UserRead>
+  /**
+   * Start of the activity window.
+   */
+  since: string
+}
+
 export type WorkflowAlias = {
   component_id?: "workflow-alias"
 }
@@ -15953,6 +16046,18 @@ export type WorkflowCommitResponse = {
 }
 
 export type status12 = "success" | "failure"
+
+export type WorkflowCreatedActivity = {
+  type?: "workflow_created"
+  /**
+   * The user who caused the activity. Null when system generated.
+   */
+  user_id?: string | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+}
 
 /**
  * API response model for persisted workflow definitions.
@@ -16618,6 +16723,22 @@ export type WorkflowMoveToFolder = {
   folder_path?: string | null
 }
 
+export type WorkflowPublishedActivity = {
+  type?: "workflow_published"
+  /**
+   * The published version.
+   */
+  version: number
+  /**
+   * The user who caused the activity. Null when system generated.
+   */
+  user_id?: string | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
+}
+
 export type WorkflowRead = {
   id: string
   title: string
@@ -16924,6 +17045,31 @@ export type WorkflowUpdate = {
   config?: DSLConfig_Input | null
   alias?: string | null
   error_handler?: string | null
+}
+
+/**
+ * Workflow sections recorded in ``workflow_updated`` activity events.
+ */
+export type WorkflowUpdateSection =
+  | "metadata"
+  | "definition"
+  | "schedules"
+  | "case_trigger"
+
+export type WorkflowUpdatedActivity = {
+  type?: "workflow_updated"
+  /**
+   * Workflow sections that changed.
+   */
+  changed_sections: Array<WorkflowUpdateSection>
+  /**
+   * The user who caused the activity. Null when system generated.
+   */
+  user_id?: string | null
+  /**
+   * When the activity happened.
+   */
+  created_at: string
 }
 
 /**
@@ -23048,6 +23194,10 @@ export type WorkflowExecutionsGetWorkflowExecutionResponse =
 
 export type WorkflowExecutionsGetWorkflowExecutionCompactData = {
   executionId: string
+  /**
+   * Record that the current user viewed this run.
+   */
+  trackView?: boolean
   workspaceId: string
 }
 
@@ -23287,6 +23437,15 @@ export type WorkflowsMoveWorkflowToFolderData = {
 }
 
 export type WorkflowsMoveWorkflowToFolderResponse = void
+
+export type WorkflowsGetWorkflowActivityData = {
+  cursor?: string | null
+  limit?: number
+  workflowId: string
+  workspaceId: string
+}
+
+export type WorkflowsGetWorkflowActivityResponse = WorkflowActivityPage
 
 export type WorkflowsListTagsData = {
   workflowId: string
@@ -34228,6 +34387,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/workflows/{workflow_id}/activity": {
+    get: {
+      req: WorkflowsGetWorkflowActivityData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: WorkflowActivityPage
         /**
          * Validation Error
          */
