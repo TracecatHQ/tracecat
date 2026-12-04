@@ -100,7 +100,7 @@ import {
 } from "@/components/skills/skills-catalog-view-toggle"
 import { SkillFolderCreateDialog } from "@/components/skills/skills-dashboard"
 import { SkillsDetailActions } from "@/components/skills/skills-detail-actions"
-import { TableSelectionActionsBar } from "@/components/tables/ag-grid-bulk-actions"
+import { TableSelectionCount } from "@/components/tables/ag-grid-bulk-actions"
 import { TableActionsButton } from "@/components/tables/table-actions-button"
 import { CreateTableDialog } from "@/components/tables/table-create-dialog"
 import {
@@ -2480,7 +2480,7 @@ function TableDetailsActions({ tableId }: { tableId: string }) {
         branchSlug="tables"
         resources={["table"]}
       />
-      <TableSelectionActionsBar />
+      <TableSelectionCount />
       <TableActionsButton />
     </>
   )

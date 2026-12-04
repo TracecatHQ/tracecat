@@ -7,9 +7,16 @@ import {
   FileDownIcon,
   FileUpIcon,
   Loader2,
+  PencilIcon,
+  Trash2Icon,
 } from "lucide-react"
 import { useParams } from "next/navigation"
 import { useState } from "react"
+import {
+  type BulkRowDialog,
+  TableBulkRowDialogs,
+  useSelectedRowActions,
+} from "@/components/tables/ag-grid-bulk-actions"
 import { TableImportCsvDialog } from "@/components/tables/table-import-csv-dialog"
 import { TableInsertColumnDialog } from "@/components/tables/table-insert-column-dialog"
 import { TableInsertRowDialog } from "@/components/tables/table-insert-row-dialog"
@@ -39,6 +46,8 @@ export function TableActionsButton() {
   const { isManaged, isLoading: managedLoading } = useManagedResources()
   const schemaLocked = managedLoading || isManaged("table", tableId)
   const { exportCsv, isExporting } = useTableCsvExport(tableId)
+  const { canEdit, canDelete } = useSelectedRowActions()
+  const [rowDialog, setRowDialog] = useState<BulkRowDialog>(null)
 
   return (
     <>
@@ -95,6 +104,34 @@ export function TableActionsButton() {
               Export table
             </DropdownMenuItem>
           </DropdownMenuGroup>
+          {(canEdit || canDelete) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                  Selection
+                </DropdownMenuLabel>
+                {canEdit && (
+                  <DropdownMenuItem
+                    className="gap-2"
+                    onSelect={() => setRowDialog("edit")}
+                  >
+                    <PencilIcon className={ITEM_ICON_CLASS} />
+                    Edit rows
+                  </DropdownMenuItem>
+                )}
+                {canDelete && (
+                  <DropdownMenuItem
+                    className="gap-2 text-destructive focus:text-destructive"
+                    onSelect={() => setRowDialog("delete")}
+                  >
+                    <Trash2Icon className="size-4" />
+                    Delete rows
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -107,6 +144,8 @@ export function TableActionsButton() {
         open={activeDialog === "column" && !schemaLocked}
         onOpenChange={() => setActiveDialog(null)}
       />
+
+      <TableBulkRowDialogs dialog={rowDialog} onDialogChange={setRowDialog} />
 
       <TableImportCsvDialog
         open={activeDialog === "csv"}
