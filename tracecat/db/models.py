@@ -4421,6 +4421,12 @@ class CaseType(WorkspaceModel):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False, doc="Display name.")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, doc="Custom icon: `lucide:<name>`."
+    )
+    icon_color: Mapped[str | None] = mapped_column(
+        String(7), nullable=True, doc="Hex color of the icon."
+    )
     latest_version: Mapped[int] = mapped_column(
         Integer, nullable=False, doc="Number of the version new cases are created with."
     )

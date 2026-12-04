@@ -13,7 +13,15 @@ from tracecat.case_types.expressions import (
     parse_references,
 )
 from tracecat.cases.enums import CasePriority
-from tracecat.cases.schemas import DEFAULT_CASE_TYPE, CaseFieldReadMinimal
+from tracecat.cases.schemas import (
+    CASE_TYPE_ICON_COLOR_DOC,
+    CASE_TYPE_ICON_DOC,
+    CASE_TYPE_NAME_MAX_LENGTH,
+    DEFAULT_CASE_TYPE,
+    CaseFieldReadMinimal,
+    CaseTypeIcon,
+    CaseTypeIconColor,
+)
 from tracecat.core.schemas import Schema
 
 DEFAULT_CASE_TYPE_REF = DEFAULT_CASE_TYPE.ref
@@ -184,8 +192,17 @@ class CaseTypeCreate(Schema):
         pattern=_REF_PATTERN,
         description="Immutable slug used to create cases of this type.",
     )
-    name: str = Field(..., min_length=1, max_length=255, description="Display name.")
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=CASE_TYPE_NAME_MAX_LENGTH,
+        description="Display name.",
+    )
     description: str | None = Field(default=None, max_length=5000)
+    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC
+    )
     definition: CaseTypeDefinition = Field(default_factory=CaseTypeDefinition)
 
     @field_validator("ref")
@@ -197,8 +214,16 @@ class CaseTypeCreate(Schema):
 
 
 class CaseTypeUpdate(Schema):
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: str | None = Field(
+        default=None, min_length=1, max_length=CASE_TYPE_NAME_MAX_LENGTH
+    )
     description: str | None = Field(default=None, max_length=5000)
+    icon: CaseTypeIcon | None = Field(
+        default=None, description=CASE_TYPE_ICON_DOC + " Null clears it."
+    )
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC + " Null clears it."
+    )
     definition: CaseTypeDefinition | None = Field(
         default=None,
         description=(
@@ -213,6 +238,8 @@ class CaseTypeReadMinimal(Schema):
     ref: str
     name: str
     description: str | None = None
+    icon: str | None = None
+    icon_color: str | None = None
     version: int = Field(description="Latest version; new cases are created with it.")
     case_count: int | None = Field(
         default=None, description="Cases of this type, across its versions."

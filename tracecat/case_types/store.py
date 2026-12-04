@@ -61,7 +61,13 @@ async def read_case_type_ref(session: AsyncSession, case: Case) -> CaseTypeRef:
         return DEFAULT_CASE_TYPE
     row = (
         await session.execute(
-            select(CaseType.ref, CaseType.name, CaseTypeVersion.version)
+            select(
+                CaseType.ref,
+                CaseType.name,
+                CaseTypeVersion.version,
+                CaseType.icon,
+                CaseType.icon_color,
+            )
             .join(CaseTypeVersion, CaseTypeVersion.case_type_id == CaseType.id)
             .where(
                 CaseTypeVersion.workspace_id == case.workspace_id,
@@ -69,7 +75,9 @@ async def read_case_type_ref(session: AsyncSession, case: Case) -> CaseTypeRef:
             )
         )
     ).one()
-    return CaseTypeRef(ref=row[0], name=row[1], version=row[2])
+    return CaseTypeRef(
+        ref=row[0], name=row[1], version=row[2], icon=row[3], icon_color=row[4]
+    )
 
 
 async def get_case_type_version(

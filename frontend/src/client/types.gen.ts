@@ -4345,6 +4345,14 @@ export type CaseTypeCreate = {
    */
   name: string
   description?: string | null
+  /**
+   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.
+   */
+  icon?: string | null
+  /**
+   * Hex color of the icon, such as `#ef4444`.
+   */
+  icon_color?: string | null
   definition?: CaseTypeDefinition_Input
 }
 
@@ -4433,6 +4441,8 @@ export type CaseTypeRead = {
   ref: string
   name: string
   description?: string | null
+  icon?: string | null
+  icon_color?: string | null
   /**
    * The version this definition belongs to.
    */
@@ -4459,6 +4469,8 @@ export type CaseTypeReadMinimal = {
   ref: string
   name: string
   description?: string | null
+  icon?: string | null
+  icon_color?: string | null
   /**
    * Latest version; new cases are created with it.
    */
@@ -4481,6 +4493,14 @@ export type CaseTypeRef = {
   ref: string
   name: string
   version: number
+  /**
+   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.
+   */
+  icon?: string | null
+  /**
+   * Hex color of the icon, such as `#ef4444`.
+   */
+  icon_color?: string | null
 }
 
 /**
@@ -4546,6 +4566,14 @@ export type CaseTypeTaskPreview = {
 export type CaseTypeUpdate = {
   name?: string | null
   description?: string | null
+  /**
+   * Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`. Null clears it.
+   */
+  icon?: string | null
+  /**
+   * Hex color of the icon, such as `#ef4444`. Null clears it.
+   */
+  icon_color?: string | null
   /**
    * A definition that differs from the latest version creates a new version. Existing cases keep the version they were created with.
    */

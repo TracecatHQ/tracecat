@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     AfterValidator,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -204,12 +205,27 @@ class CaseSearchAggregateRead(Schema):
         return self
 
 
+CASE_TYPE_NAME_MAX_LENGTH = 60
+CaseTypeIcon = Annotated[
+    str, StringConstraints(max_length=255, pattern=r"^lucide:[a-z0-9-]+$")
+]
+CaseTypeIconColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
+CASE_TYPE_ICON_DOC = (
+    "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`."
+)
+CASE_TYPE_ICON_COLOR_DOC = "Hex color of the icon, such as `#ef4444`."
+
+
 class CaseTypeRef(Schema):
     """The type of a case."""
 
     ref: str = Field(description="`default` for a case with no case type.")
     name: str
     version: int
+    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC
+    )
 
 
 DEFAULT_CASE_TYPE = CaseTypeRef(ref="default", name="Default", version=1)

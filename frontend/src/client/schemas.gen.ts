@@ -15377,7 +15377,7 @@ export const $CaseTypeCreate = {
     },
     name: {
       type: "string",
-      maxLength: 255,
+      maxLength: 60,
       minLength: 1,
       title: "Name",
       description: "Display name.",
@@ -15393,6 +15393,34 @@ export const $CaseTypeCreate = {
         },
       ],
       title: "Description",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^lucide:[a-z0-9-]+$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color of the icon, such as `#ef4444`.",
     },
     definition: {
       $ref: "#/components/schemas/CaseTypeDefinition-Input",
@@ -15641,6 +15669,28 @@ export const $CaseTypeRead = {
       ],
       title: "Description",
     },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+    },
     version: {
       type: "integer",
       title: "Version",
@@ -15748,6 +15798,28 @@ export const $CaseTypeReadMinimal = {
       ],
       title: "Description",
     },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+    },
     version: {
       type: "integer",
       title: "Version",
@@ -15809,6 +15881,34 @@ export const $CaseTypeRef = {
     version: {
       type: "integer",
       title: "Version",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^lucide:[a-z0-9-]+$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`.",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color of the icon, such as `#ef4444`.",
     },
   },
   type: "object",
@@ -15991,7 +16091,7 @@ export const $CaseTypeUpdate = {
       anyOf: [
         {
           type: "string",
-          maxLength: 255,
+          maxLength: 60,
           minLength: 1,
         },
         {
@@ -16011,6 +16111,34 @@ export const $CaseTypeUpdate = {
         },
       ],
       title: "Description",
+    },
+    icon: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+          pattern: "^lucide:[a-z0-9-]+$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon",
+      description:
+        "Lucide icon as `lucide:<icon name>`, such as `lucide:shield-check`. Null clears it.",
+    },
+    icon_color: {
+      anyOf: [
+        {
+          type: "string",
+          pattern: "^#[0-9a-fA-F]{6}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Icon Color",
+      description: "Hex color of the icon, such as `#ef4444`. Null clears it.",
     },
     definition: {
       anyOf: [

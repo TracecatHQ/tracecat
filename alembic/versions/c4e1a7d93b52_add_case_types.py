@@ -60,6 +60,8 @@ def upgrade() -> None:
             sa.Column("ref", sa.String(length=64), nullable=False),
             sa.Column("name", sa.String(length=255), nullable=False),
             sa.Column("description", sa.Text(), nullable=True),
+            sa.Column("icon", sa.String(length=255), nullable=True),
+            sa.Column("icon_color", sa.String(length=7), nullable=True),
             sa.Column("latest_version", sa.Integer(), nullable=False),
             sa.ForeignKeyConstraint(
                 ["workspace_id"],

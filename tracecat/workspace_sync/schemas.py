@@ -23,6 +23,13 @@ from tracecat.case_types.schemas import (
 )
 from tracecat.cases.durations.schemas import CaseDurationAnchorSelection
 from tracecat.cases.enums import CaseEventType
+from tracecat.cases.schemas import (
+    CASE_TYPE_ICON_COLOR_DOC,
+    CASE_TYPE_ICON_DOC,
+    CASE_TYPE_NAME_MAX_LENGTH,
+    CaseTypeIcon,
+    CaseTypeIconColor,
+)
 from tracecat.dsl.common import DSLInput
 from tracecat.query.filters import Filter
 from tracecat.response_actions.schemas import (
@@ -745,9 +752,15 @@ class CaseTypeResourceSpec(BaseModel):
         pattern=r"^[a-z][a-z0-9_]{0,63}$",
         description="Slug cases are created with. It cannot change.",
     )
-    name: str = Field(min_length=1, max_length=255, description="Display name.")
+    name: str = Field(
+        min_length=1, max_length=CASE_TYPE_NAME_MAX_LENGTH, description="Display name."
+    )
     description: str | None = Field(
         default=None, max_length=5000, description="Optional description."
+    )
+    icon: CaseTypeIcon | None = Field(default=None, description=CASE_TYPE_ICON_DOC)
+    icon_color: CaseTypeIconColor | None = Field(
+        default=None, description=CASE_TYPE_ICON_COLOR_DOC
     )
     fields: list[str] = Field(
         default_factory=list,

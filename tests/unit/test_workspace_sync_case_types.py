@@ -127,6 +127,8 @@ async def test_projection_writes_the_latest_version(
         CaseTypeCreate(
             ref="phishing",
             name="Phishing",
+            icon="lucide:mail-warning",
+            icon_color="#ef4444",
             definition=CaseTypeDefinition.model_validate(
                 {
                     key: expected[key]
@@ -151,6 +153,8 @@ async def test_projection_writes_the_latest_version(
     assert set(files) == {f"{CASE_TYPE_ROOT}/phishing.yml"}
     written = files[f"{CASE_TYPE_ROOT}/phishing.yml"]
     assert written["ref"] == "phishing"
+    assert written["icon"] == "lucide:mail-warning"
+    assert written["icon_color"] == "#ef4444"
     # The Git id of a case type that was never synced is its row id
     case_type_id = await session.scalar(
         select(CaseType.id).where(CaseType.ref == "phishing")

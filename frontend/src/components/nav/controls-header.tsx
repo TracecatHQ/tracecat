@@ -69,6 +69,7 @@ import { CreateCaseDialog } from "@/components/cases/case-create-dialog"
 import { UNASSIGNED } from "@/components/cases/case-panel-selectors"
 import { useCaseSelection } from "@/components/cases/case-selection-context"
 import { CasePickerDialog } from "@/components/cases/case-sub-cases"
+import { CaseTypeBadge } from "@/components/cases/case-type-badge"
 import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseViewHeaderSlot } from "@/components/cases/case-view-header-slot"
 import {
@@ -2238,12 +2239,19 @@ function CaseDetailActions({
 
   if (!caseData) return null
 
+  // A case with no case type reports the implicit default; it gets no badge.
+  const caseType = caseData.case_type
   return (
-    <CaseVersionHistory
-      workspaceId={workspaceId}
-      caseId={caseId}
-      caseLabel={caseData.short_id}
-    />
+    <>
+      {caseType && caseType.ref !== "default" && (
+        <CaseTypeBadge caseType={caseType} />
+      )}
+      <CaseVersionHistory
+        workspaceId={workspaceId}
+        caseId={caseId}
+        caseLabel={caseData.short_id}
+      />
+    </>
   )
 }
 

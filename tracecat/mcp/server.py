@@ -9947,6 +9947,8 @@ async def create_case_type(
     name: str,
     definition: CaseTypeDefinition,
     description: str | None = None,
+    icon: str | None = None,
+    icon_color: str | None = None,
 ) -> CaseTypeRead:
     """Create a case type at version 1.
 
@@ -9961,7 +9963,7 @@ async def create_case_type(
         workspace_id: The workspace ID.
         ref: Immutable slug, such as ``phishing``. Lowercase letters, digits
             and underscores.
-        name: Display name.
+        name: Display name, at most 60 characters.
         definition: ``fields`` (custom field IDs from ``list_case_fields``),
             ``tables`` (table names always shown on the case), ``task_groups``
             (each with ``title`` and ``tasks``) and ungrouped ``tasks``. A task
@@ -9969,6 +9971,9 @@ async def create_case_type(
             ``response_action`` (ID from ``list_response_actions``) and static
             ``args`` for it.
         description: Optional description of the type.
+        icon: Optional Lucide icon as ``lucide:<icon name>``, such as
+            ``lucide:shield-check``.
+        icon_color: Optional hex color of the icon, such as ``#ef4444``.
 
     Returns the created case type, as ``get_case_type`` does.
     """
@@ -9976,7 +9981,12 @@ async def create_case_type(
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         params = CaseTypeCreate(
-            ref=ref, name=name, description=description, definition=definition
+            ref=ref,
+            name=name,
+            description=description,
+            icon=icon,
+            icon_color=icon_color,
+            definition=definition,
         )
         async with CaseTypesService.with_session(role=role) as svc:
             return await svc.create_case_type(params)
@@ -9993,6 +10003,8 @@ async def update_case_type(
     name: str | None = None,
     description: str | None = None,
     definition: CaseTypeDefinition | None = None,
+    icon: str | None = None,
+    icon_color: str | None = None,
 ) -> CaseTypeRead:
     """Update a case type.
 
@@ -10008,6 +10020,8 @@ async def update_case_type(
         description: Optional new description.
         definition: Optional new definition, in the shape ``create_case_type``
             takes.
+        icon: Optional new Lucide icon as ``lucide:<icon name>``.
+        icon_color: Optional new hex color of the icon.
 
     Returns the case type at its latest version.
     """
@@ -10021,6 +10035,10 @@ async def update_case_type(
             update_kwargs["description"] = description
         if definition is not None:
             update_kwargs["definition"] = definition
+        if icon is not None:
+            update_kwargs["icon"] = icon
+        if icon_color is not None:
+            update_kwargs["icon_color"] = icon_color
         async with CaseTypesService.with_session(role=role) as svc:
             return await svc.update_case_type(ref, CaseTypeUpdate(**update_kwargs))
     except ToolError:

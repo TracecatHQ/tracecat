@@ -1,0 +1,100 @@
+import type { CaseTypeRead } from "@/client"
+import { caseTypeToYaml, parseCaseTypeYaml } from "@/lib/case-type-yaml"
+
+jest.mock("@/components/dynamic-lucide-icon", () => ({
+  isValidIconName: (name: string) => name === "shield-check",
+}))
+
+const VALID = `ref: phishing
+name: Phishing
+icon: lucide:shield-check
+icon_color: "#ef4444"
+fields: [sender_domain]
+tasks:
+  - title: Review
+`
+
+function messages(text: string, lockedRef?: string): string[] {
+  return parseCaseTypeYaml(text, lockedRef).problems.map((p) => p.message)
+}
+
+describe("parseCaseTypeYaml", () => {
+  it("reads a valid case type", () => {
+    const { draft, problems } = parseCaseTypeYaml(VALID)
+    expect(problems).toEqual([])
+    expect(draft).toMatchObject({
+      ref: "phishing",
+      name: "Phishing",
+      description: null,
+      icon: "lucide:shield-check",
+      icon_color: "#ef4444",
+      definition: {
+        fields: ["sender_domain"],
+        tables: [],
+        task_groups: [],
+        tasks: [{ title: "Review" }],
+      },
+    })
+  })
+
+  it("reports syntax errors on the text", () => {
+    const { draft, problems } = parseCaseTypeYaml("ref: [phishing\nname: x\n")
+    expect(draft).toBeNull()
+    expect(problems.length).toBeGreaterThan(0)
+  })
+
+  it("caps the name at 60 characters", () => {
+    expect(messages(VALID.replace("Phishing", "x".repeat(60)))).toEqual([])
+    expect(messages(VALID.replace("Phishing", "x".repeat(61)))[0]).toContain(
+      "at most 60"
+    )
+  })
+
+  it("rejects unknown icons, bad colors, unknown keys and a changed ref", () => {
+    expect(messages(VALID.replace("shield-check", "nope"))[0]).toContain(
+      "not a Lucide icon"
+    )
+    expect(
+      messages(VALID.replace("lucide:shield-check", "shield"))[0]
+    ).toContain("lucide:<icon name>")
+    expect(messages(VALID.replace('"#ef4444"', "red"))[0]).toContain("hex")
+    expect(messages(`${VALID}version: 2\n`)[0]).toContain("Unknown key")
+    expect(messages(VALID, "malware")[0]).toContain("cannot change")
+  })
+
+  it("marks a problem on the key that caused it", () => {
+    const text = VALID.replace('"#ef4444"', "red")
+    const [problem] = parseCaseTypeYaml(text).problems
+    expect(text.slice(problem.from, problem.to)).toBe("icon_color: red")
+  })
+})
+
+describe("caseTypeToYaml", () => {
+  it("round-trips through the parser", () => {
+    const caseType = {
+      id: "3c1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a44",
+      ref: "phishing",
+      name: "Phishing",
+      description: "Reported phishing email.",
+      icon: "lucide:shield-check",
+      icon_color: "#ef4444",
+      version: 2,
+      latest_version: 2,
+      definition: {
+        fields: ["sender_domain"],
+        tables: ["iocs"],
+        task_groups: [{ title: "Triage", tasks: [{ title: "Review" }] }],
+        tasks: [],
+      },
+      eligible_fields: [],
+    } as unknown as CaseTypeRead
+    const { draft, problems } = parseCaseTypeYaml(caseTypeToYaml(caseType))
+    expect(problems).toEqual([])
+    expect(draft).toMatchObject({
+      ref: "phishing",
+      description: "Reported phishing email.",
+      icon_color: "#ef4444",
+      definition: caseType.definition,
+    })
+  })
+})

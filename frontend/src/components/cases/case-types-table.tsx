@@ -3,6 +3,7 @@
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { CopyIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import type { CaseTypeReadMinimal } from "@/client"
+import { CaseTypeIcon } from "@/components/cases/case-type-badge"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -74,7 +75,10 @@ export function CaseTypesTable({
               className="col-[1/-2] grid items-center bg-transparent py-1.5 text-left text-xs"
               style={{ gridTemplateColumns: "subgrid" }}
             >
-              <span className="truncate pr-3">{caseType.name}</span>
+              <span className="flex min-w-0 items-center gap-1.5 pr-3">
+                <CaseTypeIcon caseType={caseType} />
+                <span className="truncate">{caseType.name}</span>
+              </span>
               <span className="truncate pr-3 font-mono text-muted-foreground">
                 {caseType.ref}
               </span>

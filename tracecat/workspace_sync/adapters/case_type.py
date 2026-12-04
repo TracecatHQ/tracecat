@@ -100,6 +100,8 @@ class CaseTypeAdapter(FlatManifestAdapter):
                 ref=case_type.ref,
                 name=case_type.name,
                 description=case_type.description,
+                icon=case_type.icon,
+                icon_color=case_type.icon_color,
                 fields=definition.fields,
                 tables=definition.tables,
                 task_groups=definition.task_groups,
@@ -225,6 +227,8 @@ class CaseTypeAdapter(FlatManifestAdapter):
                         ref=spec.ref,
                         name=spec.name,
                         description=spec.description,
+                        icon=spec.icon,
+                        icon_color=spec.icon_color,
                         definition=definition,
                     )
                 )
@@ -234,6 +238,8 @@ class CaseTypeAdapter(FlatManifestAdapter):
                     CaseTypeUpdate(
                         name=spec.name,
                         description=spec.description,
+                        icon=spec.icon,
+                        icon_color=spec.icon_color,
                         definition=definition,
                     ),
                 )

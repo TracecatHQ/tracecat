@@ -236,9 +236,21 @@ async def test_versions_are_immutable_and_cases_keep_theirs(
 
     # A name change alone is not a new version.
     retitled = await service.update_case_type(
-        "phishing", CaseTypeUpdate(name="Phishing email")
+        "phishing",
+        CaseTypeUpdate(
+            name="Phishing email", icon="lucide:mail-warning", icon_color="#ef4444"
+        ),
     )
     assert retitled.version == 1
+    assert (retitled.icon, retitled.icon_color) == ("lucide:mail-warning", "#ef4444")
+    # The case reports its type's current icon.
+    assert (await cases.get_case(case.id)) is not None
+    with pytest.raises(ValidationError):
+        CaseTypeUpdate(name="x" * 61)
+    with pytest.raises(ValidationError):
+        CaseTypeUpdate(icon="shield")
+    with pytest.raises(ValidationError):
+        CaseTypeUpdate(icon_color="red")
     unchanged = await service.update_case_type(
         "phishing", CaseTypeUpdate(definition=created.definition)
     )

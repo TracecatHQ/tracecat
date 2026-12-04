@@ -382,6 +382,8 @@ class CaseTypesService(BaseWorkspaceService):
             ref=case_type.ref,
             name=case_type.name,
             description=case_type.description,
+            icon=case_type.icon,
+            icon_color=case_type.icon_color,
             version=pinned.version.version,
             latest_version=case_type.latest_version,
             definition=pinned.definition,
@@ -451,6 +453,8 @@ class CaseTypesService(BaseWorkspaceService):
                     ref=case_type.ref,
                     name=case_type.name,
                     description=case_type.description,
+                    icon=case_type.icon,
+                    icon_color=case_type.icon_color,
                     version=case_type.latest_version,
                     case_count=counts.get(case_type.id, 0),
                     created_at=case_type.created_at,
@@ -499,6 +503,8 @@ class CaseTypesService(BaseWorkspaceService):
             ref=params.ref,
             name=params.name,
             description=params.description,
+            icon=params.icon,
+            icon_color=params.icon_color,
             latest_version=1,
         )
         self.session.add(case_type)
@@ -537,6 +543,10 @@ class CaseTypesService(BaseWorkspaceService):
             case_type.name = params.name
         if "description" in params.model_fields_set:
             case_type.description = params.description
+        if "icon" in params.model_fields_set:
+            case_type.icon = params.icon
+        if "icon_color" in params.model_fields_set:
+            case_type.icon_color = params.icon_color
         if params.definition is not None:
             latest = await get_case_type_version(self.session, self.workspace_id, ref)
             if params.definition != latest.definition:
