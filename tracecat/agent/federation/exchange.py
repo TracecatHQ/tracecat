@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 
 import httpx
 from azure.core.exceptions import AzureError, HttpResponseError, ServiceRequestError
@@ -11,7 +10,12 @@ from azure.identity.aio import ClientAssertionCredential
 
 from tracecat.agent.diagnostics import parse_bounded_error_body
 from tracecat.agent.exceptions import ProviderTokenExchangeError
-from tracecat.agent.federation.credentials import validate_federation_settings
+from tracecat.agent.federation.credentials import (
+    AnthropicFederation,
+    AzureFederation,
+    OpenAIFederation,
+    parse_federation_settings,
+)
 from tracecat.agent.federation.issuer import mint_assertion
 from tracecat.identifiers import OrganizationID, WorkspaceID
 from tracecat.network import DisallowedUrlError
@@ -25,12 +29,8 @@ AZURE_AUDIENCE = "api://AzureADTokenExchange"
 _AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _EXCHANGE_TIMEOUT_SECONDS = 10.0
 
-type _Exchange = Callable[[dict[str, str], str], Awaitable[dict[str, str]]]
 
-
-async def exchange_openai(
-    credentials: dict[str, str], assertion: str
-) -> dict[str, str]:
+async def exchange_openai(settings: OpenAIFederation, assertion: str) -> dict[str, str]:
     """Exchange an assertion for an OpenAI access token (RFC 8693)."""
     token = await _post_exchange(
         provider="OpenAI",
@@ -39,40 +39,40 @@ async def exchange_openai(
             "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
             "subject_token": assertion,
             "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
-            "identity_provider_id": credentials["OPENAI_IDENTITY_PROVIDER_ID"],
-            "service_account_id": credentials["OPENAI_SERVICE_ACCOUNT_ID"],
+            "identity_provider_id": settings.identity_provider_id,
+            "service_account_id": settings.service_account_id,
         },
     )
     return {"OPENAI_API_KEY": token}
 
 
 async def exchange_anthropic(
-    credentials: dict[str, str], assertion: str
+    settings: AnthropicFederation, assertion: str
 ) -> dict[str, str]:
     """Exchange an assertion for an Anthropic access token (RFC 7523)."""
     payload = {
         "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
         "assertion": assertion,
-        "federation_rule_id": credentials["ANTHROPIC_FEDERATION_RULE_ID"],
-        "organization_id": credentials["ANTHROPIC_ORGANIZATION_ID"],
-        "service_account_id": credentials["ANTHROPIC_SERVICE_ACCOUNT_ID"],
+        "federation_rule_id": settings.federation_rule_id,
+        "organization_id": settings.organization_id,
+        "service_account_id": settings.service_account_id,
     }
-    if workspace_id := credentials.get("ANTHROPIC_WORKSPACE_ID"):
-        payload["workspace_id"] = workspace_id
+    if settings.workspace_id:
+        payload["workspace_id"] = settings.workspace_id
     token = await _post_exchange(
         provider="Anthropic", url=ANTHROPIC_TOKEN_URL, payload=payload
     )
     return {"ANTHROPIC_API_KEY": token}
 
 
-async def exchange_azure(credentials: dict[str, str], assertion: str) -> dict[str, str]:
+async def exchange_azure(settings: AzureFederation, assertion: str) -> dict[str, str]:
     """Exchange an assertion for an Entra token via a federated app credential."""
     try:
         async with (
             asyncio.timeout(_EXCHANGE_TIMEOUT_SECONDS),
             ClientAssertionCredential(
-                tenant_id=credentials["AZURE_TENANT_ID"],
-                client_id=credentials["AZURE_CLIENT_ID"],
+                tenant_id=settings.tenant_id,
+                client_id=settings.client_id,
                 func=lambda: assertion,
             ) as credential,
         ):
@@ -92,17 +92,17 @@ async def exchange_azure(credentials: dict[str, str], assertion: str) -> dict[st
     return {"AZURE_AD_TOKEN": token.token}
 
 
-_EXCHANGES: dict[str, tuple[str, _Exchange]] = {
-    "openai": (OPENAI_AUDIENCE, exchange_openai),
-    "anthropic": (ANTHROPIC_AUDIENCE, exchange_anthropic),
-    "azure_openai": (AZURE_AUDIENCE, exchange_azure),
-    "azure_ai": (AZURE_AUDIENCE, exchange_azure),
+_AUDIENCES: dict[str, str] = {
+    "openai": OPENAI_AUDIENCE,
+    "anthropic": ANTHROPIC_AUDIENCE,
+    "azure_openai": AZURE_AUDIENCE,
+    "azure_ai": AZURE_AUDIENCE,
 }
 
 
 def get_federation_audience(provider: str) -> str:
     """Return the ``aud`` a federating provider's trust rule expects."""
-    return _EXCHANGES[provider][0]
+    return _AUDIENCES[provider]
 
 
 async def resolve_federated_credentials(
@@ -118,14 +118,19 @@ async def resolve_federated_credentials(
         ProviderFederationSettingsError: Settings are missing, incomplete, or conflicting.
         ProviderTokenExchangeError: The provider refused the exchange.
     """
-    validate_federation_settings(provider, credentials)
-    audience, exchange = _EXCHANGES[provider]
+    settings = parse_federation_settings(provider, credentials)
     assertion = mint_assertion(
         organization_id=organization_id,
         workspace_id=workspace_id,
-        audience=audience,
+        audience=_AUDIENCES[provider],
     )
-    return await exchange(credentials, assertion)
+    match settings:
+        case OpenAIFederation():
+            return await exchange_openai(settings, assertion)
+        case AnthropicFederation():
+            return await exchange_anthropic(settings, assertion)
+        case AzureFederation():
+            return await exchange_azure(settings, assertion)
 
 
 async def _post_exchange(*, provider: str, url: str, payload: dict[str, str]) -> str:

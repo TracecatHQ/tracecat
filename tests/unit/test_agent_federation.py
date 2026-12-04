@@ -48,6 +48,9 @@ _OPENAI_FEDERATED = {
     "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
     "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
 }
+_OPENAI_SETTINGS = credentials_module.OpenAIFederation(
+    identity_provider_id="idp_1", service_account_id="sa_1"
+)
 _AZURE_FEDERATED = {
     "AZURE_USE_WORKLOAD_IDENTITY": "true",
     "AZURE_TENANT_ID": "tenant",
@@ -164,7 +167,7 @@ def token_endpoint(monkeypatch: pytest.MonkeyPatch) -> _TokenEndpoint:
 async def test_openai_exchange_posts_rfc8693_request(
     token_endpoint: _TokenEndpoint,
 ) -> None:
-    resolved = await exchange_module.exchange_openai(_OPENAI_FEDERATED, "jwt")
+    resolved = await exchange_module.exchange_openai(_OPENAI_SETTINGS, "jwt")
 
     assert resolved == {"OPENAI_API_KEY": "exchanged"}
     [request] = token_endpoint.requests
@@ -188,10 +191,13 @@ async def test_anthropic_exchange_posts_jwt_bearer_request(
     anthropic_workspace_id: str | None,
     expect_workspace: bool,
 ) -> None:
-    credentials = dict(_ANTHROPIC_FEDERATED)
-    if anthropic_workspace_id:
-        credentials["ANTHROPIC_WORKSPACE_ID"] = anthropic_workspace_id
-    resolved = await exchange_module.exchange_anthropic(credentials, "jwt")
+    settings = credentials_module.AnthropicFederation(
+        organization_id="ant-org",
+        federation_rule_id="fdrl_1",
+        service_account_id="svac_1",
+        workspace_id=anthropic_workspace_id,
+    )
+    resolved = await exchange_module.exchange_anthropic(settings, "jwt")
 
     assert resolved["ANTHROPIC_API_KEY"] == "exchanged"
     [request] = token_endpoint.requests
@@ -237,7 +243,7 @@ async def test_exchange_failures_raise_typed_error(
     token_endpoint.response = response
 
     with pytest.raises(ProviderTokenExchangeError, match=message) as exc_info:
-        await exchange_module.exchange_openai(_OPENAI_FEDERATED, "jwt")
+        await exchange_module.exchange_openai(_OPENAI_SETTINGS, "jwt")
     assert exc_info.value.retryable is retryable
 
 
@@ -255,7 +261,7 @@ async def test_unreachable_token_endpoint_is_retryable(
     )
 
     with pytest.raises(ProviderTokenExchangeError, match="unreachable") as exc_info:
-        await exchange_module.exchange_openai(_OPENAI_FEDERATED, "jwt")
+        await exchange_module.exchange_openai(_OPENAI_SETTINGS, "jwt")
     assert exc_info.value.retryable
 
 
@@ -833,7 +839,7 @@ async def test_gateway_client_maps_failures(
 
 
 def test_every_federated_provider_has_an_exchange() -> None:
-    assert set(exchange_module._EXCHANGES) == set(credentials_module._FEDERATION_FIELDS)
+    assert set(exchange_module._AUDIENCES) == set(credentials_module._FEDERATION_FIELDS)
 
 
 @pytest.mark.anyio
@@ -1056,3 +1062,40 @@ def test_federated_save_rejects_a_custom_base_url() -> None:
         )
 
     assert exc_info.value.field == "ANTHROPIC_BASE_URL"
+
+
+@pytest.mark.parametrize(
+    ("provider", "credentials", "expected"),
+    [
+        (
+            "openai",
+            _OPENAI_FEDERATED,
+            credentials_module.OpenAIFederation(
+                identity_provider_id="idp_1", service_account_id="sa_1"
+            ),
+        ),
+        (
+            "anthropic",
+            {**_ANTHROPIC_FEDERATED, "ANTHROPIC_WORKSPACE_ID": ""},
+            credentials_module.AnthropicFederation(
+                organization_id="ant-org",
+                federation_rule_id="fdrl_1",
+                service_account_id="svac_1",
+                workspace_id=None,
+            ),
+        ),
+        (
+            "azure_ai",
+            _AZURE_FEDERATED,
+            credentials_module.AzureFederation(tenant_id="tenant", client_id="client"),
+        ),
+    ],
+)
+def test_parse_federation_settings_returns_typed_settings(
+    provider: str,
+    credentials: dict[str, str],
+    expected: credentials_module.FederationSettings,
+) -> None:
+    assert (
+        credentials_module.parse_federation_settings(provider, credentials) == expected
+    )

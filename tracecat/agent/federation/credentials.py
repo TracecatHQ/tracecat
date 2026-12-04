@@ -118,6 +118,62 @@ def validate_federation_settings(provider: str, credentials: dict[str, str]) -> 
     _validate_federation_fields(provider, fields, credentials)
 
 
+@dataclass(frozen=True, slots=True)
+class OpenAIFederation:
+    identity_provider_id: str
+    service_account_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class AnthropicFederation:
+    organization_id: str
+    federation_rule_id: str
+    service_account_id: str
+    workspace_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AzureFederation:
+    tenant_id: str
+    client_id: str
+
+
+type FederationSettings = OpenAIFederation | AnthropicFederation | AzureFederation
+
+
+def parse_federation_settings(
+    provider: str, credentials: dict[str, str]
+) -> FederationSettings:
+    """Validate stored credentials and return the provider's typed settings.
+
+    Raises:
+        ProviderFederationSettingsError: Naming the first offending field.
+    """
+    validate_federation_settings(provider, credentials)
+    match provider:
+        case "openai":
+            return OpenAIFederation(
+                identity_provider_id=credentials["OPENAI_IDENTITY_PROVIDER_ID"],
+                service_account_id=credentials["OPENAI_SERVICE_ACCOUNT_ID"],
+            )
+        case "anthropic":
+            return AnthropicFederation(
+                organization_id=credentials["ANTHROPIC_ORGANIZATION_ID"],
+                federation_rule_id=credentials["ANTHROPIC_FEDERATION_RULE_ID"],
+                service_account_id=credentials["ANTHROPIC_SERVICE_ACCOUNT_ID"],
+                workspace_id=credentials.get("ANTHROPIC_WORKSPACE_ID") or None,
+            )
+        case "azure_openai" | "azure_ai":
+            return AzureFederation(
+                tenant_id=credentials["AZURE_TENANT_ID"],
+                client_id=credentials["AZURE_CLIENT_ID"],
+            )
+        case _:
+            raise ProviderFederationSettingsError(
+                f"{provider} does not support workload identity.", field=""
+            )
+
+
 def _validate_federation_fields(
     provider: str, fields: _FederationFields, credentials: dict[str, str]
 ) -> None:
