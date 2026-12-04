@@ -15,6 +15,7 @@ from tracecat.agent.catalog.schemas import (
     AgentCatalogCreate,
     AgentCatalogListResponse,
     AgentCatalogRead,
+    AgentCatalogTokenRates,
     AgentCatalogUpdate,
     WorkspaceAgentModelListResponse,
 )
@@ -44,11 +45,14 @@ def _can_manage_customer_rates(role: Role) -> bool:
 
 
 def _catalog_read(
-    row: AgentCatalog, role: Role
+    row: AgentCatalog,
+    role: Role,
+    *,
+    customer_rates: AgentCatalogTokenRates | None = None,
 ) -> AgentCatalogAdminRead | AgentCatalogRead:
     """Serialize a catalog row, with customer rates only for org admins."""
     if _can_manage_customer_rates(role):
-        return AgentCatalogAdminRead.model_validate(row)
+        return AgentCatalogAdminRead.from_catalog(row, customer_rates=customer_rates)
     return AgentCatalogRead.model_validate(row)
 
 
@@ -79,12 +83,22 @@ async def list_catalog(
             model_name_filter=model_name,
             cursor_params=params,
         )
-        response_class = (
-            AgentCatalogAdminListResponse
-            if _can_manage_customer_rates(role)
-            else AgentCatalogListResponse
-        )
-        return response_class.model_validate(
+        if _can_manage_customer_rates(role):
+            assert role.organization_id is not None  # OrgActorRole guarantees this
+            rates_map = await service.get_customer_rates_map(
+                org_id=role.organization_id,
+                catalog_ids=[row.id for row in rows],
+            )
+            return AgentCatalogAdminListResponse(
+                items=[
+                    AgentCatalogAdminRead.from_catalog(
+                        row, customer_rates=rates_map.get(row.id)
+                    )
+                    for row in rows
+                ],
+                next_cursor=next_cursor,
+            )
+        return AgentCatalogListResponse.model_validate(
             {"items": rows, "next_cursor": next_cursor}
         )
     except ValueError as e:
@@ -121,7 +135,16 @@ async def get_catalog_entry(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    return _catalog_read(row, role)
+    customer_rates = (
+        (
+            await service.get_customer_rates_map(
+                org_id=role.organization_id, catalog_ids=[row.id]
+            )
+        ).get(row.id)
+        if _can_manage_customer_rates(role)
+        else None
+    )
+    return _catalog_read(row, role, customer_rates=customer_rates)
 
 
 @router.post(
@@ -161,7 +184,16 @@ async def create_catalog_entry(
     except TracecatValidationError:
         # Already enabled — ignore duplicate access row
         pass
-    return _catalog_read(row, role)
+    stored_rates = (
+        (
+            await catalog_service.get_customer_rates_map(
+                org_id=role.organization_id, catalog_ids=[row.id]
+            )
+        ).get(row.id)
+        if _can_manage_customer_rates(role)
+        else None
+    )
+    return _catalog_read(row, role, customer_rates=stored_rates)
 
 
 @router.patch(
@@ -192,16 +224,19 @@ async def update_catalog_entry(
     metadata = params.model_dump(
         exclude={"model_provider", "customer_rates"}, exclude_unset=True
     )
+    # Omitted keeps the stored rates; an explicit null clears them.
+    customer_rates_arg = (
+        params.customer_rates
+        if "customer_rates" in params.model_fields_set
+        else UNCHANGED
+    )
     try:
         updated = await service.update_catalog_entry(
             row,
             org_id=role.organization_id,
             expected_provider=params.model_provider,
             metadata=metadata,
-            # Omitted keeps the stored rates; an explicit null clears them.
-            customer_rates=params.customer_rates
-            if "customer_rates" in params.model_fields_set
-            else UNCHANGED,
+            customer_rates=customer_rates_arg,
         )
     except TracecatNotFoundError as e:
         raise HTTPException(
@@ -213,7 +248,16 @@ async def update_catalog_entry(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         ) from e
-    return _catalog_read(updated, role)
+    stored_rates = (
+        (
+            await service.get_customer_rates_map(
+                org_id=role.organization_id, catalog_ids=[updated.id]
+            )
+        ).get(updated.id)
+        if _can_manage_customer_rates(role)
+        else None
+    )
+    return _catalog_read(updated, role, customer_rates=stored_rates)
 
 
 @router.delete(

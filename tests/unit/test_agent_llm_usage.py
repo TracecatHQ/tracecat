@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.unit.test_agent_llm_proxy import _direct_plan, _forward, _request
 from tracecat.agent.catalog.pricing import (
+    PricingSource,
     _litellm_cost_map,
     parse_token_rates,
     price_usage,
@@ -28,7 +29,12 @@ from tracecat.agent.sandbox.llm_usage_meter import prepare_metered_request
 from tracecat.agent.usage import service as usage_service
 from tracecat.agent.usage.service import record_llm_usage
 from tracecat.agent.usage.types import LLMUsage, LLMUsageAttribution
-from tracecat.db.models import AgentCatalog, AgentSession, Workspace
+from tracecat.db.models import (
+    AgentCatalog,
+    AgentCatalogPricing,
+    AgentSession,
+    Workspace,
+)
 
 pytestmark = pytest.mark.usefixtures("db")
 
@@ -57,15 +63,40 @@ async def _catalog(
     model_provider: str = "openai",
     customer_rates: dict[str, Any] | None = None,
     organization_id: uuid.UUID | None = None,
+    rate_organization_id: uuid.UUID | None = None,
 ) -> AgentCatalog:
     row = AgentCatalog(
         organization_id=organization_id,
         model_provider=model_provider,
         model_name=f"model-{uuid.uuid4()}",
         model_metadata=metadata,
-        customer_rates=customer_rates,
     )
     session.add(row)
+    await session.flush()
+    if customer_rates is not None:
+        org_for_rate = rate_organization_id or organization_id
+        assert org_for_rate is not None
+        cache_read = customer_rates.get("cache_read_input_token_cost")
+        cache_write = customer_rates.get("cache_creation_input_token_cost")
+        session.add(
+            AgentCatalogPricing(
+                organization_id=org_for_rate,
+                catalog_id=row.id,
+                source=PricingSource.CUSTOMER.value,
+                input_cost_per_token=Decimal(
+                    str(customer_rates["input_cost_per_token"])
+                ),
+                output_cost_per_token=Decimal(
+                    str(customer_rates["output_cost_per_token"])
+                ),
+                cache_read_input_token_cost=(
+                    Decimal(str(cache_read)) if cache_read is not None else None
+                ),
+                cache_creation_input_token_cost=(
+                    Decimal(str(cache_write)) if cache_write is not None else None
+                ),
+            )
+        )
     await session.commit()
     return row
 
@@ -185,7 +216,10 @@ async def test_gateway_success_hook_records_managed_call_once(
     unpriced: int,
 ) -> None:
     catalog = await _catalog(
-        session, _LIST if unpriced == 0 else {}, customer_rates=customer_rates
+        session,
+        _LIST if unpriced == 0 else {},
+        customer_rates=customer_rates,
+        rate_organization_id=svc_workspace.organization_id,
     )
 
     await _gateway_call(
@@ -231,10 +265,18 @@ async def test_first_priced_call_writes_list_rates_back_to_cloud_row(
     )
 
     await session.refresh(catalog)
-    metadata = catalog.model_metadata or {}
-    assert metadata["model_id"] == _BEDROCK_MODEL_ID
-    assert metadata["input_cost_per_token"] == list_rates["input_cost_per_token"]
-    assert metadata["output_cost_per_token"] == list_rates["output_cost_per_token"]
+    assert catalog.model_metadata == {"model_id": _BEDROCK_MODEL_ID}
+    stored_list = await session.scalar(
+        select(AgentCatalogPricing).where(
+            AgentCatalogPricing.catalog_id == catalog.id,
+            AgentCatalogPricing.source == PricingSource.LIST.value,
+        )
+    )
+    assert stored_list is not None
+    assert float(stored_list.input_cost_per_token) == list_rates["input_cost_per_token"]
+    assert (
+        float(stored_list.output_cost_per_token) == list_rates["output_cost_per_token"]
+    )
     expected = 1000 * Decimal(str(list_rates["input_cost_per_token"]))
     assert (await _totals(session, mock_agent_session.id))[4] == expected
 
@@ -274,6 +316,13 @@ async def test_list_rate_write_back_skips_row_retargeted_mid_call(
 
     await session.refresh(catalog)
     assert catalog.model_metadata == retargeted
+    stored_list = await session.scalar(
+        select(AgentCatalogPricing).where(
+            AgentCatalogPricing.catalog_id == catalog.id,
+            AgentCatalogPricing.source == PricingSource.LIST.value,
+        )
+    )
+    assert stored_list is None
 
 
 @pytest.mark.parametrize(

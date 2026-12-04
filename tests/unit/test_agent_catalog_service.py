@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import orjson
@@ -20,6 +21,7 @@ from tracecat.agent.bedrock import (
     BedrockSubscriptionStatus,
 )
 from tracecat.agent.catalog import router as catalog_router
+from tracecat.agent.catalog.pricing import PricingSource
 from tracecat.agent.catalog.schemas import (
     AgentCatalogAdminListResponse,
     AgentCatalogAdminRead,
@@ -28,13 +30,14 @@ from tracecat.agent.catalog.schemas import (
     AgentCatalogUpdate,
     BedrockCatalogUpdate,
 )
-from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.service import AgentCatalogService, PlatformCatalogEntry
 from tracecat.agent.catalog.types import ModelKey, ModelLifecycle, ModelReplacement
 from tracecat.auth.types import Role
 from tracecat.authz.scopes import EDITOR_SCOPES, ORG_ADMIN_SCOPES, VIEWER_SCOPES
 from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     AgentCatalog,
+    AgentCatalogPricing,
     AgentCustomProvider,
     AgentModelAccess,
     Organization,
@@ -1188,8 +1191,17 @@ _RATES = {"input_cost_per_token": 1e-6, "output_cost_per_token": 4e-6}
 
 async def _row_with_rates(session: AsyncSession, org_id: uuid.UUID) -> AgentCatalog:
     row = _catalog(org_id, "azure_openai", "gpt-4o-rates")
-    row.customer_rates = _RATES
     session.add(row)
+    await session.flush()
+    session.add(
+        AgentCatalogPricing(
+            organization_id=org_id,
+            catalog_id=row.id,
+            source=PricingSource.CUSTOMER.value,
+            input_cost_per_token=Decimal(str(_RATES["input_cost_per_token"])),
+            output_cost_per_token=Decimal(str(_RATES["output_cost_per_token"])),
+        )
+    )
     await session.commit()
     return row
 
@@ -1245,7 +1257,7 @@ async def test_org_admin_reads_and_sets_customer_rates(
     assert updated.customer_rates.model_dump() == new_rates
     assert kept.customer_rates == updated.customer_rates
     assert cleared.customer_rates is None
-    # Rates live in their own column, never in the metadata.
+    # Rates live in their own table, never in the metadata.
     assert cleared.model_metadata == {"deployment_name": "gpt-4o-v3"}
 
 
@@ -1282,8 +1294,13 @@ async def test_org_wide_viewer_gets_no_customer_rates_and_cannot_set_them(
     assert [type(item) for item in listed.items] == [AgentCatalogRead]
     assert type(read) is AgentCatalogRead
     assert "customer_rates" not in read.model_dump()
-    await session.refresh(row)
-    assert row.customer_rates == _RATES
+    stored = (
+        await AgentCatalogService(session=session).get_customer_rates_map(
+            org_id=org_id, catalog_ids=[row.id]
+        )
+    ).get(row.id)
+    assert stored is not None
+    assert stored.model_dump(exclude_none=True) == _RATES
 
 
 @pytest.mark.anyio
@@ -1331,8 +1348,13 @@ async def test_org_wide_editor_patches_metadata_but_not_customer_rates(
     assert denied.value.missing_scopes == ["org:update"]
     assert type(renamed) is AgentCatalogRead
     assert renamed.model_metadata == {"deployment_name": "gpt-4o-v2"}
-    assert row.customer_rates is not None
-    assert row.customer_rates.items() >= _RATES.items()
+    stored = (
+        await AgentCatalogService(session=session).get_customer_rates_map(
+            org_id=org_id, catalog_ids=[row.id]
+        )
+    ).get(row.id)
+    assert stored is not None
+    assert stored.model_dump(exclude_none=True) == _RATES
 
 
 @pytest.mark.anyio
@@ -1351,6 +1373,16 @@ async def test_retargeting_a_bedrock_row_clears_written_back_list_rates(
             model_name="retarget-bedrock",
             metadata={**metadata, **list_rates},
         )
+        session.add(
+            AgentCatalogPricing(
+                organization_id=org_id,
+                catalog_id=row.id,
+                source=PricingSource.LIST.value,
+                input_cost_per_token=Decimal(str(list_rates["input_cost_per_token"])),
+                output_cost_per_token=Decimal(str(list_rates["output_cost_per_token"])),
+            )
+        )
+        await session.commit()
         same_model = await service.update_catalog_entry(
             row,
             org_id=org_id,
@@ -1358,6 +1390,13 @@ async def test_retargeting_a_bedrock_row_clears_written_back_list_rates(
             metadata={**metadata, "display_name": "Renamed"},
         )
         assert (same_model.model_metadata or {}).items() >= list_rates.items()
+        kept_pricing = await session.scalar(
+            select(AgentCatalogPricing).where(
+                AgentCatalogPricing.catalog_id == row.id,
+                AgentCatalogPricing.source == PricingSource.LIST.value,
+            )
+        )
+        assert kept_pricing is not None
 
         retargeted = await service.update_catalog_entry(
             row,
@@ -1367,3 +1406,68 @@ async def test_retargeting_a_bedrock_row_clears_written_back_list_rates(
         )
 
     assert not set(list_rates) & set(retargeted.model_metadata or {})
+    cleared_pricing = await session.scalar(
+        select(AgentCatalogPricing).where(
+            AgentCatalogPricing.catalog_id == row.id,
+            AgentCatalogPricing.source == PricingSource.LIST.value,
+        )
+    )
+    assert cleared_pricing is None
+
+
+@pytest.mark.anyio
+async def test_upsert_platform_catalog_syncs_and_removes_stale_list_rates(
+    session: AsyncSession,
+) -> None:
+    service = AgentCatalogService(session=session)
+    provider = "openai"
+    model_name = f"platform-rate-sync-{uuid.uuid4().hex[:8]}"
+    await service.upsert_platform_catalog(
+        [
+            PlatformCatalogEntry(
+                model_provider=provider,
+                model_name=model_name,
+                metadata={
+                    "input_cost_per_token": 2e-6,
+                    "output_cost_per_token": 6e-6,
+                },
+            )
+        ]
+    )
+    catalog_id = await session.scalar(
+        select(AgentCatalog.id).where(
+            AgentCatalog.organization_id.is_(None),
+            AgentCatalog.model_provider == provider,
+            AgentCatalog.model_name == model_name,
+        )
+    )
+    assert catalog_id is not None
+    stored = await session.scalar(
+        select(AgentCatalogPricing).where(
+            AgentCatalogPricing.catalog_id == catalog_id,
+            AgentCatalogPricing.organization_id.is_(None),
+            AgentCatalogPricing.source == PricingSource.LIST.value,
+        )
+    )
+    assert stored is not None
+    assert float(stored.input_cost_per_token) == 2e-6
+    assert float(stored.output_cost_per_token) == 6e-6
+
+    # Removing list rates from platform metadata clears the stale pricing row.
+    await service.upsert_platform_catalog(
+        [
+            PlatformCatalogEntry(
+                model_provider=provider,
+                model_name=model_name,
+                metadata={},
+            )
+        ]
+    )
+    cleared = await session.scalar(
+        select(AgentCatalogPricing).where(
+            AgentCatalogPricing.catalog_id == catalog_id,
+            AgentCatalogPricing.organization_id.is_(None),
+            AgentCatalogPricing.source == PricingSource.LIST.value,
+        )
+    )
+    assert cleared is None

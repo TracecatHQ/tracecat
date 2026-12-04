@@ -5753,11 +5753,6 @@ class AgentCatalog(Base, TimestampMixin):
     model_provider: Mapped[str] = mapped_column(String(120), nullable=False)
     model_name: Mapped[str] = mapped_column(String(500), nullable=False)
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
-    customer_rates: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB,
-        nullable=True,
-        doc="Negotiated USD per-token rates; discovery and refreshes never write it",
-    )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
@@ -5772,6 +5767,103 @@ class AgentCatalog(Base, TimestampMixin):
         "AgentModelAccess",
         back_populates="catalog",
         cascade="all, delete-orphan",
+    )
+    pricing_rows: Mapped[list[AgentCatalogPricing]] = relationship(
+        "AgentCatalogPricing",
+        back_populates="catalog",
+        cascade="all, delete-orphan",
+    )
+
+
+class AgentCatalogPricing(Base, TimestampMixin):
+    """Per-token USD rates for a catalog entry (both list rates and customer overrides).
+
+    - ``source = "list"`` holds platform or cloud list rates (``organization_id``
+      matches the catalog row: ``NULL`` for platform models, org ID for org-owned
+      cloud models).
+    - ``source = "customer"`` holds organization-negotiated overrides
+      (``organization_id`` is always non-null and may target either org-owned or
+      shared platform catalog entries).
+    """
+
+    __tablename__ = "agent_catalog_pricing"
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('list', 'customer')",
+            name="source",
+        ),
+        CheckConstraint(
+            "source = 'list' OR organization_id IS NOT NULL",
+            name="customer_requires_org",
+        ),
+        CheckConstraint(
+            "input_cost_per_token >= 0 AND input_cost_per_token <= 1",
+            name="input_range",
+        ),
+        CheckConstraint(
+            "output_cost_per_token >= 0 AND output_cost_per_token <= 1",
+            name="output_range",
+        ),
+        CheckConstraint(
+            "cache_read_input_token_cost IS NULL OR "
+            "(cache_read_input_token_cost >= 0 AND cache_read_input_token_cost <= 1)",
+            name="cache_read_range",
+        ),
+        CheckConstraint(
+            "cache_creation_input_token_cost IS NULL OR "
+            "(cache_creation_input_token_cost >= 0 AND cache_creation_input_token_cost <= 1)",
+            name="cache_creation_range",
+        ),
+        Index(
+            "uq_agent_catalog_pricing_catalog_org_source",
+            "catalog_id",
+            "organization_id",
+            "source",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index(
+            "ix_agent_catalog_pricing_organization_id_catalog_id",
+            "organization_id",
+            "catalog_id",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[OrganizationID | None] = mapped_column(
+        UUID,
+        ForeignKey("organization.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    catalog_id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        ForeignKey("agent_catalog.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+    )
+    input_cost_per_token: Mapped[Decimal] = mapped_column(
+        Numeric(20, 12),
+        nullable=False,
+    )
+    output_cost_per_token: Mapped[Decimal] = mapped_column(
+        Numeric(20, 12),
+        nullable=False,
+    )
+    cache_read_input_token_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 12),
+        nullable=True,
+    )
+    cache_creation_input_token_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(20, 12),
+        nullable=True,
+    )
+
+    catalog: Mapped[AgentCatalog] = relationship(
+        "AgentCatalog",
+        back_populates="pricing_rows",
     )
 
 

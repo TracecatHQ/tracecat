@@ -4387,7 +4387,14 @@ async def set_agent_catalog_customer_rates(
                 metadata=None,
                 customer_rates=customer_rates,
             )
-            return AgentCatalogAdminRead.model_validate(updated)
+            stored_rates = (
+                await svc.get_customer_rates_map(
+                    org_id=organization_id, catalog_ids=[updated.id]
+                )
+            ).get(updated.id)
+            return AgentCatalogAdminRead.from_catalog(
+                updated, customer_rates=stored_rates
+            )
     except ToolError:
         raise
     except ScopeDeniedError as e:

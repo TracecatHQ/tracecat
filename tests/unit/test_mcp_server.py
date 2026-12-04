@@ -9,6 +9,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -47,6 +48,7 @@ import tracecat.response_actions.check_runs as check_runs
 from tracecat import __version__ as APP_VERSION
 from tracecat import config as tracecat_config
 from tracecat.agent import authoring_context
+from tracecat.agent.catalog.pricing import PricingSource
 from tracecat.agent.common.stream_types import (
     StreamEventType,
     ToolCallContent,
@@ -141,6 +143,7 @@ from tracecat.contexts import ctx_role
 from tracecat.db.models import (
     Action,
     AgentCatalog,
+    AgentCatalogPricing,
     CaseTrigger,
     Organization,
     Schedule,
@@ -13423,9 +13426,18 @@ async def _org_catalog_row(
         model_provider="azure_openai",
         model_name=f"gpt-4o-{uuid.uuid4().hex[:8]}",
         model_metadata={"deployment_name": "gpt-4o"},
-        customer_rates={"input_cost_per_token": 2e-6, "output_cost_per_token": 8e-6},
     )
     session.add(row)
+    await session.flush()
+    session.add(
+        AgentCatalogPricing(
+            organization_id=organization_id,
+            catalog_id=row.id,
+            source=PricingSource.CUSTOMER.value,
+            input_cost_per_token=Decimal("0.000002"),
+            output_cost_per_token=Decimal("0.000008"),
+        )
+    )
     await session.commit()
     return row
 
@@ -13442,6 +13454,7 @@ async def test_set_agent_catalog_customer_rates_sets_and_clears(
         input_cost_per_token=1e-6, output_cost_per_token=4e-6
     )
     set_rates = _tool(mcp_server.set_agent_catalog_customer_rates)
+    svc = mcp_server.AgentCatalogService(session=session)
 
     with _catalog_rates_tool_as(
         monkeypatch,
@@ -13450,15 +13463,23 @@ async def test_set_agent_catalog_customer_rates_sets_and_clears(
         organization_id=svc_organization.id,
     ):
         result = await set_rates(catalog_id=row.id, customer_rates=rates)
-        await session.refresh(row)
-        assert row.customer_rates == rates.model_dump()
+        stored_after_set = (
+            await svc.get_customer_rates_map(
+                org_id=svc_organization.id, catalog_ids=[row.id]
+            )
+        ).get(row.id)
+        assert stored_after_set == rates
 
         cleared = await set_rates(catalog_id=row.id, customer_rates=None)
         await session.refresh(row)
 
     assert _payload(result)["customer_rates"] == rates.model_dump()
     assert _payload(cleared)["customer_rates"] is None
-    assert row.customer_rates is None
+    assert (
+        await svc.get_customer_rates_map(
+            org_id=svc_organization.id, catalog_ids=[row.id]
+        )
+    ).get(row.id) is None
     assert row.model_metadata == {"deployment_name": "gpt-4o"}
 
 
@@ -13479,7 +13500,12 @@ async def test_set_agent_catalog_customer_rates_requires_org_admin(
     missing: str,
 ) -> None:
     row = await _org_catalog_row(session, svc_organization.id)
-    stored = row.customer_rates
+    svc = mcp_server.AgentCatalogService(session=session)
+    stored = (
+        await svc.get_customer_rates_map(
+            org_id=svc_organization.id, catalog_ids=[row.id]
+        )
+    ).get(row.id)
 
     with (
         _catalog_rates_tool_as(
@@ -13491,8 +13517,11 @@ async def test_set_agent_catalog_customer_rates_requires_org_admin(
             catalog_id=row.id, customer_rates=None
         )
 
-    await session.refresh(row)
-    assert row.customer_rates == stored
+    assert (
+        await svc.get_customer_rates_map(
+            org_id=svc_organization.id, catalog_ids=[row.id]
+        )
+    ).get(row.id) == stored
 
 
 async def _seed_case_trigger(
