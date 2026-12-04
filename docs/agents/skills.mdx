@@ -1,6 +1,6 @@
 ---
 title: "Skills"
-description: "Create, publish, and attach Tracecat skills to preset agents so reusable instructions and files are available during agent runs."
+description: "Create, publish, and attach Tracecat skills to preset agents so reusable instructions, files, tools, tables, and cases are available during agent runs."
 ---
 
 <Badge icon="github" color="gray" size="lg" shape="pill">Open source</Badge>
@@ -68,6 +68,8 @@ Per-tool references work for HTTP integrations; a stdio integration is granted w
 with `mcp.<slug>`.
 A skill can declare at most 64 tools.
 
+You can also pick tools in the `Tools` panel beside `SKILL.md`: click `Add tools`.
+
 When the skill is attached to a preset agent, its tools are added to the preset's own
 tools. Registry actions the skill adds appear under `From skills` in the preset's `Tools`
 tab. The agent's effective tool set is the union of the preset's registry
@@ -84,6 +86,62 @@ attached skill.
 
 Skill tools are granted when the preset configuration is resolved, whether or not the
 agent ever opens the skill. Only the skill instructions and files load on demand.
+
+## Add tables and cases
+
+A skill can add workspace tables and cases under `metadata.resources`.
+Each table or case you add gives the agent tools fixed to that one resource.
+
+```md
+---
+name: ioc-triage
+description: Check indicators against known IOCs and log triage results.
+metadata:
+  resources:
+    tables:
+      - name: known_iocs
+      - name: triage_log
+        access: write
+    cases:
+      - id: 0b7c1d52-6f0e-4a8b-9d3e-2f61c4a8e917
+        access: read
+---
+```
+
+List tables by `name` and cases by UUID `id`, not the `CASE-1234` short ID.
+`access` is `read` (default) or `write`, which includes read.
+A skill can add at most 16 tables and 16 cases.
+Tracecat looks tables up by name when a preset agent runs, so renaming a table removes it until you
+update `metadata.resources`.
+
+What the agent can do depends on `access`:
+
+- Tables: `read` lets the agent search and look up rows. `write` also lets it insert and update rows.
+- Cases: `read` lets the agent read the case and its comments. `write` also lets it update the case and add comments.
+
+A generated tool follows the approval rule you set on it in the preset. Without one, it
+follows the rule or registry default for the action it runs, such as `core.table.insert_row`.
+
+You can also edit the list in the `Resources` panel beside `SKILL.md`: click `Add`, then
+`Add table` or `Add case`.
+
+Every user who runs a preset agent that attaches the skill gets its resources.
+Tracecat checks your scopes for existing resources when you publish a version that adds
+a resource or upgrades one to `write`, and when you attach the skill to a preset agent:
+
+- `read` requires `table:read` or `case:read`.
+- `write` also requires `table:update` or `case:update`.
+
+Attaching a skill fails if any table or case it declares does not exist in the workspace.
+
+Tracecat merges each attached skill's resources with the preset's own. When two sources
+add the same resource, the agent gets the wider access. The preset's `Resources` tab
+marks resources from skills `via skill <name>`. If a resource is deleted later, Tracecat
+drops it from the run and keeps the rest.
+
+Bedrock agents can use at most 8 tables and cases in total, including those from skills.
+See [Add tables and cases](/agents/ai-preset-agent#add-tables-and-cases) to add
+resources directly to a preset agent.
 
 ## Add files
 
@@ -105,6 +163,7 @@ Publishing requires:
 - A root `SKILL.md` file.
 - Valid YAML frontmatter in `SKILL.md`.
 - A frontmatter `name` that follows the skill name rules.
+- Valid `metadata.tools` and `metadata.resources` entries.
 - No duplicate paths or path conflicts.
 
 ## Attach skills to a preset agent
