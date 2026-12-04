@@ -442,6 +442,24 @@ def test_other_database_errors_are_unchanged(
     assert "db_connection_lost" not in response.text
 
 
+def test_scim_lost_database_connection_uses_scim_envelope() -> None:
+    exc = DBAPIError(
+        "SELECT private", {}, ConnectionDoesNotExistError("connection was closed")
+    )
+    app = _build_app(exc, "/scim/v2/Users")
+    _install_scim_exception_handlers(app)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/scim/v2/Users")
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+    assert response.headers["content-type"] == "application/scim+json"
+    assert response.json() == {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"],
+        "status": "503",
+        "detail": "The database connection was lost. Please retry.",
+    }
+
+
 def test_scim_unstorable_input_uses_scim_envelope() -> None:
     exc = DBAPIError("INSERT ...", {}, CharacterNotInRepertoireError("private"))
     app = _build_app(exc, "/scim/v2/Groups")

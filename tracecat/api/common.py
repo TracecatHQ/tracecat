@@ -59,6 +59,7 @@ DB_CONNECTION_LOST_ERROR_CODE = "db_connection_lost"
 """503 code for a dropped database connection. The registry SDK retries a GET
 once on it; the request may have run, so writes are never retried."""
 DB_CONNECTION_LOST_RETRY_AFTER_SECONDS = 1
+DB_CONNECTION_LOST_MESSAGE = "The database connection was lost. Please retry."
 
 _TRANSIENT_TEMPORAL_RPC_STATUSES = frozenset(
     {
@@ -126,8 +127,8 @@ async def database_exception_handler(request: Request, exc: Exception) -> Respon
     )
 
 
-def _db_connection_lost_response(request: Request, exc: Exception) -> Response:
-    """Return a retryable 503 for a dropped database connection, at low priority."""
+def report_db_connection_lost(request: Request, exc: Exception) -> None:
+    """Log a dropped database connection and capture it at low priority."""
     capture_api_exception(exc, priority=AlertPriority.LOW, level="warning")
     # Log the route template: webhook paths carry a credential.
     route = request.scope.get("route")
@@ -138,12 +139,17 @@ def _db_connection_lost_response(request: Request, exc: Exception) -> Response:
         method=request.method,
         role=ctx_role.get(),
     )
+
+
+def _db_connection_lost_response(request: Request, exc: Exception) -> Response:
+    """Return a retryable 503 for a dropped database connection."""
+    report_db_connection_lost(request, exc)
     return ORJSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={
             "detail": {
                 "code": DB_CONNECTION_LOST_ERROR_CODE,
-                "message": "The database connection was lost. Please retry.",
+                "message": DB_CONNECTION_LOST_MESSAGE,
             }
         },
         headers={"Retry-After": str(DB_CONNECTION_LOST_RETRY_AFTER_SECONDS)},
