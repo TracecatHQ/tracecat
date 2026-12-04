@@ -526,12 +526,12 @@
 </ResponseField>
 
 <ResponseField name="update_response_action" type="tool">
-  Update a response action's title, description, default arguments, icon or MITRE D3FEND techniques.
+  Update a response action's title, description, default arguments, icon or security framework classification.
 
   Fields left out keep their current value.
 </ResponseField>
 
-<ResponseField name="list_d3fend_techniques" type="tool">
+<ResponseField name="list_defend_techniques" type="tool">
   List MITRE D3FEND techniques for tagging response actions.
 
   Reads the D3FEND catalog bundled with Tracecat, so no network access is needed. Use the IDs with ``create_response_action``, ``update_response_action`` and the ``list_response_actions`` filters.

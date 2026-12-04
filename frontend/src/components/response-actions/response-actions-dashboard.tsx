@@ -13,7 +13,7 @@ import {
 import { useState } from "react"
 import type {
   ApiError,
-  D3FENDTactic,
+  DefendTactic,
   ResponseActionRead,
   ResponseActionSortBy,
 } from "@/client"
@@ -30,9 +30,9 @@ import {
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import {
-  D3FEND_TACTIC_ICONS,
-  D3FEND_TACTICS,
-} from "@/components/response-actions/d3fend-techniques"
+  DEFEND_TACTIC_ICONS,
+  DEFEND_TACTICS,
+} from "@/components/response-actions/defend-techniques"
 import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
@@ -63,7 +63,7 @@ import {
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 type KindFilter = "all" | "workflow" | "action"
-type TacticFilter = "all" | D3FENDTactic
+type TacticFilter = "all" | DefendTactic
 
 const RESPONSE_ACTION_SORT_OPTIONS: Array<
   ListSortFieldOption<ResponseActionSortBy>
@@ -107,7 +107,7 @@ export function ResponseActionsDashboard() {
   } = useResponseActions(workspaceId, {
     search: debouncedSearch.trim(),
     kind: kindFilter === "all" ? undefined : kindFilter,
-    d3fendTactic: tacticFilter === "all" ? undefined : tacticFilter,
+    defendTactic: tacticFilter === "all" ? undefined : tacticFilter,
     sortBy: sort.field,
     descending: sort.direction === "desc",
   })
@@ -128,17 +128,17 @@ export function ResponseActionsDashboard() {
       widthClassName: "w-[150px]",
     },
     {
-      key: "d3fend-tactic",
+      key: "defend-tactic",
       value: tacticFilter,
       onValueChange: (value) => setTacticFilter(value as TacticFilter),
       placeholder: "D3FEND tactic",
       allValue: "all",
       options: [
         { value: "all", label: "All tactics", icon: ShieldIcon },
-        ...D3FEND_TACTICS.map((tactic) => ({
+        ...DEFEND_TACTICS.map((tactic) => ({
           value: tactic,
           label: tactic,
-          icon: D3FEND_TACTIC_ICONS[tactic],
+          icon: DEFEND_TACTIC_ICONS[tactic],
         })),
       ],
       widthClassName: "w-[150px]",

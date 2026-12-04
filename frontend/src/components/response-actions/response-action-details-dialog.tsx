@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from "react"
 import type { ApiError, ResponseActionRead } from "@/client"
-import { D3fendTechniquePicker } from "@/components/response-actions/d3fend-techniques"
+import { DefendTechniquePicker } from "@/components/response-actions/defend-techniques"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
 import {
-  useD3fendCatalog,
+  useDefendCatalog,
   useResponseActionMutations,
 } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
@@ -44,11 +44,11 @@ export function ResponseActionDetailsDialog({
   const [description, setDescription] = useState(
     responseAction.description ?? ""
   )
-  const savedTechniques = responseAction.d3fend_techniques ?? []
-  const [d3fendTechniques, setD3fendTechniques] = useState(() =>
+  const savedTechniques = responseAction.classification?.defend ?? []
+  const [defendTechniques, setDefendTechniques] = useState(() =>
     savedTechniques.map((technique) => technique.id)
   )
-  const { catalog } = useD3fendCatalog(workspaceId)
+  const { catalog } = useDefendCatalog(workspaceId)
   const target =
     responseAction.kind === "workflow" ? "workflow" : "registry action"
 
@@ -59,7 +59,7 @@ export function ResponseActionDetailsDialog({
         responseActionId: responseAction.id,
         title: title.trim() || null,
         description: description.trim() || null,
-        d3fendTechniques,
+        defendTechniques,
       },
       {
         onSuccess: () => {
@@ -121,9 +121,9 @@ export function ResponseActionDetailsDialog({
               <p className="text-xs text-muted-foreground">
                 MITRE D3FEND countermeasures this response action carries out.
               </p>
-              <D3fendTechniquePicker
-                value={d3fendTechniques}
-                onChange={setD3fendTechniques}
+              <DefendTechniquePicker
+                value={defendTechniques}
+                onChange={setDefendTechniques}
                 techniques={catalog?.techniques ?? []}
                 saved={savedTechniques}
               />

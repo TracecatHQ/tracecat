@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from tracecat.dsl.common import DSLInput
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.response_actions.enums import D3FENDTactic
+from tracecat.response_actions.enums import DefendTactic
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,19 +36,19 @@ class CommentRunTarget:
 
 
 @dataclass(frozen=True, slots=True)
-class D3FENDTechnique:
+class DefendTechnique:
     """A MITRE D3FEND technique from the bundled catalog."""
 
     id: str
     name: str
-    tactic: D3FENDTactic
+    tactic: DefendTactic
     parent_id: str | None
     url: str
 
 
 @dataclass(frozen=True, slots=True)
-class D3FENDCatalog:
+class DefendCatalog:
     """The bundled MITRE D3FEND techniques, keyed by ID in matrix order."""
 
     version: str
-    techniques: Mapping[str, D3FENDTechnique]
+    techniques: Mapping[str, DefendTechnique]

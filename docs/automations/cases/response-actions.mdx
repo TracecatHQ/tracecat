@@ -44,9 +44,10 @@ Tracecat bundles the D3FEND catalog, so tagging works without internet access.
 Git sync writes the IDs to the response action's YAML file:
 
 ```yaml
-d3fend_techniques:
-  - D3-NI
-  - D3-PT
+classification:
+  defend:
+    - D3-NI
+    - D3-PT
 ```
 
 A pull keeps IDs that this version's catalog does not list, such as IDs added in a newer D3FEND release, and shows them as unknown.

@@ -2,8 +2,8 @@
 
 import {
   type ApiError,
-  type D3FENDCatalogRead,
-  type D3FENDTactic,
+  type DefendCatalogRead,
+  type DefendTactic,
   type ResponseActionCreate,
   type ResponseActionKind,
   type ResponseActionRead,
@@ -12,7 +12,7 @@ import {
   responseActionsCreateResponseAction,
   responseActionsCreateResponseActionRun,
   responseActionsDeleteResponseAction,
-  responseActionsListD3FendCatalogTechniques,
+  responseActionsListDefendCatalogTechniques,
   responseActionsListResponseActions,
   responseActionsUpdateResponseAction,
   type WorkflowExecutionCreateResponse,
@@ -36,7 +36,7 @@ export function responseActionsQueryKey(workspaceId: string) {
 export interface ResponseActionsListFilters {
   search?: string
   kind?: ResponseActionKind
-  d3fendTactic?: D3FENDTactic
+  defendTactic?: DefendTactic
   sortBy?: ResponseActionSortBy
   descending?: boolean
 }
@@ -47,7 +47,7 @@ export function useResponseActions(
   {
     search,
     kind,
-    d3fendTactic,
+    defendTactic,
     sortBy = "name",
     descending = false,
   }: ResponseActionsListFilters
@@ -64,7 +64,7 @@ export function useResponseActions(
       "list",
       search ?? "",
       kind ?? null,
-      d3fendTactic ?? null,
+      defendTactic ?? null,
       sortBy,
       descending,
     ],
@@ -73,7 +73,7 @@ export function useResponseActions(
         workspaceId,
         search: search || undefined,
         kind,
-        d3FendTactic: d3fendTactic,
+        defendTactic,
         sortBy,
         descending,
         limit: RESPONSE_ACTIONS_PAGE_SIZE,
@@ -118,11 +118,11 @@ export function useAllResponseActions(workspaceId: string, enabled = true) {
  * The MITRE D3FEND techniques bundled with the server, in matrix order.
  * Fetches nothing while `enabled` is false.
  */
-export function useD3fendCatalog(workspaceId: string, enabled = true) {
-  const { data, isLoading, error } = useQuery<D3FENDCatalogRead, ApiError>({
-    queryKey: ["d3fend-techniques", workspaceId],
+export function useDefendCatalog(workspaceId: string, enabled = true) {
+  const { data, isLoading, error } = useQuery<DefendCatalogRead, ApiError>({
+    queryKey: ["defend-techniques", workspaceId],
     queryFn: async () =>
-      await responseActionsListD3FendCatalogTechniques({ workspaceId }),
+      await responseActionsListDefendCatalogTechniques({ workspaceId }),
     enabled,
     // The catalog only changes with a server upgrade
     staleTime: Number.POSITIVE_INFINITY,
@@ -167,14 +167,14 @@ export function useResponseActionMutations(workspaceId: string) {
       responseActionId: string
       title: string | null
       description: string | null
-      d3fendTechniques: string[]
+      defendTechniques: string[]
     }
   >({
     mutationFn: async ({
       responseActionId,
       title,
       description,
-      d3fendTechniques,
+      defendTechniques,
     }) =>
       await responseActionsUpdateResponseAction({
         workspaceId,
@@ -182,7 +182,7 @@ export function useResponseActionMutations(workspaceId: string) {
         requestBody: {
           title,
           description,
-          d3fend_techniques: d3fendTechniques,
+          classification: { defend: defendTechniques },
         },
       }),
     onSuccess: invalidate,

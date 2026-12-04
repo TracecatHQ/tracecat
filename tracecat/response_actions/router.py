@@ -17,16 +17,16 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.pagination import Page, PageParams, PaginationError
-from tracecat.response_actions.d3fend import list_d3fend_techniques
+from tracecat.response_actions.defend import list_defend_techniques
 from tracecat.response_actions.enums import (
-    D3FENDTactic,
+    DefendTactic,
     ResponseActionKind,
     ResponseActionSortBy,
 )
 from tracecat.response_actions.schemas import (
-    D3FEND_TECHNIQUE_ID_MAX_LENGTH,
-    D3FEND_TECHNIQUE_ID_PATTERN,
-    D3FENDCatalogRead,
+    DEFEND_TECHNIQUE_ID_MAX_LENGTH,
+    DEFEND_TECHNIQUE_ID_PATTERN,
+    DefendCatalogRead,
     ResponseActionCreate,
     ResponseActionRead,
     ResponseActionRunCreate,
@@ -38,7 +38,7 @@ from tracecat.workflow.executions.schemas import WorkflowExecutionCreateResponse
 from tracecat.workflow.executions.service import WorkflowExecutionsService
 
 router = APIRouter(prefix="/response-actions", tags=["response-actions"])
-d3fend_router = APIRouter(prefix="/d3fend", tags=["response-actions"])
+defend_router = APIRouter(prefix="/defend", tags=["response-actions"])
 
 
 @router.get("", response_model=Page[ResponseActionRead])
@@ -53,15 +53,15 @@ async def list_response_actions(
     cursor: Annotated[str | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=255)] = None,
     kind: Annotated[ResponseActionKind | None, Query()] = None,
-    d3fend_technique: Annotated[
+    defend_technique: Annotated[
         str | None,
         Query(
-            pattern=D3FEND_TECHNIQUE_ID_PATTERN,
-            max_length=D3FEND_TECHNIQUE_ID_MAX_LENGTH,
+            pattern=DEFEND_TECHNIQUE_ID_PATTERN,
+            max_length=DEFEND_TECHNIQUE_ID_MAX_LENGTH,
             description="D3FEND technique ID; also matches techniques below it.",
         ),
     ] = None,
-    d3fend_tactic: Annotated[D3FENDTactic | None, Query()] = None,
+    defend_tactic: Annotated[DefendTactic | None, Query()] = None,
     sort_by: Annotated[ResponseActionSortBy, Query()] = ResponseActionSortBy.NAME,
     descending: Annotated[bool, Query()] = False,
 ) -> Page[ResponseActionRead]:
@@ -71,8 +71,8 @@ async def list_response_actions(
             page=PageParams(limit=limit, cursor=cursor),
             search=search,
             kind=kind,
-            d3fend_technique=d3fend_technique,
-            d3fend_tactic=d3fend_tactic,
+            defend_technique=defend_technique,
+            defend_tactic=defend_tactic,
             sort_by=sort_by,
             descending=descending,
         )
@@ -217,16 +217,16 @@ async def create_response_action_run(
         ) from e
 
 
-@d3fend_router.get("/techniques")
+@defend_router.get("/techniques")
 @require_scope("case:read")
-async def list_d3fend_catalog_techniques(
+async def list_defend_catalog_techniques(
     role: WorkspaceActorRouteRole,
-    tactic: Annotated[D3FENDTactic | None, Query()] = None,
+    tactic: Annotated[DefendTactic | None, Query()] = None,
     search: Annotated[str | None, Query(max_length=255)] = None,
-) -> D3FENDCatalogRead:
+) -> DefendCatalogRead:
     """List the bundled MITRE D3FEND techniques for tagging response actions.
 
     The catalog is a fixed set of a few hundred techniques, so it is returned
     whole rather than paginated.
     """
-    return list_d3fend_techniques(tactic=tactic, search=search)
+    return list_defend_techniques(tactic=tactic, search=search)

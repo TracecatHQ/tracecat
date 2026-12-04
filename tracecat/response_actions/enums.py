@@ -8,7 +8,7 @@ class ResponseActionKind(StrEnum):
     ACTION = "action"
 
 
-class D3FENDTactic(StrEnum):
+class DefendTactic(StrEnum):
     """MITRE D3FEND tactics. Every technique belongs to exactly one."""
 
     MODEL = "Model"

@@ -76,23 +76,23 @@ def test_spec_requires_a_uuid_id_and_exactly_one_target() -> None:
         )
 
 
-def test_spec_d3fend_techniques_check_format_but_allow_newer_catalog_ids() -> None:
-    spec = ResponseActionResourceSpec(
-        id=str(uuid.uuid4()),
-        action=ACTION_NAME,
-        d3fend_techniques=["D3-PT", "D3-NEWER", "D3-PT"],
-    )
-    assert spec.d3fend_techniques == ["D3-NEWER", "D3-PT"]
-    assert (
-        ResponseActionResourceSpec(
-            id=str(uuid.uuid4()), action=ACTION_NAME, d3fend_techniques=[]
-        ).d3fend_techniques
-        is None
-    )
-    with pytest.raises(ValidationError):
-        ResponseActionResourceSpec(
-            id=str(uuid.uuid4()), action=ACTION_NAME, d3fend_techniques=["d3-pt"]
+def test_spec_classification_checks_format_but_allows_newer_catalog_ids() -> None:
+    def spec(classification: dict[str, list[str]]) -> ResponseActionResourceSpec:
+        return ResponseActionResourceSpec.model_validate(
+            {
+                "id": str(uuid.uuid4()),
+                "action": ACTION_NAME,
+                "classification": classification,
+            }
         )
+
+    classification = spec({"defend": ["D3-PT", "D3-NEWER", "D3-PT"]}).classification
+    assert classification is not None
+    assert classification.defend == ["D3-NEWER", "D3-PT"]
+    assert spec({"defend": []}).classification is None
+    for invalid in ({"defend": ["d3-pt"]}, {"unknown_framework": ["X-1"]}):
+        with pytest.raises(ValidationError):
+            spec(invalid)
 
 
 async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
@@ -109,7 +109,7 @@ async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
         args={"severity": "high"},
         icon="lucide:shield-check",
         icon_color="#ef4444",
-        d3fend_techniques=["D3-NI", "D3-PT"],
+        classification={"defend": ["D3-NI", "D3-PT"]},
     )
     reset = ResponseAction(
         workspace_id=svc_role.workspace_id,
@@ -148,7 +148,7 @@ async def test_projection_writes_alias_else_workflow_id_and_kebab_paths(
             "args": {"severity": "high"},
             "icon": "lucide:shield-check",
             "icon_color": "#ef4444",
-            "d3fend_techniques": ["D3-NI", "D3-PT"],
+            "classification": {"defend": ["D3-NI", "D3-PT"]},
         },
         f"{RESPONSE_ACTION_ROOT}/reset-credentials.yml": {
             "version": 1,
@@ -185,7 +185,7 @@ async def test_parse_and_import_creates_then_updates_in_place(
                 "title": "Contain host",
                 "workflow_alias": "isolate",
                 "icon": "logo:tools.slack",
-                "d3fend_techniques": ["D3-PT", "D3-NI", "D3-NI"],
+                "classification": {"defend": ["D3-PT", "D3-NI", "D3-NI"]},
             }
         ),
         f"{RESPONSE_ACTION_ROOT}/reshape.yml": yaml.safe_dump(
@@ -215,8 +215,8 @@ async def test_parse_and_import_creates_then_updates_in_place(
     assert by_source[workflow_ra_id].workflow_id == workflow.id
     assert by_source[workflow_ra_id].title == "Contain host"
     assert by_source[workflow_ra_id].icon == "logo:tools.slack"
-    assert by_source[workflow_ra_id].d3fend_techniques == ["D3-NI", "D3-PT"]
-    assert by_source[action_ra_id].d3fend_techniques == []
+    assert by_source[workflow_ra_id].classification == {"defend": ["D3-NI", "D3-PT"]}
+    assert by_source[action_ra_id].classification == {}
     assert by_source[action_ra_id].action_name == ACTION_NAME
     assert by_source[action_ra_id].args == {"value": 1}
 
@@ -238,7 +238,7 @@ async def test_parse_and_import_creates_then_updates_in_place(
     assert len(rows_after) == 2
     updated = next(row for row in rows_after if row.workflow_id == workflow.id)
     assert (updated.title, updated.icon) == (None, None)
-    assert updated.d3fend_techniques == []
+    assert updated.classification == {}
 
 
 async def test_missing_workflow_blocks_the_pull(

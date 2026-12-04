@@ -1,8 +1,9 @@
-"""Add D3FEND technique IDs to response actions.
+"""Add security framework classification to response actions.
 
-Adds `response_action.d3fend_techniques`, a non-null `varchar(16)[]` that
-defaults to an empty array, so existing rows and inserts from the previous app
-version get no techniques.
+Adds `response_action.classification`, a non-null JSONB object that defaults to
+`{}`, so existing rows and inserts from the previous app version get no
+mappings. It holds a list of IDs per framework, such as
+`{"defend": ["D3-NI"]}`.
 
 Revision ID: 3d7f2c1b9e40
 Revises: 7afda51e6af7
@@ -26,13 +27,13 @@ def upgrade() -> None:
     op.add_column(
         "response_action",
         sa.Column(
-            "d3fend_techniques",
-            postgresql.ARRAY(sa.String(length=16)),
-            server_default=sa.text("'{}'"),
+            "classification",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'{}'::jsonb"),
             nullable=False,
         ),
     )
 
 
 def downgrade() -> None:
-    op.drop_column("response_action", "d3fend_techniques")
+    op.drop_column("response_action", "classification")

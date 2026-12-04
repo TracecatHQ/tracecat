@@ -1,6 +1,6 @@
 """Regenerate the bundled MITRE D3FEND catalog from the D3FEND API.
 
-Run with `just gen-d3fend-catalog`. Tracecat reads the committed file at
+Run with `just gen-defend-catalog`. Tracecat reads the committed file at
 runtime and never fetches D3FEND, so air-gapped deployments work unchanged.
 """
 
@@ -12,12 +12,12 @@ from typing import Any
 
 import httpx
 
-D3FEND_API = "https://d3fend.mitre.org/api"
+DEFEND_API = "https://d3fend.mitre.org/api"
 OUTPUT = (
     Path(__file__).resolve().parents[1]
     / "tracecat"
     / "response_actions"
-    / "d3fend.json"
+    / "defend.json"
 )
 
 
@@ -26,7 +26,7 @@ def _techniques(
 ) -> list[dict[str, Any]]:
     """Flatten a matrix node's technique tree in display order."""
     items: list[dict[str, Any]] = []
-    technique_id = node.get("d3f:d3fend-id")
+    technique_id = node.get("d3f:defend-id")
     if technique_id:
         iri = node["@id"]
         items.append(
@@ -45,8 +45,8 @@ def _techniques(
 
 def main() -> None:
     with httpx.Client(timeout=60) as client:
-        version = client.get(f"{D3FEND_API}/version.json").raise_for_status().json()
-        matrix = client.get(f"{D3FEND_API}/matrix.json").raise_for_status().json()
+        version = client.get(f"{DEFEND_API}/version.json").raise_for_status().json()
+        matrix = client.get(f"{DEFEND_API}/matrix.json").raise_for_status().json()
     techniques = [
         technique
         for tactic in matrix

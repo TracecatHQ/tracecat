@@ -5319,13 +5319,13 @@ async def test_response_action_tools_call_service(monkeypatch):
     assert calls["list"]["kind"] == mcp_server.ResponseActionKind.ACTION
     assert calls["list"]["search"] == "resh"
     assert calls["list"]["descending"] is True
-    assert calls["list"]["d3fend_technique"] is None
+    assert calls["list"]["defend_technique"] is None
 
     await _tool(mcp_server.list_response_actions)(
-        workspace_id=workspace_id, d3fend_technique=" d3-ni ", d3fend_tactic="Isolate"
+        workspace_id=workspace_id, defend_technique=" d3-ni ", defend_tactic="Isolate"
     )
-    assert calls["list"]["d3fend_technique"] == "D3-NI"
-    assert calls["list"]["d3fend_tactic"] == mcp_server.D3FENDTactic.ISOLATE
+    assert calls["list"]["defend_technique"] == "D3-NI"
+    assert calls["list"]["defend_tactic"] == mcp_server.DefendTactic.ISOLATE
 
     created = _payload(
         await _tool(mcp_server.create_response_action)(
@@ -5336,29 +5336,30 @@ async def test_response_action_tools_call_service(monkeypatch):
     )
     assert created["id"] == str(response_action_id)
     assert calls["create"].action_name == "core.transform.reshape"
-    assert calls["create"].d3fend_techniques is None
+    assert calls["create"].classification is None
 
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
         action_name="core.transform.reshape",
-        d3fend_techniques=["D3-NI"],
+        classification={"defend": ["D3-NI"]},
     )
-    assert calls["create"].d3fend_techniques == ["D3-NI"]
+    assert calls["create"].classification.defend == ["D3-NI"]
 
     await _tool(mcp_server.update_response_action)(
         workspace_id=workspace_id,
         response_action_id=str(response_action_id),
-        d3fend_techniques=[],
+        classification={"defend": []},
     )
     _, update = calls["update"]
-    assert update.model_fields_set == {"d3fend_techniques"}
-    assert update.d3fend_techniques == []
+    assert update.model_fields_set == {"classification"}
+    assert update.classification.model_fields_set == {"defend"}
+    assert update.classification.defend is None
 
     with pytest.raises(ToolError):
         await _tool(mcp_server.update_response_action)(
             workspace_id=workspace_id,
             response_action_id=str(response_action_id),
-            d3fend_techniques=["network isolation"],
+            classification={"defend": ["network isolation"]},
         )
 
     await _tool(mcp_server.update_response_action)(
@@ -5405,11 +5406,11 @@ async def test_response_action_tools_call_service(monkeypatch):
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
-async def test_list_d3fend_techniques_reads_the_bundled_catalog():
+async def test_list_defend_techniques_reads_the_bundled_catalog():
     """The D3FEND lookup filters the bundled catalog by tactic and search."""
     workspace_id = str(uuid.uuid4())
     listed = _payload(
-        await _tool(mcp_server.list_d3fend_techniques)(
+        await _tool(mcp_server.list_defend_techniques)(
             workspace_id=workspace_id, tactic="Isolate", search="network isolation"
         )
     )
@@ -5421,9 +5422,9 @@ async def test_list_d3fend_techniques_reads_the_bundled_catalog():
 
 @pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workflow_editor")
-async def test_list_d3fend_techniques_requires_case_read():
+async def test_list_defend_techniques_requires_case_read():
     with pytest.raises(ToolError, match="case:read"):
-        await _tool(mcp_server.list_d3fend_techniques)(workspace_id=str(uuid.uuid4()))
+        await _tool(mcp_server.list_defend_techniques)(workspace_id=str(uuid.uuid4()))
 
 
 @pytest.mark.anyio

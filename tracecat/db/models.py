@@ -4435,12 +4435,15 @@ class ResponseAction(WorkspaceModel):
         nullable=True,
         doc="Default arguments for an action; may hold TRIGGER expressions.",
     )
-    d3fend_techniques: Mapped[list[str]] = mapped_column(
-        ARRAY(String(16)),
+    classification: Mapped[dict[str, list[str]]] = mapped_column(
+        JSONB,
         nullable=False,
-        default=list,
-        server_default=text("'{}'"),
-        doc="MITRE D3FEND technique IDs it implements, sorted, such as D3-NI.",
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        doc=(
+            "Security framework IDs it maps to, a sorted list per framework, "
+            'such as {"defend": ["D3-NI"]}.'
+        ),
     )
 
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")

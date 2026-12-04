@@ -7,9 +7,9 @@ import Link from "next/link"
 import type { ResponseActionRead, ResponseActionSortBy } from "@/client"
 import type { ListSortValue } from "@/components/list-sort-select"
 import {
-  D3fendTacticBadges,
-  D3fendTechniqueBadges,
-} from "@/components/response-actions/d3fend-techniques"
+  DefendTacticBadges,
+  DefendTechniqueBadges,
+} from "@/components/response-actions/defend-techniques"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { CreatedAtTimestamp, UpdatedAtTimestamp } from "@/components/timestamps"
@@ -257,7 +257,7 @@ function ResponseActionTableRow({
   const subtitle = isWorkflow
     ? (responseAction.workflow_alias ?? responseAction.description)
     : responseAction.action_name
-  const techniques = responseAction.d3fend_techniques ?? []
+  const techniques = responseAction.classification?.defend ?? []
   const taskCount = responseAction.task_count ?? 0
   const inUse = taskCount > 0
 
@@ -311,10 +311,10 @@ function ResponseActionTableRow({
         ) : null}
       </div>
       <div role="gridcell" className="min-w-0 pr-3">
-        <D3fendTacticBadges techniques={techniques} />
+        <DefendTacticBadges techniques={techniques} />
       </div>
       <div role="gridcell" className="min-w-0 pr-3">
-        <D3fendTechniqueBadges techniques={techniques} />
+        <DefendTechniqueBadges techniques={techniques} />
       </div>
       <div
         role="gridcell"

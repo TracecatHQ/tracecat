@@ -13,6 +13,7 @@ from tracecat.db.models import ResponseAction, Workflow
 from tracecat.exceptions import TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.response_actions.enums import ResponseActionKind
+from tracecat.response_actions.schemas import ResponseActionClassification
 from tracecat.sync import PullDiagnostic
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
@@ -106,7 +107,9 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     description=response_action.description,
                     action=response_action.action_name,
                     args=response_action.args or None,
-                    d3fend_techniques=response_action.d3fend_techniques or None,
+                    classification=ResponseActionClassification.model_validate(
+                        response_action.classification
+                    ),
                 )
             else:
                 spec = ResponseActionResourceSpec(
@@ -125,7 +128,9 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     args=response_action.args or None,
                     icon=response_action.icon,
                     icon_color=response_action.icon_color,
-                    d3fend_techniques=response_action.d3fend_techniques or None,
+                    classification=ResponseActionClassification.model_validate(
+                        response_action.classification
+                    ),
                 )
             specs[source_id] = spec
             resources.append(self.projected_resource(source_id, response_action.id))
@@ -268,7 +273,11 @@ class ResponseActionAdapter(FlatManifestAdapter):
             response_action.args = spec.args or None
             response_action.icon = spec.icon
             response_action.icon_color = spec.icon_color
-            response_action.d3fend_techniques = spec.d3fend_techniques or []
+            response_action.classification = (
+                spec.classification.model_dump(exclude_none=True)
+                if spec.classification
+                else {}
+            )
             session.add(response_action)
             await session.flush()
             imported.append(self.imported_resource(source_id, response_action.id))

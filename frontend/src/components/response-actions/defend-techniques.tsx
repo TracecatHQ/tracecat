@@ -13,7 +13,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { useMemo, useState } from "react"
-import type { D3FENDTactic, D3FENDTechniqueRead } from "@/client"
+import type { DefendTactic, DefendTechniqueRead } from "@/client"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { CheckIndicator } from "@/components/ui/check-indicator"
@@ -37,7 +37,7 @@ import {
 } from "@/components/ui/tooltip"
 
 /** D3FEND tactics in matrix order. */
-export const D3FEND_TACTICS: D3FENDTactic[] = [
+export const DEFEND_TACTICS: DefendTactic[] = [
   "Model",
   "Harden",
   "Detect",
@@ -61,7 +61,7 @@ const SquareArrowRightExitIcon = createLucideIcon("square-arrow-right-exit", [
 ])
 
 /** Icon for each D3FEND tactic. */
-export const D3FEND_TACTIC_ICONS: Record<D3FENDTactic, LucideIcon> = {
+export const DEFEND_TACTIC_ICONS: Record<DefendTactic, LucideIcon> = {
   Model: NetworkIcon,
   Harden: ShieldCheckIcon,
   Detect: RadarIcon,
@@ -72,8 +72,8 @@ export const D3FEND_TACTIC_ICONS: Record<D3FENDTactic, LucideIcon> = {
 }
 
 /** A D3FEND tactic's icon and name. */
-export function D3fendTacticLabel({ tactic }: { tactic: D3FENDTactic }) {
-  const Icon = D3FEND_TACTIC_ICONS[tactic]
+export function DefendTacticLabel({ tactic }: { tactic: DefendTactic }) {
+  const Icon = DEFEND_TACTIC_ICONS[tactic]
   return (
     <span className="flex items-center gap-1.5">
       <Icon className="size-3 shrink-0" />
@@ -88,7 +88,7 @@ const badgeFocusClassName =
 // Badges shrink and truncate so the `+N` badge after them stays visible
 const badgeClassName = `h-5 min-w-0 shrink px-2 text-[10px] font-normal ${badgeFocusClassName}`
 
-function techniqueTooltip(technique: D3FENDTechniqueRead): string {
+function techniqueTooltip(technique: DefendTechniqueRead): string {
   if (!technique.name) {
     return "Not in this version's catalog"
   }
@@ -96,7 +96,7 @@ function techniqueTooltip(technique: D3FENDTechniqueRead): string {
 }
 
 /** Depth of each technique in the D3FEND tree, for indenting the picker. */
-function techniqueDepths(techniques: D3FENDTechniqueRead[]) {
+function techniqueDepths(techniques: DefendTechniqueRead[]) {
   const parents = new Map(techniques.map((t) => [t.id, t.parent_id]))
   const depths = new Map<string, number>()
   for (const technique of techniques) {
@@ -111,9 +111,9 @@ function techniqueDepths(techniques: D3FENDTechniqueRead[]) {
   return depths
 }
 
-/** Props for {@link D3fendTechniqueBadges} and {@link D3fendTacticBadges}. */
-export interface D3fendBadgesProps {
-  techniques: D3FENDTechniqueRead[]
+/** Props for {@link DefendTechniqueBadges} and {@link DefendTacticBadges}. */
+export interface DefendBadgesProps {
+  techniques: DefendTechniqueRead[]
 }
 
 /** Badges for the first few labels, then a `+N` badge listing the rest on hover. */
@@ -185,7 +185,7 @@ function OverflowBadges({
 }
 
 /** D3FEND technique IDs and names, with the full name and tactic on hover. */
-export function D3fendTechniqueBadges({ techniques }: D3fendBadgesProps) {
+export function DefendTechniqueBadges({ techniques }: DefendBadgesProps) {
   return (
     <OverflowBadges
       items={techniques.map((technique) => ({
@@ -199,14 +199,14 @@ export function D3fendTechniqueBadges({ techniques }: D3fendBadgesProps) {
 }
 
 /** The distinct D3FEND tactics of a set of techniques, in matrix order. */
-export function D3fendTacticBadges({ techniques }: D3fendBadgesProps) {
+export function DefendTacticBadges({ techniques }: DefendBadgesProps) {
   const tactics = new Set(techniques.map((technique) => technique.tactic))
   return (
     <OverflowBadges
-      items={D3FEND_TACTICS.filter((tactic) => tactics.has(tactic)).map(
+      items={DEFEND_TACTICS.filter((tactic) => tactics.has(tactic)).map(
         (tactic) => ({
           key: tactic,
-          icon: D3FEND_TACTIC_ICONS[tactic],
+          icon: DEFEND_TACTIC_ICONS[tactic],
           label: tactic,
         })
       )}
@@ -214,26 +214,26 @@ export function D3fendTacticBadges({ techniques }: D3fendBadgesProps) {
   )
 }
 
-/** Props for {@link D3fendTechniquePicker}. */
-export interface D3fendTechniquePickerProps {
+/** Props for {@link DefendTechniquePicker}. */
+export interface DefendTechniquePickerProps {
   /** Selected technique IDs. */
   value: string[]
   onChange: (value: string[]) => void
   /** Catalog techniques in matrix order. */
-  techniques: D3FENDTechniqueRead[]
+  techniques: DefendTechniqueRead[]
   /** Read models of the saved techniques, to label IDs missing from the catalog. */
-  saved?: D3FENDTechniqueRead[]
+  saved?: DefendTechniqueRead[]
   disabled?: boolean
 }
 
 /** Pick MITRE D3FEND techniques, grouped by tactic and indented by hierarchy. */
-export function D3fendTechniquePicker({
+export function DefendTechniquePicker({
   value,
   onChange,
   techniques,
   saved = [],
   disabled,
-}: D3fendTechniquePickerProps) {
+}: DefendTechniquePickerProps) {
   const [open, setOpen] = useState(false)
   const depths = useMemo(() => techniqueDepths(techniques), [techniques])
   const byId = useMemo(() => {
@@ -310,7 +310,7 @@ export function D3fendTechniquePicker({
             />
             <CommandList className="max-h-72">
               <CommandEmpty>No techniques found.</CommandEmpty>
-              {D3FEND_TACTICS.map((tactic) => {
+              {DEFEND_TACTICS.map((tactic) => {
                 const inTactic = techniques.filter((t) => t.tactic === tactic)
                 if (inTactic.length === 0) {
                   return null
@@ -318,7 +318,7 @@ export function D3fendTechniquePicker({
                 return (
                   <CommandGroup
                     key={tactic}
-                    heading={<D3fendTacticLabel tactic={tactic} />}
+                    heading={<DefendTacticLabel tactic={tactic} />}
                   >
                     {inTactic.map((technique) => {
                       const checked = selected.has(technique.id)

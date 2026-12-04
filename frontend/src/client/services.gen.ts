@@ -917,8 +917,8 @@ import type {
   ResponseActionsCreateResponseActionRunResponse,
   ResponseActionsDeleteResponseActionData,
   ResponseActionsDeleteResponseActionResponse,
-  ResponseActionsListD3FendCatalogTechniquesData,
-  ResponseActionsListD3FendCatalogTechniquesResponse,
+  ResponseActionsListDefendCatalogTechniquesData,
+  ResponseActionsListDefendCatalogTechniquesResponse,
   ResponseActionsListResponseActionsData,
   ResponseActionsListResponseActionsResponse,
   ResponseActionsUpdateResponseActionData,
@@ -13870,8 +13870,8 @@ export const registryRepositoriesGetPreviousRegistryVersion = (
  * @param data.cursor
  * @param data.search
  * @param data.kind
- * @param data.d3FendTechnique D3FEND technique ID; also matches techniques below it.
- * @param data.d3FendTactic
+ * @param data.defendTechnique D3FEND technique ID; also matches techniques below it.
+ * @param data.defendTactic
  * @param data.sortBy
  * @param data.descending
  * @returns Page_ResponseActionRead_ Successful Response
@@ -13891,8 +13891,8 @@ export const responseActionsListResponseActions = (
       cursor: data.cursor,
       search: data.search,
       kind: data.kind,
-      d3fend_technique: data.d3FendTechnique,
-      d3fend_tactic: data.d3FendTactic,
+      defend_technique: data.defendTechnique,
+      defend_tactic: data.defendTactic,
       sort_by: data.sortBy,
       descending: data.descending,
     },
@@ -14010,7 +14010,7 @@ export const responseActionsCreateResponseActionRun = (
 }
 
 /**
- * List D3Fend Catalog Techniques
+ * List Defend Catalog Techniques
  * List the bundled MITRE D3FEND techniques for tagging response actions.
  *
  * The catalog is a fixed set of a few hundred techniques, so it is returned
@@ -14019,15 +14019,15 @@ export const responseActionsCreateResponseActionRun = (
  * @param data.workspaceId
  * @param data.tactic
  * @param data.search
- * @returns D3FENDCatalogRead Successful Response
+ * @returns DefendCatalogRead Successful Response
  * @throws ApiError
  */
-export const responseActionsListD3FendCatalogTechniques = (
-  data: ResponseActionsListD3FendCatalogTechniquesData
-): CancelablePromise<ResponseActionsListD3FendCatalogTechniquesResponse> => {
+export const responseActionsListDefendCatalogTechniques = (
+  data: ResponseActionsListDefendCatalogTechniquesData
+): CancelablePromise<ResponseActionsListDefendCatalogTechniquesResponse> => {
   return __request(OpenAPI, {
     method: "GET",
-    url: "/workspaces/{workspace_id}/d3fend/techniques",
+    url: "/workspaces/{workspace_id}/defend/techniques",
     path: {
       workspace_id: data.workspaceId,
     },

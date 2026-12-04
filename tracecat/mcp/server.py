@@ -321,14 +321,15 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
-from tracecat.response_actions.d3fend import list_d3fend_techniques as list_d3fend
+from tracecat.response_actions.defend import list_defend_techniques as list_defend
 from tracecat.response_actions.enums import (
-    D3FENDTactic,
+    DefendTactic,
     ResponseActionKind,
     ResponseActionSortBy,
 )
 from tracecat.response_actions.schemas import (
-    D3FENDCatalogRead,
+    DefendCatalogRead,
+    ResponseActionClassification,
     ResponseActionCreate,
     ResponseActionRead,
     ResponseActionUpdate,
@@ -9801,8 +9802,8 @@ async def list_response_actions(
     workspace_id: uuid.UUID,
     search: str | None = None,
     kind: Literal["workflow", "action"] | None = None,
-    d3fend_technique: str | None = None,
-    d3fend_tactic: D3FENDTactic | None = None,
+    defend_technique: str | None = None,
+    defend_tactic: DefendTactic | None = None,
     sort_by: Literal["name", "created_at", "updated_at"] = "name",
     descending: bool = False,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
@@ -9816,17 +9817,18 @@ async def list_response_actions(
         search: Optional text matched against workflow title, workflow alias,
             and action name.
         kind: Optional filter, ``workflow`` or ``action``.
-        d3fend_technique: Optional MITRE D3FEND technique ID such as
+        defend_technique: Optional MITRE D3FEND technique ID such as
             ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
-        d3fend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
+        defend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
         sort_by: Sort field. Default: name.
         descending: Sort descending. Default: false.
         limit: Page size.
         cursor: Cursor from a previous page.
 
     Returns a page of response actions with ``id``, ``kind``, ``title``,
-    ``workflow_id`` or ``action_name``, default ``args``, ``d3fend_techniques``
-    (each with ``id``, ``name``, ``tactic`` and ``url``), and ``task_count``.
+    ``workflow_id`` or ``action_name``, default ``args``, ``classification``
+    (``defend`` techniques, each with ``id``, ``name``, ``tactic`` and ``url``),
+    and ``task_count``.
     """
 
     try:
@@ -9843,10 +9845,10 @@ async def list_response_actions(
                 ),
                 search=search,
                 kind=ResponseActionKind(kind) if kind else None,
-                d3fend_technique=d3fend_technique.strip().upper()
-                if d3fend_technique
+                defend_technique=defend_technique.strip().upper()
+                if defend_technique
                 else None,
-                d3fend_tactic=d3fend_tactic,
+                defend_tactic=defend_tactic,
                 sort_by=ResponseActionSortBy(sort_by),
                 descending=descending,
             )
@@ -9869,7 +9871,7 @@ async def create_response_action(
     icon_color: str | None = None,
     title: str | None = None,
     description: str | None = None,
-    d3fend_techniques: list[str] | None = None,
+    classification: ResponseActionClassification | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -9893,9 +9895,10 @@ async def create_response_action(
             registry action.
         description: Optional description. Defaults to the description of the
             workflow or registry action.
-        d3fend_techniques: Optional MITRE D3FEND technique IDs the response
-            action implements, such as ``["D3-NI"]``. Find IDs with
-            ``list_d3fend_techniques``.
+        classification: Optional security framework IDs the response action
+            maps to, one list per framework, such as ``{"defend": ["D3-NI"]}``
+            for MITRE D3FEND techniques. Find IDs with
+            ``list_defend_techniques``.
 
     Returns JSON with the created response action.
     """
@@ -9910,7 +9913,7 @@ async def create_response_action(
             icon_color=icon_color,
             title=title,
             description=description,
-            d3fend_techniques=d3fend_techniques,
+            classification=classification,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -9938,10 +9941,10 @@ async def update_response_action(
     icon_color: str | None = None,
     title: str | None = None,
     description: str | None = None,
-    d3fend_techniques: list[str] | None = None,
+    classification: ResponseActionClassification | None = None,
 ) -> ResponseActionRead:
     """Update a response action's title, description, default arguments, icon
-    or MITRE D3FEND techniques.
+    or security framework classification.
 
     Fields left out keep their current value.
 
@@ -9960,9 +9963,10 @@ async def update_response_action(
             workflow or registry action. Omit to keep the current title.
         description: Description. Pass an empty string to restore the default.
             Omit to keep the current description.
-        d3fend_techniques: MITRE D3FEND technique IDs such as ``["D3-NI"]``.
-            Replaces the current list; pass an empty list to clear it. Omit to
-            keep the current techniques.
+        classification: Security framework IDs, one list per framework, such
+            as ``{"defend": ["D3-NI"]}`` for MITRE D3FEND techniques. Each
+            framework that is set replaces its current list; pass an empty
+            list to clear it. Omit to keep the current classification.
 
     Returns JSON with the updated response action.
     """
@@ -9982,8 +9986,8 @@ async def update_response_action(
                 update["icon"] = icon or None
             if icon_color is not None:
                 update["icon_color"] = icon_color or None
-            if d3fend_techniques is not None:
-                update["d3fend_techniques"] = d3fend_techniques
+            if classification is not None:
+                update["classification"] = classification
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
@@ -9998,11 +10002,11 @@ async def update_response_action(
 
 
 @mcp.tool()
-async def list_d3fend_techniques(
+async def list_defend_techniques(
     workspace_id: uuid.UUID,
-    tactic: D3FENDTactic | None = None,
+    tactic: DefendTactic | None = None,
     search: str | None = None,
-) -> D3FENDCatalogRead:
+) -> DefendCatalogRead:
     """List MITRE D3FEND techniques for tagging response actions.
 
     Reads the D3FEND catalog bundled with Tracecat, so no network access is
@@ -10024,7 +10028,7 @@ async def list_d3fend_techniques(
         _, role = await _resolve_workspace_role(workspace_id)
         if not has_scope(role.scopes or frozenset(), "case:read"):
             raise ToolError("Missing required scope: case:read")
-        return list_d3fend(tactic=tactic, search=search)
+        return list_defend(tactic=tactic, search=search)
     except ToolError:
         raise
     except ValueError as e:
