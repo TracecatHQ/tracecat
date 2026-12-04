@@ -2,13 +2,13 @@
 
 import {
   BrickWallIcon,
+  LogOutIcon,
   type LucideIcon,
   NetworkIcon,
   PlusIcon,
   RadarIcon,
   RotateCcwIcon,
   ShieldCheckIcon,
-  UserXIcon,
   VenetianMaskIcon,
   XIcon,
 } from "lucide-react"
@@ -54,7 +54,7 @@ export const D3FEND_TACTIC_ICONS: Record<D3FENDTactic, LucideIcon> = {
   Detect: RadarIcon,
   Isolate: BrickWallIcon,
   Deceive: VenetianMaskIcon,
-  Evict: UserXIcon,
+  Evict: LogOutIcon,
   Restore: RotateCcwIcon,
 }
 
