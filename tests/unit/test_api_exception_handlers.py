@@ -295,7 +295,11 @@ def test_refused_approver_gets_the_reason_in_a_403() -> None:
 def test_raw_connection_lost_errors_are_handled_in_both_api_apps() -> None:
     for app in (create_api_app(), create_action_gateway_app()):
         for exc_type in CONNECTION_LOST_ERRORS:
-            assert exc_type in app.exception_handlers
+            # The API wraps the database handler for SCIM; the raw types must
+            # reach the same handler as DBAPIError.
+            assert (
+                app.exception_handlers[exc_type] is app.exception_handlers[DBAPIError]
+            )
 
 
 def test_temporal_rpc_handler_is_registered_in_both_api_apps() -> None:

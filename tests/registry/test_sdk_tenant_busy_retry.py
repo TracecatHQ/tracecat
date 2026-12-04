@@ -79,6 +79,28 @@ async def test_connection_lost_get_is_retried_once_then_succeeds(
     assert len(requests) == 2
 
 
+async def test_connection_lost_retry_waits_a_jittered_second_or_two(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = [_connection_lost(), httpx.Response(200, json={"ok": 1})]
+    client, _ = _client_with(monkeypatch, lambda _: responses.pop(0))
+    # Restore the real bounds; the helper zeroes them.
+    monkeypatch.setattr(sdk_client, "DB_CONNECTION_LOST_MIN_RETRY_SECONDS", 1.0)
+    monkeypatch.setattr(sdk_client, "DB_CONNECTION_LOST_MAX_RETRY_SECONDS", 2.0)
+    delays: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def record_sleep(delay: float) -> None:
+        delays.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", record_sleep)
+
+    assert await client.get("/cases/c1") == {"ok": 1}
+    assert len(delays) == 1
+    assert 1.0 <= delays[0] <= 2.0
+
+
 async def test_connection_lost_get_is_retried_only_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
