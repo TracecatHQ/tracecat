@@ -13,6 +13,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
+from tracecat.authz.controls import scope_matches
 from tracecat.authz.scopes import ADMIN_SCOPES
 from tracecat.db.models import (
     AgentPreset,
@@ -46,6 +47,7 @@ from tracecat.triggers.enums import (
     TriggerStatus,
     TriggerTargetType,
 )
+from tracecat.triggers.handlers.base import EXECUTE_SCOPE_BY_TARGET
 from tracecat.triggers.schemas import (
     AgentBindingTarget,
     TableTriggerConfig,
@@ -893,6 +895,63 @@ async def test_pull_removes_a_binding_whose_target_left_the_commit(
     )
     assert pulled is not None
     assert await _bindings(session, pulled.id) == []
+
+
+async def test_pull_removes_bindings_before_turning_the_trigger_online(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    """Turning a trigger online checks the bindings it still has; one the file
+    drops needs no right to run its target."""
+    table = await _table(session, svc_role)
+    preset = await _preset(session, svc_role, "triage")
+    service = TriggersService(session, svc_role)
+    created = await service.create_trigger(
+        TriggerCreate(
+            name="New alerts",
+            config=TableTriggerConfig(
+                kind=TriggerKind.TABLE,
+                table_id=table.id,
+                operations=[TableTriggerOperation.INSERT],
+            ),
+            status=TriggerStatus.OFFLINE,
+        )
+    )
+    await service.create_binding(
+        created.id,
+        TriggerBindingCreate(
+            target=AgentBindingTarget(
+                type=TriggerTargetType.AGENT,
+                agent_preset_id=preset.id,
+                instruction="Triage it.",
+            ),
+            status=TriggerStatus.ONLINE,
+        ),
+    )
+    agent_execute = EXECUTE_SCOPE_BY_TARGET[TriggerTargetType.AGENT]
+    role = svc_role.model_copy(
+        update={
+            "scopes": frozenset(
+                s for s in ADMIN_SCOPES if not scope_matches(s, agent_execute)
+            )
+        }
+    )
+    online = _trigger_spec(
+        table=table.name,
+        bindings=[],
+        source_id=str(created.id),
+        status=TriggerStatus.ONLINE,
+    )
+
+    result = await _pull(
+        session,
+        role,
+        await _commit_files(session, role, workflows=[], triggers=[online]),
+    )
+
+    assert result.success, result.diagnostics
+    pulled = await TriggersService(session, svc_role).get_trigger(created.id)
+    assert pulled.status == TriggerStatus.ONLINE
+    assert pulled.bindings == []
 
 
 async def test_durable_preview_lists_skipped_bindings_only_for_triggers_it_writes(

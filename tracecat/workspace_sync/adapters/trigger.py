@@ -270,6 +270,7 @@ class TriggerAdapter(FlatManifestAdapter):
                 operations=spec.settings.operations,
                 filter=spec.settings.filter,
             )
+            wanted = await _wanted_bindings(workspace_service, commit, spec)
             trigger_id = await self._local_trigger_id(workspace_service, source_id)
             if trigger_id is None:
                 trigger = await service.create_trigger(
@@ -277,20 +278,17 @@ class TriggerAdapter(FlatManifestAdapter):
                     commit=False,
                 )
                 trigger_id = trigger.id
-                current_bindings: list[TriggerBindingRead] = []
+                kept: list[TriggerBindingRead] = []
             else:
                 current = await service.get_trigger(trigger_id)
+                # Remove bindings first: turning the trigger online checks
+                # every binding it still has.
+                kept = await _delete_stale_bindings(
+                    service, trigger_id, current.bindings, wanted
+                )
                 if update := _trigger_update(current, spec, config):
                     await service.update_trigger(trigger_id, update, commit=False)
-                current_bindings = current.bindings
-            await _reconcile_bindings(
-                workspace_service,
-                service,
-                trigger_id,
-                current_bindings,
-                spec,
-                commit,
-            )
+            await _upsert_bindings(service, trigger_id, kept, wanted)
             imported.append(self.imported_resource(source_id, trigger_id))
         return imported
 
@@ -423,32 +421,60 @@ def _filter_data(config: TableTriggerConfig) -> object:
     return config.filter.model_dump(mode="json", exclude_none=True)
 
 
-async def _reconcile_bindings(
+type _TargetKey = tuple[TriggerTargetType, uuid.UUID]
+
+
+def _target_of(binding: TriggerBindingRead) -> _TargetKey:
+    return (TriggerTargetType(binding.target_type), binding.target_id)
+
+
+async def _wanted_bindings(
     workspace_service: SyncMappingService,
+    commit: WorkspaceSpec,
+    spec: TriggerResourceSpec,
+) -> dict[_TargetKey, TriggerBindingSpec]:
+    """Resolve the file's bindings whose targets are in the commit.
+
+    A trigger's bindings after a pull are exactly these; one whose target is
+    not in the commit is skipped. The outcome depends on the commit alone,
+    so the preview can state it.
+    """
+    wanted: dict[_TargetKey, TriggerBindingSpec] = {}
+    for binding in spec.bindings:
+        if target := await _local_target(workspace_service, commit, binding):
+            wanted[target] = binding
+    return wanted
+
+
+async def _delete_stale_bindings(
     service: TriggersService,
     trigger_id: uuid.UUID,
     current: list[TriggerBindingRead],
-    spec: TriggerResourceSpec,
-    commit: WorkspaceSpec,
-) -> None:
-    """Make the trigger's bindings exactly the file's targets in the commit.
+    wanted: Mapping[_TargetKey, TriggerBindingSpec],
+) -> list[TriggerBindingRead]:
+    """Delete the bindings not in ``wanted`` and return the rest.
 
-    A binding whose target is not in the commit is skipped, and any other
-    binding is deleted, which needs ``trigger:delete`` as on the route. The
-    outcome depends on the commit alone, so the preview can state it.
+    Deleting needs ``trigger:delete``, as on the route.
     """
-    by_target = {
-        (TriggerTargetType(binding.target_type), binding.target_id): binding
-        for binding in current
-    }
-    wanted: set[tuple[TriggerTargetType, uuid.UUID]] = set()
-    for binding in spec.bindings:
-        target = await _local_target(workspace_service, commit, binding)
-        if target is None:
-            continue
-        wanted.add(target)
+    stale = [binding for binding in current if _target_of(binding) not in wanted]
+    if stale:
+        check_scopes(service.role, "trigger:delete")
+    for binding in stale:
+        await service.delete_binding(trigger_id, binding.id, commit=False)
+    return [binding for binding in current if _target_of(binding) in wanted]
+
+
+async def _upsert_bindings(
+    service: TriggersService,
+    trigger_id: uuid.UUID,
+    kept: list[TriggerBindingRead],
+    wanted: Mapping[_TargetKey, TriggerBindingSpec],
+) -> None:
+    """Create each wanted binding, or update the one the trigger has."""
+    existing_by_target = {_target_of(binding): binding for binding in kept}
+    for target, binding in wanted.items():
         target_type, target_id = target
-        existing = by_target.get(target)
+        existing = existing_by_target.get(target)
         if existing is None:
             await service.create_binding(
                 trigger_id,
@@ -473,11 +499,6 @@ async def _reconcile_bindings(
                 TriggerBindingUpdate(status=status, instruction=instruction),
                 commit=False,
             )
-    stale = [binding for key, binding in by_target.items() if key not in wanted]
-    if stale:
-        check_scopes(service.role, "trigger:delete")
-    for binding in stale:
-        await service.delete_binding(trigger_id, binding.id, commit=False)
 
 
 def _binding_target(

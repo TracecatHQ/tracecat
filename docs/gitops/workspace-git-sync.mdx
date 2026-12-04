@@ -252,6 +252,7 @@ bindings:
 - A binding whose workflow or agent preset is not in the commit does not block the pull. A pull from the app applies only changed files, so its preview lists the binding under `To fix after pulling` when the trigger's file changes, and an unchanged trigger file keeps its bindings. The pull API applies every trigger file and lists every skipped binding.
 - A pull binds each trigger only to what the commit imports into the workspace you pull into.
 - Managed resource rollouts do not carry triggers.
+- Triggers that reference a managed table, workflow or agent preset do not sync yet. A push leaves managed resources out, so a pull blocks on a managed table and skips a binding to a managed target.
 
 ### File names and identity
 
