@@ -1,6 +1,5 @@
 "use client"
 
-import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import {
   CaseSensitiveIcon,
   ClockPlusIcon,
@@ -11,7 +10,6 @@ import {
   SquareFunctionIcon,
   WorkflowIcon,
 } from "lucide-react"
-import Link from "next/link"
 import { useState } from "react"
 import type {
   ApiError,
@@ -31,16 +29,11 @@ import {
 } from "@/components/list-sort-select"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
-import {
-  D3FEND_TACTICS,
-  D3fendTechniqueBadges,
-} from "@/components/response-actions/d3fend-techniques"
+import { D3FEND_TACTICS } from "@/components/response-actions/d3fend-techniques"
 import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
-import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
-import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
-import { RowTimestamps } from "@/components/timestamps"
+import { ResponseActionsTable } from "@/components/response-actions/response-actions-table"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,14 +44,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import {
   Empty,
   EmptyDescription,
@@ -66,14 +51,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
-} from "@/components/ui/item"
 import { toast } from "@/components/ui/use-toast"
 import { useDebounce } from "@/hooks/use-debounce"
 import {
@@ -92,8 +69,6 @@ const RESPONSE_ACTION_SORT_OPTIONS: Array<
   { value: "created_at", label: "Created", icon: ClockPlusIcon },
   { value: "updated_at", label: "Updated", icon: PencilLineIcon },
 ]
-
-const badgeClassName = "h-5 px-2 text-[10px] font-normal"
 
 /** The response actions list: the workflows and actions tasks and comment commands may run. */
 export function ResponseActionsDashboard() {
@@ -221,57 +196,44 @@ export function ResponseActionsDashboard() {
           />
         }
       />
-      <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-        {responseActions.length === 0 ? (
-          <div className="flex h-full p-6">
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ListChecksIcon className="size-5 text-muted-foreground/60" />
-                </EmptyMedia>
-                <EmptyTitle>
-                  {hasFilters
-                    ? "No response actions found"
-                    : "No response actions yet"}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {hasFilters
-                    ? "No response actions match your criteria."
-                    : "Add workflows or actions here to run them from case tasks and comment commands."}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </div>
-        ) : (
-          <div className="w-full pb-10">
-            {responseActions.map((responseAction) => (
-              <ResponseActionRow
-                key={responseAction.id}
-                responseAction={responseAction}
-                workspaceId={workspaceId}
-                canManage={canManage}
-                onDelete={setPendingDelete}
-                onEditInputs={setEditingInputs}
-                onEditIcon={setEditingIcon}
-                onEditDetails={setEditingDetails}
-              />
-            ))}
-            {hasNextPage ? (
-              <div className="flex justify-center py-3">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 text-xs"
-                  disabled={isFetchingNextPage}
-                  onClick={() => void fetchNextPage()}
-                >
-                  {isFetchingNextPage ? "Loading..." : "Load more"}
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        )}
-      </div>
+      {responseActions.length === 0 ? (
+        <div className="flex min-h-0 flex-1 p-6">
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ListChecksIcon className="size-5 text-muted-foreground/60" />
+              </EmptyMedia>
+              <EmptyTitle>
+                {hasFilters
+                  ? "No response actions found"
+                  : "No response actions yet"}
+              </EmptyTitle>
+              <EmptyDescription>
+                {hasFilters
+                  ? "No response actions match your criteria."
+                  : "Add workflows or actions here to run them from case tasks and comment commands."}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <ResponseActionsTable
+            responseActions={responseActions}
+            workspaceId={workspaceId}
+            canManage={canManage}
+            sort={sort}
+            onSortChange={setSort}
+            onDelete={setPendingDelete}
+            onEditInputs={setEditingInputs}
+            onEditIcon={setEditingIcon}
+            onEditDetails={setEditingDetails}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => void fetchNextPage()}
+          />
+        </div>
+      )}
 
       {editingIcon ? (
         <ResponseActionIconDialog
@@ -327,133 +289,5 @@ export function ResponseActionsDashboard() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  )
-}
-
-function ResponseActionRow({
-  responseAction,
-  workspaceId,
-  canManage,
-  onDelete,
-  onEditInputs,
-  onEditIcon,
-  onEditDetails,
-}: {
-  responseAction: ResponseActionRead
-  workspaceId: string
-  canManage: boolean
-  onDelete: (responseAction: ResponseActionRead) => void
-  onEditInputs: (responseAction: ResponseActionRead) => void
-  onEditIcon: (responseAction: ResponseActionRead) => void
-  onEditDetails: (responseAction: ResponseActionRead) => void
-}) {
-  const isWorkflow = responseAction.kind === "workflow"
-  const subtitle = isWorkflow
-    ? (responseAction.workflow_alias ?? responseAction.description)
-    : responseAction.action_name
-  const taskCount = responseAction.task_count ?? 0
-  const inUse = taskCount > 0
-
-  return (
-    <Item
-      variant="default"
-      size="sm"
-      className="w-full flex-nowrap rounded-none border-0 border-b border-border/50 px-3 py-1.5 text-left transition-colors hover:bg-muted/50"
-    >
-      <ItemMedia className="translate-y-0 self-center">
-        <ResponseActionIcon
-          responseAction={responseAction}
-          className="size-6 rounded border"
-          iconClassName="size-3.5"
-          fallback={
-            <span className="flex size-6 items-center justify-center rounded border">
-              <WorkflowIcon className="size-3.5 text-muted-foreground" />
-            </span>
-          }
-        />
-      </ItemMedia>
-      <ItemContent className="min-w-0 gap-0">
-        <ItemTitle className="flex w-full min-w-0 items-center gap-2 text-xs">
-          <span className="truncate">{responseAction.title}</span>
-        </ItemTitle>
-        {subtitle ? (
-          <ItemDescription
-            className={
-              isWorkflow && !responseAction.workflow_alias
-                ? "truncate text-[11px]"
-                : "truncate font-mono text-[11px]"
-            }
-          >
-            {subtitle}
-          </ItemDescription>
-        ) : null}
-      </ItemContent>
-      <ItemActions className="ml-auto flex shrink-0 items-center gap-1.5 pl-3">
-        {isWorkflow && responseAction.workflow_published === false ? (
-          <Badge variant="outline" className={badgeClassName}>
-            Not published
-          </Badge>
-        ) : null}
-        {!isWorkflow && responseAction.available === false ? (
-          <Badge variant="outline" className={badgeClassName}>
-            Unavailable
-          </Badge>
-        ) : null}
-        <D3fendTechniqueBadges
-          techniques={responseAction.d3fend_techniques ?? []}
-        />
-        <ResponseActionTypeBadge responseAction={responseAction} />
-        <Badge variant="secondary" className={badgeClassName}>
-          {taskCount} {taskCount === 1 ? "task" : "tasks"}
-        </Badge>
-        <RowTimestamps
-          createdAt={responseAction.created_at}
-          updatedAt={responseAction.updated_at}
-        />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" className="size-8 p-0">
-              <span className="sr-only">Open menu</span>
-              <DotsHorizontalIcon className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {isWorkflow && responseAction.workflow_id ? (
-              <DropdownMenuItem asChild>
-                <Link
-                  href={`/workspaces/${workspaceId}/workflows/${responseAction.workflow_id}`}
-                >
-                  Open workflow
-                </Link>
-              </DropdownMenuItem>
-            ) : null}
-            {canManage ? (
-              <DropdownMenuItem onSelect={() => onEditDetails(responseAction)}>
-                Edit details
-              </DropdownMenuItem>
-            ) : null}
-            {canManage && isWorkflow ? (
-              <DropdownMenuItem onSelect={() => onEditIcon(responseAction)}>
-                Edit icon
-              </DropdownMenuItem>
-            ) : null}
-            {canManage ? (
-              <DropdownMenuItem onSelect={() => onEditInputs(responseAction)}>
-                Edit inputs
-              </DropdownMenuItem>
-            ) : null}
-            {canManage ? (
-              <DropdownMenuItem
-                disabled={inUse}
-                className="text-destructive focus:text-destructive"
-                onSelect={() => onDelete(responseAction)}
-              >
-                {inUse ? "Remove (in use by tasks)" : "Remove"}
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </ItemActions>
-    </Item>
   )
 }

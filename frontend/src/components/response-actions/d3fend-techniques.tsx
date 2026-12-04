@@ -37,13 +37,13 @@ export const D3FEND_TACTICS: D3FENDTactic[] = [
 ]
 
 const MAX_ROW_BADGES = 2
-const badgeClassName = "h-5 px-2 font-mono text-[10px] font-normal"
+const badgeClassName = "h-5 shrink-0 px-2 text-[10px] font-normal"
 
-function techniqueLabel(technique: D3FENDTechniqueRead): string {
+function techniqueTooltip(technique: D3FENDTechniqueRead): string {
   if (!technique.name) {
-    return `${technique.id} (not in this version's catalog)`
+    return `${technique.id} · not in this version's catalog`
   }
-  return `${technique.name} · ${technique.tactic}`
+  return `${technique.id} · ${technique.tactic}`
 }
 
 /** Depth of each technique in the D3FEND tree, for indenting the picker. */
@@ -62,49 +62,82 @@ function techniqueDepths(techniques: D3FENDTechniqueRead[]) {
   return depths
 }
 
-/** Props for {@link D3fendTechniqueBadges}. */
-export interface D3fendTechniqueBadgesProps {
+/** Props for {@link D3fendTechniqueBadges} and {@link D3fendTacticBadges}. */
+export interface D3fendBadgesProps {
   techniques: D3FENDTechniqueRead[]
 }
 
-/** Compact D3FEND technique IDs for a response action row, names on hover. */
-export function D3fendTechniqueBadges({
-  techniques,
-}: D3fendTechniqueBadgesProps) {
-  if (techniques.length === 0) {
+/** Badges for the first few labels, then a `+N` badge listing the rest on hover. */
+function OverflowBadges({
+  items,
+}: {
+  items: { key: string; label: string; tooltip?: string }[]
+}) {
+  if (items.length === 0) {
     return null
   }
-  const shown = techniques.slice(0, MAX_ROW_BADGES)
-  const hidden = techniques.slice(MAX_ROW_BADGES)
+  const shown = items.slice(0, MAX_ROW_BADGES)
+  const hidden = items.slice(MAX_ROW_BADGES)
   return (
-    <>
-      {shown.map((technique) => (
-        <Tooltip key={technique.id}>
+    <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+      {shown.map((item) => (
+        <Tooltip key={item.key}>
           <TooltipTrigger asChild>
             <Badge variant="outline" className={badgeClassName}>
-              {technique.id}
+              <span className="truncate">{item.label}</span>
             </Badge>
           </TooltipTrigger>
-          <TooltipContent>{techniqueLabel(technique)}</TooltipContent>
+          {item.tooltip ? (
+            <TooltipContent>{item.tooltip}</TooltipContent>
+          ) : null}
         </Tooltip>
       ))}
       {hidden.length > 0 ? (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Badge variant="outline" className={badgeClassName}>
+            <Badge
+              variant="outline"
+              className="h-5 shrink-0 px-1.5 text-[10px] font-normal"
+            >
               +{hidden.length}
             </Badge>
           </TooltipTrigger>
           <TooltipContent>
-            {hidden.map((technique) => (
-              <div key={technique.id}>
-                {technique.id}: {techniqueLabel(technique)}
+            {hidden.map((item) => (
+              <div key={item.key}>
+                {item.label}
+                {item.tooltip ? ` (${item.tooltip})` : null}
               </div>
             ))}
           </TooltipContent>
         </Tooltip>
       ) : null}
-    </>
+    </div>
+  )
+}
+
+/** D3FEND technique names, with the ID and tactic on hover. */
+export function D3fendTechniqueBadges({ techniques }: D3fendBadgesProps) {
+  return (
+    <OverflowBadges
+      items={techniques.map((technique) => ({
+        key: technique.id,
+        label: technique.name ?? technique.id,
+        tooltip: techniqueTooltip(technique),
+      }))}
+    />
+  )
+}
+
+/** The distinct D3FEND tactics of a set of techniques, in matrix order. */
+export function D3fendTacticBadges({ techniques }: D3fendBadgesProps) {
+  const tactics = new Set(techniques.map((technique) => technique.tactic))
+  return (
+    <OverflowBadges
+      items={D3FEND_TACTICS.filter((tactic) => tactics.has(tactic)).map(
+        (tactic) => ({ key: tactic, label: tactic })
+      )}
+    />
   )
 }
 
