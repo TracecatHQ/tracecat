@@ -63,6 +63,7 @@ from tracecat.workspace_sync.adapters import (
     TRIGGER_RESOURCE_ADAPTER,
 )
 from tracecat.workspace_sync.adapters.base import SyncMappingService
+from tracecat.workspace_sync.adapters.registry import workspace_spec_from_maps
 from tracecat.workspace_sync.adapters.trigger import with_workflow_source_ids
 from tracecat.workspace_sync.enums import SyncResourceType
 from tracecat.workspace_sync.operations.domain import durable_pull_preview
@@ -81,6 +82,7 @@ from tracecat.workspace_sync.serialization import canonical_json_text
 from tracecat.workspace_sync.service import (
     WorkspaceSyncService,
     _export_read_scopes_for_projection,
+    _pull_scopes_for_spec,
 )
 from tracecat.workspace_sync.types import SyncMappingTarget
 from tracecat.workspace_sync.workflow import serialize_workflow_spec
@@ -1050,6 +1052,15 @@ async def test_a_push_that_deletes_the_trigger_root_needs_table_read(
         projection, ["triggers"]
     )
     assert "table:read" not in _export_read_scopes_for_projection(projection, [])
+
+
+def test_a_pull_of_trigger_files_needs_table_read() -> None:
+    """A preview shows the files' text, which the Triggers tab gates."""
+    trigger = _trigger_spec(table="alerts", bindings=[])
+    spec = workspace_spec_from_maps({"triggers": {trigger.id: trigger}})
+
+    for dry_run in (True, False):
+        assert "table:read" in _pull_scopes_for_spec(spec, dry_run=dry_run)
 
 
 async def test_push_refuses_a_filter_that_no_longer_fits_its_table(

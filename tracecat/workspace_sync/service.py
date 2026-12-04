@@ -3322,6 +3322,8 @@ def _pull_scopes_for_spec(spec: WorkspaceSpec, *, dry_run: bool) -> set[str]:
     for adapter in WORKSPACE_RESOURCE_ADAPTERS:
         if not adapter.specs(spec):
             continue
+        # A preview shows the files' text; an apply reads them too.
+        scopes.update(adapter.root_read_scopes)
         if dry_run:
             if adapter.read_scope:
                 scopes.add(adapter.read_scope)

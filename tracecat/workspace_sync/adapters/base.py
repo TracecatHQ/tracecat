@@ -387,10 +387,12 @@ class ResourceAdapter(ABC):
     read_scope: ClassVar[str | None] = None
     """RBAC scope required to export or dry-run import this resource type."""
     root_read_scopes: ClassVar[frozenset[str]] = frozenset()
-    """Further scopes a push needs to delete this type's root.
+    """Further scopes to read this type's files: a push that deletes its
+    root, and a pull of its files, needs them.
 
     For types whose listing hides rows the caller cannot read, so a push from
-    that listing would delete files it never showed.
+    that listing would delete files it never showed, and a pull preview would
+    show what the caller cannot read in the workspace.
     """
     create_scope: ClassVar[str | None] = None
     """RBAC scope required when applying an import may create this resource type."""
