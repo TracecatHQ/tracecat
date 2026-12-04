@@ -369,21 +369,27 @@ describe("GitSyncView connected", () => {
     ).toBeEnabled()
   })
 
-  it("says why push preview is off when the repository has no commits", () => {
-    renderWithTooltips(
-      <GitSyncView
-        workspace={setup({ branches: [] })}
-        canPush
-        canPull
-        canManageConnection
-      />
-    )
+  it.each([
+    ["the default branch", REPO_URL],
+    ["a pinned branch", `${REPO_URL}@release`],
+  ])(
+    "says why push preview is off when the repository has no commits (%s)",
+    (_label, gitRepoUrl) => {
+      renderWithTooltips(
+        <GitSyncView
+          workspace={setup({ gitRepoUrl, branches: [] })}
+          canPush
+          canPull
+          canManageConnection
+        />
+      )
 
-    expect(
-      screen.getByText(/This repository has no commits yet/)
-    ).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled()
-  })
+      expect(
+        screen.getByText(/This repository has no commits yet/)
+      ).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled()
+    }
+  )
 
   it("pushes and opens a pull request with a View PR toast", async () => {
     const user = userEvent.setup()

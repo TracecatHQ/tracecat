@@ -111,6 +111,10 @@ export function GitSyncPushTab({
   const targetBranch = branch.trim()
   // A new branch does not exist yet, so compare against the base branch.
   const compareRef = isCreatingBranch ? baseBranch : targetBranch || undefined
+  // An empty repository has no branch to compare against, even when the
+  // connection pins one, so preview stays off.
+  const repoIsEmpty =
+    !branchesIsLoading && !branchesError && repoBranches?.length === 0
   // The managed resources source pushes its package. Its include file is read
   // from the same ref the push compares against.
   const {
@@ -120,7 +124,7 @@ export function GitSyncPushTab({
     workspacePackageError,
   } = useWorkspacePackage(workspaceId, {
     ref: compareRef,
-    enabled: Boolean(compareRef),
+    enabled: Boolean(compareRef) && !repoIsEmpty,
   })
   const sourcePackage = isSource ? workspacePackage : undefined
   const {
@@ -170,9 +174,6 @@ export function GitSyncPushTab({
   // Pushes to the repository default are blocked by name, so stay off until
   // the branch list says which branch that is.
   const defaultKnown = repoBranches?.some((candidate) => candidate.is_default)
-  // An empty repository has no branch to compare against, so preview stays off.
-  const repoIsEmpty =
-    !branchesIsLoading && !branchesError && repoBranches?.length === 0
   const pushDisabled =
     !previewOperationId ||
     !previewRequested ||
@@ -202,14 +203,10 @@ export function GitSyncPushTab({
     message,
     packageIncludeKey,
   ])
+  const previewDisabled =
+    !compareRef || repoIsEmpty || workspacePackageIsFetching
   function handlePreview() {
-    if (
-      !compareRef ||
-      workspacePackageIsFetching ||
-      targetBranch === "" ||
-      message.trim() === ""
-    )
-      return
+    if (previewDisabled || targetBranch === "" || message.trim() === "") return
     setPreviewRequested(true)
     refetchPreview()
   }
@@ -354,7 +351,7 @@ export function GitSyncPushTab({
                 : `Preview to skim what this push includes, compared with ${compareRef ?? "the branch"}.`
             }
             isLoading={previewIsLoading}
-            disabled={!compareRef || workspacePackageIsFetching}
+            disabled={previewDisabled}
             onPreview={() => void handlePreview()}
           />
         )}
@@ -386,7 +383,7 @@ export function GitSyncPushTab({
           <GitSyncPreviewButton
             hasPreview
             isLoading={previewIsLoading}
-            disabled={!compareRef || workspacePackageIsFetching}
+            disabled={previewDisabled}
             onPreview={() => void handlePreview()}
           />
         )}
