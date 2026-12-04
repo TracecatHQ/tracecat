@@ -779,7 +779,7 @@ async def test_managed_source_this_deployment_cant_provision_is_skipped(
     ]
     assert [s.kind for s in await _sources(session, svc_role)] == ["aws_sns"]
     (trigger,) = await _triggers(session, svc_role)
-    assert trigger.id != uuid.UUID(on_managed.id)
+    assert trigger.name == on_byo.name
 
 
 # ----- References -----

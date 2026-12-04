@@ -177,8 +177,8 @@ fits, in which case it matches no rows. Forms are not triggers and `list_trigger
 them; `list_forms` does. Workspace Git sync carries `table` and `object_storage`
 triggers and their bindings as `triggers/*.yml`, and event sources as
 `event_sources/*.yml` (never their endpoint URL or token); the MCP server has no
-Git sync tools, so push and pull them from the Git sync page, and manage them
-here with the trigger and event source tools. `list_triggers` also filters by `status` and by
+Git sync tools, so push and pull them from the Git sync page (its docs list the
+scopes a push and a pull need), and manage them here with the trigger and event source tools. `list_triggers` also filters by `status` and by
 `search` (part of the name, any case), sorts by `order_by` (`created_at`,
 the default, newest first; `name`, any case; `kind`; `status`) in direction
 `sort` (`asc`/`desc`; default `desc` for `created_at` and `asc` otherwise;
