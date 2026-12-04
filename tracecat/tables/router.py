@@ -15,6 +15,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
 from tracecat import config
@@ -213,6 +214,39 @@ async def get_table(
             _build_column_read(column, index_columns=index_columns)
             for column in table.columns
         ],
+    )
+
+
+@router.get(
+    "/{table_id}/csv",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/csv": {}}, "description": "Table rows as CSV"}},
+)
+@require_scope("table:read")
+async def get_table_csv(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    table_id: TableID,
+) -> StreamingResponse:
+    """Download all rows of a table as a CSV file.
+
+    Rows are ordered oldest first. System columns (`id`, `created_at`,
+    `updated_at`) are omitted so the file can be imported back with
+    `POST /tables/import` or `POST /tables/{table_id}/import`.
+    """
+    service = TablesService(session, role=role)
+    try:
+        table = await service.get_table(table_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        ) from e
+
+    return StreamingResponse(
+        service.iter_rows_csv(table),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{table.name}.csv"'},
     )
 
 

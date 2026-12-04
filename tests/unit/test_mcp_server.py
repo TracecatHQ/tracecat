@@ -7415,7 +7415,9 @@ def test_destructive_case_tools_removed():
 @pytest.mark.anyio
 async def test_export_csv_remote_returns_download_metadata(monkeypatch):
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace(workspace_id=uuid.uuid4())
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"table:read"})
+        )
 
     table_id = uuid.uuid4()
     uploaded: dict[str, Any] = {}
@@ -7434,13 +7436,10 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}],
-                has_more=False,
-                next_cursor=None,
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     async def _upload_file(
         content: bytes, key: str, bucket: str, content_type: str | None = None
@@ -7493,6 +7492,23 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_export_csv_requires_table_read_scope(monkeypatch):
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"case:read"})
+        )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match="Missing required scope: .*table:read"):
+        await _tool(mcp_server.export_csv)(
+            workspace_id=str(uuid.uuid4()),
+            table_id=str(uuid.uuid4()),
+            ctx=_fake_ctx(session_id="csv-session"),
+        )
+
+
+@pytest.mark.anyio
 @pytest.mark.usefixtures("resolved_workspace")
 async def test_export_csv_rejects_stdio_transport(monkeypatch):
     table_id = uuid.uuid4()
@@ -7511,11 +7527,10 @@ async def test_export_csv_rejects_stdio_transport(monkeypatch):
         async def get_table(self, _table_id):
             return fake_table
 
-        async def search_rows(self, _table, *, limit=1000, cursor=None):
-            _ = limit, cursor
-            return SimpleNamespace(
-                items=[{"city": "NYC"}], has_more=False, next_cursor=None
-            )
+        async def iter_rows_csv(self, _table, *, include_header=True):
+            if include_header:
+                yield "city\r\n"
+            yield "NYC\r\n"
 
     monkeypatch.setattr(
         TablesService,

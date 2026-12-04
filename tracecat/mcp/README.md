@@ -476,6 +476,7 @@ Notes:
 - `validate_template_action` validates a staged uploaded file via `artifact_id` for remote `/mcp` clients.
 - `prepare_template_file_upload` is required for remote template validation.
 - `export_csv` no longer returns inline CSV text. It returns a short-lived `download_url` for remote `/mcp` clients.
+- `export_csv` writes the same CSV as `GET /tables/{table_id}/csv`: system columns are omitted, JSON and multi-select cells are JSON-encoded, and booleans are `true`/`false`, so the file can be re-imported unchanged.
 
 ### Skill file transfer notes
 

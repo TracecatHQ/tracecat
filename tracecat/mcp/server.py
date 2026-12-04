@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import csv
 import hashlib
 import json
 import logging
@@ -25,7 +24,6 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from io import StringIO
 from pathlib import PurePosixPath
 from typing import (
     Annotated,
@@ -11676,36 +11674,22 @@ async def export_csv(
     Returns file metadata and a staged download URL.
     """
 
-    SYSTEM_COLUMNS = {"id", "created_at", "updated_at"}
-
     try:
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _require_remote_mcp_context(ctx, tool_name="export_csv")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
-            columns = [c.name for c in table.columns if c.name not in SYSTEM_COLUMNS]
             relative_path = _build_table_csv_file_name(table.name, table.id)
-
-            output = StringIO()
-            writer = csv.DictWriter(output, fieldnames=columns, extrasaction="ignore")
-            if include_header and columns:
-                writer.writeheader()
-
-            cursor: str | None = None
-            while True:
-                page = await svc.search_rows(
-                    table,
-                    limit=config.TRACECAT__LIMIT_CURSOR_MAX,
-                    cursor=cursor,
-                )
-                for row in page.items:
-                    writer.writerow(row)
-                if not page.has_more or page.next_cursor is None:
-                    break
-                cursor = page.next_cursor
-
-            csv_text = output.getvalue()
+            csv_text = "".join(
+                [
+                    chunk
+                    async for chunk in svc.iter_rows_csv(
+                        table, include_header=include_header
+                    )
+                ]
+            )
             result_payload = _build_csv_export_payload(
                 table=table,
                 relative_path=relative_path,
@@ -11739,6 +11723,9 @@ async def export_csv(
         return result_payload
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:
