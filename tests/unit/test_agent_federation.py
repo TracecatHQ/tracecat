@@ -169,7 +169,7 @@ async def test_openai_exchange_posts_rfc8693_request(
 ) -> None:
     resolved = await exchange_module.exchange_openai(_OPENAI_SETTINGS, "jwt")
 
-    assert resolved == {"OPENAI_API_KEY": "exchanged"}
+    assert resolved == "exchanged"
     [request] = token_endpoint.requests
     assert str(request.url) == exchange_module.OPENAI_TOKEN_URL
     assert token_endpoint.payload == {
@@ -199,7 +199,7 @@ async def test_anthropic_exchange_posts_jwt_bearer_request(
     )
     resolved = await exchange_module.exchange_anthropic(settings, "jwt")
 
-    assert resolved["ANTHROPIC_API_KEY"] == "exchanged"
+    assert resolved == "exchanged"
     [request] = token_endpoint.requests
     assert str(request.url) == exchange_module.ANTHROPIC_TOKEN_URL
     payload = token_endpoint.payload
@@ -840,6 +840,9 @@ async def test_gateway_client_maps_failures(
 
 def test_every_federated_provider_has_an_exchange() -> None:
     assert set(exchange_module._AUDIENCES) == set(credentials_module._FEDERATION_FIELDS)
+    assert set(exchange_module._TOKEN_FIELDS) == set(
+        credentials_module._FEDERATION_FIELDS
+    )
 
 
 @pytest.mark.anyio

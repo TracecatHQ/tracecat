@@ -30,9 +30,9 @@ _AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _EXCHANGE_TIMEOUT_SECONDS = 10.0
 
 
-async def exchange_openai(settings: OpenAIFederation, assertion: str) -> dict[str, str]:
+async def exchange_openai(settings: OpenAIFederation, assertion: str) -> str:
     """Exchange an assertion for an OpenAI access token (RFC 8693)."""
-    token = await _post_exchange(
+    return await _post_exchange(
         provider="OpenAI",
         url=OPENAI_TOKEN_URL,
         payload={
@@ -43,12 +43,9 @@ async def exchange_openai(settings: OpenAIFederation, assertion: str) -> dict[st
             "service_account_id": settings.service_account_id,
         },
     )
-    return {"OPENAI_API_KEY": token}
 
 
-async def exchange_anthropic(
-    settings: AnthropicFederation, assertion: str
-) -> dict[str, str]:
+async def exchange_anthropic(settings: AnthropicFederation, assertion: str) -> str:
     """Exchange an assertion for an Anthropic access token (RFC 7523)."""
     payload = {
         "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -59,13 +56,12 @@ async def exchange_anthropic(
     }
     if settings.workspace_id:
         payload["workspace_id"] = settings.workspace_id
-    token = await _post_exchange(
+    return await _post_exchange(
         provider="Anthropic", url=ANTHROPIC_TOKEN_URL, payload=payload
     )
-    return {"ANTHROPIC_API_KEY": token}
 
 
-async def exchange_azure(settings: AzureFederation, assertion: str) -> dict[str, str]:
+async def exchange_azure(settings: AzureFederation, assertion: str) -> str:
     """Exchange an assertion for an Entra token via a federated app credential."""
     try:
         async with (
@@ -89,7 +85,7 @@ async def exchange_azure(settings: AzureFederation, assertion: str) -> dict[str,
             retryable=isinstance(exc, ServiceRequestError)
             or (status is not None and (status == 429 or status >= 500)),
         ) from exc
-    return {"AZURE_AD_TOKEN": token.token}
+    return token.token
 
 
 _AUDIENCES: dict[str, str] = {
@@ -97,6 +93,15 @@ _AUDIENCES: dict[str, str] = {
     "anthropic": ANTHROPIC_AUDIENCE,
     "azure_openai": AZURE_AUDIENCE,
     "azure_ai": AZURE_AUDIENCE,
+}
+
+
+# The credential key LiteLLM reads the exchanged token from.
+_TOKEN_FIELDS: dict[str, str] = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "azure_openai": "AZURE_AD_TOKEN",
+    "azure_ai": "AZURE_AD_TOKEN",
 }
 
 
@@ -126,11 +131,12 @@ async def resolve_federated_credentials(
     )
     match settings:
         case OpenAIFederation():
-            return await exchange_openai(settings, assertion)
+            token = await exchange_openai(settings, assertion)
         case AnthropicFederation():
-            return await exchange_anthropic(settings, assertion)
+            token = await exchange_anthropic(settings, assertion)
         case AzureFederation():
-            return await exchange_azure(settings, assertion)
+            token = await exchange_azure(settings, assertion)
+    return {_TOKEN_FIELDS[provider]: token}
 
 
 async def _post_exchange(*, provider: str, url: str, payload: dict[str, str]) -> str:
