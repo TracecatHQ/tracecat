@@ -26,7 +26,7 @@ def _techniques(
 ) -> list[dict[str, Any]]:
     """Flatten a matrix node's technique tree in display order."""
     items: list[dict[str, Any]] = []
-    technique_id = node.get("d3f:defend-id")
+    technique_id = node.get("d3f:d3fend-id")
     if technique_id:
         iri = node["@id"]
         items.append(
