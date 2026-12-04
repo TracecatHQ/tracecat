@@ -248,6 +248,7 @@ bindings:
 - A pull imports triggers after workflows, through the same checks as the Triggers tab: it needs `trigger:read`, `trigger:create`, `trigger:update` and `table:read`, `workflow:execute` or `agent:execute` for each target it binds, turns online, or gives a new instruction, and `trigger:delete` to remove a binding the file no longer lists.
 - A trigger's table must be in the same commit, and a binding's workflow or agent preset must be too, or the binding is skipped. A push of triggers also exports the tables, workflows, and agent presets they reference.
 - The preview fails when a trigger's table is not in the commit.
+- The preview fails when a trigger file has a field Tracecat does not recognize, or a `kind` other than `table`.
 - A pull makes a trigger's bindings exactly the targets its file names that are in the commit. It removes any other binding, including one to a target the file names but the commit does not carry. The preview shows removed binding lines in the file diff.
 - A binding whose workflow or agent preset is not in the commit does not block the pull. A pull from the app applies only changed files, so its preview lists the binding under `To fix after pulling` when the trigger's file changes, and an unchanged trigger file keeps its bindings. The pull API applies every trigger file and lists every skipped binding.
 - A pull binds each trigger only to what the commit imports into the workspace you pull into.

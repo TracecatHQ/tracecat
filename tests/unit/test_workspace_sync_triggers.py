@@ -39,7 +39,7 @@ from tracecat.managed_resources.rollout import (
 from tracecat.query.filters import Condition, FilterOp
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.service import BaseOrgService
-from tracecat.sync import PullResult
+from tracecat.sync import PullResult, validation_summary
 from tracecat.tiers.enums import Entitlement
 from tracecat.triggers.enums import (
     TableTriggerOperation,
@@ -310,6 +310,18 @@ def test_spec_strips_names_and_instructions_as_the_service_does() -> None:
         TriggerBindingSpec(agent="triage", instruction="  ")
     spec = _trigger_spec(table="alerts", bindings=[], name="  New alerts ")
     assert spec.name == "New alerts"
+
+
+def test_unsupported_kind_reads_as_plain_text_in_the_preview() -> None:
+    """The preview names the kind, not the TriggerKind enum repr."""
+    data = _trigger_spec(table="alerts", bindings=[]).model_dump(mode="json")
+    assert TriggerResourceSpec.model_validate(data).kind == TriggerKind.TABLE
+
+    with pytest.raises(ValidationError) as exc_info:
+        TriggerResourceSpec.model_validate({**data, "kind": "s3"})
+    assert validation_summary(exc_info.value) == (
+        "kind: Trigger kind 's3' isn't supported in Git sync. Supported kinds: table."
+    )
 
 
 def test_bindings_are_ordered_by_their_git_identity() -> None:
