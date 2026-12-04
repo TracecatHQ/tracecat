@@ -134,13 +134,16 @@ ECR pull permissions for the repository.
 ECS in your account, including AWS GovCloud, cannot pull from Tracecat's private
 ECR registry, which lives in another account and partition. The module can copy
 the mist images into your account instead. Tracecat provides the registry host
-and a read-only access key. Store the key in Secrets Manager, in the
-deployment's region:
+and a read-only access key. Write the key to a file as
+`{"aws_access_key_id":"...","aws_secret_access_key":"..."}`, store it in Secrets
+Manager in the deployment's region, then delete the file. Reading it from a file
+keeps the key out of shell history and process arguments:
 
 ```bash
 aws secretsmanager create-secret \
   --name tracecat/mist-source-credentials \
-  --secret-string '{"aws_access_key_id":"AKIAEXAMPLE","aws_secret_access_key":"example-secret-key"}'
+  --secret-string file://mist-source-credentials.json
+rm mist-source-credentials.json
 ```
 
 Then set `mist`:
