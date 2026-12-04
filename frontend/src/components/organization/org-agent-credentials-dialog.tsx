@@ -161,7 +161,14 @@ function WorkloadIdentityTrustPanel({
           className="shrink-0"
           onClick={() =>
             copyToClipboard({
-              value: JSON.stringify(workloadIdentitySetup.jwks_keys, null, 2),
+              value: JSON.stringify(
+                // Anthropic takes the bare keys array; other providers take a JWKS document.
+                provider === "anthropic"
+                  ? workloadIdentitySetup.jwks_keys
+                  : { keys: workloadIdentitySetup.jwks_keys },
+                null,
+                2
+              ),
               message: "Copied JWKS",
             })
           }
