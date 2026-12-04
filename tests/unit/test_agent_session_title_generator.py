@@ -1,5 +1,6 @@
 """Tests for first-prompt session title generation."""
 
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -8,7 +9,7 @@ import pytest
 from tracecat.agent.llm import (
     LLMCompletionError,
     _call_litellm,
-    _extract_chat_completion_content,
+    _read_chat_completion,
 )
 from tracecat.agent.session.title_generator import (
     TITLE_GEN_MAX_TOKENS,
@@ -48,6 +49,7 @@ async def test_generate_session_title_returns_sanitized_output() -> None:
             user_prompt="The worker API keeps failing",
             session=AsyncMock(),
             role=AsyncMock(),
+            agent_session_id=uuid.uuid4(),
         )
 
     assert title == "Investigate API errors in worker"
@@ -68,6 +70,7 @@ async def test_generate_session_title_raises_on_llm_error() -> None:
                 user_prompt="Find root cause",
                 session=AsyncMock(),
                 role=AsyncMock(),
+                agent_session_id=uuid.uuid4(),
             )
 
 
@@ -80,6 +83,7 @@ async def test_generate_session_title_skips_empty_prompt() -> None:
                 user_prompt="   ",
                 session=AsyncMock(),
                 role=AsyncMock(),
+                agent_session_id=uuid.uuid4(),
             )
             is None
         )
@@ -97,6 +101,7 @@ async def test_generate_session_title_returns_none_for_empty_sanitized_output() 
                 user_prompt="Find root cause",
                 session=AsyncMock(),
                 role=AsyncMock(),
+                agent_session_id=uuid.uuid4(),
             )
             is None
         )
@@ -188,9 +193,7 @@ def test_extract_chat_completion_content_handles_reasoning_model_responses() -> 
             ]
         },
     )
-    assert (
-        _extract_chat_completion_content(with_content) == "Triage high severity alert"
-    )
+    assert _read_chat_completion(with_content)[0] == "Triage high severity alert"
 
     empty_content = httpx.Response(
         200,
@@ -207,7 +210,7 @@ def test_extract_chat_completion_content_handles_reasoning_model_responses() -> 
             ]
         },
     )
-    assert _extract_chat_completion_content(empty_content) == ""
+    assert _read_chat_completion(empty_content)[0] == ""
 
     null_content = httpx.Response(
         200,
@@ -224,7 +227,7 @@ def test_extract_chat_completion_content_handles_reasoning_model_responses() -> 
             ]
         },
     )
-    assert _extract_chat_completion_content(null_content) == ""
+    assert _read_chat_completion(null_content)[0] == ""
 
 
 def test_extract_chat_completion_content_rejects_non_text_or_malformed() -> None:
@@ -233,11 +236,11 @@ def test_extract_chat_completion_content_rejects_non_text_or_malformed() -> None
         json={"choices": [{"message": {"role": "assistant", "content": 123}}]},
     )
     with pytest.raises(LLMCompletionError, match="not text"):
-        _extract_chat_completion_content(non_text)
+        _read_chat_completion(non_text)[0]
 
     malformed = httpx.Response(200, json={"choices": []})
     with pytest.raises(LLMCompletionError, match="malformed"):
-        _extract_chat_completion_content(malformed)
+        _read_chat_completion(malformed)[0]
 
 
 @pytest.mark.anyio

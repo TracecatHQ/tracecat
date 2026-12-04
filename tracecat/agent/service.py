@@ -6,7 +6,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard
+from typing import TYPE_CHECKING, TypeGuard
 
 import orjson
 import sqlalchemy as sa
@@ -33,6 +33,7 @@ from tracecat.agent.bedrock import (
 )
 from tracecat.agent.catalog.schemas import AgentCatalogRead
 from tracecat.agent.catalog.service import AgentCatalogService
+from tracecat.agent.catalog.types import CLOUD_PROVIDER_TARGET_KEYS, CloudProviderSlug
 from tracecat.agent.config import (
     MODEL_CONFIGS,
     PROVIDER_CREDENTIAL_CONFIGS,
@@ -112,24 +113,6 @@ _GOOGLE_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _AZURE_COGNITIVE_SCOPE = "https://cognitiveservices.azure.com/.default"
 _DEFAULT_MODEL_SETTING_KEY = "agent_default_model"
 _DEFAULT_MODEL_CATALOG_ID_SETTING_KEY = "agent_default_model_catalog_id"
-CloudProviderSlug = Literal["bedrock", "azure_openai", "azure_ai", "vertex_ai"]
-
-
-class CloudTargetKey(NamedTuple):
-    metadata_key: str
-    credential_key: str
-
-
-_CLOUD_PROVIDER_TARGET_KEYS: dict[CloudProviderSlug, tuple[CloudTargetKey, ...]] = {
-    "bedrock": (
-        CloudTargetKey("inference_profile_id", "AWS_INFERENCE_PROFILE_ID"),
-        CloudTargetKey("model_id", "AWS_MODEL_ID"),
-        CloudTargetKey("use_converse", "AWS_BEDROCK_USE_CONVERSE"),
-    ),
-    "azure_openai": (CloudTargetKey("deployment_name", "AZURE_DEPLOYMENT_NAME"),),
-    "azure_ai": (CloudTargetKey("azure_ai_model_name", "AZURE_AI_MODEL_NAME"),),
-    "vertex_ai": (CloudTargetKey("vertex_model", "VERTEX_AI_MODEL"),),
-}
 _LEGACY_CUSTOM_PROVIDER_CONFIG_KEYS = frozenset(
     {
         "CUSTOM_MODEL_PROVIDER_API_KEY",
@@ -147,7 +130,7 @@ _LEGACY_CUSTOM_PROVIDER_PLACEHOLDER_MODEL_NAME = "custom"
 
 
 def _is_cloud_provider(slug: str) -> TypeGuard[CloudProviderSlug]:
-    return slug in _CLOUD_PROVIDER_TARGET_KEYS
+    return slug in CLOUD_PROVIDER_TARGET_KEYS
 
 
 def _is_legacy_custom_provider_config(payload: Mapping[object, object]) -> bool:
@@ -732,7 +715,7 @@ class AgentManagementService(BaseOrgService):
         """Project cloud catalog target metadata into runtime credential keys."""
         if not _is_cloud_provider(row.model_provider):
             return {}
-        target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
+        target_keys = CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
         metadata = row.model_metadata if isinstance(row.model_metadata, dict) else {}
         credentials: dict[str, str] = {}
         for spec in target_keys:
@@ -750,7 +733,7 @@ class AgentManagementService(BaseOrgService):
         """Decrypt migrated catalog config for cloud target keys only."""
         if not _is_cloud_provider(row.model_provider) or row.encrypted_config is None:
             return {}
-        target_keys = _CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
+        target_keys = CLOUD_PROVIDER_TARGET_KEYS[row.model_provider]
         allowed_keys = {spec.credential_key for spec in target_keys}
         try:
             decrypted = decrypt_keyvalues(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -35,6 +36,7 @@ from sqlalchemy import (
     Interval,
     LargeBinary,
     MetaData,
+    Numeric,
     PrimaryKeyConstraint,
     Select,
     String,
@@ -4715,6 +4717,11 @@ class AgentCatalog(Base, TimestampMixin):
     model_provider: Mapped[str] = mapped_column(String(120), nullable=False)
     model_name: Mapped[str] = mapped_column(String(500), nullable=False)
     model_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    customer_rates: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Negotiated USD per-token rates; discovery and refreshes never write it",
+    )
     encrypted_config: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_refreshed_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
@@ -4980,6 +4987,38 @@ class AgentSession(WorkspaceModel):
         String(255),
         nullable=True,
         doc="Native source identity captured at fork creation",
+    )
+    # Running LLM usage totals; incremented in SQL by the gateway, the proxy,
+    # and the llm.py passthrough completion.
+    input_tokens: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        default=0,
+        server_default="0",
+        doc="Input tokens billed at the input rate, excluding cache reads and writes",
+    )
+    output_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    cache_read_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    cache_write_tokens: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(20, 10),
+        nullable=False,
+        default=Decimal(0),
+        server_default="0",
+        doc="Cost of priced LLM calls; a lower bound when unpriced_call_count > 0",
+    )
+    unpriced_call_count: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        default=0,
+        server_default="0",
+        doc="LLM calls with no provider-reported cost and no catalog rate",
     )
 
     # Relationships

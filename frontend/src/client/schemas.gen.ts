@@ -1436,6 +1436,124 @@ export const $AgentCancelControl = {
   description: "Cancel the running turn.",
 } as const
 
+export const $AgentCatalogAdminListResponse = {
+  properties: {
+    items: {
+      items: {
+        $ref: "#/components/schemas/AgentCatalogAdminRead",
+      },
+      type: "array",
+      title: "Items",
+    },
+    next_cursor: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Next Cursor",
+    },
+  },
+  type: "object",
+  required: ["items"],
+  title: "AgentCatalogAdminListResponse",
+  description:
+    "Org-settings catalog entries, with negotiated rates, and pagination.",
+} as const
+
+export const $AgentCatalogAdminRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    custom_provider_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Custom Provider Id",
+    },
+    organization_id: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Organization Id",
+    },
+    model_provider: {
+      type: "string",
+      title: "Model Provider",
+    },
+    model_name: {
+      type: "string",
+      title: "Model Name",
+    },
+    model_metadata: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Model Metadata",
+    },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
+    lifecycle: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ModelLifecycleRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description:
+        "Deprecation of a platform model; ``None`` while it is current.",
+      readOnly: true,
+    },
+  },
+  type: "object",
+  required: [
+    "id",
+    "custom_provider_id",
+    "organization_id",
+    "model_provider",
+    "model_name",
+    "model_metadata",
+    "lifecycle",
+  ],
+  title: "AgentCatalogAdminRead",
+  description:
+    "Catalog entry with the negotiated rates only org admins may read.",
+} as const
+
 export const $AgentCatalogListResponse = {
   properties: {
     items: {
@@ -1540,6 +1658,54 @@ export const $AgentCatalogRead = {
   ],
   title: "AgentCatalogRead",
   description: "Single catalog model entry.",
+} as const
+
+export const $AgentCatalogTokenRates = {
+  properties: {
+    input_cost_per_token: {
+      type: "number",
+      maximum: 1,
+      minimum: 0,
+      title: "Input Cost Per Token",
+    },
+    output_cost_per_token: {
+      type: "number",
+      maximum: 1,
+      minimum: 0,
+      title: "Output Cost Per Token",
+    },
+    cache_read_input_token_cost: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cache Read Input Token Cost",
+    },
+    cache_creation_input_token_cost: {
+      anyOf: [
+        {
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cache Creation Input Token Cost",
+    },
+  },
+  additionalProperties: false,
+  type: "object",
+  required: ["input_cost_per_token", "output_cost_per_token"],
+  title: "AgentCatalogTokenRates",
+  description: "USD per-token rates.",
 } as const
 
 export const $AgentChannelBotCreate = {
@@ -8794,6 +8960,17 @@ export const $AzureAICatalogCreate = {
       ],
       title: "Display Name",
     },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
+    },
     model_provider: {
       type: "string",
       const: "azure_ai",
@@ -8830,6 +9007,17 @@ export const $AzureAICatalogUpdate = {
         },
       ],
       title: "Display Name",
+    },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
     },
     model_provider: {
       type: "string",
@@ -8976,6 +9164,17 @@ export const $AzureOpenAICatalogCreate = {
       ],
       title: "Display Name",
     },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
+    },
     model_provider: {
       type: "string",
       const: "azure_openai",
@@ -9012,6 +9211,17 @@ export const $AzureOpenAICatalogUpdate = {
         },
       ],
       title: "Display Name",
+    },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
     },
     model_provider: {
       type: "string",
@@ -9067,6 +9277,17 @@ export const $BedrockCatalogCreate = {
         },
       ],
       title: "Display Name",
+    },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
     },
     model_provider: {
       type: "string",
@@ -9129,6 +9350,17 @@ export const $BedrockCatalogUpdate = {
         },
       ],
       title: "Display Name",
+    },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
     },
     model_provider: {
       type: "string",
@@ -50417,6 +50649,17 @@ export const $VertexAICatalogCreate = {
       ],
       title: "Display Name",
     },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
+    },
     model_provider: {
       type: "string",
       const: "vertex_ai",
@@ -50453,6 +50696,17 @@ export const $VertexAICatalogUpdate = {
         },
       ],
       title: "Display Name",
+    },
+    customer_rates: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/AgentCatalogTokenRates",
+        },
+        {
+          type: "null",
+        },
+      ],
+      description: "Rates to store; on update, null clears them.",
     },
     model_provider: {
       type: "string",
