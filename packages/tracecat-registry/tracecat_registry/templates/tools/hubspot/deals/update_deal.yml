@@ -1,0 +1,41 @@
+type: action
+definition:
+  title: Update deal
+  description: Perform a partial update of an Object identified by `{dealId}`or optionally a unique property value as specified by the `idProperty` query param. `{dealId}` refers to the internal object ID by default, and the `idProperty` query param refers to a property whose values are unique for the object. Provided property values will be overwritten. Read-only and non-existent properties will result in an error. Properties values can be cleared by passing an empty string. Requires the crm.objects.deals.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/deals/update-deal
+  namespace: tools.hubspot
+  name: update_deal
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    dealId:
+      type: str
+      description: ''
+    idProperty:
+      type: str | None
+      description: The name of a property whose values are unique for this object type
+      default: null
+    properties:
+      type: dict[str, Any]
+      description: Key value pairs representing the properties of the object. Map of HubSpot property internal names to values.
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/0-3/${{ FN.url_encode(inputs.dealId) }}
+      method: PATCH
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        idProperty: ${{ inputs.idProperty }}
+      payload:
+        properties: ${{ inputs.properties }}
+  returns: ${{ steps.request.result }}

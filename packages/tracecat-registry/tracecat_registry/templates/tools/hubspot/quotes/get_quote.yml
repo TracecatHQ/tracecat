@@ -1,0 +1,56 @@
+type: action
+definition:
+  title: Get quote
+  description: Read an Object identified by `{quoteId}`. `{quoteId}` refers to the internal object ID by default, or optionally any unique property value as specified by the `idProperty` query param. Control what is returned via the `properties` query param. Requires the crm.objects.quotes.read scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/quotes/get-quote
+  namespace: tools.hubspot
+  name: get_quote
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    quoteId:
+      type: str
+      description: ''
+    archived:
+      type: bool | None
+      description: Whether to return only results that have been archived.
+      default: null
+    associations:
+      type: list[str] | None
+      description: A comma separated list of object types to retrieve associated IDs for. If any of the specified associations do not exist, they will be ignored.
+      default: null
+    idProperty:
+      type: str | None
+      description: The name of a property whose values are unique for this object type
+      default: null
+    properties:
+      type: list[str] | None
+      description: A comma separated list of the properties to be returned in the response. If any of the specified properties are not present on the requested object(s), they will be ignored.
+      default: null
+    propertiesWithHistory:
+      type: list[str] | None
+      description: A comma separated list of the properties to be returned along with their history of previous values. If any of the specified properties are not present on the requested object(s), they will be ignored.
+      default: null
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/quotes/${{ FN.url_encode(inputs.quoteId) }}
+      method: GET
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+      params:
+        archived: ${{ inputs.archived }}
+        associations: ${{ inputs.associations }}
+        idProperty: ${{ inputs.idProperty }}
+        properties: ${{ inputs.properties }}
+        propertiesWithHistory: ${{ inputs.propertiesWithHistory }}
+  returns: ${{ steps.request.result }}

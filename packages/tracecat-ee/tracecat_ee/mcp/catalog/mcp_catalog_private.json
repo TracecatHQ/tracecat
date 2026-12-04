@@ -1561,6 +1561,34 @@
       }
     },
     {
+      "slug": "hubspot-mcp",
+      "docs": "https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server",
+      "connection_spec": {
+        "server_type": "http",
+        "auth_type": "OAUTH2",
+        "server_uri": "https://mcp.hubspot.com",
+        "scopes": [],
+        "credentials": [
+          {
+            "key": "client_id",
+            "label": "HubSpot MCP connector client ID",
+            "description": "Client ID of an MCP connector created in HubSpot under Development > MCP Connectors, with <your Tracecat URL>/integrations/callback as a redirect URL. HubSpot grants permissions dynamically based on the authorizing user and the server's tools.",
+            "required": true,
+            "secret": false,
+            "target": "oauth_client"
+          },
+          {
+            "key": "client_secret",
+            "label": "HubSpot MCP connector client secret",
+            "description": "Client secret paired with the MCP connector client ID.",
+            "required": true,
+            "secret": true,
+            "target": "oauth_client"
+          }
+        ]
+      }
+    },
+    {
       "slug": "linear-mcp",
       "docs": "https://linear.app/docs/mcp",
       "provider_id": "linear_mcp",

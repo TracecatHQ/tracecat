@@ -1,0 +1,30 @@
+type: action
+definition:
+  title: Delete company
+  description: Delete a company by ID. Deleted companies can be restored within 90 days of deletion. Deleted records are moved to the recycling bin and can be restored within 90 days. Requires the crm.objects.companies.write scope.
+  display_group: HubSpot
+  doc_url: https://developers.hubspot.com/docs/api-reference/latest/crm/objects/companies/delete-company
+  namespace: tools.hubspot
+  name: delete_company
+  secrets:
+  - type: oauth
+    provider_id: hubspot
+    grant_type: authorization_code
+    optional: true
+  - name: hubspot
+    keys:
+    - HUBSPOT_ACCESS_TOKEN
+    optional: true
+  expects:
+    companyId:
+      type: str
+      description: ''
+  steps:
+  - ref: request
+    action: core.http_request
+    args:
+      url: https://api.hubapi.com/crm/objects/2026-09/companies/${{ FN.url_encode(inputs.companyId) }}
+      method: DELETE
+      headers:
+        Authorization: Bearer ${{ SECRETS.hubspot_oauth.HUBSPOT_USER_TOKEN || SECRETS.hubspot.HUBSPOT_ACCESS_TOKEN }}
+  returns: ${{ steps.request.result }}
