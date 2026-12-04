@@ -17,7 +17,7 @@ Case tasks and `/` commands in comments list response actions only, so analysts 
 ![New response action dialog](/img/cases/response-actions-new.png)
 
 Search by title, filter by type, and sort the list from the controls above it.
-Each row shows the type, the number of case tasks that use the response action, and when you added it.
+The table shows each response action's type, D3FEND tactics and techniques, the number of case tasks that use it, and when it was updated and added. Select a column header to sort by name, updated or created.
 
 ## Rename a response action
 
@@ -28,6 +28,29 @@ A response action uses the title and description of its workflow or action until
 3. Select `Save`.
 
 Clear a field to use the workflow's or action's own value again.
+
+## Tag D3FEND techniques
+
+Tag a response action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).
+
+1. Open the row menu and select `Edit details`.
+2. Select `Add technique` and pick techniques. The picker groups them by tactic and indents each under its parent technique.
+3. Select `Save`.
+
+The table shows tactic names and each technique as its ID followed by its name, such as `D3-NI Network Isolation`.
+Filter the list by tactic with the `D3FEND tactic` filter.
+
+Tracecat bundles the D3FEND catalog, so tagging works without internet access.
+Git sync writes the IDs to the response action's YAML file:
+
+```yaml
+classification:
+  defend:
+    - D3-NI
+    - D3-PT
+```
+
+A pull keeps IDs that this version's catalog does not list, such as IDs added in a newer D3FEND release, and shows them as unknown.
 
 ## Set inputs
 

@@ -6458,6 +6458,58 @@ export type DefaultModelSelectionUpdate = {
   catalog_id: string
 }
 
+/**
+ * The MITRE D3FEND techniques bundled with Tracecat.
+ */
+export type DefendCatalogRead = {
+  /**
+   * D3FEND release, for example `1.6.0`.
+   */
+  version: string
+  /**
+   * Techniques in D3FEND matrix order.
+   */
+  techniques: Array<DefendTechniqueRead>
+}
+
+/**
+ * MITRE D3FEND tactics. Every technique belongs to exactly one.
+ */
+export type DefendTactic =
+  | "Model"
+  | "Harden"
+  | "Detect"
+  | "Isolate"
+  | "Deceive"
+  | "Evict"
+  | "Restore"
+
+/**
+ * A MITRE D3FEND technique, resolved from the bundled catalog.
+ */
+export type DefendTechniqueRead = {
+  /**
+   * D3FEND technique ID, for example `D3-NI`.
+   */
+  id: string
+  /**
+   * Technique name. Null when the ID is not in the bundled catalog.
+   */
+  name?: string | null
+  /**
+   * The D3FEND tactic the technique belongs to.
+   */
+  tactic?: DefendTactic | null
+  /**
+   * ID of the parent technique, if any.
+   */
+  parent_id?: string | null
+  /**
+   * D3FEND reference page.
+   */
+  url?: string | null
+}
+
 export type DeferredToolUse = {
   id: string
   name: string
@@ -11315,6 +11367,29 @@ export type ResourceRef = {
 }
 
 /**
+ * Security framework IDs a response action maps to, one list per framework.
+ *
+ * Only IDs are stored. Names and groupings come from the catalogs bundled
+ * with Tracecat.
+ */
+export type ResponseActionClassification = {
+  /**
+   * MITRE D3FEND technique IDs it implements, for example `D3-NI` (Network Isolation).
+   */
+  defend?: Array<string> | null
+}
+
+/**
+ * A response action's framework mappings, resolved from the bundled catalogs.
+ */
+export type ResponseActionClassificationRead = {
+  /**
+   * MITRE D3FEND techniques this response action implements.
+   */
+  defend?: Array<DefendTechniqueRead>
+}
+
+/**
  * Add a workflow or a registry action to the workspace's response actions.
  */
 export type ResponseActionCreate = {
@@ -11345,6 +11420,10 @@ export type ResponseActionCreate = {
    * Hex color such as `#ef4444`. Applies to `lucide:` icons.
    */
   icon_color?: string | null
+  /**
+   * Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. D3FEND IDs must be in the bundled catalog.
+   */
+  classification?: ResponseActionClassification | null
 }
 
 /**
@@ -11388,6 +11467,10 @@ export type ResponseActionRead = {
    */
   icon_color?: string | null
   /**
+   * Security framework mappings, resolved to names.
+   */
+  classification?: ResponseActionClassificationRead
+  /**
    * Case tasks that use it.
    */
   task_count?: number
@@ -11428,6 +11511,10 @@ export type ResponseActionUpdate = {
    * Hex color such as `#ef4444`. Applies to `lucide:` icons.
    */
   icon_color?: string | null
+  /**
+   * Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. Each framework that is set replaces its current list, and null or an empty list clears it. Frameworks left out keep their value. Null clears every framework.
+   */
+  classification?: ResponseActionClassification | null
 }
 
 export type ResultMessage = {
@@ -21418,6 +21505,11 @@ export type RegistryRepositoriesGetPreviousRegistryVersionResponse =
 
 export type ResponseActionsListResponseActionsData = {
   cursor?: string | null
+  defendTactic?: DefendTactic | null
+  /**
+   * D3FEND technique ID; also matches techniques below it.
+   */
+  defendTechnique?: string | null
   descending?: boolean
   kind?: ResponseActionKind | null
   limit?: number
@@ -21459,6 +21551,15 @@ export type ResponseActionsCreateResponseActionRunData = {
 
 export type ResponseActionsCreateResponseActionRunResponse =
   WorkflowExecutionCreateResponse
+
+export type ResponseActionsListDefendCatalogTechniquesData = {
+  search?: string | null
+  tactic?: DefendTactic | null
+  workspaceId: string
+}
+
+export type ResponseActionsListDefendCatalogTechniquesResponse =
+  DefendCatalogRead
 
 export type SchedulesListSchedulesData = {
   workflowId?: string | null
@@ -30607,6 +30708,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         202: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/defend/techniques": {
+    get: {
+      req: ResponseActionsListDefendCatalogTechniquesData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: DefendCatalogRead
         /**
          * Validation Error
          */

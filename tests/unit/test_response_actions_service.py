@@ -19,11 +19,13 @@ from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.enums import (
+    DefendTactic,
     ResponseActionErrorCode,
     ResponseActionKind,
     ResponseActionSortBy,
 )
 from tracecat.response_actions.schemas import (
+    ResponseActionClassification,
     ResponseActionCreate,
     ResponseActionUpdate,
 )
@@ -351,3 +353,94 @@ async def test_title_and_description_override_the_workflow_until_cleared(
     assert updated.description is None
     read = (await service.to_read([updated]))[0]
     assert (read.title, read.description) == ("Isolate endpoint", None)
+
+
+async def test_classification_is_validated_resolved_and_filterable(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workflow = await _workflow(session, svc_role, "Isolate endpoint")
+    isolate = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            classification=ResponseActionClassification(
+                defend=["D3-FRIDL", "D3-NI", "D3-NI"]
+            ),
+        )
+    )
+    assert isolate.classification == {"defend": ["D3-FRIDL", "D3-NI"]}
+    reshape = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    assert reshape.classification == {}
+
+    read = (await service.to_read([isolate]))[0]
+    assert [(t.id, t.name, t.tactic) for t in read.classification.defend] == [
+        ("D3-FRIDL", "Forward Resolution IP Denylisting", DefendTactic.ISOLATE),
+        ("D3-NI", "Network Isolation", DefendTactic.ISOLATE),
+    ]
+
+    with pytest.raises(TracecatValidationError, match="D3-NOPE"):
+        await service.create_response_action(
+            ResponseActionCreate(
+                action_name="core.transform.filter",
+                classification=ResponseActionClassification(defend=["D3-NOPE"]),
+            )
+        )
+
+    async def ids(**filters) -> list[uuid.UUID]:
+        page = await service.list_response_actions(page=PageParams(limit=10), **filters)
+        return [item.id for item in page.items]
+
+    # A parent technique matches the techniques stored below it
+    assert await ids(defend_technique="D3-DNSDL") == [isolate.id]
+    assert await ids(defend_tactic=DefendTactic.ISOLATE) == [isolate.id]
+    assert await ids(defend_tactic=DefendTactic.EVICT) == []
+    assert len(await ids()) == 2
+
+    # Omitted keeps the techniques; an empty list clears them
+    kept = await service.update_response_action(
+        isolate.id, ResponseActionUpdate(title="Contain host")
+    )
+    assert kept.classification == {"defend": ["D3-FRIDL", "D3-NI"]}
+    updated = await service.update_response_action(
+        reshape.id,
+        ResponseActionUpdate(
+            classification=ResponseActionClassification(defend=["D3-PT"])
+        ),
+    )
+    assert updated.classification == {"defend": ["D3-PT"]}
+    assert await ids(defend_tactic=DefendTactic.EVICT) == [reshape.id]
+    cleared = await service.update_response_action(
+        isolate.id,
+        ResponseActionUpdate(classification=ResponseActionClassification(defend=[])),
+    )
+    assert cleared.classification == {}
+
+
+async def test_defend_ids_from_a_newer_catalog_survive_other_edits(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    response_action = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME)
+    )
+    # Git sync stores IDs it cannot resolve
+    response_action.classification = {"defend": ["D3-NEWER"]}
+    await session.commit()
+
+    updated = await service.update_response_action(
+        response_action.id,
+        ResponseActionUpdate(
+            title="Reshape",
+            classification=ResponseActionClassification(defend=["D3-NEWER", "D3-NI"]),
+        ),
+    )
+    assert updated.classification == {"defend": ["D3-NEWER", "D3-NI"]}
+    with pytest.raises(TracecatValidationError, match="D3-OTHER"):
+        await service.update_response_action(
+            response_action.id,
+            ResponseActionUpdate(
+                classification=ResponseActionClassification(
+                    defend=["D3-NEWER", "D3-OTHER"]
+                )
+            ),
+        )
