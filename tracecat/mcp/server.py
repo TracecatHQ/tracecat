@@ -11678,6 +11678,7 @@ async def export_csv(
         table_id = _coerce_uuid_arg(table_id, "table_id")
         _require_remote_mcp_context(ctx, tool_name="export_csv")
         _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "table:read")
         async with TablesService.with_session(role=role) as svc:
             table = await svc.get_table(table_id)
             relative_path = _build_table_csv_file_name(table.name, table.id)
@@ -11722,6 +11723,9 @@ async def export_csv(
         return result_payload
     except ToolError:
         raise
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
     except ValueError as e:
         raise ToolError(str(e)) from e
     except Exception as e:

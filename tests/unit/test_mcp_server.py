@@ -7415,7 +7415,9 @@ def test_destructive_case_tools_removed():
 @pytest.mark.anyio
 async def test_export_csv_remote_returns_download_metadata(monkeypatch):
     async def _resolve(_workspace_id):
-        return uuid.uuid4(), SimpleNamespace(workspace_id=uuid.uuid4())
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"table:read"})
+        )
 
     table_id = uuid.uuid4()
     uploaded: dict[str, Any] = {}
@@ -7487,6 +7489,23 @@ async def test_export_csv_remote_returns_download_metadata(monkeypatch):
     assert "/mcp/table-csv/csv-session/" in uploaded["key"]
     assert uploaded["key"].count("/mcp/table-csv/") == 1
     assert lines == ["city", "NYC"]
+
+
+@pytest.mark.anyio
+async def test_export_csv_requires_table_read_scope(monkeypatch):
+    async def _resolve(_workspace_id):
+        return uuid.uuid4(), SimpleNamespace(
+            workspace_id=uuid.uuid4(), scopes=frozenset({"case:read"})
+        )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+
+    with pytest.raises(ToolError, match="Missing required scope: .*table:read"):
+        await _tool(mcp_server.export_csv)(
+            workspace_id=str(uuid.uuid4()),
+            table_id=str(uuid.uuid4()),
+            ctx=_fake_ctx(session_id="csv-session"),
+        )
 
 
 @pytest.mark.anyio

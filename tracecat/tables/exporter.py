@@ -1,4 +1,5 @@
 import csv
+import json
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from io import StringIO
@@ -23,13 +24,21 @@ def csv_export_columns(columns: Sequence[TableColumn]) -> list[TableColumn]:
     ]
 
 
+def _dumps_json(value: Any) -> str:
+    try:
+        return orjson.dumps(value, default=str).decode()
+    except orjson.JSONEncodeError:
+        # orjson rejects integers beyond 64 bits, which JSONB can store.
+        return json.dumps(value, default=str, ensure_ascii=False, separators=(",", ":"))
+
+
 def format_csv_value(value: Any, sql_type: SqlType) -> str:
     """Serialize a row value so `CSVImporter` reads it back unchanged."""
     if value is None:
         return ""
     match sql_type:
         case SqlType.JSONB | SqlType.MULTI_SELECT:
-            return orjson.dumps(value, default=str).decode()
+            return _dumps_json(value)
         case SqlType.BOOLEAN:
             return "true" if value else "false"
         case SqlType.DATE | SqlType.TIMESTAMPTZ if isinstance(value, date | datetime):
