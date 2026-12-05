@@ -369,25 +369,30 @@ function CaseTypeYamlEditor({
   // latest workspace data through a ref.
   const optionsRef = useRef(options)
   optionsRef.current = options
-  const [extensions] = useState<Extension[]>(() => [
-    tracecatSyntaxHighlighting,
-    EditorState.languageData.of(() => [
+  const [extensions] = useState<Extension[]>(() => {
+    // CodeMirror tracks a completion source by identity, so it must stay the
+    // same function across transactions.
+    const languageData = [
       {
         autocomplete: (context: CompletionContext) =>
           completeCaseType(context, optionsRef.current),
       },
-    ]),
-    lintGutter(),
-    EDITOR_THEME,
-    EditorView.updateListener.of((update) => {
-      if (!update.selectionSet && !update.docChanged) {
-        return
-      }
-      const head = update.state.selection.main.head
-      const line = update.state.doc.lineAt(head)
-      setCursor({ line: line.number, column: head - line.from + 1 })
-    }),
-  ])
+    ]
+    return [
+      tracecatSyntaxHighlighting,
+      EditorState.languageData.of(() => languageData),
+      lintGutter(),
+      EDITOR_THEME,
+      EditorView.updateListener.of((update) => {
+        if (!update.selectionSet && !update.docChanged) {
+          return
+        }
+        const head = update.state.selection.main.head
+        const line = update.state.doc.lineAt(head)
+        setCursor({ line: line.number, column: head - line.from + 1 })
+      }),
+    ]
+  })
 
   const parsed = useMemo(
     () => parseCaseTypeYaml(text, editRef),

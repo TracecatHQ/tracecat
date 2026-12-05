@@ -914,11 +914,15 @@ function CaseTimestampRow({
       <span className={cn(labelClassName, "shrink-0")}>{label}</span>
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="ml-auto min-w-0 truncate px-2 text-sm tabular-nums">
+          <span className="ml-auto min-w-0 px-2 text-right text-sm tabular-nums">
             {formatClockTime(date, "UTC")}
           </span>
         </TooltipTrigger>
-        <TooltipContent side="left" className="flex flex-col gap-0.5 text-xs">
+        <TooltipContent
+          side="bottom"
+          align="end"
+          className="flex flex-col gap-0.5 text-xs"
+        >
           <span>
             {capitalizeFirst(formatDistanceToNow(date, { addSuffix: true }))}
           </span>
