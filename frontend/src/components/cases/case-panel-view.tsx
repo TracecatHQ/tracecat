@@ -454,6 +454,7 @@ export function CasePanelView({
               ] as const
             ).map(([label, timestamp]) => (
               <CaseTimestampRow
+                hoverSide={canDock ? "left" : "bottom"}
                 key={label}
                 label={label}
                 value={timestamp}
@@ -900,10 +901,12 @@ function CaseTimestampRow({
   label,
   value,
   labelClassName,
+  hoverSide,
 }: {
   label: string
   value: string
   labelClassName: string
+  hoverSide: "left" | "bottom"
 }) {
   const date = new Date(value)
   const utc = clockTimeParts(date, "UTC")
@@ -921,9 +924,9 @@ function CaseTimestampRow({
         </div>
       </HoverCardTrigger>
       <HoverCardContent
-        side="left"
-        align="center"
-        sideOffset={12}
+        side={hoverSide}
+        align={hoverSide === "left" ? "center" : "end"}
+        sideOffset={hoverSide === "left" ? 12 : 4}
         collisionPadding={8}
         className="w-auto min-w-56 p-3 text-xs"
       >
