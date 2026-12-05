@@ -6,9 +6,11 @@ import {
   BoxIcon,
   ChevronDown,
   ClipboardListIcon,
+  FlagIcon,
   GitBranchIcon,
   KeyRound,
   LayersIcon,
+  LibraryIcon,
   ListChecksIcon,
   ListVideoIcon,
   LockIcon,
@@ -16,7 +18,6 @@ import {
   MousePointerClickIcon,
   NetworkIcon,
   Pyramid,
-  RocketIcon,
   SendIcon,
   Sparkles,
   Table2Icon,
@@ -35,6 +36,10 @@ import {
   LockedFeatureChip,
   LockedFeatureModal,
 } from "@/components/locked-feature-modal"
+import {
+  SetupTracecatDialog,
+  useSetupTracecat,
+} from "@/components/onboarding/setup-tracecat-dialog"
 import { AppMenu } from "@/components/sidebar/app-menu"
 import { SidebarUserNav } from "@/components/sidebar/sidebar-user-nav"
 import {
@@ -59,6 +64,7 @@ import {
   SidebarMenuSubItem,
   SidebarRail,
 } from "@/components/ui/sidebar"
+import { useBuiltinBundle } from "@/hooks/use-builtin-bundle"
 import { VIEW_PARAM } from "@/hooks/use-case-view-state"
 import { useCaseViews } from "@/hooks/use-case-views"
 import { useEntitlements } from "@/hooks/use-entitlements"
@@ -328,13 +334,6 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const navWorkspace: NavItem[] = useMemo(
     () => [
       {
-        title: "Set up",
-        url: `${basePath}/onboarding`,
-        icon: RocketIcon,
-        isActive: pathname?.startsWith(`${basePath}/onboarding`),
-        visible: canViewAgents === true,
-      },
-      {
         title: "Chat",
         url: `${basePath}/chat`,
         icon: SendIcon,
@@ -379,6 +378,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         icon: Pyramid,
         isActive: pathname?.startsWith(`${basePath}/skills`),
         visible: canViewAgents === true,
+      },
+      {
+        title: "Resources",
+        url: `${basePath}/resources`,
+        icon: LibraryIcon,
+        isActive: pathname?.startsWith(`${basePath}/resources`),
+        visible: canViewAgents === true,
+        tag: "new",
       },
       {
         title: "Forms",
@@ -575,6 +582,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         )}
       </SidebarContent>
       <SidebarFooter>
+        {canViewAgents === true && (
+          <SetupTracecatEntry workspaceId={workspaceId} />
+        )}
         <SidebarUserNav
           showManageLabel={false}
           manageItems={[
@@ -628,6 +638,36 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         />
       </SidebarFooter>
       <SidebarRail />
+      {canViewAgents === true && (
+        <SetupTracecatDialog workspaceId={workspaceId} />
+      )}
     </Sidebar>
+  )
+}
+
+/** The sidebar's "Set up Tracecat" entry: opens the setup dialog. */
+function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
+  const { bundle } = useBuiltinBundle(workspaceId)
+  const { open } = useSetupTracecat()
+  if (!bundle) return null
+  const connected = bundle.connections.filter(
+    (c) => c.status === "connected"
+  ).length
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          type="button"
+          onClick={() => open(bundle.model.ready ? "tools" : "model")}
+          className="border border-indigo-800 bg-indigo-950/50 hover:bg-indigo-950"
+        >
+          <FlagIcon className="text-indigo-300" />
+          <span className="font-medium">Set up Tracecat</span>
+          <span className="ml-auto text-[10px] text-indigo-200">
+            {connected}/{bundle.connections.length}
+          </span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
   )
 }

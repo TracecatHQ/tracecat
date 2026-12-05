@@ -160,3 +160,15 @@ export function useSaveConnection(workspaceId: string) {
   })
   return { saveConnection: saveConnectionAsync, savePending, saveError }
 }
+
+/** Search param that opens the Set up Tracecat dialog on any workspace page. */
+export const SETUP_PARAM = "setup"
+
+/** Search param that opens one vendor's connect view inside the dialog. */
+export const CONNECT_PARAM = "connect"
+
+export type SetupStep = "model" | "tools" | "done"
+
+export function isSetupStep(value: string | null): value is SetupStep {
+  return value === "model" || value === "tools" || value === "done"
+}

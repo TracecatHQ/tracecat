@@ -5384,6 +5384,8 @@ export type ConnectionRead = {
   id: string
   name: string
   category: string
+  namespace: string
+  action_count?: number | null
   status: ConnectionStatus
   auth: Array<ConnectionAuthRead>
   settings_variable?: string | null
@@ -13433,6 +13435,7 @@ export type SkillResources = {
 
 export type SkillStatusRead = {
   slug: string
+  description: string
   path: string
   category: string
   connection: string

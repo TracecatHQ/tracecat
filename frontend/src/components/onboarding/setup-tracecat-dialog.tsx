@@ -1,0 +1,1075 @@
+"use client"
+
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  FlagIcon,
+  KeyRoundIcon,
+  SearchIcon,
+} from "lucide-react"
+import Link from "next/link"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { useEffect, useMemo, useState } from "react"
+import type {
+  BuiltinBundleRead,
+  ConnectionAuthRead,
+  ConnectionRead,
+  ModelUnavailableReason,
+} from "@/client"
+import {
+  AgentRow,
+  SectionHeader,
+  SkillRow,
+  VendorAvatar,
+} from "@/components/onboarding/builtin-resource-rows"
+import {
+  actionCountLabel,
+  authLabel,
+  bundleCounts,
+  categoryName,
+  connectionById,
+  type TurnsOnItem,
+  turnsOn,
+} from "@/components/onboarding/setup-tracecat-model"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { toast } from "@/components/ui/use-toast"
+import {
+  CONNECT_PARAM,
+  isSetupStep,
+  SETUP_PARAM,
+  type SetupStep,
+  useBuiltinBundle,
+  useInstallBuiltinBundle,
+  useSaveConnection,
+} from "@/hooks/use-builtin-bundle"
+import { useConnectProvider } from "@/hooks/use-integration-actions"
+import { cn } from "@/lib/utils"
+
+const MODEL_REASON: Record<ModelUnavailableReason, string> = {
+  no_default: "Your organization has no default model yet.",
+  not_enabled: "The default model isn't enabled for this workspace.",
+  no_credentials: "The default model's provider has no credentials.",
+}
+
+const STEPS: { id: SetupStep; label: string }[] = [
+  { id: "model", label: "Model provider" },
+  { id: "tools", label: "Connect your tools" },
+  { id: "done", label: "See what turned on" },
+]
+
+/** Open and close the dialog through the `?setup=` and `?connect=` params. */
+export function useSetupTracecat() {
+  const router = useRouter()
+  const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const value = searchParams?.get(SETUP_PARAM) ?? null
+  const step = isSetupStep(value) ? value : null
+  const connectId =
+    step === "tools" ? (searchParams?.get(CONNECT_PARAM) ?? null) : null
+
+  function open(next: SetupStep | null, connectionId?: string) {
+    const params = new URLSearchParams(searchParams?.toString())
+    params.delete(CONNECT_PARAM)
+    if (next) params.set(SETUP_PARAM, next)
+    else params.delete(SETUP_PARAM)
+    if (next === "tools" && connectionId)
+      params.set(CONNECT_PARAM, connectionId)
+    const query = params.toString()
+    router.replace(query ? `${pathname}?${query}` : (pathname ?? "/"), {
+      scroll: false,
+    })
+  }
+  return { step, connectId, open, close: () => open(null) }
+}
+
+export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
+  const { step, connectId, open, close } = useSetupTracecat()
+  const { bundle } = useBuiltinBundle(workspaceId)
+
+  // Open once for a workspace with nothing set up yet. Closing it counts as
+  // "skip for now"; the sidebar entry reopens it.
+  useEffect(() => {
+    if (!bundle || step) return
+    const key = `tracecat:setup-seen:${workspaceId}`
+    if (window.localStorage.getItem(key)) return
+    const untouched =
+      !bundle.install.installed &&
+      bundle.connections.every((c) => c.status === "not_connected")
+    if (untouched) {
+      window.localStorage.setItem(key, "1")
+      open(bundle.model.ready ? "tools" : "model")
+    }
+  }, [bundle, step, workspaceId, open])
+
+  if (!bundle) return null
+  const connecting = connectId ? connectionById(bundle, connectId) : undefined
+  const connectTo = (id: string) => open("tools", id)
+
+  return (
+    <Dialog
+      open={step !== null}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) close()
+      }}
+    >
+      <DialogContent
+        className="flex h-[min(calc(100dvh-4rem),760px)] max-w-3xl flex-col gap-0 overflow-hidden p-0"
+        title="Set up Tracecat"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+      >
+        {step && (
+          <>
+            <DialogHeaderBar
+              step={step}
+              crumb={
+                connecting
+                  ? `Connect ${connecting.name}`
+                  : step === "done"
+                    ? "What turned on"
+                    : undefined
+              }
+              bundle={bundle}
+              onStep={(next) => open(next)}
+            />
+            {step === "model" && (
+              <ModelStep
+                workspaceId={workspaceId}
+                bundle={bundle}
+                onContinue={() => open("tools")}
+              />
+            )}
+            {step === "tools" && !connecting && (
+              <ToolsStep
+                bundle={bundle}
+                onConnect={connectTo}
+                onSkip={close}
+                onContinue={() => open("done")}
+              />
+            )}
+            {step === "tools" && connecting && (
+              <ConnectView
+                key={connecting.id}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                connection={connecting}
+                onBack={() => open("tools")}
+                onContinue={() => open("done")}
+              />
+            )}
+            {step === "done" && (
+              <DoneStep
+                workspaceId={workspaceId}
+                bundle={bundle}
+                onConnect={connectTo}
+                onMoreTools={() => open("tools")}
+              />
+            )}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/* ── Header and stepper ────────────────────────────────────────────────── */
+
+function stepDone(bundle: BuiltinBundleRead, step: SetupStep): boolean {
+  if (step === "model") return bundle.model.ready
+  if (step === "tools") return bundleCounts(bundle).connected > 0
+  return false
+}
+
+function DialogHeaderBar({
+  step,
+  crumb,
+  bundle,
+  onStep,
+}: {
+  step: SetupStep
+  crumb: string | undefined
+  bundle: BuiltinBundleRead
+  onStep: (step: SetupStep) => void
+}) {
+  return (
+    <div className="flex items-center gap-6 border-b py-3 pl-4 pr-12">
+      <DialogTitle className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+        <FlagIcon className="size-4 shrink-0" />
+        <span className="shrink-0">Set up Tracecat</span>
+        {crumb && (
+          <span className="truncate font-normal text-muted-foreground">
+            / {crumb}
+          </span>
+        )}
+      </DialogTitle>
+      <ol className="ml-auto flex shrink-0 items-center gap-2 text-xs">
+        {STEPS.map((item, index) => {
+          const current = item.id === step
+          const done = !current && stepDone(bundle, item.id)
+          return (
+            <li key={item.id} className="flex items-center gap-2">
+              {index > 0 && <span className="h-px w-6 bg-border" />}
+              <button
+                type="button"
+                className={cn(
+                  "flex items-center gap-1.5",
+                  current ? "text-foreground" : "text-muted-foreground"
+                )}
+                onClick={() => onStep(item.id)}
+              >
+                <span
+                  className={cn(
+                    "flex size-4 items-center justify-center rounded-full border text-[10px]",
+                    current && "border-indigo-500 bg-indigo-500 text-white",
+                    done && "border-emerald-600 bg-emerald-600 text-white"
+                  )}
+                >
+                  {done ? <CheckIcon className="size-2.5" /> : index + 1}
+                </span>
+                {item.label}
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
+
+function Footer({
+  note,
+  children,
+}: {
+  note: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <div className="flex items-center gap-3 border-t px-4 py-3">
+      <p className="flex-1 text-xs text-muted-foreground">{note}</p>
+      {children}
+    </div>
+  )
+}
+
+/* ── Step 1: model provider ────────────────────────────────────────────── */
+
+function ModelStep({
+  workspaceId,
+  bundle,
+  onContinue,
+}: {
+  workspaceId: string
+  bundle: BuiltinBundleRead
+  onContinue: () => void
+}) {
+  const { refetchBundle } = useBuiltinBundle(workspaceId)
+  const { model } = bundle
+  return (
+    <>
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <div>
+          <h2 className="text-sm font-semibold">
+            Choose the model your agents use
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Built-in agents use your organization&apos;s default model. It needs
+            to be enabled for this workspace and its provider needs credentials.
+          </p>
+        </div>
+        <div className="flex items-center gap-3 rounded-md border px-4 py-3">
+          <span
+            className={cn(
+              "flex size-6 items-center justify-center rounded-full border",
+              model.ready && "border-emerald-600 bg-emerald-600 text-white"
+            )}
+          >
+            {model.ready ? (
+              <CheckIcon className="size-3.5" />
+            ) : (
+              <KeyRoundIcon className="size-3.5" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium">
+              {model.ready
+                ? `${model.model_provider} / ${model.model_name}`
+                : "No usable default model"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {model.ready
+                ? "Organization default · enabled for this workspace · credentials set"
+                : model.reason
+                  ? MODEL_REASON[model.reason]
+                  : "Not ready."}
+            </p>
+          </div>
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/organization/settings/agent" target="_blank">
+              {model.ready ? "Change" : "Set up model"}
+            </Link>
+          </Button>
+          {!model.ready && (
+            <Button size="sm" variant="ghost" onClick={() => refetchBundle()}>
+              Check again
+            </Button>
+          )}
+        </div>
+      </div>
+      <Footer note="Agents stay unavailable until a default model is ready.">
+        <Button size="sm" onClick={onContinue}>
+          Continue
+        </Button>
+      </Footer>
+    </>
+  )
+}
+
+/* ── Step 2: connect tools ─────────────────────────────────────────────── */
+
+function ToolsStep({
+  bundle,
+  onConnect,
+  onSkip,
+  onContinue,
+}: {
+  bundle: BuiltinBundleRead
+  onConnect: (connectionId: string) => void
+  onSkip: () => void
+  onContinue: () => void
+}) {
+  const [query, setQuery] = useState("")
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const counts = bundleCounts(bundle)
+  const needle = query.trim().toLowerCase()
+  const visible = bundle.connections.filter(
+    (c) =>
+      !needle ||
+      c.name.toLowerCase().includes(needle) ||
+      categoryName(bundle, c.category).toLowerCase().includes(needle)
+  )
+
+  return (
+    <>
+      <div className="flex items-start gap-6 border-b px-4 py-3">
+        <div className="flex-1">
+          <h2 className="text-sm font-semibold">
+            Connect the tools your team runs
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Each connection makes that vendor&apos;s actions available and turns
+            on the built-in skills and agents that use them.
+          </p>
+        </div>
+        <div className="flex shrink-0 gap-4 pt-0.5 text-xs text-muted-foreground">
+          <span>
+            <b className="text-foreground">{counts.skillsOn}</b> skills on
+          </span>
+          <span>
+            <b className="text-foreground">{counts.agentsReady}</b> agents ready
+          </span>
+          <span>
+            <b className="text-foreground">{counts.skillsOff}</b> waiting
+          </span>
+        </div>
+      </div>
+      <div className="flex items-center gap-2 border-b px-4 py-2">
+        <SearchIcon className="size-3.5 text-muted-foreground" />
+        <input
+          className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          placeholder="Search vendors..."
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <span className="text-xs text-muted-foreground">
+          {bundle.connections.length} vendors · {counts.connected} connected
+        </span>
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        {bundle.categories.map((category) => {
+          const all = bundle.connections.filter(
+            (c) => c.category === category.id
+          )
+          const rows = visible.filter((c) => c.category === category.id)
+          if (rows.length === 0) return null
+          const isCollapsed = collapsed.has(category.id)
+          const connected = all.filter((c) => c.status === "connected").length
+          return (
+            <div key={category.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-2 border-b px-4 py-1.5 text-left text-xs"
+                onClick={() =>
+                  setCollapsed((current) => {
+                    const next = new Set(current)
+                    if (next.has(category.id)) next.delete(category.id)
+                    else next.add(category.id)
+                    return next
+                  })
+                }
+              >
+                <ChevronDownIcon
+                  className={cn(
+                    "size-3 text-muted-foreground transition-transform",
+                    isCollapsed && "-rotate-90"
+                  )}
+                />
+                <span className="font-medium">{category.name}</span>
+                <span className="text-muted-foreground">
+                  {connected}/{all.length} connected
+                </span>
+              </button>
+              {!isCollapsed &&
+                rows.map((connection) => (
+                  <VendorRow
+                    key={connection.id}
+                    connection={connection}
+                    onConnect={() => onConnect(connection.id)}
+                  />
+                ))}
+            </div>
+          )
+        })}
+      </div>
+      <Footer note="Reopen any time from Set up Tracecat at the bottom of the sidebar.">
+        <Button size="sm" variant="ghost" onClick={onSkip}>
+          Skip for now
+        </Button>
+        <Button size="sm" onClick={onContinue}>
+          Continue
+        </Button>
+      </Footer>
+    </>
+  )
+}
+
+function VendorRow({
+  connection,
+  onConnect,
+}: {
+  connection: ConnectionRead
+  onConnect: () => void
+}) {
+  const actions = actionCountLabel(connection)
+  const state =
+    connection.status === "connected"
+      ? "Connected · default environment"
+      : connection.status === "incomplete"
+        ? "Incomplete"
+        : "Not connected"
+  return (
+    <div className="flex items-center gap-3 border-b px-4 py-2">
+      <VendorAvatar connection={connection} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-medium">{connection.name}</span>
+          <span className="rounded border px-1.5 py-px text-[11px] text-muted-foreground">
+            {authLabel(connection)}
+          </span>
+        </div>
+        <p
+          className={cn(
+            "text-xs",
+            connection.status === "incomplete"
+              ? "text-amber-500"
+              : "text-muted-foreground"
+          )}
+        >
+          {[state, actions].filter(Boolean).join(" · ")}
+        </p>
+      </div>
+      {connection.status === "connected" && (
+        <span className="flex items-center gap-1 rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
+          <span className="size-1.5 rounded-full bg-emerald-400" />
+          Connected
+        </span>
+      )}
+      <Button size="sm" variant="outline" className="h-8" onClick={onConnect}>
+        {connection.status === "connected" ? "Configure" : "Connect"}
+      </Button>
+    </div>
+  )
+}
+
+/* ── Connect one tool ──────────────────────────────────────────────────── */
+
+function ConnectView({
+  workspaceId,
+  bundle,
+  connection,
+  onBack,
+  onContinue,
+}: {
+  workspaceId: string
+  bundle: BuiltinBundleRead
+  connection: ConnectionRead
+  onBack: () => void
+  onContinue: () => void
+}) {
+  const { saveConnection, savePending } = useSaveConnection(workspaceId)
+  const { refetchBundle } = useBuiltinBundle(workspaceId)
+  const connectProvider = useConnectProvider(workspaceId)
+  const [authId, setAuthId] = useState(
+    (connection.auth.find((a) => a.satisfied) ?? connection.auth[0]).id
+  )
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({})
+  const [settingValues, setSettingValues] = useState<Record<string, string>>({})
+  // What this connection turns on, captured before saving so the success
+  // view can say what changed.
+  const preview = useMemo(
+    () => turnsOn(bundle, connection),
+    [bundle, connection]
+  )
+  const [result, setResult] = useState<TurnsOnItem[] | null>(null)
+
+  const auth =
+    connection.auth.find((a) => a.id === authId) ?? connection.auth[0]
+  const settings = connection.settings ?? []
+  const keys = auth.keys ?? []
+  const entered = keys.filter((k) => (secretValues[k] ?? "").trim() !== "")
+  const secretExists = auth.kind === "secret" && auth.satisfied
+  const secretComplete =
+    entered.length === keys.length || (secretExists && entered.length === 0)
+  const settingsComplete = settings
+    .filter((s) => s.required && !s.is_set)
+    .every((s) => (settingValues[s.key] ?? "").trim() !== "")
+  const meta = [
+    categoryName(bundle, connection.category),
+    auth.kind === "oauth" ? "OAuth" : auth.name,
+    actionCountLabel(connection),
+  ]
+    .filter(Boolean)
+    .join(" · ")
+
+  async function onSave() {
+    try {
+      await saveConnection({ connection, auth, secretValues, settingValues })
+      const refreshed = (await refetchBundle()).data
+      const now = refreshed
+        ? connectionById(refreshed, connection.id)
+        : undefined
+      if (now?.status === "connected") {
+        const turnedOn = preview.filter((item) =>
+          item.kind === "skill"
+            ? refreshed?.skills.find((s) => s.slug === item.skill.slug)?.active
+            : refreshed?.agents.find((a) => a.slug === item.agent.slug)?.ready
+        )
+        setResult(turnedOn)
+      } else {
+        toast({
+          title: `Saved ${connection.name}`,
+          description: "Some required values are still missing.",
+        })
+      }
+    } catch (error) {
+      toast({
+        title: `Could not save ${connection.name}`,
+        description: error instanceof Error ? error.message : String(error),
+        variant: "destructive",
+      })
+    }
+  }
+
+  if (result) {
+    const skills = result.filter((i) => i.kind === "skill")
+    const agents = result.filter((i) => i.kind === "agent")
+    return (
+      <>
+        <div className="flex-1 overflow-y-auto px-4 py-4">
+          <BackLink onBack={onBack} />
+          <div className="mt-6 flex flex-col items-center gap-2 text-center">
+            <span className="flex size-10 items-center justify-center rounded-full bg-emerald-600 text-white">
+              <CheckIcon className="size-5" />
+            </span>
+            <h2 className="text-base font-semibold">
+              {connection.name} connected
+            </h2>
+            {connection.action_count !== null &&
+              connection.action_count !== undefined && (
+                <p className="text-sm text-muted-foreground">
+                  {connection.action_count} actions are now available.
+                </p>
+              )}
+            {skills.length > 0 && (
+              <p className="text-sm">
+                {skills.length} skill{skills.length === 1 ? "" : "s"} turned on:{" "}
+                {skills.map((i) => (
+                  <code key={i.kind === "skill" ? i.skill.slug : ""}>
+                    {i.kind === "skill" ? i.skill.slug : ""}
+                  </code>
+                ))}
+              </p>
+            )}
+            {agents.length > 0 && (
+              <p className="text-sm">
+                Now ready:{" "}
+                {agents
+                  .map((i) => (i.kind === "agent" ? i.agent.name : ""))
+                  .join(", ")}
+              </p>
+            )}
+          </div>
+        </div>
+        <Footer note="Stored like any credential: you can edit it later in Credentials.">
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            Back to tools
+          </Button>
+          <Button size="sm" onClick={onContinue}>
+            Continue
+          </Button>
+        </Footer>
+      </>
+    )
+  }
+
+  return (
+    <>
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        <BackLink onBack={onBack} />
+        <div className="flex items-center gap-3">
+          <VendorAvatar connection={connection} size="lg" />
+          <div>
+            <h2 className="text-sm font-semibold">Connect {connection.name}</h2>
+            <p className="text-xs text-muted-foreground">{meta}</p>
+          </div>
+        </div>
+        <div className="max-w-lg space-y-4">
+          {connection.auth.length > 1 && (
+            <Field label="Authentication">
+              <div className="space-y-2">
+                {connection.auth.map((alternative) => (
+                  <AuthChoice
+                    key={alternative.id}
+                    auth={alternative}
+                    selected={alternative.id === auth.id}
+                    onSelect={() => setAuthId(alternative.id)}
+                  />
+                ))}
+              </div>
+            </Field>
+          )}
+          {auth.kind === "secret" ? (
+            <>
+              <Field
+                label="Name"
+                hint={`Fixed by the ${connection.name} template.`}
+              >
+                <Input value={auth.secret ?? ""} disabled />
+              </Field>
+              <Field
+                label="Environment"
+                hint="Built-in skills and agents read the default environment."
+              >
+                <Input value="default" disabled />
+              </Field>
+            </>
+          ) : (
+            <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">
+              Signing in leaves Tracecat for {auth.provider_id}. Its OAuth app
+              must be configured in Integrations first. After signing in, reopen
+              setup from the sidebar.
+            </p>
+          )}
+          {settings.map((setting) => (
+            <Field
+              key={setting.key}
+              label={setting.name}
+              badge={setting.is_set ? undefined : "new"}
+              optional={!setting.required}
+              hint={`Saved as the workspace variable ${connection.settings_variable}.${setting.key}, which ${connection.name} actions read.`}
+            >
+              <Input
+                placeholder={
+                  setting.is_set
+                    ? "Leave blank to keep the current value"
+                    : (setting.placeholder ?? "")
+                }
+                value={settingValues[setting.key] ?? ""}
+                onChange={(event) =>
+                  setSettingValues((current) => ({
+                    ...current,
+                    [setting.key]: event.target.value,
+                  }))
+                }
+              />
+            </Field>
+          ))}
+          {auth.kind === "secret" && (
+            <Field label="Keys">
+              <div className="space-y-2">
+                {keys.map((key) => (
+                  <div key={key} className="space-y-1">
+                    <p className="font-mono text-xs">{key}</p>
+                    <SecretInput
+                      value={secretValues[key] ?? ""}
+                      placeholder={
+                        secretExists
+                          ? "Leave blank to keep the current value"
+                          : "Value"
+                      }
+                      onChange={(value) =>
+                        setSecretValues((current) => ({
+                          ...current,
+                          [key]: value,
+                        }))
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+            </Field>
+          )}
+          <TurnsOnBox items={preview} />
+        </div>
+      </div>
+      {auth.kind === "secret" ? (
+        <Footer note="Stored like any credential: you can edit it later in Credentials.">
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={savePending || !secretComplete || !settingsComplete}
+            onClick={onSave}
+          >
+            <KeyRoundIcon className="mr-1.5 size-3.5" />
+            {savePending
+              ? "Saving..."
+              : secretExists
+                ? "Update credential"
+                : "Create credential"}
+          </Button>
+        </Footer>
+      ) : (
+        <Footer note={`Saved as the integration ${auth.provider_id}.`}>
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={connectProvider.isPending || !settingsComplete}
+            onClick={async () => {
+              // Save settings first, so the base URL is in place after sign-in.
+              if (Object.values(settingValues).some((v) => v.trim())) {
+                await saveConnection({
+                  connection,
+                  auth,
+                  secretValues: {},
+                  settingValues,
+                })
+              }
+              connectProvider.mutate({ providerId: auth.provider_id ?? "" })
+            }}
+          >
+            Sign in with {connection.name}
+          </Button>
+        </Footer>
+      )}
+    </>
+  )
+}
+
+function BackLink({ onBack }: { onBack: () => void }) {
+  return (
+    <button
+      type="button"
+      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+      onClick={onBack}
+    >
+      <ChevronLeftIcon className="size-3.5" />
+      Back to tools
+    </button>
+  )
+}
+
+function Field({
+  label,
+  hint,
+  badge,
+  optional,
+  children,
+}: {
+  label: string
+  hint?: string
+  badge?: string
+  optional?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div>
+        <p className="flex items-center gap-1.5 text-sm font-medium">
+          {label}
+          {optional && (
+            <span className="text-xs font-normal text-muted-foreground">
+              (optional)
+            </span>
+          )}
+          {badge && (
+            <span className="rounded border border-indigo-700/60 bg-indigo-950/60 px-1.5 text-[11px] font-normal text-indigo-300">
+              {badge}
+            </span>
+          )}
+        </p>
+        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function SecretInput({
+  value,
+  placeholder,
+  onChange,
+}: {
+  value: string
+  placeholder: string
+  onChange: (value: string) => void
+}) {
+  // The shared Input adds its own show/hide toggle for passwords.
+  return (
+    <Input
+      type="password"
+      autoComplete="off"
+      value={value}
+      placeholder={placeholder}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  )
+}
+
+function AuthChoice({
+  auth,
+  selected,
+  onSelect,
+}: {
+  auth: ConnectionAuthRead
+  selected: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={cn(
+        "flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left",
+        selected && "border-indigo-500"
+      )}
+    >
+      <span
+        className={cn(
+          "mt-0.5 flex size-3.5 items-center justify-center rounded-full border",
+          selected && "border-indigo-500"
+        )}
+      >
+        {selected && <span className="size-1.5 rounded-full bg-indigo-400" />}
+      </span>
+      <span>
+        <span className="block text-sm font-medium">
+          {auth.kind === "oauth" ? "OAuth" : auth.name}
+          {auth.satisfied && (
+            <span className="ml-2 text-xs font-normal text-emerald-400">
+              connected
+            </span>
+          )}
+        </span>
+        <span className="block text-xs text-muted-foreground">
+          {auth.kind === "oauth"
+            ? "Sign in with your account. Actions run with your permissions."
+            : `Paste ${auth.keys?.length === 1 ? "a key" : "keys"} from the vendor's console.`}
+        </span>
+      </span>
+    </button>
+  )
+}
+
+function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
+  if (items.length === 0) return null
+  return (
+    <div className="rounded-md border">
+      <p className="border-b px-3 py-1.5 text-xs text-muted-foreground">
+        This turns on
+      </p>
+      {items.map((item) => {
+        const key = item.kind === "skill" ? item.skill.slug : item.agent.slug
+        const needs = item.kind === "agent" ? item.alsoNeeds : []
+        return (
+          <div
+            key={key}
+            className="flex items-center justify-between gap-3 border-b px-3 py-1.5 last:border-b-0"
+          >
+            <span
+              className={cn(
+                "text-sm",
+                item.kind === "skill" ? "font-mono" : "font-medium"
+              )}
+            >
+              {item.kind === "skill" ? item.skill.slug : item.agent.name}
+            </span>
+            {needs.length === 0 ? (
+              <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
+                turns on
+              </span>
+            ) : (
+              <span className="rounded border px-1.5 py-px text-[11px] text-muted-foreground">
+                also needs {needs.join(" and ")}
+              </span>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ── Step 3: what turned on ────────────────────────────────────────────── */
+
+function DoneStep({
+  workspaceId,
+  bundle,
+  onConnect,
+  onMoreTools,
+}: {
+  workspaceId: string
+  bundle: BuiltinBundleRead
+  onConnect: (connectionId: string) => void
+  onMoreTools: () => void
+}) {
+  const { installBundle, installPending, installError } =
+    useInstallBuiltinBundle(workspaceId)
+  const counts = bundleCounts(bundle)
+  const connected = bundle.connections.filter((c) => c.status === "connected")
+  const skillsOn = bundle.skills.filter((s) => s.active)
+  const skillsOff = bundle.skills.filter((s) => !s.active)
+  const agentsReady = bundle.agents.filter((a) => a.ready)
+  const agentsOff = bundle.agents.filter((a) => !a.ready)
+  const idle = connected.filter(
+    (c) => !bundle.skills.some((s) => s.connection === c.id)
+  )
+  const canInstall = bundle.model.reason !== "no_default"
+
+  return (
+    <>
+      <div className="border-b px-4 py-3">
+        <h2 className="text-sm font-semibold">
+          {counts.skillsOn} skills on, {counts.agentsReady} agents ready
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          {connected.length > 0
+            ? `Connected: ${connected.map((c) => c.name).join(", ")}. Agents can use these skills now.`
+            : "Nothing connected yet. Connect a tool to turn on its skills and agents."}
+        </p>
+      </div>
+      {!bundle.install.installed && (
+        <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
+          <p className="flex-1 text-xs">
+            {canInstall
+              ? "Add the built-in skills, agents and tables to this workspace."
+              : "Choose a default model, then add the built-in skills, agents and tables."}
+            {installError && (
+              <span className="block text-destructive">
+                {installError.message}
+              </span>
+            )}
+          </p>
+          <Button
+            size="sm"
+            disabled={!canInstall || installPending}
+            onClick={() => installBundle()}
+          >
+            {installPending ? "Adding..." : "Add built-in resources"}
+          </Button>
+        </div>
+      )}
+      <div className="flex-1 overflow-y-auto">
+        {(skillsOn.length > 0 || agentsReady.length > 0) && (
+          <>
+            <SectionHeader
+              title="Turned on"
+              detail={`${skillsOn.length} skills · ${agentsReady.length} agents`}
+            />
+            {agentsReady.map((agent) => (
+              <AgentRow
+                key={agent.slug}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                agent={agent}
+                onConnect={onConnect}
+              />
+            ))}
+            {skillsOn.map((skill) => (
+              <SkillRow
+                key={skill.slug}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                skill={skill}
+                onConnect={onConnect}
+              />
+            ))}
+          </>
+        )}
+        {(skillsOff.length > 0 || agentsOff.length > 0) && (
+          <>
+            <SectionHeader
+              title="Still off"
+              detail={`${skillsOff.length + agentsOff.length} · connect a tool to turn them on`}
+            />
+            {agentsOff.map((agent) => (
+              <AgentRow
+                key={agent.slug}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                agent={agent}
+                onConnect={onConnect}
+              />
+            ))}
+            {skillsOff.map((skill) => (
+              <SkillRow
+                key={skill.slug}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                skill={skill}
+                onConnect={onConnect}
+              />
+            ))}
+          </>
+        )}
+        {idle.length > 0 && (
+          <>
+            <SectionHeader
+              title="Connected with no built-in content"
+              detail={`${idle.length} tool${idle.length === 1 ? "" : "s"}`}
+            />
+            {idle.map((connection) => (
+              <div
+                key={connection.id}
+                className="flex items-center gap-3 px-4 py-2"
+              >
+                <VendorAvatar connection={connection} />
+                <p className="text-xs text-muted-foreground">
+                  <span className="text-sm font-medium text-foreground">
+                    {connection.name}
+                  </span>{" "}
+                  Connected, but no built-in skill uses it yet. Its actions are
+                  available to your own agents and workflows.
+                </p>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+      <Footer note="All of this lives on the Resources page.">
+        <Button size="sm" variant="ghost" onClick={onMoreTools}>
+          Connect more tools
+        </Button>
+        <Button size="sm" asChild>
+          <Link href={`/workspaces/${workspaceId}/resources`}>
+            Open Resources
+          </Link>
+        </Button>
+      </Footer>
+    </>
+  )
+}

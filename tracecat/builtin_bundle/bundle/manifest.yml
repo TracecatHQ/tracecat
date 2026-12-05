@@ -26,6 +26,7 @@ connections:
   - id: crowdstrike
     name: CrowdStrike Falcon
     category: edr
+    namespace: tools.crowdstrike
     auth:
       - id: api_client
         name: API client
@@ -43,6 +44,7 @@ connections:
   - id: sentinel_one
     name: SentinelOne
     category: edr
+    namespace: tools.sentinel_one
     auth:
       - id: api_token
         name: API token
@@ -60,6 +62,7 @@ connections:
   - id: splunk
     name: Splunk
     category: siem
+    namespace: tools.splunk
     auth:
       - id: api_key
         name: API key
@@ -77,6 +80,7 @@ connections:
   - id: elastic_security
     name: Elastic Security
     category: siem
+    namespace: tools.elastic_security
     auth:
       - id: api_key
         name: API key
@@ -94,6 +98,7 @@ connections:
   - id: datadog
     name: Datadog
     category: siem
+    namespace: tools.datadog
     auth:
       - id: api_and_app_key
         name: API and application keys
@@ -111,6 +116,7 @@ connections:
   - id: okta
     name: Okta
     category: identity
+    namespace: tools.okta
     auth:
       - id: api_token
         name: API token
@@ -128,6 +134,7 @@ connections:
   - id: jira
     name: Jira
     category: ticketing
+    namespace: tools.jira
     auth:
       - id: api_token
         name: API token

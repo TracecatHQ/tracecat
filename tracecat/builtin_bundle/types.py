@@ -74,6 +74,8 @@ class Connection(_Model):
     id: str
     name: str
     category: str
+    namespace: str
+    """Registry namespace of the vendor's actions, e.g. ``tools.okta``."""
     auth: list[AuthAlternative] = Field(min_length=1)
     settings: ConnectionSettings | None = Field(default=None)
 

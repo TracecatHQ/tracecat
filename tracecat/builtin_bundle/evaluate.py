@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from tracecat.builtin_bundle.manifest import skill_tools
+from tracecat.builtin_bundle.manifest import skill_frontmatter, skill_tools
 from tracecat.builtin_bundle.schemas import (
     AgentSlotRead,
     AgentStatusRead,
@@ -103,6 +103,7 @@ def evaluate_connection(
         id=connection.id,
         name=connection.name,
         category=connection.category,
+        namespace=connection.namespace,
         status=status,
         auth=auth,
         settings_variable=variable,
@@ -213,6 +214,7 @@ def evaluate_bundle(
         skills=[
             SkillStatusRead(
                 slug=skill.slug,
+                description=skill_frontmatter(skill).description or "",
                 path=skill.path,
                 category=skill.category,
                 connection=skill.connection,

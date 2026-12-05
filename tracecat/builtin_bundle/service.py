@@ -30,6 +30,7 @@ from tracecat.builtin_bundle.schemas import (
 from tracecat.builtin_bundle.types import BundleManifest, ModelUnavailableReason
 from tracecat.db.models import AgentPreset, Skill, Table
 from tracecat.exceptions import TracecatValidationError
+from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.service import BaseWorkspaceService
 from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
@@ -55,12 +56,27 @@ class BuiltinBundleService(BaseWorkspaceService):
         facts = await BuiltinBundleFactsService(
             self.session, role=self.role
         ).connection_facts()
-        return evaluate_bundle(
+        bundle = evaluate_bundle(
             self.manifest,
             facts,
             model=await self.model_status(),
             install=await self.install_status(),
         )
+        counts = await self._action_counts([c.namespace for c in bundle.connections])
+        for connection in bundle.connections:
+            connection.action_count = counts.get(connection.namespace)
+        return bundle
+
+    async def _action_counts(self, namespaces: Sequence[str]) -> dict[str, int]:
+        """Count the registry actions in each vendor namespace."""
+        entries = await RegistryActionsService(
+            self.session, role=self.role
+        ).list_actions_from_index()
+        counts = dict.fromkeys(namespaces, 0)
+        for entry, _origin in entries:
+            if entry.namespace in counts:
+                counts[entry.namespace] += 1
+        return counts
 
     async def model_status(self) -> ModelStatusRead:
         """Check that builtin agents can use the organization's default model.

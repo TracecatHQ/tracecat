@@ -1,11 +1,11 @@
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Set up",
+  title: "Resources",
 }
 
-/** Applies shared metadata and renders the onboarding route content. */
-export default function OnboardingLayout({
+/** Applies shared metadata and renders the Resources route content. */
+export default function ResourcesLayout({
   children,
 }: {
   children: React.ReactNode

@@ -1,0 +1,146 @@
+import type {
+  AgentStatusRead,
+  BuiltinBundleRead,
+  ConnectionRead,
+  SkillStatusRead,
+} from "@/client"
+
+/** Vendor badge colors; anything unknown falls back to neutral. */
+const VENDOR_COLORS: Record<string, string> = {
+  crowdstrike: "#dc2626",
+  sentinel_one: "#7c3aed",
+  splunk: "#3f3f46",
+  elastic_security: "#0f766e",
+  datadog: "#632ca6",
+  okta: "#1d4ed8",
+  jira: "#2563eb",
+}
+
+const VENDOR_INITIALS: Record<string, string> = {
+  crowdstrike: "CS",
+  sentinel_one: "S1",
+  elastic_security: "EL",
+  datadog: "DD",
+}
+
+export function vendorColor(connectionId: string): string {
+  return VENDOR_COLORS[connectionId] ?? "#3f3f46"
+}
+
+export function vendorInitials(connection: ConnectionRead): string {
+  const fixed = VENDOR_INITIALS[connection.id]
+  if (fixed) return fixed
+  const words = connection.name.split(/\s+/).filter(Boolean)
+  if (words.length > 1) {
+    return (words[0][0] + words[1][0]).toUpperCase()
+  }
+  return connection.name.slice(0, 2).toUpperCase()
+}
+
+/** "API token + URL", "OAuth or API token + URL", ... */
+export function authLabel(connection: ConnectionRead): string {
+  const methods = connection.auth.map((auth) =>
+    auth.kind === "oauth" ? "OAuth" : auth.name
+  )
+  const required = (connection.settings ?? []).filter((s) => s.required)
+  const suffix =
+    required.length === 0
+      ? ""
+      : required.every((s) => /url|domain/i.test(`${s.key} ${s.name}`))
+        ? " + URL"
+        : " + settings"
+  return methods.join(" or ") + suffix
+}
+
+export function actionCountLabel(connection: ConnectionRead): string | null {
+  const count = connection.action_count
+  if (count === null || count === undefined) return null
+  return `${count} action${count === 1 ? "" : "s"}`
+}
+
+export function categoryName(
+  bundle: BuiltinBundleRead,
+  categoryId: string
+): string {
+  return bundle.categories.find((c) => c.id === categoryId)?.name ?? categoryId
+}
+
+export function connectionByName(
+  bundle: BuiltinBundleRead,
+  name: string
+): ConnectionRead | undefined {
+  return bundle.connections.find((c) => c.name === name)
+}
+
+export function connectionById(
+  bundle: BuiltinBundleRead,
+  id: string
+): ConnectionRead | undefined {
+  return bundle.connections.find((c) => c.id === id)
+}
+
+/** Connections that would fill an agent's empty required slots. */
+export function agentMissingConnections(
+  bundle: BuiltinBundleRead,
+  agent: AgentStatusRead
+): ConnectionRead[] {
+  const missing = new Set(agent.missing_slots ?? [])
+  return agent.slots
+    .filter((slot) => missing.has(slot.category))
+    .flatMap((slot) =>
+      slot.connections
+        .map((name) => connectionByName(bundle, name))
+        .filter((c): c is ConnectionRead => c !== undefined)
+    )
+}
+
+export type TurnsOnItem =
+  | { kind: "skill"; skill: SkillStatusRead }
+  | { kind: "agent"; agent: AgentStatusRead; alsoNeeds: string[] }
+
+/** What connecting this tool turns on, and what still needs another tool. */
+export function turnsOn(
+  bundle: BuiltinBundleRead,
+  connection: ConnectionRead
+): TurnsOnItem[] {
+  const skills: TurnsOnItem[] = bundle.skills
+    .filter((skill) => skill.connection === connection.id && !skill.active)
+    .map((skill) => ({ kind: "skill", skill }))
+  const agents: TurnsOnItem[] = bundle.agents
+    .filter((agent) => !agent.ready)
+    .filter((agent) =>
+      agent.slots.some(
+        (slot) =>
+          slot.category === connection.category &&
+          slot.connections.includes(connection.name)
+      )
+    )
+    .map((agent) => {
+      const stillMissing = agent.slots.filter(
+        (slot) =>
+          (agent.missing_slots ?? []).includes(slot.category) &&
+          slot.category !== connection.category
+      )
+      return {
+        kind: "agent",
+        agent,
+        alsoNeeds: stillMissing.map((slot) => slot.connections.join(" or ")),
+      }
+    })
+  return [...skills, ...agents]
+}
+
+export function bundleCounts(bundle: BuiltinBundleRead) {
+  const skillsOn = bundle.skills.filter((s) => s.active).length
+  const agentsReady = bundle.agents.filter((a) => a.ready).length
+  const connected = bundle.connections.filter(
+    (c) => c.status === "connected"
+  ).length
+  return {
+    skillsOn,
+    skillsOff: bundle.skills.length - skillsOn,
+    agentsReady,
+    agentsOff: bundle.agents.length - agentsReady,
+    connected,
+  }
+}

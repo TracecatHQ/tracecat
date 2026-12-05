@@ -82,6 +82,14 @@ def validate_manifest(manifest: BundleManifest) -> None:
             problems.append(f"skill {skill.slug!r}: missing {SKILL_FILENAME}")
             continue
         frontmatter = skill_frontmatter(skill)
+        connection = connections.get(skill.connection)
+        if connection is not None:
+            for tool in skill_tools(skill):
+                if tool.rsplit(".", 1)[0] != connection.namespace:
+                    problems.append(
+                        f"skill {skill.slug!r}: tool {tool!r} is outside "
+                        f"{connection.namespace!r}"
+                    )
         if frontmatter.name != skill.slug:
             problems.append(
                 f"skill {skill.slug!r}: SKILL.md name is {frontmatter.name!r}"

@@ -18426,6 +18426,21 @@ export const $ConnectionRead = {
       type: "string",
       title: "Category",
     },
+    namespace: {
+      type: "string",
+      title: "Namespace",
+    },
+    action_count: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Action Count",
+    },
     status: {
       $ref: "#/components/schemas/ConnectionStatus",
     },
@@ -18463,7 +18478,7 @@ export const $ConnectionRead = {
     },
   },
   type: "object",
-  required: ["id", "name", "category", "status", "auth"],
+  required: ["id", "name", "category", "namespace", "status", "auth"],
   title: "ConnectionRead",
   description: "A connection's computed status and what it needs.",
 } as const
@@ -43253,6 +43268,10 @@ export const $SkillStatusRead = {
       type: "string",
       title: "Slug",
     },
+    description: {
+      type: "string",
+      title: "Description",
+    },
     path: {
       type: "string",
       title: "Path",
@@ -43278,7 +43297,15 @@ export const $SkillStatusRead = {
     },
   },
   type: "object",
-  required: ["slug", "path", "category", "connection", "tools", "active"],
+  required: [
+    "slug",
+    "description",
+    "path",
+    "category",
+    "connection",
+    "tools",
+    "active",
+  ],
   title: "SkillStatusRead",
 } as const
 

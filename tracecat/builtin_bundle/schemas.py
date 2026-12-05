@@ -44,6 +44,9 @@ class ConnectionRead(BaseModel):
     id: str
     name: str
     category: str
+    namespace: str
+    action_count: int | None = Field(default=None)
+    """Registry actions in the vendor's namespace; None when not counted."""
     status: ConnectionStatus
     auth: list[ConnectionAuthRead]
     settings_variable: str | None = Field(default=None)
@@ -53,6 +56,7 @@ class ConnectionRead(BaseModel):
 
 class SkillStatusRead(BaseModel):
     slug: str
+    description: str
     path: str
     category: str
     connection: str
