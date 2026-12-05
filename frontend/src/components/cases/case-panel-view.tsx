@@ -921,8 +921,9 @@ function CaseTimestampRow({
         </div>
       </HoverCardTrigger>
       <HoverCardContent
-        side="bottom"
-        align="end"
+        side="left"
+        align="center"
+        sideOffset={12}
         collisionPadding={8}
         className="w-auto min-w-56 p-3 text-xs"
       >
