@@ -24,6 +24,7 @@ import {
   CASE_TYPE_NAME_MAX_LENGTH,
   type CaseTypeDraft,
   caseTypeDraftToYaml,
+  compactCaseTypeTask,
   readCaseTypeYamlDraft,
 } from "@/lib/case-type-yaml"
 
@@ -354,7 +355,9 @@ function TaskYamlField({
   onChange: (draft: CaseTypeDraft) => void
 }) {
   const [text, setText] = useState(() =>
-    value.length > 0 ? stringify(value, { lineWidth: 0 }) : ""
+    value.length > 0
+      ? stringify(compactTaskYamlValue(root, value), { lineWidth: 0 })
+      : ""
   )
   const [error, setError] = useState<string | null>(null)
   const optionsRef = useRef(options)
@@ -456,5 +459,35 @@ function TaskYamlField({
       </div>
       {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
     </div>
+  )
+}
+
+function compactTaskYamlValue(
+  root: "task_groups" | "tasks",
+  value: unknown[]
+): unknown[] {
+  if (root === "tasks") {
+    return compactTaskList(value)
+  }
+  return value.map((group) => {
+    if (typeof group !== "object" || group === null || Array.isArray(group)) {
+      return group
+    }
+    const groupData = group as Record<string, unknown>
+    if (!Array.isArray(groupData.tasks)) {
+      return group
+    }
+    return {
+      ...groupData,
+      tasks: compactTaskList(groupData.tasks),
+    }
+  })
+}
+
+function compactTaskList(tasks: unknown[]): unknown[] {
+  return tasks.map((task) =>
+    typeof task === "object" && task !== null && !Array.isArray(task)
+      ? compactCaseTypeTask(task)
+      : task
   )
 }

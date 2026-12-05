@@ -52,6 +52,30 @@ task_groups:
 tasks: []
 `
 
+/** Remove empty optional values from a task while preserving key order. */
+export function compactCaseTypeTask<T extends object>(task: T): T {
+  const entries = Object.entries(task as Record<string, unknown>).filter(
+    ([key, value]) => {
+      if (key === "title") {
+        return true
+      }
+      if (value === null || value === undefined) {
+        return false
+      }
+      if (key === "priority" && value === "unknown") {
+        return false
+      }
+      return !(
+        key === "args" &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        Object.keys(value).length === 0
+      )
+    }
+  )
+  return Object.fromEntries(entries) as T
+}
+
 /** The lucide icon name in a stored `lucide:<name>` value, if it is one. */
 export function caseTypeIconName(
   icon: string | null | undefined
@@ -62,6 +86,12 @@ export function caseTypeIconName(
 /** Write a case type draft as editor YAML. */
 export function caseTypeDraftToYaml(draft: CaseTypeDraft): string {
   const { fields, tables, task_groups, tasks } = draft.definition
+  const compactTaskGroups = (task_groups ?? []).map((group) => {
+    if (!group.tasks) {
+      return group
+    }
+    return { ...group, tasks: group.tasks.map(compactCaseTypeTask) }
+  })
   const document: Record<string, unknown> = {
     ref: draft.ref,
     name: draft.name,
@@ -77,8 +107,8 @@ export function caseTypeDraftToYaml(draft: CaseTypeDraft): string {
   }
   document.fields = fields ?? []
   document.tables = tables ?? []
-  document.task_groups = task_groups ?? []
-  document.tasks = tasks ?? []
+  document.task_groups = compactTaskGroups
+  document.tasks = (tasks ?? []).map(compactCaseTypeTask)
   return stringify(document, { lineWidth: 0 })
 }
 

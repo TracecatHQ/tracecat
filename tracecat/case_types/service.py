@@ -27,7 +27,6 @@ from tracecat.case_types.schemas import (
     DEFAULT_CASE_TYPE_REF,
     CaseTypeCreate,
     CaseTypeDefinition,
-    CaseTypeDuplicateCreate,
     CaseTypePreviewCreate,
     CaseTypePreviewRead,
     CaseTypeProblem,
@@ -47,7 +46,6 @@ from tracecat.case_types.store import (
 )
 from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.schemas import (
-    CASE_TYPE_NAME_MAX_LENGTH,
     DEFAULT_CASE_TYPE,
     CaseFieldReadMinimal,
     CaseTaskGroupRead,
@@ -308,15 +306,6 @@ async def read_case_task_run_texts(
         )
     )
     return {run.wf_exec_id: run for run in runs}
-
-
-_COPY_SUFFIX = " (copy)"
-
-
-def _copy_name(name: str) -> str:
-    """``name`` with a copy suffix, cut to fit the name limit."""
-    keep = CASE_TYPE_NAME_MAX_LENGTH - len(_COPY_SUFFIX)
-    return name[:keep].rstrip() + _COPY_SUFFIX
 
 
 class CaseTypesService(BaseWorkspaceService):
@@ -617,31 +606,6 @@ class CaseTypesService(BaseWorkspaceService):
             ) from e
         await self.session.refresh(pinned.case_type)
         return await self._to_read(pinned)
-
-    @requires_entitlement(Entitlement.CASE_ADDONS)
-    @require_scope("case:create")
-    async def duplicate_case_type(
-        self, ref: str, params: CaseTypeDuplicateCreate
-    ) -> CaseTypeRead:
-        """Create a case type at version 1 from another type's latest version.
-
-        Raises:
-            TracecatNotFoundError: If the source type does not exist.
-            TracecatValidationError: If the definition names something missing.
-            TracecatConflictError: If the new ref is taken.
-        """
-        source = await get_case_type_version(self.session, self.workspace_id, ref)
-        name = params.name or _copy_name(source.case_type.name)
-        return await self.create_case_type(
-            CaseTypeCreate(
-                ref=params.ref,
-                name=name,
-                description=source.case_type.description,
-                icon=source.case_type.icon,
-                icon_color=source.case_type.icon_color,
-                definition=source.definition,
-            )
-        )
 
     @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:update")

@@ -4394,17 +4394,6 @@ export type CaseTypeDefinition_Output = {
   tasks?: Array<CaseTypeTask>
 }
 
-export type CaseTypeDuplicateCreate = {
-  /**
-   * Immutable slug of the new case type.
-   */
-  ref: string
-  /**
-   * Display name of the new type. Defaults to the source name with ' (copy)'.
-   */
-  name?: string | null
-}
-
 /**
  * Render a saved case type or an unsaved definition.
  *
@@ -20094,14 +20083,6 @@ export type CaseTypesDeleteCaseTypeData = {
 
 export type CaseTypesDeleteCaseTypeResponse = void
 
-export type CaseTypesCreateCaseTypeDuplicateData = {
-  ref: string
-  requestBody: CaseTypeDuplicateCreate
-  workspaceId: string
-}
-
-export type CaseTypesCreateCaseTypeDuplicateResponse = CaseTypeRead
-
 export type CaseViewsListCaseViewsData = {
   /**
    * Continuation cursor
@@ -28166,21 +28147,6 @@ export type $OpenApiTs = {
          * Successful Response
          */
         204: void
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/case-types/{ref}/duplicates": {
-    post: {
-      req: CaseTypesCreateCaseTypeDuplicateData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: CaseTypeRead
         /**
          * Validation Error
          */

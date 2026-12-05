@@ -1,10 +1,12 @@
 import type { CaseTypeRead } from "@/client"
 import {
   CASE_TYPE_SCHEMA_KEYS,
+  type CaseTypeDraft,
   caseTypeDraftToYaml,
   caseTypeToYaml,
   caseTypeYamlRange,
   caseTypeYamlSlot,
+  compactCaseTypeTask,
   duplicateCaseTypeName,
   duplicateCaseTypeRef,
   missingCaseTypeKeys,
@@ -176,6 +178,76 @@ tasks: []
       },
     }
     expect(parseCaseTypeYaml(caseTypeDraftToYaml(draft)).draft).toEqual(draft)
+  })
+
+  it("omits empty optional task values while keeping configured values", () => {
+    const draft: CaseTypeDraft = {
+      ref: "phishing",
+      name: "Phishing",
+      description: null,
+      icon: null,
+      icon_color: null,
+      definition: {
+        fields: [],
+        tables: [],
+        task_groups: [
+          {
+            title: "Triage",
+            tasks: [
+              {
+                title: "Minimal",
+                description: null,
+                priority: "unknown",
+                response_action: null,
+                args: null,
+              },
+              {
+                title: "Configured",
+                priority: "high",
+                response_action: "action-id",
+                args: { channel: "security" },
+              },
+              { title: "No args", args: {} },
+            ],
+          },
+        ],
+        tasks: [{ title: "Standalone", priority: "unknown", args: {} }],
+      },
+    }
+    const yaml = caseTypeDraftToYaml(draft)
+    expect(parseCaseTypeYaml(yaml).draft?.definition).toMatchObject({
+      task_groups: [
+        {
+          title: "Triage",
+          tasks: [
+            { title: "Minimal" },
+            {
+              title: "Configured",
+              priority: "high",
+              response_action: "action-id",
+              args: { channel: "security" },
+            },
+            { title: "No args" },
+          ],
+        },
+      ],
+      tasks: [{ title: "Standalone" }],
+    })
+    expect(yaml).not.toContain("priority: unknown")
+    expect(yaml).not.toContain("args: {}")
+  })
+
+  it("compacts task values without changing key order", () => {
+    expect(
+      compactCaseTypeTask({
+        title: "Review",
+        description: null,
+        priority: "unknown",
+        response_action: null,
+        args: {},
+        custom: "keep",
+      })
+    ).toEqual({ title: "Review", custom: "keep" })
   })
 
   it("rejects an unquoted hex color, which YAML reads as a comment", () => {

@@ -15519,35 +15519,6 @@ export const $CaseTypeDefinition_Output = {
   description: "What one version of a case type defines.",
 } as const
 
-export const $CaseTypeDuplicateCreate = {
-  properties: {
-    ref: {
-      type: "string",
-      pattern: "^[a-z][a-z0-9_]{0,63}$",
-      title: "Ref",
-      description: "Immutable slug of the new case type.",
-    },
-    name: {
-      anyOf: [
-        {
-          type: "string",
-          maxLength: 64,
-          minLength: 1,
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Name",
-      description:
-        "Display name of the new type. Defaults to the source name with ' (copy)'.",
-    },
-  },
-  type: "object",
-  required: ["ref"],
-  title: "CaseTypeDuplicateCreate",
-} as const
-
 export const $CaseTypePreviewCreate = {
   properties: {
     ref: {

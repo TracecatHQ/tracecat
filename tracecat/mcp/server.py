@@ -144,7 +144,6 @@ from tracecat.build_info import AppVersionRead, get_app_version_info
 from tracecat.case_types.schemas import (
     CaseTypeCreate,
     CaseTypeDefinition,
-    CaseTypeDuplicateCreate,
     CaseTypePreviewCreate,
     CaseTypePreviewRead,
     CaseTypeRead,
@@ -10000,40 +9999,6 @@ async def create_case_type(
         raise
     except Exception as e:
         raise _case_type_tool_error(e, "create case type") from e
-
-
-@mcp.tool()
-async def duplicate_case_type(
-    workspace_id: uuid.UUID,
-    ref: str,
-    new_ref: str,
-    name: str | None = None,
-) -> CaseTypeRead:
-    """Create a case type at version 1 from another type's latest version.
-
-    The description, icon, icon color and definition are copied. Change the
-    copy afterwards with ``update_case_type``.
-
-    Args:
-        workspace_id: The workspace ID.
-        ref: Ref of the case type to copy.
-        new_ref: Immutable slug of the new type. Lowercase letters, digits
-            and underscores.
-        name: Display name of the new type, at most 64 characters. Defaults
-            to the source name with `` (copy)``.
-
-    Returns the created case type, as ``get_case_type`` does.
-    """
-
-    try:
-        _, role = await _resolve_workspace_role(workspace_id)
-        params = CaseTypeDuplicateCreate(ref=new_ref, name=name)
-        async with CaseTypesService.with_session(role=role) as svc:
-            return await svc.duplicate_case_type(ref, params)
-    except ToolError:
-        raise
-    except Exception as e:
-        raise _case_type_tool_error(e, "duplicate case type") from e
 
 
 @mcp.tool()
