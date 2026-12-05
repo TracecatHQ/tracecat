@@ -5,7 +5,6 @@ import type {
   ResponseActionRead,
   TableReadMinimal,
 } from "@/client"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   CASE_TYPE_SCHEMA_KEYS,
   CASE_TYPE_SCHEMA_TASK_KEYS,
@@ -39,7 +38,7 @@ export function CaseTypeSchemaPane({
       aria-label="Case type schema"
       className={cn("flex min-h-0 flex-col border-l", className)}
     >
-      <ScrollArea className="min-h-0 flex-1">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="flex flex-col gap-4 p-3 text-xs">
           <SchemaKeys
             title="Keys"
@@ -98,7 +97,7 @@ export function CaseTypeSchemaPane({
             ))}
           </SchemaSection>
         </div>
-      </ScrollArea>
+      </div>
     </aside>
   )
 }
