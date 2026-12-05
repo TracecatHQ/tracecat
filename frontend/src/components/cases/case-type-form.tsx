@@ -3,7 +3,7 @@
 import type { CompletionContext } from "@codemirror/autocomplete"
 import { EditorState, type Extension } from "@codemirror/state"
 import { type ReactNode, useId, useMemo, useRef, useState } from "react"
-import { parseDocument, stringify } from "yaml"
+import { Document, parseDocument } from "yaml"
 import type {
   CaseFieldReadMinimal,
   ResponseActionRead,
@@ -13,6 +13,8 @@ import { CaseTypeIcon } from "@/components/cases/case-type-badge"
 import {
   type CompletionOptions,
   completeCaseType,
+  responseActionHover,
+  responseActionTitles,
 } from "@/components/cases/case-type-completion"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { tracecatSyntaxHighlighting } from "@/components/editor/codemirror/syntax-highlight"
@@ -24,6 +26,7 @@ import {
   CASE_TYPE_NAME_MAX_LENGTH,
   type CaseTypeDraft,
   caseTypeDraftToYaml,
+  commentResponseActions,
   compactCaseTypeTask,
   readCaseTypeYamlDraft,
 } from "@/lib/case-type-yaml"
@@ -354,11 +357,14 @@ function TaskYamlField({
   options: CompletionOptions
   onChange: (draft: CaseTypeDraft) => void
 }) {
-  const [text, setText] = useState(() =>
-    value.length > 0
-      ? stringify(compactTaskYamlValue(root, value), { lineWidth: 0 })
-      : ""
-  )
+  const [text, setText] = useState(() => {
+    if (value.length === 0) {
+      return ""
+    }
+    const doc = new Document(compactTaskYamlValue(root, value))
+    commentResponseActions(doc, responseActionTitles(options.responseActions))
+    return doc.toString({ lineWidth: 0 })
+  })
   const [error, setError] = useState<string | null>(null)
   const optionsRef = useRef(options)
   optionsRef.current = options
@@ -372,6 +378,7 @@ function TaskYamlField({
     return [
       tracecatSyntaxHighlighting,
       EditorState.languageData.of(() => languageData),
+      responseActionHover(() => optionsRef.current.responseActions),
     ]
   })
 

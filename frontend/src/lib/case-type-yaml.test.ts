@@ -1,5 +1,9 @@
 import type { CaseTypeRead } from "@/client"
 import {
+  responseActionCompletionChange,
+  responseActionIdAt,
+} from "@/components/cases/case-type-completion"
+import {
   CASE_TYPE_SCHEMA_KEYS,
   type CaseTypeDraft,
   caseTypeDraftToYaml,
@@ -178,6 +182,43 @@ tasks: []
       },
     }
     expect(parseCaseTypeYaml(caseTypeDraftToYaml(draft)).draft).toEqual(draft)
+  })
+
+  it("comments known response actions in grouped and ungrouped tasks", () => {
+    const draft: CaseTypeDraft = {
+      ref: "phishing",
+      name: "Phishing",
+      description: null,
+      icon: null,
+      icon_color: null,
+      definition: {
+        fields: [],
+        tables: [],
+        task_groups: [
+          {
+            title: "Triage",
+            tasks: [{ title: "Review", response_action: "action-id" }],
+          },
+        ],
+        tasks: [
+          { title: "Notify", response_action: "action-id" },
+          { title: "Close", response_action: "missing-action" },
+        ],
+      },
+    }
+    const yaml = caseTypeDraftToYaml(
+      draft,
+      new Map([["action-id", "Review\nincident"]])
+    )
+
+    expect(
+      yaml.match(/response_action: action-id # Review incident/g)
+    ).toHaveLength(2)
+    expect(yaml).toContain("response_action: missing-action\n")
+    expect(yaml).not.toContain("response_action: missing-action #")
+    const parsed = parseCaseTypeYaml(yaml)
+    expect(parsed.problems).toEqual([])
+    expect(parsed.draft?.definition).toEqual(draft.definition)
   })
 
   it("omits empty optional task values while keeping configured values", () => {
@@ -423,5 +464,60 @@ describe("caseTypeYamlSlot", () => {
       from: 28,
     })
     expect(slotAtEnd("tasks:\n  - priority: h")?.kind).toBe("priority")
+  })
+})
+
+describe("responseActionIdAt", () => {
+  const id = "00000000-0000-0000-0000-000000000000"
+
+  it("returns the UUID range only for offsets inside the value", () => {
+    const line = `response_action: ${id} # Triage`
+    const from = "response_action: ".length
+
+    expect(responseActionIdAt(line, from + 10)).toEqual({
+      id,
+      from,
+      to: from + id.length,
+    })
+    expect(responseActionIdAt(line, from - 1)).toBeNull()
+    expect(responseActionIdAt(line, from + id.length)).toBeNull()
+  })
+
+  it("supports a response action list item", () => {
+    const line = `  - response_action: ${id}`
+    const from = "  - response_action: ".length
+
+    expect(responseActionIdAt(line, from + 1)).toEqual({
+      id,
+      from,
+      to: from + id.length,
+    })
+  })
+
+  it("ignores values that are not UUID-shaped", () => {
+    expect(responseActionIdAt("response_action: action-id", 20)).toBeNull()
+  })
+})
+
+describe("responseActionCompletionChange", () => {
+  it("replaces an existing trailing comment with the selected title", () => {
+    const id = "00000000-0000-0000-0000-000000000000"
+    const line = `  response_action: ${id} # old\nnext: value`
+    const from = line.indexOf(id)
+    const change = responseActionCompletionChange(line, from, {
+      id: "11111111-1111-1111-1111-111111111111",
+      title: "Review\nincident",
+    })
+
+    expect(change).toEqual({
+      from,
+      to: line.indexOf("\n"),
+      insert: "11111111-1111-1111-1111-111111111111 # Review incident",
+    })
+    expect(
+      line.slice(0, change.from) + change.insert + line.slice(change.to)
+    ).toBe(
+      "  response_action: 11111111-1111-1111-1111-111111111111 # Review incident\nnext: value"
+    )
   })
 })

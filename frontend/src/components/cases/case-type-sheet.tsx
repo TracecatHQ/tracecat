@@ -25,6 +25,8 @@ import { CaseTypeBadge } from "@/components/cases/case-type-badge"
 import {
   type CompletionOptions,
   completeCaseType,
+  responseActionHover,
+  responseActionTitles,
 } from "@/components/cases/case-type-completion"
 import { CaseTypeForm } from "@/components/cases/case-type-form"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
@@ -173,6 +175,11 @@ function CaseTypeLoader({
   onDone: () => void
 }) {
   const workspaceId = useWorkspaceId()
+  const { responseActions } = useAllResponseActions(workspaceId)
+  const actionTitles = useMemo(
+    () => responseActionTitles(responseActions),
+    [responseActions]
+  )
   const sourceRef = editRef ?? duplicateRef ?? null
   const { caseType, caseTypeIsLoading, caseTypeError } = useCaseType(
     workspaceId,
@@ -207,14 +214,14 @@ function CaseTypeLoader({
     const taken = new Set((caseTypes ?? []).map((item) => item.ref))
     return (
       <CaseTypeYamlEditor
-        initialText={duplicateCaseTypeYaml(caseType, taken)}
+        initialText={duplicateCaseTypeYaml(caseType, taken, actionTitles)}
         onDone={onDone}
       />
     )
   }
   return (
     <CaseTypeYamlEditor
-      initialText={caseTypeToYaml(caseType)}
+      initialText={caseTypeToYaml(caseType, actionTitles)}
       editRef={editRef}
       onDone={onDone}
     />
@@ -294,6 +301,10 @@ function CaseTypeYamlEditor({
   // latest workspace data through a ref.
   const optionsRef = useRef(options)
   optionsRef.current = options
+  const actionTitles = useMemo(
+    () => responseActionTitles(options.responseActions),
+    [options.responseActions]
+  )
   const [extensions] = useState<Extension[]>(() => {
     // CodeMirror tracks a completion source by identity, so it must stay the
     // same function across transactions.
@@ -305,6 +316,7 @@ function CaseTypeYamlEditor({
     ]
     return [
       tracecatSyntaxHighlighting,
+      responseActionHover(() => optionsRef.current.responseActions),
       EditorState.languageData.of(() => languageData),
       lintGutter(),
       EDITOR_THEME,
@@ -465,7 +477,7 @@ function CaseTypeYamlEditor({
           <CaseTypeForm
             draft={rawDraft}
             onChange={(draft: CaseTypeDraft) =>
-              setText(caseTypeDraftToYaml(draft))
+              setText(caseTypeDraftToYaml(draft, actionTitles))
             }
             isEdit={isEdit}
             fields={options.fields}

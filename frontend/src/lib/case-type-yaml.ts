@@ -1,11 +1,13 @@
 import type { Diagnostic } from "@codemirror/lint"
 import {
+  Document,
   isMap,
   isNode,
   isScalar,
+  type Pair,
   type ParsedNode,
   parseDocument,
-  stringify,
+  visit,
 } from "yaml"
 import type { CaseTypeDefinition_Input, CaseTypeRead } from "@/client"
 import { isValidIconName } from "@/components/dynamic-lucide-icon"
@@ -76,6 +78,29 @@ export function compactCaseTypeTask<T extends object>(task: T): T {
   return Object.fromEntries(entries) as T
 }
 
+/** Add inline comments to response action references found in a YAML document. */
+export function commentResponseActions(
+  doc: Document,
+  titles: ReadonlyMap<string, string>
+): void {
+  visit(doc, {
+    Pair(_key, pair: Pair) {
+      if (
+        !isScalar(pair.key) ||
+        pair.key.value !== "response_action" ||
+        !isScalar(pair.value) ||
+        typeof pair.value.value !== "string"
+      ) {
+        return
+      }
+      const title = titles.get(pair.value.value)
+      if (title !== undefined) {
+        pair.value.comment = ` ${title.replace(/[\r\n]+/g, " ")}`
+      }
+    },
+  })
+}
+
 /** The lucide icon name in a stored `lucide:<name>` value, if it is one. */
 export function caseTypeIconName(
   icon: string | null | undefined
@@ -84,7 +109,10 @@ export function caseTypeIconName(
 }
 
 /** Write a case type draft as editor YAML. */
-export function caseTypeDraftToYaml(draft: CaseTypeDraft): string {
+export function caseTypeDraftToYaml(
+  draft: CaseTypeDraft,
+  actionTitles?: ReadonlyMap<string, string>
+): string {
   const { fields, tables, task_groups, tasks } = draft.definition
   const compactTaskGroups = (task_groups ?? []).map((group) => {
     if (!group.tasks) {
@@ -109,7 +137,11 @@ export function caseTypeDraftToYaml(draft: CaseTypeDraft): string {
   document.tables = tables ?? []
   document.task_groups = compactTaskGroups
   document.tasks = (tasks ?? []).map(compactCaseTypeTask)
-  return stringify(document, { lineWidth: 0 })
+  const doc = new Document(document)
+  if (actionTitles) {
+    commentResponseActions(doc, actionTitles)
+  }
+  return doc.toString({ lineWidth: 0 })
 }
 
 /** Read draft values without validation or normalization. */
@@ -158,16 +190,22 @@ export function readCaseTypeYamlDraft(text: string): CaseTypeDraft | null {
 }
 
 /** Write a saved case type as the YAML the editor opens with. */
-export function caseTypeToYaml(caseType: CaseTypeRead): string {
+export function caseTypeToYaml(
+  caseType: CaseTypeRead,
+  actionTitles?: ReadonlyMap<string, string>
+): string {
   const { fields, tables, task_groups, tasks } = caseType.definition
-  return caseTypeDraftToYaml({
-    ref: caseType.ref,
-    name: caseType.name,
-    description: caseType.description ?? null,
-    icon: caseType.icon ?? null,
-    icon_color: caseType.icon_color ?? null,
-    definition: { fields, tables, task_groups, tasks },
-  })
+  return caseTypeDraftToYaml(
+    {
+      ref: caseType.ref,
+      name: caseType.name,
+      description: caseType.description ?? null,
+      icon: caseType.icon ?? null,
+      icon_color: caseType.icon_color ?? null,
+      definition: { fields, tables, task_groups, tasks },
+    },
+    actionTitles
+  )
 }
 
 function lineEnd(text: string, from: number): number {
@@ -376,13 +414,17 @@ export function duplicateCaseTypeName(name: string): string {
 /** YAML for a new case type copied from `caseType`, with a free ref. */
 export function duplicateCaseTypeYaml(
   caseType: CaseTypeRead,
-  takenRefs: ReadonlySet<string>
+  takenRefs: ReadonlySet<string>,
+  actionTitles?: ReadonlyMap<string, string>
 ): string {
-  return caseTypeToYaml({
-    ...caseType,
-    ref: duplicateCaseTypeRef(caseType.ref, takenRefs),
-    name: duplicateCaseTypeName(caseType.name),
-  })
+  return caseTypeToYaml(
+    {
+      ...caseType,
+      ref: duplicateCaseTypeRef(caseType.ref, takenRefs),
+      name: duplicateCaseTypeName(caseType.name),
+    },
+    actionTitles
+  )
 }
 
 /** One key of the case type YAML. */

@@ -3,6 +3,8 @@ import type {
   CompletionContext,
   CompletionResult,
 } from "@codemirror/autocomplete"
+import type { Extension } from "@codemirror/state"
+import { EditorView, hoverTooltip } from "@codemirror/view"
 import type {
   CaseFieldReadMinimal,
   ResponseActionRead,
@@ -26,6 +28,112 @@ export interface CompletionOptions {
 
 /** Case priority values offered by YAML autocomplete. */
 export const PRIORITIES: readonly string[] = $CasePriority.enum
+
+/**
+ * Build a lookup from response action IDs to their display titles.
+ */
+export function responseActionTitles(
+  actions: readonly ResponseActionRead[]
+): Map<string, string> {
+  return new Map(actions.map((action) => [action.id, action.title]))
+}
+
+/**
+ * Locate a response action UUID on a YAML line when the offset is inside it.
+ */
+export function responseActionIdAt(
+  lineText: string,
+  offset: number
+): { id: string; from: number; to: number } | null {
+  const match = /^(\s*(?:-\s+)?response_action:\s*)([0-9a-fA-F-]{36})/.exec(
+    lineText
+  )
+  if (!match) {
+    return null
+  }
+  const from = match[1].length
+  const to = from + match[2].length
+  if (offset < from || offset >= to) {
+    return null
+  }
+  return { id: match[2], from, to }
+}
+
+function singleLineTitle(title: string): string {
+  return title.replace(/[\r\n]+/g, " ")
+}
+
+/**
+ * Return a line-scoped replacement for inserting a response action and title.
+ */
+export function responseActionCompletionChange(
+  text: string,
+  from: number,
+  action: Pick<ResponseActionRead, "id" | "title">
+): { from: number; to: number; insert: string } {
+  const lineEnd = text.indexOf("\n", from)
+  return {
+    from,
+    to: lineEnd < 0 ? text.length : lineEnd,
+    insert: `${action.id} # ${singleLineTitle(action.title)}`,
+  }
+}
+
+const RESPONSE_ACTION_HOVER_THEME = EditorView.theme({
+  ".cm-tooltip.cm-tooltip-hover:has(.cm-response-action-tooltip)": {
+    backgroundColor: "hsl(var(--popover))",
+    color: "hsl(var(--popover-foreground))",
+    border: "1px solid hsl(var(--border))",
+    borderRadius: "6px",
+    padding: "4px",
+    boxShadow: "none",
+  },
+})
+
+/**
+ * Show response action titles and descriptions when hovering over YAML UUIDs.
+ */
+export function responseActionHover(
+  getActions: () => ResponseActionRead[]
+): Extension {
+  return [
+    RESPONSE_ACTION_HOVER_THEME,
+    hoverTooltip(
+      (view, pos, side) => {
+        const line = view.state.doc.lineAt(pos)
+        const offset = pos - line.from - (side > 0 ? 1 : 0)
+        const match = responseActionIdAt(line.text, offset)
+        if (!match) {
+          return null
+        }
+        const action = getActions().find(({ id }) => id === match.id)
+        if (!action) {
+          return null
+        }
+        return {
+          pos: line.from + match.from,
+          end: line.from + match.to,
+          create() {
+            const dom = document.createElement("div")
+            dom.className = "cm-response-action-tooltip max-w-[360px] px-2 py-1"
+            const title = document.createElement("div")
+            title.className = "text-xs font-medium"
+            title.textContent = action.title
+            dom.appendChild(title)
+            if (action.description) {
+              const description = document.createElement("div")
+              description.className = "text-xs text-muted-foreground"
+              description.textContent = action.description
+              dom.appendChild(description)
+            }
+            return { dom }
+          },
+        }
+      },
+      { hideOnChange: true }
+    ),
+  ]
+}
 
 /** Convert case type schema keys into CodeMirror completions. */
 export function keyCompletions(
@@ -87,7 +195,17 @@ export function completeCaseType(
         label: action.title,
         detail: action.id.slice(0, 8),
         info: action.description || undefined,
-        apply: action.id,
+        apply: (view, _completion, from) => {
+          const change = responseActionCompletionChange(
+            view.state.doc.toString(),
+            from,
+            action
+          )
+          view.dispatch({
+            changes: change,
+            selection: { anchor: change.from + change.insert.length },
+          })
+        },
         type: "constant",
       }))
       break
