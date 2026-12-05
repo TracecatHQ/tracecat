@@ -427,15 +427,15 @@
       "connection_spec": {
         "server_type": "http",
         "auth_type": "OAUTH2",
-        "server_uri": "https://mcp.datadoghq.com/api/unstable/mcp-server/mcp",
+        "server_uri": "https://mcp.datadoghq.com/v1/mcp",
         "scopes": [],
-        "oauth_authorization_endpoint": null,
-        "oauth_token_endpoint": null,
+        "oauth_authorization_endpoint": "https://app.datadoghq.com/oauth2/v1/authorize",
+        "oauth_token_endpoint": "https://app.datadoghq.com/api/v2/oauth2/token",
         "credentials": [],
         "_research": {
           "confidence": "high",
           "docker_only": false,
-          "notes": "Official Datadog MCP Server (Bits AI). Verified first-party from docs.datadoghq.com. Transport: Streamable HTTP (remote). Endpoint path is /api/unstable/mcp-server/mcp; hostname is site-specific. US1 host is mcp.datadoghq.com (full URL: https://mcp.datadoghq.com/api/unstable/mcp-server/mcp). Other sites replace the host: EU=mcp.datadoghq.eu, US3=mcp.us3.datadoghq.com, US5=mcp.us5.datadoghq.com, AP1/AP2 analogous; same path. app.ddog-gov.com (GovCloud) is NOT supported. Primary auth is OAuth 2.0 with a browser-based sign-in/redirect (\"You are prompted to login through OAuth\"). The docs do not state whether DCR or discovery metadata is used; as a modern remote MCP server it almost certainly advertises authorization/token endpoints via OAuth discovery (.well-known), so oauth_authorization_endpoint/token_endpoint are left null and OAuth endpoints are discovered from the MCP metadata chain. No specific OAuth scopes are documented. ALTERNATIVE auth (not chosen here, since intended transport is HTTP+OAuth) for headless/server environments: pass two HTTP headers DD_API_KEY and DD_APPLICATION_KEY (Datadog recommends a scoped service-account API key + application key). If the catalog instead wants the API-key path, switch auth_type to CUSTOM with two required secret credentials keyed DD_API_KEY and DD_APPLICATION_KEY plus an optional non-secret site/host field for region selection. A toolsets query param controls available tools (?toolsets=all, default core, or comma-separated e.g. apm,llmobs,monitors,logs). No npx/uvx/pip package — it is a hosted remote server, so packages[] is empty.",
+          "notes": "Official Datadog MCP Server (Bits AI). Verified first-party from docs.datadoghq.com. Transport: Streamable HTTP (remote) at /v1/mcp (the older /api/unstable/mcp-server/mcp path is deprecated by Datadog). Hostname is site-specific; this row targets US1 (mcp.datadoghq.com). Other sites replace the host: EU=mcp.datadoghq.eu, US3=mcp.us3.datadoghq.com, US5=mcp.us5.datadoghq.com, AP1/AP2 analogous; app.ddog-gov.com (GovCloud) is NOT supported. Auth is OAuth 2.1 with PKCE and dynamic client registration. Discovery metadata on mcp.datadoghq.com advertises authorization, token, and registration endpoints on the sibling host app.datadoghq.com (verified live), so the authorization/token endpoints are pinned here to mark app.datadoghq.com trusted during discovery; DCR still runs against the discovered registration endpoint. No specific OAuth scopes are required (server advertises mcp_all). ALTERNATIVE auth for headless/server environments: DD_API_KEY and DD_APPLICATION_KEY HTTP headers, usable via a custom MCP integration. A toolsets query param controls available tools (?toolsets=all, default core, or comma-separated e.g. apm,llmobs,monitors,logs). Hosted remote server, so packages[] is empty.",
           "sources": [
             "https://docs.datadoghq.com/bits_ai/mcp_server/",
             "https://docs.datadoghq.com/bits_ai/mcp_server/setup/",
