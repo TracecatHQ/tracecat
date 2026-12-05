@@ -61,7 +61,7 @@ export function compactCaseTypeTask<T extends object>(task: T): T {
       if (key === "title") {
         return true
       }
-      if (value === null || value === undefined) {
+      if (value === null || value === undefined || value === "") {
         return false
       }
       if (key === "priority" && value === "unknown") {

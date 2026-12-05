@@ -252,10 +252,18 @@ tasks: []
             ],
           },
         ],
-        tasks: [{ title: "Standalone", priority: "unknown", args: {} }],
+        tasks: [
+          {
+            title: "Standalone",
+            description: "",
+            priority: "unknown",
+            args: {},
+          },
+        ],
       },
     }
     const yaml = caseTypeDraftToYaml(draft)
+    expect(yaml).not.toMatch(/description|unknown|args: \{\}|null/)
     expect(parseCaseTypeYaml(yaml).draft?.definition).toMatchObject({
       task_groups: [
         {
