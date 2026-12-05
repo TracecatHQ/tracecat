@@ -531,6 +531,12 @@
   Titles and descriptions of tasks and task groups may hold ``${{ case.fields.<field> }}``; task descriptions may also hold ``${{ case.tables.<table> }}``, rendered as a Markdown table of the case's linked rows. Nothing else is allowed inside ``${{ }}``. Expressions are rendered from the case's current values on every read. Check a definition with ``preview_case_type`` before saving it.
 </ResponseField>
 
+<ResponseField name="duplicate_case_type" type="tool">
+  Create a case type at version 1 from another type's latest version.
+
+  The description, icon, icon color and definition are copied. Change the copy afterwards with ``update_case_type``.
+</ResponseField>
+
 <ResponseField name="update_case_type" type="tool">
   Update a case type.
 

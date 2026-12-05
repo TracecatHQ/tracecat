@@ -12957,6 +12957,10 @@ async def test_case_type_tools_call_service(monkeypatch):
             calls["update"] = (ref, params)
             return read
 
+        async def duplicate_case_type(self, ref, params):
+            calls["duplicate"] = (ref, params)
+            return read
+
         async def preview(self, params):
             calls["preview"] = params
             return mcp_server.CaseTypePreviewRead(
@@ -13007,6 +13011,13 @@ async def test_case_type_tools_call_service(monkeypatch):
     ref, update = calls["update"]
     assert ref == "phishing"
     assert update.model_fields_set == {"name"}
+
+    await _tool(mcp_server.duplicate_case_type)(
+        workspace_id=workspace_id, ref="phishing", new_ref="phishing_copy"
+    )
+    source, duplicate = calls["duplicate"]
+    assert source == "phishing"
+    assert (duplicate.ref, duplicate.name) == ("phishing_copy", None)
 
     preview = _payload(
         await _tool(mcp_server.preview_case_type)(

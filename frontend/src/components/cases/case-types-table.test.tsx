@@ -19,6 +19,7 @@ describe("CaseTypesTable", () => {
       <CaseTypesTable
         caseTypes={[CASE_TYPE]}
         onEdit={onEdit}
+        onDuplicate={jest.fn()}
         onDelete={jest.fn()}
       />
     )

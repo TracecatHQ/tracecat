@@ -261,3 +261,246 @@ export function caseTypeYamlRange(
   }
   return { from: 0, to: lineEnd(text, 0) }
 }
+
+const COPY_SUFFIX = " (copy)"
+const REF_MAX_LENGTH = 64
+
+/** A ref for a copy of `ref` that is not in `taken`, such as `phishing_copy`. */
+export function duplicateCaseTypeRef(
+  ref: string,
+  taken: ReadonlySet<string>
+): string {
+  for (let attempt = 1; ; attempt++) {
+    const suffix = attempt === 1 ? "_copy" : `_copy_${attempt}`
+    const candidate = ref.slice(0, REF_MAX_LENGTH - suffix.length) + suffix
+    if (!taken.has(candidate)) {
+      return candidate
+    }
+  }
+}
+
+/** The name of a copy, cut to fit the name limit. */
+export function duplicateCaseTypeName(name: string): string {
+  const keep = CASE_TYPE_NAME_MAX_LENGTH - COPY_SUFFIX.length
+  return name.slice(0, keep).trimEnd() + COPY_SUFFIX
+}
+
+/** YAML for a new case type copied from `caseType`, with a free ref. */
+export function duplicateCaseTypeYaml(
+  caseType: CaseTypeRead,
+  takenRefs: ReadonlySet<string>
+): string {
+  return caseTypeToYaml({
+    ...caseType,
+    ref: duplicateCaseTypeRef(caseType.ref, takenRefs),
+    name: duplicateCaseTypeName(caseType.name),
+  })
+}
+
+/** One key of the case type YAML, as the schema reference lists it. */
+export interface CaseTypeSchemaKey {
+  key: string
+  type: string
+  required: boolean
+  description: string
+  /** YAML inserted when the key is picked. */
+  snippet: string
+}
+
+/** Top-level keys of a case type. */
+export const CASE_TYPE_SCHEMA_KEYS: readonly CaseTypeSchemaKey[] = [
+  {
+    key: "ref",
+    type: "string",
+    required: true,
+    description:
+      "Immutable slug used to create cases of this type. Lowercase letters, digits and underscores, at most 64.",
+    snippet: "ref: ",
+  },
+  {
+    key: "name",
+    type: "string",
+    required: true,
+    description: `Display name, at most ${CASE_TYPE_NAME_MAX_LENGTH} characters.`,
+    snippet: "name: ",
+  },
+  {
+    key: "description",
+    type: "string",
+    required: false,
+    description: "What a case of this type is for.",
+    snippet: "description: ",
+  },
+  {
+    key: "icon",
+    type: "string",
+    required: false,
+    description: "A Lucide icon, such as lucide:shield-check.",
+    snippet: "icon: lucide:",
+  },
+  {
+    key: "icon_color",
+    type: "string",
+    required: false,
+    description: 'Quoted hex color of the icon, such as "#ef4444".',
+    snippet: 'icon_color: "#"',
+  },
+  {
+    key: "fields",
+    type: "list of field IDs",
+    required: false,
+    description: "Custom fields a case of this type shows. Others are hidden.",
+    snippet: "fields:\n  - ",
+  },
+  {
+    key: "tables",
+    type: "list of table names",
+    required: false,
+    description: "Tables always shown on the case, even when empty.",
+    snippet: "tables:\n  - ",
+  },
+  {
+    key: "task_groups",
+    type: "list of groups",
+    required: false,
+    description: "Groups of tasks, each with a title and tasks.",
+    snippet: "task_groups:\n  - title: \n    tasks:\n      - title: ",
+  },
+  {
+    key: "tasks",
+    type: "list of tasks",
+    required: false,
+    description: "Tasks outside any group.",
+    snippet: "tasks:\n  - title: ",
+  },
+]
+
+/** Keys of a task in `tasks` or a group's `tasks`. */
+export const CASE_TYPE_SCHEMA_TASK_KEYS: readonly CaseTypeSchemaKey[] = [
+  {
+    key: "title",
+    type: "string",
+    required: true,
+    description: "May hold ${{ case.fields.<field> }}.",
+    snippet: "title: ",
+  },
+  {
+    key: "description",
+    type: "string",
+    required: false,
+    description:
+      "May hold ${{ case.fields.<field> }} and ${{ case.tables.<table> }}.",
+    snippet: "description: ",
+  },
+  {
+    key: "priority",
+    type: "priority",
+    required: false,
+    description: "unknown, low, medium, high, critical or other.",
+    snippet: "priority: ",
+  },
+  {
+    key: "response_action",
+    type: "response action ID",
+    required: false,
+    description: "Response action the task runs.",
+    snippet: "response_action: ",
+  },
+  {
+    key: "args",
+    type: "mapping",
+    required: false,
+    description: "Static arguments for the response action.",
+    snippet: "args:\n  ",
+  },
+]
+
+/** What the cursor is on, for completing values in the case type YAML. */
+export type CaseTypeYamlSlot =
+  | { kind: "key"; from: number }
+  | { kind: "task_key"; from: number }
+  | { kind: "fields" | "tables" | "response_action" | "priority"; from: number }
+
+const VALUE_SLOT = /^\s*(?:-\s+)?(response_action|priority):\s*([\w-]*)$/
+const FLOW_LIST_SLOT = /^(fields|tables):\s*\[(?:[^\]]*,)?\s*(\w*)$/
+const ITEM_SLOT = /^(\s*)(-\s+)?(\w*)$/
+const TOP_KEY_SLOT = /^(\w*)$/
+const KEY_LINE = /^(\s*)(?:-\s+)?(\w+):/
+const ITEM_LINE = /^(\s*)-\s/
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length
+}
+
+/** The key holding the list item that a line at `indent` belongs to. */
+function listKey(
+  previous: readonly string[],
+  indent: number,
+  isItem: boolean
+): string | null {
+  let index = previous.length - 1
+  let itemIndent = indent
+  if (!isItem) {
+    for (; index >= 0; index--) {
+      const item = ITEM_LINE.exec(previous[index])
+      if (item && item[1].length < indent) {
+        itemIndent = item[1].length
+        break
+      }
+      if (previous[index].trim() && indentOf(previous[index]) < indent) {
+        return null
+      }
+    }
+  }
+  for (; index >= 0; index--) {
+    const key = KEY_LINE.exec(previous[index])
+    if (key && key[1].length < itemIndent) {
+      return key[2]
+    }
+  }
+  return null
+}
+
+/**
+ * Find what can be completed at `pos`: a top-level key, a task key, a field
+ * ID, a table name, a response action ID or a priority. `from` is where the
+ * word being typed starts. Returns `null` anywhere else.
+ */
+export function caseTypeYamlSlot(
+  text: string,
+  pos: number
+): CaseTypeYamlSlot | null {
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1
+  const before = text.slice(lineStart, pos)
+  const value = VALUE_SLOT.exec(before)
+  if (value) {
+    const kind = value[1] === "priority" ? "priority" : "response_action"
+    return { kind, from: pos - value[2].length }
+  }
+  const flow = FLOW_LIST_SLOT.exec(before)
+  if (flow) {
+    const kind = flow[1] === "fields" ? "fields" : "tables"
+    return { kind, from: pos - flow[2].length }
+  }
+  if (TOP_KEY_SLOT.test(before)) {
+    return { kind: "key", from: lineStart }
+  }
+  const item = ITEM_SLOT.exec(before)
+  if (!item) {
+    return null
+  }
+  const isItem = item[2] !== undefined
+  const from = pos - item[3].length
+  const parent = listKey(
+    text.slice(0, lineStart).split("\n"),
+    item[1].length,
+    isItem
+  )
+  if (isItem && (parent === "fields" || parent === "tables")) {
+    return { kind: parent, from }
+  }
+  if (parent === "tasks") {
+    return { kind: "task_key", from }
+  }
+  return null
+}

@@ -43,6 +43,9 @@ export function CaseTypesView() {
   const { deleteCaseType } = useCaseTypeMutations(workspaceId)
   const [editing, setEditing] = useState<CaseTypeReadMinimal | null>(null)
   const [deleting, setDeleting] = useState<CaseTypeReadMinimal | null>(null)
+  const [duplicating, setDuplicating] = useState<CaseTypeReadMinimal | null>(
+    null
+  )
 
   if (entitlementsLoading) {
     return <CenteredSpinner />
@@ -104,6 +107,7 @@ export function CaseTypesView() {
         <CaseTypesTable
           caseTypes={caseTypes}
           onEdit={setEditing}
+          onDuplicate={setDuplicating}
           onDelete={setDeleting}
         />
       )}
@@ -115,6 +119,15 @@ export function CaseTypesView() {
           }
         }}
         editRef={editing?.ref}
+      />
+      <CaseTypeSheet
+        open={duplicating !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDuplicating(null)
+          }
+        }}
+        duplicateRef={duplicating?.ref}
       />
       <AlertDialog
         open={deleting !== null}

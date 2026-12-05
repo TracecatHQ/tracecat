@@ -10,6 +10,7 @@ from tracecat.case_types.schemas import (
     MAX_FIELDS,
     CaseTypeCreate,
     CaseTypeDefinition,
+    CaseTypeDuplicateCreate,
     CaseTypePreviewCreate,
     CaseTypeTask,
     CaseTypeTaskGroup,
@@ -17,6 +18,7 @@ from tracecat.case_types.schemas import (
 )
 from tracecat.case_types.service import (
     CaseTypesService,
+    _copy_name,
     read_case_task_run_texts,
     read_case_tasks,
     record_case_task_run,
@@ -34,6 +36,7 @@ from tracecat.cases.enums import (
 from tracecat.cases.rows.schemas import CaseTableRowInsertCreate
 from tracecat.cases.rows.service import CaseTableRowsService
 from tracecat.cases.schemas import (
+    CASE_TYPE_NAME_MAX_LENGTH,
     CaseCreate,
     CaseFieldCreate,
     CaseFieldReadMinimal,
@@ -215,6 +218,55 @@ async def test_create_rejects_references_missing_from_the_workspace(
     assert "Case field 'nope'" in message
     assert "Table 'missing'" in message
     assert "Response action" in message
+
+
+async def test_duplicate_copies_the_latest_version(
+    service: CaseTypesService, phishing: None
+) -> None:
+    await service.update_case_type(
+        "phishing",
+        CaseTypeUpdate(
+            icon="lucide:mail-warning",
+            icon_color="#ef4444",
+            definition=CaseTypeDefinition(fields=["sender_domain"]),
+        ),
+    )
+    source = await service.get_case_type("phishing")
+
+    copy = await service.duplicate_case_type(
+        "phishing", CaseTypeDuplicateCreate(ref="phishing_copy")
+    )
+    assert (copy.ref, copy.name, copy.version) == (
+        "phishing_copy",
+        f"{source.name} (copy)",
+        1,
+    )
+    assert (copy.description, copy.icon, copy.icon_color) == (
+        source.description,
+        "lucide:mail-warning",
+        "#ef4444",
+    )
+    assert copy.definition == source.definition
+    assert copy.id != source.id
+
+    named = await service.duplicate_case_type(
+        "phishing", CaseTypeDuplicateCreate(ref="phishing_two", name="Two")
+    )
+    assert named.name == "Two"
+    with pytest.raises(TracecatConflictError):
+        await service.duplicate_case_type(
+            "phishing", CaseTypeDuplicateCreate(ref="phishing_copy")
+        )
+    with pytest.raises(TracecatNotFoundError):
+        await service.duplicate_case_type(
+            "missing", CaseTypeDuplicateCreate(ref="other")
+        )
+
+
+def test_copy_name_fits_the_name_limit() -> None:
+    copied = _copy_name("x" * CASE_TYPE_NAME_MAX_LENGTH)
+    assert len(copied) == CASE_TYPE_NAME_MAX_LENGTH
+    assert copied.endswith(" (copy)")
 
 
 async def test_versions_are_immutable_and_cases_keep_theirs(

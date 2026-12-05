@@ -213,6 +213,27 @@ class CaseTypeCreate(Schema):
         return value
 
 
+class CaseTypeDuplicateCreate(Schema):
+    ref: str = Field(
+        ...,
+        pattern=_REF_PATTERN,
+        description="Immutable slug of the new case type.",
+    )
+    name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=CASE_TYPE_NAME_MAX_LENGTH,
+        description="Display name of the new type. Defaults to the source name with ' (copy)'.",
+    )
+
+    @field_validator("ref")
+    @classmethod
+    def not_reserved(cls, value: str) -> str:
+        if value == DEFAULT_CASE_TYPE_REF:
+            raise ValueError(f"{DEFAULT_CASE_TYPE_REF!r} is reserved")
+        return value
+
+
 class CaseTypeUpdate(Schema):
     name: str | None = Field(
         default=None, min_length=1, max_length=CASE_TYPE_NAME_MAX_LENGTH

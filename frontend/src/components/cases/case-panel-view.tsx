@@ -1,7 +1,7 @@
 "use client"
 
 import type { Editor } from "@tiptap/react"
-import { format, formatDistanceToNow } from "date-fns"
+import { formatDistanceToNow } from "date-fns"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useId, useMemo, useState } from "react"
 import type {
@@ -65,6 +65,11 @@ import {
   SidebarGroupLabel,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
@@ -83,6 +88,7 @@ import {
   useSetCaseDropdownValue,
   useUpdateCase,
 } from "@/lib/hooks"
+import { formatClockTime } from "@/lib/time"
 import { capitalizeFirst, cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -436,6 +442,9 @@ export function CasePanelView({
   const caseDetailsContent = (
     <>
       <SidebarGroup className="pb-0">
+        <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
+          Timestamps
+        </SidebarGroupLabel>
         <SidebarGroupContent className="px-2">
           <div className="flex flex-col gap-1">
             {(
@@ -444,21 +453,13 @@ export function CasePanelView({
                 ["Updated", caseData.updated_at],
               ] as const
             ).map(([label, timestamp]) => (
-              <div key={label} className={panelFieldRowClassName}>
-                <span className={cn(panelLabelClassName, "shrink-0")}>
-                  {label}
-                </span>
-                <span
-                  title={format(new Date(timestamp), "PPpp")}
-                  className="ml-auto min-w-0 truncate px-2 text-sm"
-                >
-                  {capitalizeFirst(
-                    formatDistanceToNow(new Date(timestamp), {
-                      addSuffix: true,
-                    })
-                  )}
-                </span>
-              </div>
+              <CaseTimestampRow
+                key={label}
+                label={label}
+                value={timestamp}
+                rowClassName={panelFieldRowClassName}
+                labelClassName={panelLabelClassName}
+              />
             ))}
           </div>
         </SidebarGroupContent>
@@ -892,5 +893,40 @@ export function CasePanelView({
         />
       )}
     </CaseValueDrawerProvider>
+  )
+}
+
+/** A timestamp row in UTC; hovering shows how long ago it was and local time. */
+function CaseTimestampRow({
+  label,
+  value,
+  rowClassName,
+  labelClassName,
+}: {
+  label: string
+  value: string
+  rowClassName: string
+  labelClassName: string
+}) {
+  const date = new Date(value)
+  return (
+    <div className={rowClassName}>
+      <span className={cn(labelClassName, "shrink-0")}>{label}</span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="ml-auto min-w-0 truncate px-2 text-sm tabular-nums">
+            {formatClockTime(date, "UTC")}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="left" className="flex flex-col gap-0.5 text-xs">
+          <span>
+            {capitalizeFirst(formatDistanceToNow(date, { addSuffix: true }))}
+          </span>
+          <span className="tabular-nums text-muted-foreground">
+            {formatClockTime(date)}
+          </span>
+        </TooltipContent>
+      </Tooltip>
+    </div>
   )
 }

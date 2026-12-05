@@ -2,6 +2,9 @@ import type { CaseTypeRead } from "@/client"
 import {
   caseTypeToYaml,
   caseTypeYamlRange,
+  caseTypeYamlSlot,
+  duplicateCaseTypeName,
+  duplicateCaseTypeRef,
   parseCaseTypeYaml,
 } from "@/lib/case-type-yaml"
 
@@ -138,5 +141,59 @@ describe("caseTypeYamlRange", () => {
     const task = caseTypeYamlRange(text, ["tasks", 0, "description"])
     expect(text.slice(task.from, task.to)).toContain("title: Look")
     expect(caseTypeYamlRange(text, [])).toEqual({ from: 0, to: 13 })
+  })
+})
+
+describe("duplicateCaseTypeRef", () => {
+  it("adds _copy and counts past taken refs", () => {
+    expect(duplicateCaseTypeRef("phishing", new Set())).toBe("phishing_copy")
+    expect(duplicateCaseTypeRef("phishing", new Set(["phishing_copy"]))).toBe(
+      "phishing_copy_2"
+    )
+  })
+
+  it("stays within 64 characters", () => {
+    expect(duplicateCaseTypeRef("a".repeat(64), new Set())).toHaveLength(64)
+  })
+})
+
+describe("duplicateCaseTypeName", () => {
+  it("adds (copy) within the name limit", () => {
+    expect(duplicateCaseTypeName("Phishing")).toBe("Phishing (copy)")
+    expect(duplicateCaseTypeName("x".repeat(64))).toHaveLength(64)
+  })
+})
+
+describe("caseTypeYamlSlot", () => {
+  function slotAtEnd(text: string) {
+    return caseTypeYamlSlot(text, text.length)
+  }
+
+  it("finds top-level keys", () => {
+    expect(slotAtEnd("ref: a\nfi")).toEqual({ kind: "key", from: 7 })
+  })
+
+  it("finds field and table items, block and flow", () => {
+    expect(slotAtEnd("fields:\n  - sen")?.kind).toBe("fields")
+    expect(slotAtEnd("tables:\n  - a\n  - i")?.kind).toBe("tables")
+    expect(slotAtEnd("fields: [a, se")).toEqual({ kind: "fields", from: 12 })
+  })
+
+  it("finds task keys in grouped and ungrouped tasks", () => {
+    expect(slotAtEnd("tasks:\n  - title: x\n    pri")?.kind).toBe("task_key")
+    expect(
+      slotAtEnd(
+        "task_groups:\n  - title: T\n    tasks:\n      - title: x\n        de"
+      )?.kind
+    ).toBe("task_key")
+    expect(slotAtEnd("task_groups:\n  - title: T\n    ta")).toBeNull()
+  })
+
+  it("finds response action and priority values", () => {
+    expect(slotAtEnd("tasks:\n  - response_action: ab")).toEqual({
+      kind: "response_action",
+      from: 28,
+    })
+    expect(slotAtEnd("tasks:\n  - priority: h")?.kind).toBe("priority")
   })
 })

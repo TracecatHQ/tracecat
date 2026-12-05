@@ -1,16 +1,31 @@
 "use client"
 
+import type {
+  Completion,
+  CompletionContext,
+  CompletionResult,
+} from "@codemirror/autocomplete"
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint"
-import type { Extension } from "@codemirror/state"
+import { EditorState, type Extension } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import { CheckIcon, Loader2, TriangleAlertIcon } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
 import {
+  CheckIcon,
+  Loader2,
+  PanelRightIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import {
+  $CasePriority,
   type ApiError,
+  type CaseFieldReadMinimal,
   type CaseTypeProblem,
   caseTypesCreateCaseTypePreview,
+  type ResponseActionRead,
+  type TableReadMinimal,
 } from "@/client"
 import { CaseTypeBadge } from "@/components/cases/case-type-badge"
+import { CaseTypeSchemaPane } from "@/components/cases/case-type-schema-pane"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { tracecatSyntaxHighlighting } from "@/components/editor/codemirror/syntax-highlight"
 import { CenteredSpinner } from "@/components/loading/spinner"
@@ -29,15 +44,26 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { toast } from "@/components/ui/use-toast"
-import { useCaseType, useCaseTypeMutations } from "@/hooks/use-case-types"
-import { useDebounce } from "@/hooks/use-debounce"
 import {
+  useCaseType,
+  useCaseTypeMutations,
+  useCaseTypes,
+} from "@/hooks/use-case-types"
+import { useDebounce } from "@/hooks/use-debounce"
+import { useAllResponseActions } from "@/hooks/use-response-actions"
+import {
+  CASE_TYPE_SCHEMA_KEYS,
+  CASE_TYPE_SCHEMA_TASK_KEYS,
   CASE_TYPE_YAML_TEMPLATE,
+  type CaseTypeSchemaKey,
   caseTypeToYaml,
   caseTypeYamlRange,
+  caseTypeYamlSlot,
+  duplicateCaseTypeYaml,
   parseCaseTypeYaml,
 } from "@/lib/case-type-yaml"
 import { getApiErrorDetail } from "@/lib/errors"
+import { useCaseFields, useListTables } from "@/lib/hooks"
 import { useQuery } from "@/lib/query"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -77,33 +103,58 @@ interface CaseTypeSheetProps {
   onOpenChange: (open: boolean) => void
   /** Ref of the case type to edit. Omit to create a new one. */
   editRef?: string
+  /** Ref of a case type to copy into a new one. */
+  duplicateRef?: string
 }
 
-/** Side panel that creates a case type from YAML, or edits one when `editRef` is set. */
+function sheetCopy(editRef?: string, duplicateRef?: string) {
+  if (editRef) {
+    return {
+      title: "Edit case type",
+      description:
+        "Changes to fields, tables, or tasks save a new version. Existing cases keep theirs.",
+    }
+  }
+  if (duplicateRef) {
+    return {
+      title: "Duplicate case type",
+      description: `A new case type copied from ${duplicateRef}. Change anything before creating it.`,
+    }
+  }
+  return {
+    title: "Create case type",
+    description:
+      "Describe the fields, tables, and tasks a case of this type has.",
+  }
+}
+
+/**
+ * Side panel that creates a case type from YAML, edits one when `editRef` is
+ * set, or starts a new one from a copy when `duplicateRef` is set.
+ */
 export function CaseTypeSheet({
   open,
   onOpenChange,
   editRef,
+  duplicateRef,
 }: CaseTypeSheetProps) {
+  const copy = sheetCopy(editRef, duplicateRef)
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-3xl"
+        className="flex w-full flex-col gap-0 p-0 sm:max-w-3xl lg:max-w-5xl"
       >
         <SheetHeader className="space-y-1 border-b px-4 py-3 pr-12 text-left">
-          <SheetTitle className="text-base">
-            {editRef ? "Edit case type" : "Create case type"}
-          </SheetTitle>
+          <SheetTitle className="text-base">{copy.title}</SheetTitle>
           <SheetDescription className="text-xs">
-            {editRef
-              ? "Changes to fields, tables, or tasks save a new version. Existing cases keep theirs."
-              : "Describe the fields, tables, and tasks a case of this type has."}
+            {copy.description}
           </SheetDescription>
         </SheetHeader>
         {open && (
           <CaseTypeLoader
             editRef={editRef}
+            duplicateRef={duplicateRef}
             onDone={() => onOpenChange(false)}
           />
         )}
@@ -114,17 +165,24 @@ export function CaseTypeSheet({
 
 function CaseTypeLoader({
   editRef,
+  duplicateRef,
   onDone,
 }: {
   editRef?: string
+  duplicateRef?: string
   onDone: () => void
 }) {
   const workspaceId = useWorkspaceId()
+  const sourceRef = editRef ?? duplicateRef ?? null
   const { caseType, caseTypeIsLoading, caseTypeError } = useCaseType(
     workspaceId,
-    editRef ?? null
+    sourceRef
   )
-  if (editRef === undefined) {
+  const { caseTypes, caseTypesIsLoading } = useCaseTypes(
+    workspaceId,
+    duplicateRef !== undefined
+  )
+  if (sourceRef === null) {
     return (
       <CaseTypeYamlEditor
         initialText={CASE_TYPE_YAML_TEMPLATE}
@@ -142,8 +200,17 @@ function CaseTypeLoader({
       </div>
     )
   }
-  if (caseTypeIsLoading || !caseType) {
+  if (caseTypeIsLoading || !caseType || (duplicateRef && caseTypesIsLoading)) {
     return <CenteredSpinner />
+  }
+  if (editRef === undefined) {
+    const taken = new Set((caseTypes ?? []).map((item) => item.ref))
+    return (
+      <CaseTypeYamlEditor
+        initialText={duplicateCaseTypeYaml(caseType, taken)}
+        onDone={onDone}
+      />
+    )
   }
   return (
     <CaseTypeYamlEditor
@@ -152,6 +219,82 @@ function CaseTypeLoader({
       onDone={onDone}
     />
   )
+}
+
+interface CompletionOptions {
+  fields: CaseFieldReadMinimal[]
+  tables: TableReadMinimal[]
+  responseActions: ResponseActionRead[]
+}
+
+const PRIORITIES: readonly string[] = $CasePriority.enum
+
+function keyCompletions(keys: readonly CaseTypeSchemaKey[]): Completion[] {
+  return keys.map((key) => ({
+    label: key.key,
+    detail: key.type,
+    info: key.description,
+    apply: key.snippet,
+    type: "property",
+  }))
+}
+
+/** Complete keys, fields, tables, response actions and priorities. */
+function completeCaseType(
+  context: CompletionContext,
+  options: CompletionOptions
+): CompletionResult | null {
+  const slot = caseTypeYamlSlot(
+    context.state.sliceDoc(0, context.pos),
+    context.pos
+  )
+  if (slot === null) {
+    return null
+  }
+  const typed = context.pos > slot.from
+  let completions: Completion[]
+  switch (slot.kind) {
+    case "key":
+      if (!typed && !context.explicit) {
+        return null
+      }
+      completions = keyCompletions(CASE_TYPE_SCHEMA_KEYS)
+      break
+    case "task_key":
+      if (!typed && !context.explicit) {
+        return null
+      }
+      completions = keyCompletions(CASE_TYPE_SCHEMA_TASK_KEYS)
+      break
+    case "fields":
+      completions = options.fields.map((field) => ({
+        label: field.id,
+        detail: field.type,
+        type: "variable",
+      }))
+      break
+    case "tables":
+      completions = options.tables.map((table) => ({
+        label: table.name,
+        type: "variable",
+      }))
+      break
+    case "response_action":
+      completions = options.responseActions.map((action) => ({
+        label: action.title,
+        detail: action.id.slice(0, 8),
+        apply: action.id,
+        type: "constant",
+      }))
+      break
+    case "priority":
+      completions = PRIORITIES.map((priority) => ({
+        label: priority,
+        type: "enum",
+      }))
+      break
+  }
+  return { from: slot.from, options: completions, validFor: /^[\w-]*$/ }
 }
 
 interface LocatedError {
@@ -210,8 +353,30 @@ function CaseTypeYamlEditor({
   const [text, setText] = useState(initialText)
   const [view, setView] = useState<EditorView | null>(null)
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
+  const [showSchema, setShowSchema] = useState(true)
+  const { caseFields } = useCaseFields(workspaceId)
+  const { tables } = useListTables({ workspaceId })
+  const { responseActions } = useAllResponseActions(workspaceId)
+  const options = useMemo<CompletionOptions>(
+    () => ({
+      fields: (caseFields ?? []).filter((field) => !field.reserved),
+      tables: tables ?? [],
+      responseActions,
+    }),
+    [caseFields, tables, responseActions]
+  )
+  // The editor's extensions are created once, so completions read the
+  // latest workspace data through a ref.
+  const optionsRef = useRef(options)
+  optionsRef.current = options
   const [extensions] = useState<Extension[]>(() => [
     tracecatSyntaxHighlighting,
+    EditorState.languageData.of(() => [
+      {
+        autocomplete: (context: CompletionContext) =>
+          completeCaseType(context, optionsRef.current),
+      },
+    ]),
     lintGutter(),
     EDITOR_THEME,
     EditorView.updateListener.of((update) => {
@@ -324,6 +489,14 @@ function CaseTypeYamlEditor({
     view.focus()
   }
 
+  function insert(snippet: string) {
+    if (!view) {
+      return
+    }
+    view.dispatch(view.state.replaceSelection(snippet))
+    view.focus()
+  }
+
   const isPending = createCaseType.isPending || updateCaseType.isPending
   const canSave =
     parsed.draft !== null &&
@@ -356,15 +529,26 @@ function CaseTypeYamlEditor({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <CodeEditor
-          value={text}
-          onChange={setText}
-          language="yaml"
-          extensions={extensions}
-          onCreateEditor={setView}
-          className="h-full rounded-none [&_.cm-editor]:h-full [&_.cm-editor]:rounded-none [&_.cm-editor]:border-0 [&_.cm-scroller]:rounded-none"
-        />
+      <div className="flex min-h-0 flex-1">
+        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+          <CodeEditor
+            value={text}
+            onChange={setText}
+            language="yaml"
+            extensions={extensions}
+            onCreateEditor={setView}
+            className="h-full rounded-none [&_.cm-editor]:h-full [&_.cm-editor]:rounded-none [&_.cm-editor]:border-0 [&_.cm-scroller]:rounded-none"
+          />
+        </div>
+        {showSchema && (
+          <CaseTypeSchemaPane
+            fields={options.fields}
+            tables={options.tables}
+            responseActions={options.responseActions}
+            onInsert={insert}
+            className="hidden w-72 flex-none lg:flex"
+          />
+        )}
       </div>
       <div className="flex h-11 flex-none items-center justify-between gap-3 border-t px-3 text-xs text-muted-foreground">
         <div className="flex min-w-0 items-center gap-3">
@@ -384,9 +568,21 @@ function CaseTypeYamlEditor({
             />
           )}
         </div>
-        <Button size="sm" disabled={!canSave} onClick={() => void save()}>
-          {isEdit ? "Save" : "Create"}
-        </Button>
+        <div className="flex flex-none items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="hidden h-7 gap-1.5 px-2 text-xs lg:flex"
+            aria-pressed={showSchema}
+            onClick={() => setShowSchema((shown) => !shown)}
+          >
+            <PanelRightIcon className="size-3.5" />
+            Schema
+          </Button>
+          <Button size="sm" disabled={!canSave} onClick={() => void save()}>
+            {isEdit ? "Save" : "Create"}
+          </Button>
+        </div>
       </div>
     </>
   )

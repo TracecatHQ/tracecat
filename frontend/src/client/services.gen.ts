@@ -592,6 +592,8 @@ import type {
   CaseTagsUpdateCaseTagData,
   CaseTagsUpdateCaseTagResponse,
   CaseTypesCreateCaseTypeData,
+  CaseTypesCreateCaseTypeDuplicateData,
+  CaseTypesCreateCaseTypeDuplicateResponse,
   CaseTypesCreateCaseTypePreviewData,
   CaseTypesCreateCaseTypePreviewResponse,
   CaseTypesCreateCaseTypeResponse,
@@ -8690,6 +8692,36 @@ export const caseTypesDeleteCaseType = (
       ref: data.ref,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Type Duplicate
+ * Create a case type at version 1 from another type's latest version.
+ *
+ * The description, icon, icon color and definition are copied.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesCreateCaseTypeDuplicate = (
+  data: CaseTypesCreateCaseTypeDuplicateData
+): CancelablePromise<CaseTypesCreateCaseTypeDuplicateResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-types/{ref}/duplicates",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

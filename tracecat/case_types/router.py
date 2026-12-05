@@ -10,6 +10,7 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.schemas import (
     CaseTypeCreate,
+    CaseTypeDuplicateCreate,
     CaseTypePreviewCreate,
     CaseTypePreviewRead,
     CaseTypeRead,
@@ -146,6 +147,32 @@ async def update_case_type(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
+
+
+@router.post("/{ref}/duplicates", status_code=status.HTTP_201_CREATED)
+@require_scope("case:create")
+async def create_case_type_duplicate(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    ref: str,
+    params: CaseTypeDuplicateCreate,
+) -> CaseTypeRead:
+    """Create a case type at version 1 from another type's latest version.
+
+    The description, icon, icon color and definition are copied.
+    """
+    try:
+        return await CaseTypesService(session, role=role).duplicate_case_type(
+            ref, params
+        )
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
+        ) from e
+    except TracecatConflictError as e:
+        raise _conflict(e) from e
 
 
 @router.delete("/{ref}", status_code=status.HTTP_204_NO_CONTENT)

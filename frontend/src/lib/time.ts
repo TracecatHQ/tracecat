@@ -20,6 +20,29 @@ export function formatRelative(
   }
 }
 
+/**
+ * Format a timestamp with seconds and its time zone, e.g.
+ * "Sep 23, 2026, 14:05:09 (UTC)". Uses the browser's zone when `timeZone`
+ * is omitted.
+ */
+export function formatClockTime(date: Date, timeZone?: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+  }).formatToParts(date)
+  function part(type: Intl.DateTimeFormatPartTypes): string {
+    return parts.find((p) => p.type === type)?.value ?? ""
+  }
+  return `${part("month")} ${part("day")}, ${part("year")}, ${part("hour")}:${part("minute")}:${part("second")} (${part("timeZoneName")})`
+}
+
 // Ensure all values are positive
 // Finally validate that at least one component is present
 export const durationSchema = z

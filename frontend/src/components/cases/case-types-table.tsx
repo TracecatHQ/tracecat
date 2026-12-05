@@ -1,7 +1,7 @@
 "use client"
 
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { CopyIcon, PencilIcon, Trash2Icon } from "lucide-react"
+import { CopyIcon, CopyPlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import type { CaseTypeReadMinimal } from "@/client"
 import { CaseTypeIcon } from "@/components/cases/case-type-badge"
 import { Button } from "@/components/ui/button"
@@ -22,6 +22,7 @@ const MIN_WIDTH = 880
 interface CaseTypesTableProps {
   caseTypes: CaseTypeReadMinimal[]
   onEdit: (caseType: CaseTypeReadMinimal) => void
+  onDuplicate: (caseType: CaseTypeReadMinimal) => void
   onDelete: (caseType: CaseTypeReadMinimal) => void
 }
 
@@ -29,6 +30,7 @@ interface CaseTypesTableProps {
 export function CaseTypesTable({
   caseTypes,
   onEdit,
+  onDuplicate,
   onDelete,
 }: CaseTypesTableProps) {
   return (
@@ -118,6 +120,10 @@ export function CaseTypesTable({
                   <DropdownMenuItem onClick={() => onEdit(caseType)}>
                     <PencilIcon className="mr-2 size-3" />
                     Edit case type
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onDuplicate(caseType)}>
+                    <CopyPlusIcon className="mr-2 size-3" />
+                    Duplicate case type
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     className="text-rose-500 focus:text-rose-600"
