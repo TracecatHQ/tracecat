@@ -71,6 +71,7 @@ import {
   caseTypeYamlSlot,
   duplicateCaseTypeYaml,
   parseCaseTypeYaml,
+  readCaseTypeYamlDraft,
 } from "@/lib/case-type-yaml"
 import { getApiErrorDetail } from "@/lib/errors"
 import { useCaseFields, useListTables } from "@/lib/hooks"
@@ -410,12 +411,13 @@ function CaseTypeYamlEditor({
     () => parseCaseTypeYaml(text, editRef),
     [text, editRef]
   )
+  const rawDraft = useMemo(() => readCaseTypeYamlDraft(text), [text])
 
   useEffect(() => {
-    if (mode === "form" && parsed.draft === null) {
+    if (mode === "form" && rawDraft === null) {
       setMode("yaml")
     }
-  }, [mode, parsed.draft])
+  }, [mode, rawDraft])
 
   const definitionKey = parsed.draft
     ? JSON.stringify(parsed.draft.definition)
@@ -555,9 +557,9 @@ function CaseTypeYamlEditor({
   return (
     <>
       <div className="flex min-h-0 flex-1">
-        {mode === "form" && parsed.draft && (
+        {mode === "form" && rawDraft && (
           <CaseTypeForm
-            draft={parsed.draft}
+            draft={rawDraft}
             onChange={(draft: CaseTypeDraft) =>
               setText(caseTypeDraftToYaml(draft))
             }
@@ -605,11 +607,11 @@ function CaseTypeYamlEditor({
                   <TooltipTrigger asChild>
                     <span
                       className="inline-flex"
-                      tabIndex={parsed.draft === null ? 0 : undefined}
+                      tabIndex={rawDraft === null ? 0 : undefined}
                     >
                       <TabsTrigger
                         value="form"
-                        disabled={parsed.draft === null}
+                        disabled={rawDraft === null}
                         disableUnderline
                         className="h-6 px-2 py-0 text-xs"
                       >
@@ -617,7 +619,7 @@ function CaseTypeYamlEditor({
                       </TabsTrigger>
                     </span>
                   </TooltipTrigger>
-                  {parsed.draft === null && (
+                  {rawDraft === null && (
                     <TooltipContent>
                       Fix the YAML errors to use the form
                     </TooltipContent>

@@ -195,17 +195,18 @@ export function CaseTypeForm({
 
         <section className="space-y-3" aria-label="Tasks">
           <div className="space-y-1">
-            <h2 className="text-sm font-medium">Task groups</h2>
+            <h2 className="text-sm font-medium">Tasks</h2>
             <p className="text-xs text-muted-foreground">
               Task titles accept {"${{ case.fields.<field> }}"}. Descriptions
               also accept {"${{ case.tables.<table> }}"}.
             </p>
           </div>
           {(draft.definition.task_groups ?? []).map((group, groupIndex) => (
-            <div key={groupIndex} className="space-y-3 rounded-md border p-3">
-              <div className="flex items-center gap-2">
+            <div key={groupIndex} className="rounded-md border">
+              <div className="flex items-center gap-2 p-3">
                 <Input
                   aria-label={`Task group ${groupIndex + 1} title`}
+                  className="font-medium"
                   value={group.title}
                   placeholder="Group title"
                   onChange={(event) =>
@@ -250,33 +251,34 @@ export function CaseTypeForm({
               />
             </div>
           ))}
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7"
-              onClick={() =>
-                updateDefinition({
-                  task_groups: [
-                    ...(draft.definition.task_groups ?? []),
-                    { title: "", tasks: [] },
-                  ],
-                })
-              }
-            >
-              <PlusIcon className="mr-1 size-3.5" />
-              Add task group
-            </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7"
+            onClick={() =>
+              updateDefinition({
+                task_groups: [
+                  ...(draft.definition.task_groups ?? []),
+                  { title: "", tasks: [] },
+                ],
+              })
+            }
+          >
+            <PlusIcon className="mr-1 size-3.5" />
+            Add task group
+          </Button>
+          <div className="rounded-md border">
+            <div className="px-3 py-2">
+              <h3 className="text-sm font-medium">Ungrouped tasks</h3>
+            </div>
+            <TaskList
+              tasks={draft.definition.tasks ?? []}
+              responseActions={responseActions}
+              labelPrefix="Ungrouped"
+              onChange={(tasks) => updateDefinition({ tasks })}
+            />
           </div>
-
-          <h2 className="pt-2 text-sm font-medium">Tasks (ungrouped)</h2>
-          <TaskList
-            tasks={draft.definition.tasks ?? []}
-            responseActions={responseActions}
-            labelPrefix="Ungrouped"
-            onChange={(tasks) => updateDefinition({ tasks })}
-          />
         </section>
       </div>
     </div>
@@ -329,7 +331,7 @@ function Checklist({
                 className="flex min-w-0 items-baseline gap-1.5 text-xs"
               >
                 <span className="truncate">{option.label}</span>
-                {option.detail && (
+                {option.detail && option.detail !== option.label && (
                   <span className="truncate font-mono text-muted-foreground">
                     {option.detail}
                   </span>
@@ -355,117 +357,128 @@ function TaskList({
   onChange: (tasks: CaseTypeTask[]) => void
 }) {
   return (
-    <div className="space-y-3">
-      {tasks.map((task, index) => {
-        const taskNumber = index + 1
-        function patchTask(changes: Partial<CaseTypeTask>) {
-          onChange(
-            tasks.map((current, taskIndex) =>
-              taskIndex === index ? { ...task, ...changes } : current
+    <>
+      <div className="divide-y border-t px-3">
+        {tasks.map((task, index) => {
+          const taskNumber = index + 1
+          function patchTask(changes: Partial<CaseTypeTask>) {
+            onChange(
+              tasks.map((current, taskIndex) =>
+                taskIndex === index ? { ...task, ...changes } : current
+              )
             )
-          )
-        }
-        return (
-          <div
-            key={index}
-            className="space-y-2 rounded-md border p-3"
-            aria-label={`${labelPrefix} task ${taskNumber}`}
-          >
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label={`${labelPrefix} task ${taskNumber} title`}
-                value={task.title}
-                placeholder="Task title"
-                onChange={(event) => patchTask({ title: event.target.value })}
-              />
-              <MoveButtons
-                label={`${labelPrefix} task ${taskNumber}`}
-                index={index}
-                count={tasks.length}
-                onMove={(offset) => onChange(moveItem(tasks, index, offset))}
-              />
-              <IconButton
-                label={`Remove ${labelPrefix.toLowerCase()} task ${taskNumber}`}
-                onClick={() =>
-                  onChange(tasks.filter((_, taskIndex) => taskIndex !== index))
+          }
+          return (
+            <div
+              key={index}
+              className="space-y-2 py-3"
+              aria-label={`${labelPrefix} task ${taskNumber}`}
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-label={`${labelPrefix} task ${taskNumber} title`}
+                  className="min-w-0 flex-1"
+                  value={task.title}
+                  placeholder="Task title"
+                  onChange={(event) => patchTask({ title: event.target.value })}
+                />
+                <MoveButtons
+                  label={`${labelPrefix} task ${taskNumber}`}
+                  index={index}
+                  count={tasks.length}
+                  onMove={(offset) => onChange(moveItem(tasks, index, offset))}
+                />
+                <IconButton
+                  label={`Remove ${labelPrefix.toLowerCase()} task ${taskNumber}`}
+                  onClick={() =>
+                    onChange(
+                      tasks.filter((_, taskIndex) => taskIndex !== index)
+                    )
+                  }
+                />
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs text-muted-foreground">
+                    Priority
+                  </Label>
+                  <Select
+                    value={task.priority ?? "unknown"}
+                    onValueChange={(value) =>
+                      patchTask({ priority: value as CasePriority })
+                    }
+                  >
+                    <SelectTrigger
+                      aria-label={`${labelPrefix} task ${taskNumber} priority`}
+                      className="h-8 text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PRIORITIES_LIST.map((priority) => (
+                        <SelectItem key={priority} value={priority}>
+                          {PRIORITIES[priority].label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-muted-foreground">
+                    Response action
+                  </Label>
+                  <Select
+                    value={task.response_action ?? NO_RESPONSE_ACTION}
+                    onValueChange={(value) =>
+                      patchTask({
+                        response_action:
+                          value === NO_RESPONSE_ACTION ? null : value,
+                      })
+                    }
+                  >
+                    <SelectTrigger
+                      aria-label={`${labelPrefix} task ${taskNumber} response action`}
+                      className="h-8 text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_RESPONSE_ACTION}>None</SelectItem>
+                      {responseActions.map((action) => (
+                        <SelectItem key={action.id} value={action.id}>
+                          {action.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <Textarea
+                aria-label={`${labelPrefix} task ${taskNumber} description`}
+                value={task.description ?? ""}
+                placeholder="Description"
+                rows={2}
+                onChange={(event) =>
+                  patchTask({ description: event.target.value || null })
                 }
               />
             </div>
-            <Textarea
-              aria-label={`${labelPrefix} task ${taskNumber} description`}
-              value={task.description ?? ""}
-              placeholder="Description"
-              rows={2}
-              onChange={(event) =>
-                patchTask({ description: event.target.value || null })
-              }
-            />
-            <div className="grid gap-2 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label className="text-xs">Priority</Label>
-                <Select
-                  value={task.priority ?? "unknown"}
-                  onValueChange={(value) =>
-                    patchTask({ priority: value as CasePriority })
-                  }
-                >
-                  <SelectTrigger
-                    aria-label={`${labelPrefix} task ${taskNumber} priority`}
-                    className="h-8 text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRIORITIES_LIST.map((priority) => (
-                      <SelectItem key={priority} value={priority}>
-                        {PRIORITIES[priority].label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Response action</Label>
-                <Select
-                  value={task.response_action ?? NO_RESPONSE_ACTION}
-                  onValueChange={(value) =>
-                    patchTask({
-                      response_action:
-                        value === NO_RESPONSE_ACTION ? null : value,
-                    })
-                  }
-                >
-                  <SelectTrigger
-                    aria-label={`${labelPrefix} task ${taskNumber} response action`}
-                    className="h-8 text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_RESPONSE_ACTION}>None</SelectItem>
-                    {responseActions.map((action) => (
-                      <SelectItem key={action.id} value={action.id}>
-                        {action.title}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </div>
-        )
-      })}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-7"
-        onClick={() => onChange([...tasks, { title: "" }])}
-      >
-        <PlusIcon className="mr-1 size-3.5" />
-        Add task
-      </Button>
-    </div>
+          )
+        })}
+      </div>
+      <div className="border-t px-3 py-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7"
+          onClick={() => onChange([...tasks, { title: "" }])}
+        >
+          <PlusIcon className="mr-1 size-3.5" />
+          Add task
+        </Button>
+      </div>
+    </>
   )
 }
 

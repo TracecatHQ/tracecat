@@ -7,6 +7,7 @@ import {
   duplicateCaseTypeName,
   duplicateCaseTypeRef,
   parseCaseTypeYaml,
+  readCaseTypeYamlDraft,
 } from "@/lib/case-type-yaml"
 
 jest.mock("@/components/dynamic-lucide-icon", () => ({
@@ -183,6 +184,65 @@ tasks: []
     expect(problems.map((problem) => problem.message)).toEqual([
       expect.stringContaining("quoted six-digit hex"),
     ])
+  })
+})
+
+describe("readCaseTypeYamlDraft", () => {
+  const draft = {
+    ref: "phishing",
+    name: "Phishing",
+    description: "Reported phishing email.",
+    icon: "lucide:shield-check",
+    icon_color: "#ef4444",
+    definition: {
+      fields: ["sender_domain"],
+      tables: ["iocs"],
+      task_groups: [],
+      tasks: [],
+    },
+  }
+
+  it.each([
+    {
+      name: "",
+      ref: "phishing",
+      icon: "lucide:shield-check",
+      icon_color: "#ef4444",
+    },
+    {
+      name: "Email ",
+      ref: "phishing",
+      icon: "lucide:shield-check",
+      icon_color: "#ef4444",
+    },
+    {
+      name: "Phishing",
+      ref: "",
+      icon: "lucide:shield-check",
+      icon_color: "#ef4444",
+    },
+    {
+      name: "Phishing",
+      ref: "phishing",
+      icon: "lucide:sh",
+      icon_color: "#ef4444",
+    },
+    {
+      name: "Phishing",
+      ref: "phishing",
+      icon: "lucide:shield-check",
+      icon_color: "#ef",
+    },
+  ])("preserves incomplete form values %#", (values) => {
+    const expected = { ...draft, ...values }
+    expect(readCaseTypeYamlDraft(caseTypeDraftToYaml(expected))).toEqual(
+      expected
+    )
+  })
+
+  it("returns null for YAML syntax errors and invalid definition lists", () => {
+    expect(readCaseTypeYamlDraft("tasks: [")).toBeNull()
+    expect(readCaseTypeYamlDraft("tasks: 3")).toBeNull()
   })
 })
 

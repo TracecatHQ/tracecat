@@ -82,6 +82,51 @@ export function caseTypeDraftToYaml(draft: CaseTypeDraft): string {
   return stringify(document, { lineWidth: 0 })
 }
 
+/** Read draft values without validation or normalization. */
+export function readCaseTypeYamlDraft(text: string): CaseTypeDraft | null {
+  const document = parseDocument(text)
+  if (document.errors.length > 0 || !isMap(document.contents)) {
+    return null
+  }
+
+  let value: unknown
+  try {
+    value = document.toJS()
+  } catch {
+    return null
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null
+  }
+  const data = value as Record<string, unknown>
+  for (const key of DEFINITION_KEYS) {
+    if (Object.hasOwn(data, key) && !Array.isArray(data[key])) {
+      return null
+    }
+  }
+
+  function textValue(key: "ref" | "name"): string {
+    const node = document.get(key, true)
+    return isScalar(node) && node.value != null ? String(node.value) : ""
+  }
+
+  const { description, icon, icon_color: iconColor } = data
+  return {
+    ref: textValue("ref"),
+    name: textValue("name"),
+    description: typeof description === "string" ? description : null,
+    icon: typeof icon === "string" ? icon : null,
+    icon_color: typeof iconColor === "string" ? iconColor : null,
+    definition: {
+      fields: (data.fields ?? []) as CaseTypeDefinition_Input["fields"],
+      tables: (data.tables ?? []) as CaseTypeDefinition_Input["tables"],
+      task_groups: (data.task_groups ??
+        []) as CaseTypeDefinition_Input["task_groups"],
+      tasks: (data.tasks ?? []) as CaseTypeDefinition_Input["tasks"],
+    },
+  }
+}
+
 /** Write a saved case type as the YAML the editor opens with. */
 export function caseTypeToYaml(caseType: CaseTypeRead): string {
   const { fields, tables, task_groups, tasks } = caseType.definition
