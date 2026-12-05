@@ -19,7 +19,6 @@ from tracecat.cases.service import CaseFieldsService
 from tracecat.db.models import CaseType, CaseTypeVersion, ResponseAction, Table
 from tracecat.exceptions import TracecatValidationError
 from tracecat.sync import PullDiagnostic
-from tracecat.tiers.enums import Entitlement
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
     ImportedResource,
@@ -55,7 +54,6 @@ class CaseTypeAdapter(FlatManifestAdapter):
     read_scope = "case:read"
     create_scope = "case:create"
     update_scope = "case:update"
-    required_entitlements = frozenset({Entitlement.CASE_ADDONS})
     root = CASE_TYPE_ROOT
     path_name_attr = "ref"
     import_identity_attrs = ("ref",)

@@ -8904,7 +8904,7 @@ async def create_case(
         case_type: Optional case type ref from ``list_case_types``. The case
             gets the type's latest version and keeps it: only the type's
             fields can be set, and its tasks come from the type. Omit for the
-            default type. Requires the case add-ons entitlement.
+            default type.
 
     Returns JSON with a confirmation message and the created case ID.
     """

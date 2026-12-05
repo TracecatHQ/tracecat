@@ -5,7 +5,6 @@ import { useState } from "react"
 import type { CaseTypeReadMinimal } from "@/client"
 import { CaseTypeSheet } from "@/components/cases/case-type-sheet"
 import { CaseTypesTable } from "@/components/cases/case-types-table"
-import { EntitlementRequiredEmptyState } from "@/components/entitlement-required-empty-state"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import {
@@ -27,19 +26,14 @@ import {
 } from "@/components/ui/empty"
 import { toast } from "@/components/ui/use-toast"
 import { useCaseTypeMutations, useCaseTypes } from "@/hooks/use-case-types"
-import { useEntitlements } from "@/hooks/use-entitlements"
 import { getApiErrorDetail } from "@/lib/errors"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /** Case types tab under /cases: a column view with create, edit, and delete. */
 export function CaseTypesView() {
   const workspaceId = useWorkspaceId()
-  const { hasEntitlement, isLoading: entitlementsLoading } = useEntitlements()
-  const caseAddonsEnabled = hasEntitlement("case_addons")
-  const { caseTypes, caseTypesIsLoading, caseTypesError } = useCaseTypes(
-    workspaceId,
-    caseAddonsEnabled
-  )
+  const { caseTypes, caseTypesIsLoading, caseTypesError } =
+    useCaseTypes(workspaceId)
   const { deleteCaseType } = useCaseTypeMutations(workspaceId)
   const [editing, setEditing] = useState<CaseTypeReadMinimal | null>(null)
   const [deleting, setDeleting] = useState<CaseTypeReadMinimal | null>(null)
@@ -47,21 +41,6 @@ export function CaseTypesView() {
     null
   )
 
-  if (entitlementsLoading) {
-    return <CenteredSpinner />
-  }
-  if (!caseAddonsEnabled) {
-    return (
-      <div className="size-full overflow-auto">
-        <div className="container flex h-full max-w-[1000px] items-center justify-center py-8">
-          <EntitlementRequiredEmptyState
-            title="Enterprise only"
-            description="Case types are only available on enterprise plans."
-          />
-        </div>
-      </div>
-    )
-  }
   if (caseTypesIsLoading) {
     return <CenteredSpinner />
   }

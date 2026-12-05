@@ -4,16 +4,10 @@ import { Plus } from "lucide-react"
 import { useState } from "react"
 import { CaseTypeSheet } from "@/components/cases/case-type-sheet"
 import { Button } from "@/components/ui/button"
-import { useEntitlements } from "@/hooks/use-entitlements"
 
 /** Header button that opens the create case type panel. */
 export function AddCaseType() {
   const [sheetOpen, setSheetOpen] = useState(false)
-  const { hasEntitlement, isLoading } = useEntitlements()
-
-  if (isLoading || !hasEntitlement("case_addons")) {
-    return null
-  }
 
   return (
     <>

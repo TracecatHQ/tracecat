@@ -1,14 +1,13 @@
 ---
 title: "Case types"
 description: "Give a kind of case its own fields, tables, and tasks."
-icon: lock
 ---
 
 A case type sets what every case of that kind has: which custom fields, which tables, and which tasks.
 Use one per kind of work, such as `phishing` or `account_takeover`.
 Each type has a `ref`, the slug you create cases with, which cannot change, and a `name` shown to people.
 
-Case types are an Enterprise feature. Create and edit them through the API, the MCP server, or [Git sync](/gitops/workspace-git-sync#case-types). Workflows can read them with the `core.cases` actions.
+Create and edit case types in the console, through the API, the MCP server, or [Git sync](/gitops/workspace-git-sync#case-types). Workflows can read them with the `core.cases` actions.
 
 ## What a case type sets
 

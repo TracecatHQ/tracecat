@@ -69,8 +69,7 @@ from tracecat.exceptions import (
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.logger import logger
 from tracecat.pagination import Page, PageParams, paginate
-from tracecat.service import BaseWorkspaceService, requires_entitlement
-from tracecat.tiers.enums import Entitlement
+from tracecat.service import BaseWorkspaceService
 
 
 @dataclass(frozen=True, slots=True)
@@ -500,7 +499,6 @@ class CaseTypesService(BaseWorkspaceService):
         """
         if ref == DEFAULT_CASE_TYPE_REF:
             return await self._read_default()
-        await self.require_entitlement(Entitlement.CASE_ADDONS)
         return await self._to_read(
             await get_case_type_version(self.session, self.workspace_id, ref, version)
         )
@@ -586,7 +584,6 @@ class CaseTypesService(BaseWorkspaceService):
         await self.session.flush()
         return await get_case_type_version(self.session, self.workspace_id, ref)
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:create")
     async def create_case_type(self, params: CaseTypeCreate) -> CaseTypeRead:
         """Create a case type at version 1.
@@ -607,7 +604,6 @@ class CaseTypesService(BaseWorkspaceService):
         await self.session.refresh(pinned.case_type)
         return await self._to_read(pinned)
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:update")
     async def update_case_type(self, ref: str, params: CaseTypeUpdate) -> CaseTypeRead:
         """Update a case type; a changed definition becomes a new version.
@@ -620,7 +616,6 @@ class CaseTypesService(BaseWorkspaceService):
             await get_case_type_version(self.session, self.workspace_id, ref)
         )
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:delete")
     async def delete_case_type(self, ref: str) -> None:
         """Delete a case type that no case uses.
@@ -654,7 +649,6 @@ class CaseTypesService(BaseWorkspaceService):
         await self.session.delete(case_type)
         await self.session.commit()
 
-    @requires_entitlement(Entitlement.CASE_ADDONS)
     @require_scope("case:read")
     async def preview(self, params: CaseTypePreviewCreate) -> CaseTypePreviewRead:
         """Render a saved type or an unsaved definition, optionally with a case.

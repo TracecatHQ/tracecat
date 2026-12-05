@@ -392,7 +392,7 @@ Notes:
 
 ## Case type tools
 
-A case type sets which custom fields a case has, the tables it always shows, and the tasks and task groups it is created with. Requires the `case_addons` entitlement. A case with no type is the built-in `default` type: every custom field, no tasks.
+A case type sets which custom fields a case has, the tables it always shows, and the tasks and task groups it is created with. A case with no type is the built-in `default` type: every custom field, no tasks.
 
 - `list_case_types(workspace_id, search=None, limit=20, cursor=None)`
 - `get_case_type(workspace_id, ref, version=None)` returns the `definition` and `eligible_fields`, the definitions of the custom fields a case of this type accepts; `ref="default"` returns every field

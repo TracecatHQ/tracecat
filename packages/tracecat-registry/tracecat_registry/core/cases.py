@@ -1653,7 +1653,6 @@ async def insert_row(
     display_group="Cases",
     description="List the workspace's case types by ref.",
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def list_case_types(
     search: Annotated[
@@ -1675,7 +1674,6 @@ async def list_case_types(
         "definitions of the custom fields a case of this type can set."
     ),
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def get_case_type(
     ref: Annotated[
@@ -1698,7 +1696,6 @@ async def get_case_type(
         "text, and the references that do not exist."
     ),
     namespace="core.cases",
-    required_entitlements=["case_addons"],
 )
 async def preview_case_type(
     ref: Annotated[

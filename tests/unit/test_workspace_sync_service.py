@@ -1271,6 +1271,7 @@ async def test_full_export_skips_unentitled_resource_types() -> None:
 
     assert SyncResourceType.CASE_DROPDOWN not in resource_types
     assert SyncResourceType.CASE_DURATION not in resource_types
+    assert SyncResourceType.CASE_TYPE in resource_types
     assert SyncResourceType.CASE_FIELD in resource_types
 
 

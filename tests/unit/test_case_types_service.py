@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -155,6 +156,28 @@ def _case_create(case_type: str | None = None, **fields: str) -> CaseCreate:
         case_type=case_type,
         fields=fields or None,
     )
+
+
+async def test_case_types_and_typed_cases_are_available_without_case_addons(
+    service: CaseTypesService,
+    cases: CasesService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        CaseTypesService, "has_entitlement", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(CasesService, "has_entitlement", AsyncMock(return_value=False))
+
+    created = await service.create_case_type(
+        CaseTypeCreate(ref="public_type", name="Public type")
+    )
+    listed = await service.list_case_types(page=PageParams(limit=10))
+    read = await service.get_case_type("public_type")
+    case = await cases.create_case(_case_create("public_type"))
+
+    assert created.ref == read.ref == "public_type"
+    assert [item.ref for item in listed.items] == ["public_type"]
+    assert case.case_type_version_id is not None
 
 
 @pytest.fixture

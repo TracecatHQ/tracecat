@@ -749,7 +749,6 @@ class CasesService(BaseWorkspaceService):
 
             pinned: PinnedCaseType | None = None
             if params.case_type not in (None, DEFAULT_CASE_TYPE_REF):
-                await self.require_entitlement(Entitlement.CASE_ADDONS)
                 pinned = await get_case_type_version(
                     self.session, self.workspace_id, params.case_type
                 )

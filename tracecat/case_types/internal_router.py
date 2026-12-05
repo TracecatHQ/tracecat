@@ -1,7 +1,7 @@
 """Case type routes for registry actions running in the executor.
 
 They mirror the public routes in ``tracecat.case_types.router``; the service
-enforces the ``case_addons`` entitlement and scopes.
+enforces the corresponding case scopes.
 """
 
 from typing import Annotated
