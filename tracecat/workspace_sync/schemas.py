@@ -419,6 +419,14 @@ class AgentPresetResourceSpec(BaseModel):
         description="Whether the agent may access the internet.",
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def drop_removed_library_skills(cls, data: Any) -> Any:
+        """Discard the removed key so specs still in Git do not diff forever."""
+        if isinstance(data, dict) and "library_skills" in data:
+            return {k: v for k, v in data.items() if k != "library_skills"}
+        return data
+
     @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:
         """Reject hints that do not describe an integration in this head."""
