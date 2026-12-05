@@ -119,7 +119,8 @@
               "automations/cases/correlations",
               "automations/cases/agent-mentions",
               "automations/cases/workflow-triggers",
-              "automations/cases/views"
+              "automations/cases/views",
+              "automations/cases/case-types"
             ]
           }
         ]

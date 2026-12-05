@@ -515,6 +515,40 @@
   List activity events for a case. Events are system-generated audit entries that track every change to a case — status changes, priority changes, assignee changes, comments, tasks, tags, field changes, etc.
 </ResponseField>
 
+<ResponseField name="list_case_types" type="tool">
+  List the workspace's case types by ref.
+
+  A case type sets which custom fields a case has, the tables it always shows, and the tasks it is created with. The built-in ``default`` type (every field, no tasks) is not listed.
+</ResponseField>
+
+<ResponseField name="get_case_type" type="tool">
+  Get a case type version with the custom fields its cases can set.
+</ResponseField>
+
+<ResponseField name="create_case_type" type="tool">
+  Create a case type at version 1.
+
+  Titles and descriptions of tasks and task groups may hold ``${{ case.fields.<field> }}``; task descriptions may also hold ``${{ case.tables.<table> }}``, rendered as a Markdown table of the case's linked rows. Nothing else is allowed inside ``${{ }}``. Expressions are rendered from the case's current values on every read. Check a definition with ``preview_case_type`` before saving it.
+</ResponseField>
+
+<ResponseField name="duplicate_case_type" type="tool">
+  Create a case type at version 1 from another type's latest version.
+
+  The description, icon, icon color and definition are copied. Change the copy afterwards with ``update_case_type``.
+</ResponseField>
+
+<ResponseField name="update_case_type" type="tool">
+  Update a case type.
+
+  A ``definition`` that differs from the latest version creates a new version, used by cases created from then on. Existing cases keep the version they were created with. ``definition`` replaces the whole definition; read it with ``get_case_type`` first.
+</ResponseField>
+
+<ResponseField name="preview_case_type" type="tool">
+  Render a case type's task groups and tasks without saving anything.
+
+  Give exactly one of ``ref`` (a saved type) or ``definition`` (an unsaved one). Use it to test a definition before ``create_case_type`` or ``update_case_type``.
+</ResponseField>
+
 <ResponseField name="list_response_actions" type="tool">
   List response actions: the workflows and registry actions that case tasks and comment slash commands may run.
 </ResponseField>

@@ -37,6 +37,7 @@ from tracecat import config
 from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
+from tracecat.case_types.references import CaseTypeReferenceKind, ensure_not_referenced
 from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import Table, TableColumn
@@ -901,6 +902,10 @@ class BaseTablesService(BaseWorkspaceService):
         table = await self.search.table(table.id)
         # We need to update the table name in the physical table
         set_fields = params.model_dump(exclude_unset=True)
+        if (new_name := set_fields.get("name")) and new_name != table.name:
+            await ensure_not_referenced(
+                self.session, self.workspace_id, CaseTypeReferenceKind.TABLE, table.name
+            )
         if new_name := set_fields.get("name"):
             try:
                 conn = await self.session.connection()
@@ -932,6 +937,9 @@ class BaseTablesService(BaseWorkspaceService):
     async def delete_table(self, table: Table) -> None:
         """Delete a lookup table."""
         await self._ensure_schema_unmanaged(table.id)
+        await ensure_not_referenced(
+            self.session, self.workspace_id, CaseTypeReferenceKind.TABLE, table.name
+        )
         collection = await self.search.for_table(table.id)
         table = await self.search.table(table.id)
         if collection is not None:

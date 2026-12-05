@@ -198,6 +198,17 @@ class WorkflowRunReadMinimal(WorkflowExecutionReadMinimal):
             "Workflow alias from workspace metadata or execution search attributes."
         ),
     )
+    case_task_title: str | None = Field(
+        default=None,
+        description=(
+            "Title of the case type task as it read when this run started. Set "
+            "when filtering by `case_task_id` on a task that comes from a case type."
+        ),
+    )
+    case_task_description: str | None = Field(
+        default=None,
+        description="Description of the case type task as it read when this run started.",
+    )
 
     @staticmethod
     def from_dataclass(

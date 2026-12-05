@@ -591,6 +591,20 @@ import type {
   CaseTagsListCaseTagsResponse,
   CaseTagsUpdateCaseTagData,
   CaseTagsUpdateCaseTagResponse,
+  CaseTypesCreateCaseTypeData,
+  CaseTypesCreateCaseTypeDuplicateData,
+  CaseTypesCreateCaseTypeDuplicateResponse,
+  CaseTypesCreateCaseTypePreviewData,
+  CaseTypesCreateCaseTypePreviewResponse,
+  CaseTypesCreateCaseTypeResponse,
+  CaseTypesDeleteCaseTypeData,
+  CaseTypesDeleteCaseTypeResponse,
+  CaseTypesGetCaseTypeData,
+  CaseTypesGetCaseTypeResponse,
+  CaseTypesListCaseTypesData,
+  CaseTypesListCaseTypesResponse,
+  CaseTypesUpdateCaseTypeData,
+  CaseTypesUpdateCaseTypeResponse,
   CaseViewsCreateCaseViewData,
   CaseViewsCreateCaseViewResponse,
   CaseViewsDeleteCaseViewData,
@@ -8506,6 +8520,208 @@ export const caseTagsDeleteCaseTag = (
       tag_id: data.tagId,
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * List Case Types
+ * List the workspace's case types. The built-in default type is not listed.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.limit
+ * @param data.cursor
+ * @param data.search
+ * @returns Page_CaseTypeReadMinimal_ Successful Response
+ * @throws ApiError
+ */
+export const caseTypesListCaseTypes = (
+  data: CaseTypesListCaseTypesData
+): CancelablePromise<CaseTypesListCaseTypesResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-types",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      limit: data.limit,
+      cursor: data.cursor,
+      search: data.search,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Type
+ * Create a case type at version 1.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesCreateCaseType = (
+  data: CaseTypesCreateCaseTypeData
+): CancelablePromise<CaseTypesCreateCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-types",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Type Preview
+ * Render a saved case type or an unsaved definition. Nothing is stored.
+ *
+ * With `case_id` the expressions take that case's values; without it each
+ * renders as a `{name}` placeholder.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypePreviewRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesCreateCaseTypePreview = (
+  data: CaseTypesCreateCaseTypePreviewData
+): CancelablePromise<CaseTypesCreateCaseTypePreviewResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-types/previews",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Case Type
+ * Get a case type version, latest by default, with its eligible fields.
+ *
+ * `default` returns the built-in default type, which allows every field.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @param data.version
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesGetCaseType = (
+  data: CaseTypesGetCaseTypeData
+): CancelablePromise<CaseTypesGetCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    query: {
+      version: data.version,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Update Case Type
+ * Update a case type. A changed definition is saved as a new version.
+ *
+ * Cases keep the version they were created with.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesUpdateCaseType = (
+  data: CaseTypesUpdateCaseTypeData
+): CancelablePromise<CaseTypesUpdateCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "PATCH",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Delete Case Type
+ * Delete a case type. Fails with 409 while any case has the type.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @returns void Successful Response
+ * @throws ApiError
+ */
+export const caseTypesDeleteCaseType = (
+  data: CaseTypesDeleteCaseTypeData
+): CancelablePromise<CaseTypesDeleteCaseTypeResponse> => {
+  return __request(OpenAPI, {
+    method: "DELETE",
+    url: "/workspaces/{workspace_id}/case-types/{ref}",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Case Type Duplicate
+ * Create a case type at version 1 from another type's latest version.
+ *
+ * The description, icon, icon color and definition are copied.
+ * @param data The data for the request.
+ * @param data.ref
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns CaseTypeRead Successful Response
+ * @throws ApiError
+ */
+export const caseTypesCreateCaseTypeDuplicate = (
+  data: CaseTypesCreateCaseTypeDuplicateData
+): CancelablePromise<CaseTypesCreateCaseTypeDuplicateResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/case-types/{ref}/duplicates",
+    path: {
+      ref: data.ref,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

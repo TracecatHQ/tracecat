@@ -87,8 +87,10 @@ from tracecat.workspace_sync.adapters import (
     AGENT_PRESET_RESOURCE_ADAPTER,
     BUNDLED_RESOURCE_ADAPTERS,
     CASE_TAG_RESOURCE_ADAPTER,
+    CASE_TYPE_RESOURCE_ADAPTER,
     EVENT_SOURCE_RESOURCE_ADAPTER,
     NON_WORKFLOW_RESOURCE_ADAPTERS,
+    POST_WORKFLOW_IMPORT_ADAPTERS,
     RESOURCE_ADAPTERS_BY_TYPE,
     RESPONSE_ACTION_RESOURCE_ADAPTER,
     SECRET_METADATA_RESOURCE_ADAPTER,
@@ -1891,6 +1893,9 @@ class WorkspaceSyncService(SyncMappingService):
                 self, snapshot.spec, paths=paths
             )
         )
+        case_type_diagnostics = await CASE_TYPE_RESOURCE_ADAPTER.reference_diagnostics(
+            self, snapshot.spec, paths=paths
+        )
         trigger_references = TRIGGER_RESOURCE_ADAPTER.reference_check(
             snapshot.spec, paths=paths
         )
@@ -1923,6 +1928,7 @@ class WorkspaceSyncService(SyncMappingService):
                 *correlated_stores.diagnostics,
                 *library_diagnostics,
                 *response_action_diagnostics,
+                *case_type_diagnostics,
                 *trigger_references.errors,
                 *event_sources.errors,
             ],
@@ -2177,7 +2183,6 @@ class WorkspaceSyncService(SyncMappingService):
                                 mapping_provider=self._mapping_provider,
                                 mapping_namespace=self._mapping_namespace,
                             ).import_non_workflow_resources(import_spec)
-                        imported_before_workflows = len(imported_resources)
                         await workflow_importer.import_workflows(
                             workflows_to_import,
                             sync_schedules=sync_schedules,
@@ -2210,33 +2215,37 @@ class WorkspaceSyncService(SyncMappingService):
                             ]
                         )
                         if has_non_workflow_resources:
-                            # Response actions and triggers reference workflows:
-                            # import them once the workflows and their mappings
-                            # exist, checking references against the whole commit.
-                            imported_resources.extend(
-                                await WorkspaceResourceImportService(
-                                    session=self.session,
-                                    role=self.role,
-                                    mapping_provider=self._mapping_provider,
-                                    mapping_namespace=self._mapping_namespace,
-                                    commit_spec=snapshot.spec,
-                                ).import_post_workflow_resources(import_spec)
+                            # Response actions and triggers reference workflows,
+                            # and case types reference response actions: import
+                            # each once the mappings before it exist, checking
+                            # references against the whole commit.
+                            importer = WorkspaceResourceImportService(
+                                session=self.session,
+                                role=self.role,
+                                mapping_provider=self._mapping_provider,
+                                mapping_namespace=self._mapping_namespace,
+                                commit_spec=snapshot.spec,
                             )
-                            await self._upsert_mappings(
-                                [
-                                    SyncMappingTarget(
-                                        resource_type=imported.resource_type.value,
-                                        source_id=imported.source_id,
-                                        source_path=paths[imported.resource_type][
-                                            imported.source_id
-                                        ],
-                                        local_id=imported.local_id,
+                            for adapter in POST_WORKFLOW_IMPORT_ADAPTERS:
+                                imported_after = (
+                                    await importer.import_post_workflow_resources(
+                                        import_spec, adapter
                                     )
-                                    for imported in imported_resources[
-                                        imported_before_workflows:
+                                )
+                                imported_resources.extend(imported_after)
+                                await self._upsert_mappings(
+                                    [
+                                        SyncMappingTarget(
+                                            resource_type=imported.resource_type.value,
+                                            source_id=imported.source_id,
+                                            source_path=paths[imported.resource_type][
+                                                imported.source_id
+                                            ],
+                                            local_id=imported.local_id,
+                                        )
+                                        for imported in imported_after
                                     ]
-                                ]
-                            )
+                                )
                 if commit:
                     await self.session.commit()
         except WorkflowImportError as e:
@@ -2308,9 +2317,10 @@ class WorkspaceSyncService(SyncMappingService):
             # the package and must not block its preview.
             skip_unpublished=self.is_managed_rollout,
         )
+        current_spec = _rekey_adopted_resources(current_projection.spec, target_spec)
         target_presets = dict(target_spec.agent_presets)
         for source_id, preset in target_presets.items():
-            current_preset = current_projection.spec.agent_presets.get(source_id)
+            current_preset = current_spec.agent_presets.get(source_id)
             if current_preset is None:
                 continue
             target_presets[source_id] = preset.model_copy(
@@ -2338,7 +2348,7 @@ class WorkspaceSyncService(SyncMappingService):
         # on either side diffs as one changed file, not an add.
         current_files = self._files_from_spec(
             manifest=WorkspaceManifest(),
-            spec=current_projection.spec,
+            spec=current_spec,
             paths=target_paths,
         )
         index = ResourcePathIndex(target_paths)
@@ -3276,6 +3286,39 @@ def _natural_identity(
         return identity
     name = adapter.display_name(spec)
     return (name,) if name else None
+
+
+def _rekey_adopted_resources(
+    current: WorkspaceSpec, incoming: WorkspaceSpec
+) -> WorkspaceSpec:
+    """Return ``current`` with adopted resources keyed by their incoming source id.
+
+    Some imports adopt an unmapped local resource whose import identity equals
+    an incoming one, even under a different source id. Keying it the same way
+    makes the pull preview show that resource as modified, not added.
+    """
+    rekeyed: dict[str, dict[str, BaseModel]] = {}
+    for adapter in WORKSPACE_RESOURCE_ADAPTERS:
+        if not adapter.adopts_by_import_identity:
+            continue
+        local = dict(adapter.specs(current))
+        target = adapter.specs(incoming)
+        local_ids_by_identity = {
+            identity: source_id
+            for source_id, spec in local.items()
+            if source_id not in target
+            and (identity := adapter.import_identity(spec)) is not None
+        }
+        for source_id, spec in target.items():
+            if source_id in local:
+                continue
+            if (identity := adapter.import_identity(spec)) is None:
+                continue
+            if (local_id := local_ids_by_identity.get(identity)) is None:
+                continue
+            local[source_id] = local.pop(local_id).model_copy(update={"id": source_id})
+            rekeyed[adapter.spec_attr] = local
+    return current.model_copy(update=rekeyed) if rekeyed else current
 
 
 def _has_dependency_refs(refs: ResourceDependencyRefs) -> bool:

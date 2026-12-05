@@ -23,7 +23,11 @@ from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.db.models import TableColumn
-from tracecat.exceptions import TracecatImportError, TracecatNotFoundError
+from tracecat.exceptions import (
+    TracecatConflictError,
+    TracecatImportError,
+    TracecatNotFoundError,
+)
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.logger import logger
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
@@ -269,6 +273,11 @@ async def update_table(
         ) from e
     try:
         await service.update_table(table, params)
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
     except ProgrammingError as e:
         # Drill down to the root cause
         while (cause := e.__cause__) is not None:
@@ -301,7 +310,13 @@ async def delete_table(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         ) from e
-    await service.delete_table(table)
+    try:
+        await service.delete_table(table)
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
 
 
 @router.post("/{table_id}/move", status_code=status.HTTP_204_NO_CONTENT)
