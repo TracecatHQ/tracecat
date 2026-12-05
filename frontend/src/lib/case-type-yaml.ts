@@ -355,7 +355,7 @@ export function duplicateCaseTypeYaml(
   })
 }
 
-/** One key of the case type YAML, as the schema reference lists it. */
+/** One key of the case type YAML. */
 export interface CaseTypeSchemaKey {
   key: string
   type: string
@@ -363,6 +363,17 @@ export interface CaseTypeSchemaKey {
   description: string
   /** YAML inserted when the key is picked. */
   snippet: string
+}
+
+/** Return schema keys not already declared at the top level of YAML text. */
+export function missingCaseTypeKeys(
+  text: string,
+  keys: readonly CaseTypeSchemaKey[]
+): CaseTypeSchemaKey[] {
+  return keys.filter(({ key }) => {
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    return !new RegExp(`^${escapedKey}\\s*:`, "m").test(text)
+  })
 }
 
 /** Top-level keys of a case type. */
@@ -526,7 +537,8 @@ function listKey(
  */
 export function caseTypeYamlSlot(
   text: string,
-  pos: number
+  pos: number,
+  root?: "task_groups" | "tasks"
 ): CaseTypeYamlSlot | null {
   const lineStart = text.lastIndexOf("\n", pos - 1) + 1
   const before = text.slice(lineStart, pos)
@@ -541,7 +553,10 @@ export function caseTypeYamlSlot(
     return { kind, from: pos - flow[2].length }
   }
   if (TOP_KEY_SLOT.test(before)) {
-    return { kind: "key", from: lineStart }
+    if (root === undefined) {
+      return { kind: "key", from: lineStart }
+    }
+    return root === "tasks" ? { kind: "task_key", from: lineStart } : null
   }
   const item = ITEM_SLOT.exec(before)
   if (!item) {
@@ -558,6 +573,9 @@ export function caseTypeYamlSlot(
     return { kind: parent, from }
   }
   if (parent === "tasks") {
+    return { kind: "task_key", from }
+  }
+  if (parent === null && root === "tasks") {
     return { kind: "task_key", from }
   }
   return null

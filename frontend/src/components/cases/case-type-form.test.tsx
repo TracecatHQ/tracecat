@@ -1,9 +1,32 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import type { CaseFieldReadMinimal } from "@/client"
 import { CaseTypeForm } from "@/components/cases/case-type-form"
 import type { CaseTypeDraft } from "@/lib/case-type-yaml"
+
+jest.mock("@/components/editor/codemirror/code-editor", () => ({
+  CodeEditor: ({
+    value,
+    onChange,
+    placeholder,
+  }: {
+    value: string
+    onChange?: (value: string) => void
+    placeholder?: string
+  }) => (
+    <textarea
+      aria-label={
+        placeholder?.startsWith("- title: Notify owner")
+          ? "Tasks YAML"
+          : "Task groups YAML"
+      }
+      value={value}
+      placeholder={placeholder}
+      onChange={(event) => onChange?.(event.currentTarget.value)}
+    />
+  ),
+}))
 
 const FIELDS: CaseFieldReadMinimal[] = [
   {
@@ -117,27 +140,62 @@ describe("CaseTypeForm", () => {
     ])
   })
 
-  it("changes only the selected task priority", async () => {
-    const user = userEvent.setup()
-    const draft = createDraft()
-    draft.definition.tasks = [
-      { title: "Review", priority: "low", args: { keep: true } },
-      { title: "Close", priority: "medium" },
-    ]
+  it("updates tasks from valid YAML", () => {
     const onChange = jest.fn<void, [CaseTypeDraft]>()
-    render(<ControlledCaseTypeForm initialDraft={draft} onChange={onChange} />)
-
-    await user.click(
-      screen.getByRole("combobox", { name: "Ungrouped task 1 priority" })
+    render(
+      <ControlledCaseTypeForm
+        initialDraft={createDraft()}
+        onChange={onChange}
+      />
     )
-    await user.click(screen.getByRole("option", { name: "Critical" }))
 
-    const tasks = onChange.mock.calls.at(-1)?.[0].definition.tasks
-    expect(tasks?.[0]).toEqual({
-      title: "Review",
-      priority: "critical",
-      args: { keep: true },
+    fireEvent.change(screen.getByRole("textbox", { name: "Tasks YAML" }), {
+      target: {
+        value:
+          "- title: Notify owner\n  priority: high\n  args:\n    channel: email",
+      },
     })
-    expect(tasks?.[1]).toEqual({ title: "Close", priority: "medium" })
+
+    expect(onChange.mock.calls.at(-1)?.[0].definition.tasks).toEqual([
+      {
+        title: "Notify owner",
+        priority: "high",
+        args: { channel: "email" },
+      },
+    ])
+  })
+
+  it("shows invalid YAML without changing the draft", () => {
+    const onChange = jest.fn<void, [CaseTypeDraft]>()
+    render(
+      <ControlledCaseTypeForm
+        initialDraft={createDraft()}
+        onChange={onChange}
+      />
+    )
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Tasks YAML" }), {
+      target: { value: "- title: [" },
+    })
+
+    expect(screen.getByText("Invalid YAML")).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it("requires a list for task YAML", () => {
+    const onChange = jest.fn<void, [CaseTypeDraft]>()
+    render(
+      <ControlledCaseTypeForm
+        initialDraft={createDraft()}
+        onChange={onChange}
+      />
+    )
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Tasks YAML" }), {
+      target: { value: "title: Notify owner" },
+    })
+
+    expect(screen.getByText("Must be a list of tasks")).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
   })
 })

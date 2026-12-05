@@ -1,11 +1,13 @@
 import type { CaseTypeRead } from "@/client"
 import {
+  CASE_TYPE_SCHEMA_KEYS,
   caseTypeDraftToYaml,
   caseTypeToYaml,
   caseTypeYamlRange,
   caseTypeYamlSlot,
   duplicateCaseTypeName,
   duplicateCaseTypeRef,
+  missingCaseTypeKeys,
   parseCaseTypeYaml,
   readCaseTypeYamlDraft,
 } from "@/lib/case-type-yaml"
@@ -295,6 +297,18 @@ describe("duplicateCaseTypeName", () => {
   })
 })
 
+describe("missingCaseTypeKeys", () => {
+  it("filters keys already declared at the top level", () => {
+    const missing = missingCaseTypeKeys(
+      "ref : phishing\n  name: nested\n",
+      CASE_TYPE_SCHEMA_KEYS
+    )
+
+    expect(missing.map(({ key }) => key)).not.toContain("ref")
+    expect(missing.map(({ key }) => key)).toContain("name")
+  })
+})
+
 describe("caseTypeYamlSlot", () => {
   function slotAtEnd(text: string) {
     return caseTypeYamlSlot(text, text.length)
@@ -318,6 +332,17 @@ describe("caseTypeYamlSlot", () => {
       )?.kind
     ).toBe("task_key")
     expect(slotAtEnd("task_groups:\n  - title: T\n    ta")).toBeNull()
+  })
+
+  it("finds task slots within standalone task editors", () => {
+    expect(caseTypeYamlSlot("- ti", 4, "tasks")?.kind).toBe("task_key")
+    expect(caseTypeYamlSlot("  priority: h", 13, "tasks")?.kind).toBe(
+      "priority"
+    )
+    expect(
+      caseTypeYamlSlot("  tasks:\n    - ti", 17, "task_groups")?.kind
+    ).toBe("task_key")
+    expect(caseTypeYamlSlot("ti", 2, "task_groups")).toBeNull()
   })
 
   it("finds response action and priority values", () => {
