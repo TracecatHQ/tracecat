@@ -1,6 +1,10 @@
 "use client"
 
-import type { CompletionContext } from "@codemirror/autocomplete"
+import {
+  type CompletionContext,
+  closeCompletion,
+  completionStatus,
+} from "@codemirror/autocomplete"
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint"
 import { EditorState, type Extension } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
@@ -103,6 +107,18 @@ interface CaseTypeSheetProps {
   duplicateRef?: string
 }
 
+/** Let Escape dismiss an open autocomplete instead of closing the sheet. */
+function closeEditorCompletion(event: KeyboardEvent) {
+  const editor =
+    event.target instanceof Element ? event.target.closest(".cm-editor") : null
+  const view =
+    editor instanceof HTMLElement ? EditorView.findFromDOM(editor) : null
+  if (view && completionStatus(view.state) !== null) {
+    event.preventDefault()
+    closeCompletion(view)
+  }
+}
+
 function sheetCopy(editRef?: string, duplicateRef?: string) {
   if (editRef) {
     return { title: "Edit case type" }
@@ -129,6 +145,7 @@ export function CaseTypeSheet({
       <SheetContent
         side="right"
         aria-describedby={undefined}
+        onEscapeKeyDown={closeEditorCompletion}
         className="flex w-full flex-col gap-0 p-0 sm:max-w-2xl"
       >
         <SheetHeader className="border-b px-4 py-3 pr-12 text-left">

@@ -450,6 +450,7 @@ function TaskYamlField({
           language="yaml"
           extensions={extensions}
           placeholder={placeholder}
+          wrapLongLines
           className="[&_.cm-editor]:min-h-[120px] [&_.cm-editor]:border-0"
         />
       </div>
