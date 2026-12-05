@@ -618,9 +618,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
   const [tagFilter, setTagFilter] = useState<string[]>(
     initialFilterState.tagFilter
   )
-  const [tagMode, setTagModeState] = useState<FilterMode>(
-    initialFilterState.tagMode
-  )
+  const [tagMode, setTagMode] = useState<FilterMode>(initialFilterState.tagMode)
 
   const setSortBy = useCallback((value: CaseSortValue) => {
     setSearchOrder(value.field === "relevance" ? "relevance" : "column")
@@ -708,7 +706,7 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
       setAssigneeFilter(next.assigneeFilter)
       setAssigneeModeState(next.assigneeMode)
       setTagFilter(next.tagFilter)
-      setTagModeState(next.tagMode)
+      setTagMode(next.tagMode)
       setDropdownFilters(next.dropdownFilters)
       setUpdatedAfter(next.updatedAfter)
       setCreatedAfter(next.createdAfter)
@@ -803,10 +801,6 @@ export function useCases(options: UseCasesOptions = {}): UseCasesResult {
 
   const setAssigneeMode = useCallback((_mode: FilterMode) => {
     setAssigneeModeState("include")
-  }, [])
-
-  const setTagMode = useCallback((_mode: FilterMode) => {
-    setTagModeState("include")
   }, [])
 
   const setDropdownFilter = useCallback(
