@@ -150,7 +150,6 @@ class PreparedSnapshot:
     catalog_mapping_requirements: list[CatalogMappingRequirement]
     mcp_integration_mapping_requirements: list[McpIntegrationMappingRequirement]
     secret_store_mapping_requirements: list[SecretStoreMappingRequirement]
-    library_skill_installs: list[str]
     warnings: list[PullDiagnostic] = field(default_factory=list)
     """Problems the pull skips past, such as trigger bindings to missing targets."""
 

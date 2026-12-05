@@ -158,7 +158,7 @@ def _executor_with_builtin_skills(names: list[str] | None) -> Any:
     """Build a minimal stand-in exposing only what _stage_builtin_skills needs."""
     fake = SimpleNamespace(
         input=SimpleNamespace(
-            config=SimpleNamespace(builtin_skills=names, library_skills=None),
+            config=SimpleNamespace(builtin_skills=names),
             subagents=[],
         )
     )
