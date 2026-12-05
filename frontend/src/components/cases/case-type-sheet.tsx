@@ -10,6 +10,8 @@ import { EditorState, type Extension } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import {
   CheckIcon,
+  CodeIcon,
+  ListIcon,
   Loader2,
   PanelRightIcon,
   TriangleAlertIcon,
@@ -44,13 +46,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { type ToggleTabOption, ToggleTabs } from "@/components/ui/toggle-tabs"
 import { toast } from "@/components/ui/use-toast"
 import {
   useCaseType,
@@ -556,6 +552,49 @@ function CaseTypeYamlEditor({
 
   return (
     <>
+      <div className="flex h-10 flex-none items-center justify-between gap-3 border-b px-4">
+        <span className="text-xs text-muted-foreground">
+          {mode === "form"
+            ? "Define the case type using form fields below."
+            : "Define the case type in YAML below."}
+        </span>
+        <ToggleTabs
+          options={
+            [
+              {
+                value: "form",
+                content: (
+                  <div className="flex items-center gap-1">
+                    <ListIcon className="size-3" />
+                    <span className="text-xs">Form</span>
+                  </div>
+                ),
+                tooltip:
+                  rawDraft === null
+                    ? "Fix the YAML errors to use the form"
+                    : "Use form fields",
+                ariaLabel: "Form mode",
+                disabled: rawDraft === null,
+              },
+              {
+                value: "yaml",
+                content: (
+                  <div className="flex items-center gap-1">
+                    <CodeIcon className="size-3" />
+                    <span className="text-xs">YAML</span>
+                  </div>
+                ),
+                tooltip: "Use YAML editor",
+                ariaLabel: "YAML mode",
+              },
+            ] satisfies ToggleTabOption<"form" | "yaml">[]
+          }
+          value={mode}
+          onValueChange={setMode}
+          size="sm"
+          className="w-auto"
+        />
+      </div>
       <div className="flex min-h-0 flex-1">
         {mode === "form" && rawDraft && (
           <CaseTypeForm
@@ -593,48 +632,6 @@ function CaseTypeYamlEditor({
       </div>
       <div className="flex h-11 flex-none items-center justify-between gap-3 border-t px-3 text-xs text-muted-foreground">
         <div className="flex min-w-0 items-center gap-3">
-          <TooltipProvider delayDuration={300}>
-            <Tabs
-              value={mode}
-              onValueChange={(value) => {
-                if (value === "form" || value === "yaml") {
-                  setMode(value)
-                }
-              }}
-            >
-              <TabsList className="h-7 rounded-md p-0.5">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span
-                      className="inline-flex"
-                      tabIndex={rawDraft === null ? 0 : undefined}
-                    >
-                      <TabsTrigger
-                        value="form"
-                        disabled={rawDraft === null}
-                        disableUnderline
-                        className="h-6 px-2 py-0 text-xs"
-                      >
-                        Form
-                      </TabsTrigger>
-                    </span>
-                  </TooltipTrigger>
-                  {rawDraft === null && (
-                    <TooltipContent>
-                      Fix the YAML errors to use the form
-                    </TooltipContent>
-                  )}
-                </Tooltip>
-                <TabsTrigger
-                  value="yaml"
-                  disableUnderline
-                  className="h-6 px-2 py-0 text-xs"
-                >
-                  YAML
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </TooltipProvider>
           <CaseTypeYamlStatus
             isChecking={isChecking}
             problems={diagnostics}

@@ -1,6 +1,7 @@
 "use client"
 
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { type ReactNode, useId } from "react"
 import type {
   CaseFieldReadMinimal,
   CasePriority,
@@ -86,92 +87,108 @@ export function CaseTypeForm({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-4">
-      <div className="mx-auto max-w-3xl space-y-6">
-        <section className="space-y-3" aria-label="Case type details">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="case-type-name">Name</Label>
-              <Input
-                id="case-type-name"
-                value={draft.name}
-                maxLength={CASE_TYPE_NAME_MAX_LENGTH}
-                placeholder="Phishing"
-                onChange={(event) => update({ name: event.target.value })}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="case-type-ref">Reference</Label>
-              <Input
-                id="case-type-ref"
-                value={draft.ref}
-                maxLength={64}
-                disabled={isEdit}
-                placeholder="phishing"
-                onChange={(event) => update({ ref: event.target.value })}
-              />
-            </div>
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-2xl space-y-6 px-4 py-5 sm:px-6">
+        <FormSection
+          label="Name"
+          description="Shown on cases and in the case types list. Up to 64 characters."
+          htmlFor="case-type-name"
+        >
+          <Input
+            id="case-type-name"
+            className="h-8 text-xs"
+            value={draft.name}
+            maxLength={CASE_TYPE_NAME_MAX_LENGTH}
+            placeholder="Phishing"
+            onChange={(event) => update({ name: event.target.value })}
+          />
+        </FormSection>
+        <FormSection
+          label="Reference"
+          description={
+            isEdit
+              ? "Used by workflows and the API. Cannot be changed after creation."
+              : "Used by workflows and the API. Lowercase letters, numbers and underscores. Cannot be changed later."
+          }
+          htmlFor="case-type-ref"
+        >
+          <Input
+            id="case-type-ref"
+            className="h-8 text-xs"
+            value={draft.ref}
+            maxLength={64}
+            disabled={isEdit}
+            placeholder="phishing"
+            onChange={(event) => update({ ref: event.target.value })}
+          />
+        </FormSection>
+        <FormSection
+          label="Description"
+          description="Optional."
+          htmlFor="case-type-description"
+        >
+          <Textarea
+            id="case-type-description"
+            className="text-xs"
+            value={draft.description ?? ""}
+            rows={2}
+            onChange={(event) =>
+              update({ description: event.target.value || null })
+            }
+          />
+        </FormSection>
+        <FormSection
+          label="Icon"
+          description="Optional Lucide icon, for example `lucide:shield-check`."
+          htmlFor="case-type-icon"
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className="flex size-8 flex-none items-center justify-center rounded-md border"
+              aria-label="Icon preview"
+            >
+              <CaseTypeIcon caseType={draft} className="size-4" />
+            </span>
+            <Input
+              id="case-type-icon"
+              className="h-8 text-xs"
+              value={draft.icon ?? ""}
+              placeholder="lucide:shield-check"
+              onChange={(event) => update({ icon: event.target.value || null })}
+            />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="case-type-description">Description</Label>
-            <Textarea
-              id="case-type-description"
-              value={draft.description ?? ""}
-              rows={2}
+        </FormSection>
+        <FormSection
+          label="Icon color"
+          description="Optional hex color for the icon, for example `#ef4444`."
+          htmlFor="case-type-icon-color"
+        >
+          <div className="flex items-center gap-2">
+            <Input
+              id="case-type-icon-color-picker"
+              aria-label="Icon color picker"
+              type="color"
+              className="h-8 w-10 p-1"
+              value={draft.icon_color ?? "#000000"}
+              onChange={(event) => update({ icon_color: event.target.value })}
+            />
+            <Input
+              id="case-type-icon-color"
+              className="h-8 text-xs"
+              value={draft.icon_color ?? ""}
+              placeholder="#ef4444"
               onChange={(event) =>
-                update({ description: event.target.value || null })
+                update({ icon_color: event.target.value || null })
               }
             />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="case-type-icon">Icon</Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="case-type-icon"
-                  value={draft.icon ?? ""}
-                  placeholder="lucide:shield-check"
-                  onChange={(event) =>
-                    update({ icon: event.target.value || null })
-                  }
-                />
-                <span
-                  className="flex size-9 flex-none items-center justify-center rounded-md border"
-                  aria-label="Icon preview"
-                >
-                  <CaseTypeIcon caseType={draft} className="size-4" />
-                </span>
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="case-type-icon-color">Icon color</Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="case-type-icon-color-picker"
-                  aria-label="Icon color picker"
-                  type="color"
-                  className="h-9 w-11 shrink-0 p-1"
-                  value={draft.icon_color ?? "#000000"}
-                  onChange={(event) =>
-                    update({ icon_color: event.target.value })
-                  }
-                />
-                <Input
-                  id="case-type-icon-color"
-                  value={draft.icon_color ?? ""}
-                  placeholder="#ef4444"
-                  onChange={(event) =>
-                    update({ icon_color: event.target.value || null })
-                  }
-                />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="grid gap-5 sm:grid-cols-2">
+        </FormSection>
+        <FormSection
+          label="Fields"
+          description="Custom fields that cases of this type show and accept."
+        >
           <Checklist
-            label="Fields"
+            idPrefix="fields"
             emptyText="No custom fields in this workspace."
             options={fieldOptions.map((field) => ({
               key: field.id,
@@ -181,8 +198,13 @@ export function CaseTypeForm({
             selected={selectedFields}
             onChange={(fields) => updateDefinition({ fields })}
           />
+        </FormSection>
+        <FormSection
+          label="Tables"
+          description="Tables linked to every case of this type."
+        >
           <Checklist
-            label="Tables"
+            idPrefix="tables"
             emptyText="No tables in this workspace."
             options={tableOptions.map((table) => ({
               key: table.name,
@@ -191,87 +213,86 @@ export function CaseTypeForm({
             selected={selectedTables}
             onChange={(tables) => updateDefinition({ tables })}
           />
-        </section>
-
-        <section className="space-y-3" aria-label="Tasks">
-          <div className="space-y-1">
-            <h2 className="text-sm font-medium">Tasks</h2>
-            <p className="text-xs text-muted-foreground">
-              Task titles accept {"${{ case.fields.<field> }}"}. Descriptions
-              also accept {"${{ case.tables.<table> }}"}.
-            </p>
-          </div>
-          {(draft.definition.task_groups ?? []).map((group, groupIndex) => (
-            <div key={groupIndex} className="rounded-md border">
-              <div className="flex items-center gap-2 p-3">
-                <Input
-                  aria-label={`Task group ${groupIndex + 1} title`}
-                  className="font-medium"
-                  value={group.title}
-                  placeholder="Group title"
-                  onChange={(event) =>
-                    updateGroup(groupIndex, {
-                      ...group,
-                      title: event.target.value,
-                    })
-                  }
-                />
-                <MoveButtons
-                  label={`task group ${groupIndex + 1}`}
-                  index={groupIndex}
-                  count={(draft.definition.task_groups ?? []).length}
-                  onMove={(offset) =>
-                    updateDefinition({
-                      task_groups: moveItem(
-                        draft.definition.task_groups ?? [],
-                        groupIndex,
-                        offset
-                      ),
-                    })
-                  }
-                />
-                <IconButton
-                  label={`Remove task group ${groupIndex + 1}`}
-                  onClick={() =>
-                    updateDefinition({
-                      task_groups: (draft.definition.task_groups ?? []).filter(
-                        (_, index) => index !== groupIndex
-                      ),
-                    })
+        </FormSection>
+        <FormSection
+          label="Task groups"
+          description="Groups of tasks created on every case of this type. Titles accept `${{ case.fields.<field> }}`; descriptions also accept `${{ case.tables.<table> }}`."
+        >
+          <div className="space-y-2">
+            {(draft.definition.task_groups ?? []).map((group, groupIndex) => (
+              <div key={groupIndex} className="rounded-md border">
+                <div className="flex items-center gap-2 border-b p-2">
+                  <Input
+                    aria-label={`Task group ${groupIndex + 1} title`}
+                    className="h-8 text-xs font-medium"
+                    value={group.title}
+                    placeholder="Group title"
+                    onChange={(event) =>
+                      updateGroup(groupIndex, {
+                        ...group,
+                        title: event.target.value,
+                      })
+                    }
+                  />
+                  <MoveButtons
+                    label={`task group ${groupIndex + 1}`}
+                    index={groupIndex}
+                    count={(draft.definition.task_groups ?? []).length}
+                    onMove={(offset) =>
+                      updateDefinition({
+                        task_groups: moveItem(
+                          draft.definition.task_groups ?? [],
+                          groupIndex,
+                          offset
+                        ),
+                      })
+                    }
+                  />
+                  <IconButton
+                    label={`Remove task group ${groupIndex + 1}`}
+                    onClick={() =>
+                      updateDefinition({
+                        task_groups: (
+                          draft.definition.task_groups ?? []
+                        ).filter((_, index) => index !== groupIndex),
+                      })
+                    }
+                  />
+                </div>
+                <TaskList
+                  tasks={group.tasks ?? []}
+                  responseActions={responseActions}
+                  labelPrefix={`Group ${groupIndex + 1}`}
+                  onChange={(tasks) =>
+                    updateGroup(groupIndex, { ...group, tasks })
                   }
                 />
               </div>
-              <TaskList
-                tasks={group.tasks ?? []}
-                responseActions={responseActions}
-                labelPrefix={`Group ${groupIndex + 1}`}
-                onChange={(tasks) =>
-                  updateGroup(groupIndex, { ...group, tasks })
-                }
-              />
-            </div>
-          ))}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7"
-            onClick={() =>
-              updateDefinition({
-                task_groups: [
-                  ...(draft.definition.task_groups ?? []),
-                  { title: "", tasks: [] },
-                ],
-              })
-            }
-          >
-            <PlusIcon className="mr-1 size-3.5" />
-            Add task group
-          </Button>
+            ))}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 w-full text-xs"
+              onClick={() =>
+                updateDefinition({
+                  task_groups: [
+                    ...(draft.definition.task_groups ?? []),
+                    { title: "", tasks: [] },
+                  ],
+                })
+              }
+            >
+              <PlusIcon className="mr-1 size-3.5" />
+              Add task group
+            </Button>
+          </div>
+        </FormSection>
+        <FormSection
+          label="Ungrouped tasks"
+          description="Tasks created outside any group."
+        >
           <div className="rounded-md border">
-            <div className="px-3 py-2">
-              <h3 className="text-sm font-medium">Ungrouped tasks</h3>
-            </div>
             <TaskList
               tasks={draft.definition.tasks ?? []}
               responseActions={responseActions}
@@ -279,68 +300,111 @@ export function CaseTypeForm({
               onChange={(tasks) => updateDefinition({ tasks })}
             />
           </div>
-        </section>
+        </FormSection>
       </div>
     </div>
   )
 }
 
-function Checklist({
+function FormSection({
   label,
+  description,
+  htmlFor,
+  children,
+}: {
+  label: string
+  description: string
+  htmlFor?: string
+  children: ReactNode
+}) {
+  const labelId = useId()
+  return (
+    <section>
+      <div className="flex flex-col gap-1">
+        {htmlFor ? (
+          <Label htmlFor={htmlFor} className="text-xs font-semibold">
+            {label}
+          </Label>
+        ) : (
+          <h2 id={labelId} className="text-xs font-semibold">
+            {label}
+          </h2>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {formatInlineCode(description)}
+        </p>
+      </div>
+      <div className="mt-2" aria-labelledby={htmlFor ? undefined : labelId}>
+        {children}
+      </div>
+    </section>
+  )
+}
+
+function formatInlineCode(text: string): ReactNode[] {
+  return text.split(/(`[^`]+`)/).map((part, index) =>
+    part.startsWith("`") && part.endsWith("`") ? (
+      <code
+        key={index}
+        className="rounded bg-muted px-1 py-0.5 font-mono tracking-tight"
+      >
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      part
+    )
+  )
+}
+
+function Checklist({
+  idPrefix,
   emptyText,
   options,
   selected,
   onChange,
 }: {
-  label: string
+  idPrefix: string
   emptyText: string
   options: { key: string; label: string; detail?: string }[]
   selected: string[]
   onChange: (selected: string[]) => void
 }) {
-  const labelId = `case-type-${label.toLowerCase()}-label`
   return (
-    <div className="space-y-2">
-      <h2 id={labelId} className="text-sm font-medium">
-        {label}
-      </h2>
-      <div
-        className="max-h-40 space-y-2 overflow-y-auto rounded-md border p-3"
-        aria-labelledby={labelId}
-      >
-        {options.length === 0 && (
-          <p className="text-xs text-muted-foreground">{emptyText}</p>
-        )}
-        {options.map((option, index) => {
-          const id = `case-type-${label.toLowerCase()}-${index}`
-          return (
-            <div key={option.key} className="flex items-center gap-2">
-              <Checkbox
-                id={id}
-                checked={selected.includes(option.key)}
-                onCheckedChange={(checked) =>
-                  onChange(
-                    checked === true
-                      ? [...selected, option.key]
-                      : selected.filter((value) => value !== option.key)
-                  )
-                }
-              />
-              <label
-                htmlFor={id}
-                className="flex min-w-0 items-baseline gap-1.5 text-xs"
-              >
-                <span className="truncate">{option.label}</span>
-                {option.detail && option.detail !== option.label && (
-                  <span className="truncate font-mono text-muted-foreground">
-                    {option.detail}
-                  </span>
-                )}
-              </label>
-            </div>
-          )
-        })}
-      </div>
+    <div className="max-h-48 divide-y overflow-y-auto rounded-md border">
+      {options.length === 0 && (
+        <div className="px-3 py-2 text-xs text-muted-foreground">
+          {emptyText}
+        </div>
+      )}
+      {options.map((option, index) => {
+        const id = `case-type-${idPrefix}-option-${index}`
+        return (
+          <div key={option.key} className="flex h-8 items-center gap-2 px-3">
+            <Checkbox
+              id={id}
+              checked={selected.includes(option.key)}
+              onCheckedChange={(checked) =>
+                onChange(
+                  checked === true
+                    ? [...selected, option.key]
+                    : selected.filter((value) => value !== option.key)
+                )
+              }
+            />
+            <label
+              htmlFor={id}
+              className="flex min-w-0 flex-1 items-center gap-2 text-xs"
+            >
+              <span className="min-w-0 truncate">{option.label}</span>
+              {option.detail && option.detail !== option.label && (
+                <span className="ml-auto truncate font-mono text-xs text-muted-foreground">
+                  {option.detail}
+                </span>
+              )}
+            </label>
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -358,50 +422,55 @@ function TaskList({
 }) {
   return (
     <>
-      <div className="divide-y border-t px-3">
-        {tasks.map((task, index) => {
-          const taskNumber = index + 1
-          function patchTask(changes: Partial<CaseTypeTask>) {
-            onChange(
-              tasks.map((current, taskIndex) =>
-                taskIndex === index ? { ...task, ...changes } : current
+      <div className="divide-y">
+        {tasks.length === 0 ? (
+          <div className="px-3 py-2 text-xs text-muted-foreground">
+            No tasks yet.
+          </div>
+        ) : (
+          tasks.map((task, index) => {
+            const taskNumber = index + 1
+            function patchTask(changes: Partial<CaseTypeTask>) {
+              onChange(
+                tasks.map((current, taskIndex) =>
+                  taskIndex === index ? { ...task, ...changes } : current
+                )
               )
-            )
-          }
-          return (
-            <div
-              key={index}
-              className="space-y-2 py-3"
-              aria-label={`${labelPrefix} task ${taskNumber}`}
-            >
-              <div className="flex items-center gap-2">
-                <Input
-                  aria-label={`${labelPrefix} task ${taskNumber} title`}
-                  className="min-w-0 flex-1"
-                  value={task.title}
-                  placeholder="Task title"
-                  onChange={(event) => patchTask({ title: event.target.value })}
-                />
-                <MoveButtons
-                  label={`${labelPrefix} task ${taskNumber}`}
-                  index={index}
-                  count={tasks.length}
-                  onMove={(offset) => onChange(moveItem(tasks, index, offset))}
-                />
-                <IconButton
-                  label={`Remove ${labelPrefix.toLowerCase()} task ${taskNumber}`}
-                  onClick={() =>
-                    onChange(
-                      tasks.filter((_, taskIndex) => taskIndex !== index)
-                    )
-                  }
-                />
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">
-                    Priority
-                  </Label>
+            }
+            return (
+              <div
+                key={index}
+                className="space-y-2 p-2"
+                aria-label={`${labelPrefix} task ${taskNumber}`}
+              >
+                <div className="flex items-center gap-2">
+                  <Input
+                    aria-label={`${labelPrefix} task ${taskNumber} title`}
+                    className="h-8 min-w-0 flex-1 text-xs"
+                    value={task.title}
+                    placeholder="Task title"
+                    onChange={(event) =>
+                      patchTask({ title: event.target.value })
+                    }
+                  />
+                  <MoveButtons
+                    label={`${labelPrefix} task ${taskNumber}`}
+                    index={index}
+                    count={tasks.length}
+                    onMove={(offset) =>
+                      onChange(moveItem(tasks, index, offset))
+                    }
+                  />
+                  <IconButton
+                    label={`Remove ${labelPrefix.toLowerCase()} task ${taskNumber}`}
+                    onClick={() =>
+                      onChange(
+                        tasks.filter((_, taskIndex) => taskIndex !== index)
+                      )
+                    }
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
                   <Select
                     value={task.priority ?? "unknown"}
                     onValueChange={(value) =>
@@ -422,11 +491,6 @@ function TaskList({
                       ))}
                     </SelectContent>
                   </Select>
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs text-muted-foreground">
-                    Response action
-                  </Label>
                   <Select
                     value={task.response_action ?? NO_RESPONSE_ACTION}
                     onValueChange={(value) =>
@@ -443,7 +507,9 @@ function TaskList({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={NO_RESPONSE_ACTION}>None</SelectItem>
+                      <SelectItem value={NO_RESPONSE_ACTION}>
+                        No response action
+                      </SelectItem>
                       {responseActions.map((action) => (
                         <SelectItem key={action.id} value={action.id}>
                           {action.title}
@@ -452,26 +518,27 @@ function TaskList({
                     </SelectContent>
                   </Select>
                 </div>
+                <Textarea
+                  aria-label={`${labelPrefix} task ${taskNumber} description`}
+                  className="min-h-14 text-xs"
+                  value={task.description ?? ""}
+                  placeholder="Description (optional)"
+                  rows={2}
+                  onChange={(event) =>
+                    patchTask({ description: event.target.value || null })
+                  }
+                />
               </div>
-              <Textarea
-                aria-label={`${labelPrefix} task ${taskNumber} description`}
-                value={task.description ?? ""}
-                placeholder="Description"
-                rows={2}
-                onChange={(event) =>
-                  patchTask({ description: event.target.value || null })
-                }
-              />
-            </div>
-          )
-        })}
+            )
+          })
+        )}
       </div>
-      <div className="border-t px-3 py-2">
+      <div className="border-t p-1">
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7"
+          className="h-7 text-xs"
           onClick={() => onChange([...tasks, { title: "" }])}
         >
           <PlusIcon className="mr-1 size-3.5" />
@@ -499,7 +566,7 @@ function MoveButtons({
         type="button"
         variant="ghost"
         size="icon"
-        className="size-7"
+        className="size-7 text-muted-foreground"
         aria-label={`Move ${label} up`}
         disabled={index === 0}
         onClick={() => onMove(-1)}
@@ -510,7 +577,7 @@ function MoveButtons({
         type="button"
         variant="ghost"
         size="icon"
-        className="size-7"
+        className="size-7 text-muted-foreground"
         aria-label={`Move ${label} down`}
         disabled={index === count - 1}
         onClick={() => onMove(1)}

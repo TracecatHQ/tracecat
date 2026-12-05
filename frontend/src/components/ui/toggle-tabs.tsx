@@ -19,6 +19,8 @@ export interface ToggleTabOption<T = string> {
   tooltip?: string
   /** Optional aria-label for accessibility */
   ariaLabel?: string
+  /** Whether this option is disabled while remaining available for tooltip hover */
+  disabled?: boolean
 }
 
 const toggleTabVariants = cva(
@@ -72,6 +74,7 @@ function TabButton<T>({
   disabled,
 }: TabButtonProps<T>) {
   const isActive = currentValue === option.value
+  const optionDisabled = option.disabled ?? false
   const isFirst = index === 0
   const isLast = index === optionsCount - 1
 
@@ -88,9 +91,17 @@ function TabButton<T>({
     <button
       type="button"
       disabled={disabled}
-      onClick={() => onValueChange(option.value)}
-      className={cn(toggleTabVariants({ size, active: isActive, position }))}
+      onClick={() => {
+        if (!optionDisabled) {
+          onValueChange(option.value)
+        }
+      }}
+      className={cn(
+        toggleTabVariants({ size, active: isActive, position }),
+        optionDisabled && "cursor-not-allowed opacity-50"
+      )}
       aria-pressed={isActive}
+      aria-disabled={optionDisabled || undefined}
       aria-label={option.ariaLabel}
       {...(isActive && { "aria-current": "true" })}
     >
