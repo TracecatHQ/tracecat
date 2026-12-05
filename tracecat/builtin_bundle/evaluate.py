@@ -1,0 +1,260 @@
+"""Pure status computation for the builtin bundle.
+
+Every function here is a function of the manifest and facts read from the
+workspace. Nothing is stored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from tracecat.builtin_bundle.manifest import skill_tools
+from tracecat.builtin_bundle.schemas import (
+    AgentSlotRead,
+    AgentStatusRead,
+    BuiltinBundleRead,
+    CategoryRead,
+    ConnectionAuthRead,
+    ConnectionRead,
+    ConnectionSettingRead,
+    InstallStatusRead,
+    ModelStatusRead,
+    SkillStatusRead,
+    TableStatusRead,
+    WorkflowStatusRead,
+)
+from tracecat.builtin_bundle.types import (
+    BundleAgent,
+    BundleManifest,
+    Connection,
+    ConnectionFacts,
+    ConnectionStatus,
+    OAuthAuth,
+    SecretAuth,
+)
+
+
+def _auth_read(
+    auth: SecretAuth | OAuthAuth, facts: ConnectionFacts
+) -> ConnectionAuthRead:
+    match auth:
+        case SecretAuth():
+            populated = facts.populated_secret_keys.get(auth.secret, frozenset())
+            missing = [key for key in auth.keys if key not in populated]
+            return ConnectionAuthRead(
+                id=auth.id,
+                name=auth.name,
+                kind="secret",
+                secret=auth.secret,
+                keys=list(auth.keys),
+                satisfied=not missing,
+                missing_keys=missing,
+            )
+        case OAuthAuth():
+            connected = auth.provider_id in facts.connected_oauth_providers
+            return ConnectionAuthRead(
+                id=auth.id,
+                name=auth.name,
+                kind="oauth",
+                provider_id=auth.provider_id,
+                satisfied=connected,
+            )
+
+
+def evaluate_connection(
+    connection: Connection, facts: ConnectionFacts
+) -> ConnectionRead:
+    """Compute one connection's status.
+
+    Connected means one auth alternative has every key populated and every
+    required setting is set. A connection test is advisory and never counts.
+    """
+    auth = [_auth_read(alternative, facts) for alternative in connection.auth]
+    settings: list[ConnectionSettingRead] = []
+    variable = None
+    if connection.settings is not None:
+        variable = connection.settings.variable
+        set_keys = facts.set_variable_keys.get(variable, frozenset())
+        settings = [
+            ConnectionSettingRead(
+                key=setting.key,
+                name=setting.name,
+                required=setting.required,
+                placeholder=setting.placeholder,
+                is_set=setting.key in set_keys,
+            )
+            for setting in connection.settings.keys
+        ]
+
+    auth_ok = any(alternative.satisfied for alternative in auth)
+    settings_ok = all(setting.is_set for setting in settings if setting.required)
+    saved_anything = any(
+        alternative.secret in facts.populated_secret_keys
+        for alternative in auth
+        if alternative.secret is not None
+    ) or any(setting.is_set for setting in settings)
+    if auth_ok and settings_ok:
+        status = ConnectionStatus.CONNECTED
+    elif auth_ok or saved_anything:
+        status = ConnectionStatus.INCOMPLETE
+    else:
+        status = ConnectionStatus.NOT_CONNECTED
+    return ConnectionRead(
+        id=connection.id,
+        name=connection.name,
+        category=connection.category,
+        status=status,
+        auth=auth,
+        settings_variable=variable,
+        settings=settings,
+    )
+
+
+def connected_ids(manifest: BundleManifest, facts: ConnectionFacts) -> frozenset[str]:
+    """Return the IDs of connections that are connected."""
+    return frozenset(
+        connection.id
+        for connection in manifest.connections
+        if evaluate_connection(connection, facts).status == ConnectionStatus.CONNECTED
+    )
+
+
+def active_skill_slugs(
+    manifest: BundleManifest, connected: frozenset[str]
+) -> frozenset[str]:
+    """Return builtin skills whose connection is connected."""
+    return frozenset(
+        skill.slug for skill in manifest.skills if skill.connection in connected
+    )
+
+
+def inactive_skill_slugs(
+    manifest: BundleManifest, connected: frozenset[str]
+) -> frozenset[str]:
+    """Return builtin skills to hide from every agent."""
+    return frozenset(
+        skill.slug for skill in manifest.skills if skill.connection not in connected
+    )
+
+
+def evaluate_agent(
+    manifest: BundleManifest,
+    agent: BundleAgent,
+    active_skills: Iterable[str],
+    *,
+    model_ready: bool,
+) -> AgentStatusRead:
+    """Compute a builtin agent's availability from its slots.
+
+    Ready when every required slot has at least one active skill and the
+    default model is usable. Optional slots only add abilities.
+    """
+    active = set(active_skills)
+    category_names = {category.id: category.name for category in manifest.categories}
+    connection_names = {c.id: c.name for c in manifest.connections}
+    slots: list[AgentSlotRead] = []
+    missing: list[str] = []
+    for slot in agent.slots:
+        in_category = [s for s in manifest.skills if s.category == slot.category]
+        filled = [s.slug for s in in_category if s.slug in active]
+        slots.append(
+            AgentSlotRead(
+                category=slot.category,
+                category_name=category_names.get(slot.category, slot.category),
+                required=slot.required,
+                active_skills=filled,
+                connections=[connection_names[s.connection] for s in in_category],
+            )
+        )
+        if slot.required and not filled:
+            missing.append(slot.category)
+    return AgentStatusRead(
+        slug=agent.slug,
+        name=agent.name,
+        description=agent.description,
+        ready=not missing and model_ready,
+        slots=slots,
+        missing_slots=missing,
+        needs_model=not model_ready,
+    )
+
+
+def evaluate_bundle(
+    manifest: BundleManifest,
+    facts: ConnectionFacts,
+    *,
+    model: ModelStatusRead,
+    install: InstallStatusRead,
+) -> BuiltinBundleRead:
+    """Compute every status in the bundle for one workspace."""
+    connections = [evaluate_connection(c, facts) for c in manifest.connections]
+    connected = frozenset(
+        c.id for c in connections if c.status == ConnectionStatus.CONNECTED
+    )
+    for connection in connections:
+        connection.unlocks_skills = [
+            s.slug for s in manifest.skills if s.connection == connection.id
+        ]
+    active = active_skill_slugs(manifest, connected)
+    workflows = [
+        WorkflowStatusRead(
+            alias=workflow.alias,
+            title=workflow.title,
+            active=all(c in connected for c in workflow.requires),
+            missing_connections=[c for c in workflow.requires if c not in connected],
+        )
+        for workflow in manifest.workflows
+    ]
+    active_workflows = {w.alias for w in workflows if w.active}
+    return BuiltinBundleRead(
+        version=manifest.version,
+        categories=[CategoryRead(id=c.id, name=c.name) for c in manifest.categories],
+        connections=connections,
+        skills=[
+            SkillStatusRead(
+                slug=skill.slug,
+                path=skill.path,
+                category=skill.category,
+                connection=skill.connection,
+                tools=skill_tools(skill),
+                active=skill.slug in active,
+            )
+            for skill in manifest.skills
+        ],
+        agents=[
+            evaluate_agent(manifest, agent, active, model_ready=model.ready)
+            for agent in manifest.agents
+        ],
+        workflows=workflows,
+        tables=[
+            TableStatusRead(
+                name=table.name,
+                description=table.description,
+                columns=[column.name for column in table.columns],
+                filled_by=[
+                    w.alias
+                    for w in manifest.workflows
+                    if table.name in w.writes_tables and w.alias in active_workflows
+                ],
+            )
+            for table in manifest.tables
+        ],
+        model=model,
+        install=install,
+    )
+
+
+def builtin_agent(manifest: BundleManifest, slug: str) -> BundleAgent | None:
+    return next((agent for agent in manifest.agents if agent.slug == slug), None)
+
+
+def builtin_skill_slugs(manifest: BundleManifest) -> frozenset[str]:
+    return frozenset(skill.slug for skill in manifest.skills)
+
+
+def missing_slot_connections(status: AgentStatusRead) -> Mapping[str, list[str]]:
+    """Map each missing required slot to the connections that would fill it."""
+    by_category = {slot.category: slot.connections for slot in status.slots}
+    return {
+        category: by_category.get(category, []) for category in status.missing_slots
+    }

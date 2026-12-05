@@ -1952,6 +1952,24 @@ export type AgentSettingsUpdate = {
   agent_auto_migrate_retired_models?: boolean
 }
 
+export type AgentSlotRead = {
+  category: string
+  category_name: string
+  required: boolean
+  active_skills: Array<string>
+  connections: Array<string>
+}
+
+export type AgentStatusRead = {
+  slug: string
+  name: string
+  description: string
+  ready: boolean
+  slots: Array<AgentSlotRead>
+  missing_slots?: Array<string>
+  needs_model?: boolean
+}
+
 /**
  * A message for the running turn to take into account before it answers.
  */
@@ -2815,6 +2833,21 @@ export type BrandingSettingsUpdate = {
  * Edition of the running deployment.
  */
 export type BuildEdition = "oss" | "ee"
+
+/**
+ * The builtin bundle with every status computed for this workspace.
+ */
+export type BuiltinBundleRead = {
+  version: string
+  categories: Array<CategoryRead>
+  connections: Array<ConnectionRead>
+  skills: Array<SkillStatusRead>
+  agents: Array<AgentStatusRead>
+  workflows: Array<WorkflowStatusRead>
+  tables: Array<TableStatusRead>
+  model: ModelStatusRead
+  install: InstallStatusRead
+}
 
 export type BuiltinCaseViewId = "assigned_to_me"
 
@@ -4623,6 +4656,11 @@ export type CatalogMappingSelection = {
   target_catalog_id: string
 }
 
+export type CategoryRead = {
+  id: string
+  name: string
+}
+
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.
  */
@@ -5322,6 +5360,52 @@ export type Condition_Output = {
   op: FilterOp
   value?: FilterValue | null
 }
+
+/**
+ * One auth alternative and whether it is complete.
+ */
+export type ConnectionAuthRead = {
+  id: string
+  name: string
+  kind: "secret" | "oauth"
+  secret?: string | null
+  keys?: Array<string>
+  provider_id?: string | null
+  satisfied: boolean
+  missing_keys?: Array<string>
+}
+
+export type kind3 = "secret" | "oauth"
+
+/**
+ * A connection's computed status and what it needs.
+ */
+export type ConnectionRead = {
+  id: string
+  name: string
+  category: string
+  status: ConnectionStatus
+  auth: Array<ConnectionAuthRead>
+  settings_variable?: string | null
+  settings?: Array<ConnectionSettingRead>
+  unlocks_skills?: Array<string>
+}
+
+/**
+ * One key of the connection's workspace variable.
+ */
+export type ConnectionSettingRead = {
+  key: string
+  name: string
+  required: boolean
+  placeholder?: string | null
+  is_set: boolean
+}
+
+/**
+ * Computed state of a connection.
+ */
+export type ConnectionStatus = "connected" | "incomplete" | "not_connected"
 
 /**
  * Payload to continue a CE run after collecting approvals.
@@ -8373,6 +8457,22 @@ export type InlineObject = {
   data: unknown
 }
 
+/**
+ * Which builtin resources exist in the workspace.
+ */
+export type InstallStatusRead = {
+  installed: boolean
+  agent_ids?: {
+    [key: string]: string
+  }
+  skill_ids?: {
+    [key: string]: string
+  }
+  table_ids?: {
+    [key: string]: string
+  }
+}
+
 export type Integer = {
   component_id?: "integer"
   min_val?: number | null
@@ -8697,7 +8797,7 @@ export type LibrarySkillSourceRead = {
   kind: "upstream" | "local"
 }
 
-export type kind3 = "upstream" | "local"
+export type kind4 = "upstream" | "local"
 
 /**
  * Triggers of one kind that a list leaves out because the plan lacks
@@ -9700,7 +9800,7 @@ export type MessageOrigin = {
   subkind?: "scheduled-trigger" | "peer-send-message"
 }
 
-export type kind4 =
+export type kind5 =
   | "human"
   | "channel"
   | "peer"
@@ -9806,6 +9906,24 @@ export type ModelSecretConfig = {
   required?: Array<string>
   optional?: Array<string>
 }
+
+/**
+ * Whether builtin agents can use the organization's default model.
+ */
+export type ModelStatusRead = {
+  ready: boolean
+  reason?: ModelUnavailableReason | null
+  model_name?: string | null
+  model_provider?: string | null
+}
+
+/**
+ * Why builtin agents can't use the default model.
+ */
+export type ModelUnavailableReason =
+  | "no_default"
+  | "not_enabled"
+  | "no_credentials"
 
 /**
  * Per-model token usage and cost breakdown.
@@ -13152,7 +13270,7 @@ export type SkillDraftFileRead = {
   download_url?: string | null
 }
 
-export type kind5 = "inline" | "download"
+export type kind6 = "inline" | "download"
 
 /**
  * Move (rename) a draft file to a new path while preserving its blob.
@@ -13311,6 +13429,15 @@ export type SkillReadMinimal = {
 export type SkillResources = {
   tables?: Array<SkillTableResource>
   cases?: Array<SkillCaseResource>
+}
+
+export type SkillStatusRead = {
+  slug: string
+  path: string
+  category: string
+  connection: string
+  tools: Array<string>
+  active: boolean
 }
 
 /**
@@ -14246,6 +14373,13 @@ export type TableSearchSelection = {
  */
 export type TableSearchSelectionErrorResponse = {
   detail: TableSearchErrorRead | Array<TableSearchRequestValidationError>
+}
+
+export type TableStatusRead = {
+  name: string
+  description: string
+  columns: Array<string>
+  filled_by?: Array<string>
 }
 
 /**
@@ -15902,7 +16036,7 @@ export type WebhookStoredObjectDownloadResponse = {
   size_bytes: number
 }
 
-export type kind6 = "download_file" | "download_export"
+export type kind7 = "download_file" | "download_export"
 
 export type WebhookStoredObjectInlineResponse = {
   kind: "value"
@@ -16926,6 +17060,13 @@ export type WorkflowSchedule = {
   start_at?: string | null
   end_at?: string | null
   timeout?: number
+}
+
+export type WorkflowStatusRead = {
+  alias: string
+  title: string
+  active: boolean
+  missing_connections?: Array<string>
 }
 
 /**
@@ -19486,6 +19627,18 @@ export type AuthGetPublicBrandingData = {
 }
 
 export type AuthGetPublicBrandingResponse = BrandingRead
+
+export type BuiltinBundleGetBuiltinBundleData = {
+  workspaceId: string
+}
+
+export type BuiltinBundleGetBuiltinBundleResponse = BuiltinBundleRead
+
+export type BuiltinBundleInstallBuiltinBundleData = {
+  workspaceId: string
+}
+
+export type BuiltinBundleInstallBuiltinBundleResponse = BuiltinBundleRead
 
 export type CaseAttachmentsListAttachmentsData = {
   caseId: string
@@ -27299,6 +27452,36 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: BrandingRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/builtin-bundle": {
+    get: {
+      req: BuiltinBundleGetBuiltinBundleData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: BuiltinBundleRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/builtin-bundle/installation": {
+    post: {
+      req: BuiltinBundleInstallBuiltinBundleData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: BuiltinBundleRead
         /**
          * Validation Error
          */

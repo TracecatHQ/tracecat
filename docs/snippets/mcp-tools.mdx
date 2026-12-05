@@ -709,6 +709,24 @@
   List workspace variables.
 </ResponseField>
 
+<ResponseField name="get_builtin_bundle_status" type="tool">
+  Get the builtin SOC bundle's status for a workspace.
+
+  Returns every connection, skill, agent, workflow and table in the bundle with its computed status: which connections are connected, which builtin agents are ready and which tools would fill their empty required slots, whether the default model is usable, and whether the bundle is installed.
+</ResponseField>
+
+<ResponseField name="list_connections" type="tool">
+  List the builtin bundle's connections and their status.
+
+  A connection is one vendor (for example Jira): its auth alternatives and its settings. It is connected when one auth alternative has every key populated and every required setting is set. Each entry lists missing secret keys and settings, and the builtin skills it unlocks. Credential values are never returned.
+</ResponseField>
+
+<ResponseField name="install_builtin_bundle" type="tool">
+  Install the builtin SOC bundle's skills, agents and tables.
+
+  Creates only resources whose reserved name doesn't exist yet, so running it again changes nothing. It never overwrites or deletes anything. Needs an organization default model.
+</ResponseField>
+
 <ResponseField name="get_variable" type="tool">
   Get a workspace variable.
 </ResponseField>

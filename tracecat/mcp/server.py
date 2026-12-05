@@ -141,6 +141,8 @@ from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
+from tracecat.builtin_bundle.schemas import BuiltinBundleRead, ConnectionRead
+from tracecat.builtin_bundle.service import BuiltinBundleService
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -11895,6 +11897,90 @@ async def list_variables(
     except Exception as e:
         logger.error("Failed to list variables", error=str(e))
         raise ToolError(f"Failed to list variables: {e}") from None
+
+
+@mcp.tool()
+async def get_builtin_bundle_status(workspace_id: uuid.UUID) -> BuiltinBundleRead:
+    """Get the builtin SOC bundle's status for a workspace.
+
+    Returns every connection, skill, agent, workflow and table in the bundle
+    with its computed status: which connections are connected, which builtin
+    agents are ready and which tools would fill their empty required slots,
+    whether the default model is usable, and whether the bundle is installed.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with BuiltinBundleService.with_session(role=role) as svc:
+            return await svc.get_status()
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except Exception as e:
+        logger.error("Failed to get builtin bundle status", error=str(e))
+        raise ToolError(f"Failed to get builtin bundle status: {e}") from None
+
+
+@mcp.tool()
+async def list_connections(
+    workspace_id: uuid.UUID,
+    limit: int = config.TRACECAT__LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> MCPPaginatedResponse[ConnectionRead]:
+    """List the builtin bundle's connections and their status.
+
+    A connection is one vendor (for example Jira): its auth alternatives and
+    its settings. It is connected when one auth alternative has every key
+    populated and every required setting is set. Each entry lists missing
+    secret keys and settings, and the builtin skills it unlocks. Credential
+    values are never returned.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:read")
+        async with BuiltinBundleService.with_session(role=role) as svc:
+            bundle = await svc.get_status()
+        return _paginate_items(
+            bundle.connections,
+            tool_name="list_connections",
+            limit=_normalize_limit(
+                limit,
+                default=config.TRACECAT__LIMIT_DEFAULT,
+                max_limit=config.TRACECAT__LIMIT_CURSOR_MAX,
+            ),
+            cursor=cursor,
+        )
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except ValueError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to list connections", error=str(e))
+        raise ToolError(f"Failed to list connections: {e}") from None
+
+
+@mcp.tool()
+async def install_builtin_bundle(workspace_id: uuid.UUID) -> BuiltinBundleRead:
+    """Install the builtin SOC bundle's skills, agents and tables.
+
+    Creates only resources whose reserved name doesn't exist yet, so running it
+    again changes nothing. It never overwrites or deletes anything. Needs an
+    organization default model.
+    """
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "agent:create")
+        async with BuiltinBundleService.with_session(role=role) as svc:
+            return await svc.install()
+    except ScopeDeniedError as e:
+        required = ", ".join(e.required_scopes)
+        raise ToolError(f"Missing required scope: {required}") from e
+    except TracecatValidationError as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error("Failed to install builtin bundle", error=str(e))
+        raise ToolError(f"Failed to install builtin bundle: {e}") from None
 
 
 def _variable_response(

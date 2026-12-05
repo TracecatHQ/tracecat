@@ -154,6 +154,7 @@ from tracecat.authz.seeding import seed_all_system_data
 from tracecat.branding.router import public_router as public_branding_router
 from tracecat.branding.router import router as branding_router
 from tracecat.build_info import AppVersionRead, get_app_version_info
+from tracecat.builtin_bundle.router import router as builtin_bundle_router
 from tracecat.cases.attachments.router import router as case_attachments_router
 from tracecat.cases.dropdowns.router import definitions_router as case_dropdowns_router
 from tracecat.cases.dropdowns.router import values_router as case_dropdown_values_router
@@ -876,6 +877,7 @@ def create_app(**kwargs) -> FastAPI:
     _include_workspace_scoped_router(app, workspace_secret_stores_router)
     _include_workspace_scoped_router(app, secrets_router)
     _include_workspace_scoped_router(app, variables_router)
+    _include_workspace_scoped_router(app, builtin_bundle_router)
     _include_workspace_scoped_router(app, tunnels_router)
     app.include_router(tunnel_gateway_router)
     _include_workspace_scoped_router(app, schedules_router)

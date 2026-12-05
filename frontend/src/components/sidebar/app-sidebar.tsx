@@ -16,6 +16,7 @@ import {
   MousePointerClickIcon,
   NetworkIcon,
   Pyramid,
+  RocketIcon,
   SendIcon,
   Sparkles,
   Table2Icon,
@@ -326,6 +327,13 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   const navWorkspace: NavItem[] = useMemo(
     () => [
+      {
+        title: "Set up",
+        url: `${basePath}/onboarding`,
+        icon: RocketIcon,
+        isActive: pathname?.startsWith(`${basePath}/onboarding`),
+        visible: canViewAgents === true,
+      },
       {
         title: "Chat",
         url: `${basePath}/chat`,

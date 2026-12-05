@@ -13077,3 +13077,123 @@ async def test_lookup_table_rows_requires_table_read_scope(
             column="status",
             value="open",
         )
+
+
+# === Builtin bundle ===
+
+
+def _builtin_bundle_role(scopes: set[str]) -> Role:
+    return Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        scopes=frozenset(scopes),
+    )
+
+
+def _builtin_bundle_status() -> Any:
+    from tracecat.builtin_bundle.evaluate import evaluate_bundle
+    from tracecat.builtin_bundle.manifest import load_manifest
+    from tracecat.builtin_bundle.schemas import InstallStatusRead, ModelStatusRead
+    from tracecat.builtin_bundle.types import ConnectionFacts
+
+    return evaluate_bundle(
+        load_manifest(),
+        ConnectionFacts(
+            populated_secret_keys={},
+            connected_oauth_providers=frozenset(),
+            set_variable_keys={},
+        ),
+        model=ModelStatusRead(ready=True, model_name="m", model_provider="p"),
+        install=InstallStatusRead(installed=False),
+    )
+
+
+class _BuiltinBundleService:
+    def __init__(self) -> None:
+        self.installed = False
+
+    async def get_status(self) -> Any:
+        return _builtin_bundle_status()
+
+    async def install(self) -> Any:
+        self.installed = True
+        return _builtin_bundle_status()
+
+
+@pytest.mark.anyio
+async def test_list_connections_returns_bundle_connections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _builtin_bundle_role({"agent:read"})
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.BuiltinBundleService,
+        "with_session",
+        lambda role: _AsyncContext(_BuiltinBundleService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.list_connections)(workspace_id=str(role.workspace_id))
+    )
+    ids = [item["id"] for item in payload["items"]]
+    assert "jira" in ids
+    assert all(item["status"] == "not_connected" for item in payload["items"])
+
+
+@pytest.mark.anyio
+async def test_install_builtin_bundle_requires_agent_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _builtin_bundle_role({"agent:read"})
+    service = _BuiltinBundleService()
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.BuiltinBundleService,
+        "with_session",
+        lambda role: _AsyncContext(service),
+    )
+
+    with pytest.raises(ToolError, match="agent:create"):
+        await _tool(mcp_server.install_builtin_bundle)(
+            workspace_id=str(role.workspace_id)
+        )
+    assert not service.installed
+
+
+@pytest.mark.anyio
+async def test_get_builtin_bundle_status_returns_agents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    role = _builtin_bundle_role({"agent:read"})
+
+    async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
+        return cast(uuid.UUID, role.workspace_id), role
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.BuiltinBundleService,
+        "with_session",
+        lambda role: _AsyncContext(_BuiltinBundleService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.get_builtin_bundle_status)(
+            workspace_id=str(role.workspace_id)
+        )
+    )
+    assert {agent["slug"] for agent in payload["agents"]} == {
+        "tc-detection-agent",
+        "tc-endpoint-triage-agent",
+        "tc-identity-agent",
+    }
+    assert not any(agent["ready"] for agent in payload["agents"])

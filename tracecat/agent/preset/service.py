@@ -91,6 +91,7 @@ from tracecat.agent.types import (
 )
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
+from tracecat.builtin_bundle.gate import gate_resolved_skills
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,
@@ -2954,6 +2955,15 @@ class AgentPresetService(BaseWorkspaceService):
         resolved_skills = await self.skills.get_resolved_skill_refs_for_preset_version(
             version.id,
             use_latest_versions=resolve_dependencies_from_heads,
+        )
+        preset_slug = await self.session.scalar(
+            select(AgentPreset.slug).where(AgentPreset.id == version.preset_id)
+        )
+        resolved_skills = await gate_resolved_skills(
+            self.session,
+            self.role,
+            preset_slug=preset_slug,
+            resolved_skills=resolved_skills,
         )
         inputs = self._tool_inputs(
             version, [skill.skill_version_id for skill in resolved_skills]

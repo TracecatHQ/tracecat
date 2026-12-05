@@ -496,6 +496,16 @@ Notes:
 - `list_secrets_metadata(workspace_id, environment=DEFAULT_SECRETS_ENVIRONMENT, limit=20, cursor=None)`
 - `get_secret_metadata(workspace_id, secret_name, environment=DEFAULT_SECRETS_ENVIRONMENT)`
 
+## Builtin bundle tools
+
+The builtin SOC bundle: connections (one per vendor), builtin skills, agents
+and tables, each with a status computed from the workspace's secrets,
+OAuth integrations and variables in the `default` environment.
+
+- `get_builtin_bundle_status(workspace_id)`: every status, which builtin agents are ready, which connections fill their empty required slots, the default-model check and what is installed. Needs `agent:read`.
+- `list_connections(workspace_id, limit=20, cursor=None)`: connections with status, missing secret keys and settings, and the skills each unlocks. Never returns credential values. Needs `agent:read`.
+- `install_builtin_bundle(workspace_id)`: creates the builtin skills, agents and tables that don't exist yet; idempotent, never overwrites or deletes. Needs `agent:create` and an organization default model.
+
 ## Integration and agent tools
 
 - `list_integrations(workspace_id)`
