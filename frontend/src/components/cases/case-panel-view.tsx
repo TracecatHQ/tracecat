@@ -56,6 +56,11 @@ import { CaseVersionHistory } from "@/components/cases/case-version-history"
 import { CaseWorkflowTrigger } from "@/components/cases/case-workflow-trigger"
 import { AlertNotification } from "@/components/notifications"
 import { TagBadge } from "@/components/tag-badge"
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Sidebar,
@@ -65,11 +70,6 @@ import {
   SidebarGroupLabel,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { useDigitShortcuts } from "@/hooks/use-digit-shortcuts"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useIsAtLeastWidth } from "@/hooks/use-is-at-least-width"
@@ -88,7 +88,7 @@ import {
   useSetCaseDropdownValue,
   useUpdateCase,
 } from "@/lib/hooks"
-import { formatClockTime } from "@/lib/time"
+import { clockTimeParts } from "@/lib/time"
 import { capitalizeFirst, cn } from "@/lib/utils"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
@@ -441,7 +441,7 @@ export function CasePanelView({
       : null
   const caseDetailsContent = (
     <>
-      <SidebarGroup className="pb-0">
+      <SidebarGroup className="mb-4 pb-0">
         <SidebarGroupLabel className={CASE_PANEL_GROUP_LABEL_CLASS}>
           Timestamps
         </SidebarGroupLabel>
@@ -457,7 +457,6 @@ export function CasePanelView({
                 key={label}
                 label={label}
                 value={timestamp}
-                rowClassName={panelFieldRowClassName}
                 labelClassName={panelLabelClassName}
               />
             ))}
@@ -900,37 +899,48 @@ export function CasePanelView({
 function CaseTimestampRow({
   label,
   value,
-  rowClassName,
   labelClassName,
 }: {
   label: string
   value: string
-  rowClassName: string
   labelClassName: string
 }) {
   const date = new Date(value)
+  const utc = clockTimeParts(date, "UTC")
+  const local = clockTimeParts(date)
   return (
-    <div className={rowClassName}>
-      <span className={cn(labelClassName, "shrink-0")}>{label}</span>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="ml-auto min-w-0 px-2 text-right text-sm tabular-nums">
-            {formatClockTime(date, "UTC")}
+    <HoverCard openDelay={150} closeDelay={50}>
+      <HoverCardTrigger asChild>
+        <div className="-mx-2 flex h-7 w-full min-w-0 max-w-full cursor-default items-center gap-2 rounded-sm px-2 transition-colors hover:bg-muted/70">
+          <span className={cn(labelClassName, "shrink-0")}>{label}</span>
+          <span className="ml-auto flex min-w-0 items-baseline gap-1.5 whitespace-nowrap pr-2 text-sm tabular-nums">
+            <span className="truncate">{utc.date}</span>
+            <span>{utc.time}</span>
+            <span className="text-xs text-muted-foreground">{utc.zone}</span>
           </span>
-        </TooltipTrigger>
-        <TooltipContent
-          side="bottom"
-          align="end"
-          className="flex flex-col gap-0.5 text-xs"
-        >
-          <span>
-            {capitalizeFirst(formatDistanceToNow(date, { addSuffix: true }))}
-          </span>
-          <span className="tabular-nums text-muted-foreground">
-            {formatClockTime(date)}
-          </span>
-        </TooltipContent>
-      </Tooltip>
-    </div>
+        </div>
+      </HoverCardTrigger>
+      <HoverCardContent
+        side="bottom"
+        align="end"
+        collisionPadding={8}
+        className="w-auto min-w-56 p-3 text-xs"
+      >
+        <p className="font-medium text-foreground">
+          {capitalizeFirst(formatDistanceToNow(date, { addSuffix: true }))}
+        </p>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular-nums">
+          <dt className="text-muted-foreground">Local</dt>
+          <dd className="text-right">
+            {local.date}, {local.time}{" "}
+            <span className="text-muted-foreground">{local.zone}</span>
+          </dd>
+          <dt className="text-muted-foreground">UTC</dt>
+          <dd className="text-right">
+            {utc.date}, {utc.time}
+          </dd>
+        </dl>
+      </HoverCardContent>
+    </HoverCard>
   )
 }

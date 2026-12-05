@@ -20,12 +20,15 @@ export function formatRelative(
   }
 }
 
-/**
- * Format a timestamp with seconds and its time zone, e.g.
- * "Sep 23, 2026, 14:05:09 (UTC)". Uses the browser's zone when `timeZone`
- * is omitted.
- */
-export function formatClockTime(date: Date, timeZone?: string): string {
+/** The date, 24-hour time with seconds, and zone abbreviation of a moment. */
+export interface ClockTimeParts {
+  date: string
+  time: string
+  zone: string
+}
+
+/** Split ``date`` into ``Sep 23, 2026`` / ``14:05:09`` / ``UTC`` in ``timeZone`` (default: local). */
+export function clockTimeParts(date: Date, timeZone?: string): ClockTimeParts {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone,
     month: "short",
@@ -40,7 +43,17 @@ export function formatClockTime(date: Date, timeZone?: string): string {
   function part(type: Intl.DateTimeFormatPartTypes): string {
     return parts.find((p) => p.type === type)?.value ?? ""
   }
-  return `${part("month")} ${part("day")}, ${part("year")}, ${part("hour")}:${part("minute")}:${part("second")} (${part("timeZoneName")})`
+  return {
+    date: `${part("month")} ${part("day")}, ${part("year")}`,
+    time: `${part("hour")}:${part("minute")}:${part("second")}`,
+    zone: part("timeZoneName"),
+  }
+}
+
+/** Format ``date`` as ``Sep 23, 2026, 14:05:09 (UTC)`` in ``timeZone`` (default: local). */
+export function formatClockTime(date: Date, timeZone?: string): string {
+  const { date: day, time, zone } = clockTimeParts(date, timeZone)
+  return `${day}, ${time} (${zone})`
 }
 
 // Ensure all values are positive

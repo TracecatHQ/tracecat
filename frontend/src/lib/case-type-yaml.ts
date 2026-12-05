@@ -59,27 +59,40 @@ export function caseTypeIconName(
   return icon?.startsWith(ICON_PREFIX) ? icon.slice(ICON_PREFIX.length) : null
 }
 
-/** Write a saved case type as the YAML the editor opens with. */
-export function caseTypeToYaml(caseType: CaseTypeRead): string {
-  const { fields, tables, task_groups, tasks } = caseType.definition
+/** Write a case type draft as editor YAML. */
+export function caseTypeDraftToYaml(draft: CaseTypeDraft): string {
+  const { fields, tables, task_groups, tasks } = draft.definition
   const document: Record<string, unknown> = {
-    ref: caseType.ref,
-    name: caseType.name,
+    ref: draft.ref,
+    name: draft.name,
   }
-  if (caseType.description) {
-    document.description = caseType.description
+  if (draft.description) {
+    document.description = draft.description
   }
-  if (caseType.icon) {
-    document.icon = caseType.icon
+  if (draft.icon) {
+    document.icon = draft.icon
   }
-  if (caseType.icon_color) {
-    document.icon_color = caseType.icon_color
+  if (draft.icon_color) {
+    document.icon_color = draft.icon_color
   }
   document.fields = fields ?? []
   document.tables = tables ?? []
   document.task_groups = task_groups ?? []
   document.tasks = tasks ?? []
   return stringify(document, { lineWidth: 0 })
+}
+
+/** Write a saved case type as the YAML the editor opens with. */
+export function caseTypeToYaml(caseType: CaseTypeRead): string {
+  const { fields, tables, task_groups, tasks } = caseType.definition
+  return caseTypeDraftToYaml({
+    ref: caseType.ref,
+    name: caseType.name,
+    description: caseType.description ?? null,
+    icon: caseType.icon ?? null,
+    icon_color: caseType.icon_color ?? null,
+    definition: { fields, tables, task_groups, tasks },
+  })
 }
 
 function lineEnd(text: string, from: number): number {

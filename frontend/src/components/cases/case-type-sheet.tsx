@@ -25,6 +25,7 @@ import {
   type TableReadMinimal,
 } from "@/client"
 import { CaseTypeBadge } from "@/components/cases/case-type-badge"
+import { CaseTypeForm } from "@/components/cases/case-type-form"
 import { CaseTypeSchemaPane } from "@/components/cases/case-type-schema-pane"
 import { CodeEditor } from "@/components/editor/codemirror/code-editor"
 import { tracecatSyntaxHighlighting } from "@/components/editor/codemirror/syntax-highlight"
@@ -43,6 +44,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { toast } from "@/components/ui/use-toast"
 import {
   useCaseType,
@@ -55,7 +63,9 @@ import {
   CASE_TYPE_SCHEMA_KEYS,
   CASE_TYPE_SCHEMA_TASK_KEYS,
   CASE_TYPE_YAML_TEMPLATE,
+  type CaseTypeDraft,
   type CaseTypeSchemaKey,
+  caseTypeDraftToYaml,
   caseTypeToYaml,
   caseTypeYamlRange,
   caseTypeYamlSlot,
@@ -354,6 +364,8 @@ function CaseTypeYamlEditor({
   const [view, setView] = useState<EditorView | null>(null)
   const [cursor, setCursor] = useState({ line: 1, column: 1 })
   const [showSchema, setShowSchema] = useState(true)
+  const [mode, setMode] = useState<"form" | "yaml">("form")
+  const [pendingProblem, setPendingProblem] = useState<Diagnostic | null>(null)
   const { caseFields } = useCaseFields(workspaceId)
   const { tables } = useListTables({ workspaceId })
   const { responseActions } = useAllResponseActions(workspaceId)
@@ -398,6 +410,13 @@ function CaseTypeYamlEditor({
     () => parseCaseTypeYaml(text, editRef),
     [text, editRef]
   )
+
+  useEffect(() => {
+    if (mode === "form" && parsed.draft === null) {
+      setMode("yaml")
+    }
+  }, [mode, parsed.draft])
+
   const definitionKey = parsed.draft
     ? JSON.stringify(parsed.draft.definition)
     : ""
@@ -482,17 +501,18 @@ function CaseTypeYamlEditor({
     )
   }, [view, diagnostics])
 
-  function revealProblem(problem: Diagnostic) {
-    if (!view) {
+  useEffect(() => {
+    if (mode !== "yaml" || !view || !pendingProblem) {
       return
     }
-    const from = Math.min(problem.from, view.state.doc.length)
+    const from = Math.min(pendingProblem.from, view.state.doc.length)
     view.dispatch({
       selection: { anchor: from },
       effects: EditorView.scrollIntoView(from, { y: "center" }),
     })
     view.focus()
-  }
+    setPendingProblem(null)
+  }, [mode, view, pendingProblem])
 
   function insert(snippet: string) {
     if (!view) {
@@ -535,7 +555,21 @@ function CaseTypeYamlEditor({
   return (
     <>
       <div className="flex min-h-0 flex-1">
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        {mode === "form" && parsed.draft && (
+          <CaseTypeForm
+            draft={parsed.draft}
+            onChange={(draft: CaseTypeDraft) =>
+              setText(caseTypeDraftToYaml(draft))
+            }
+            isEdit={isEdit}
+            fields={options.fields}
+            tables={options.tables}
+            responseActions={options.responseActions}
+          />
+        )}
+        <div
+          className={`min-h-0 min-w-0 flex-1 overflow-hidden ${mode === "yaml" ? "" : "hidden"}`}
+        >
           <CodeEditor
             value={text}
             onChange={setText}
@@ -545,7 +579,7 @@ function CaseTypeYamlEditor({
             className="h-full rounded-none [&_.cm-editor]:h-full [&_.cm-editor]:rounded-none [&_.cm-editor]:border-0 [&_.cm-scroller]:rounded-none"
           />
         </div>
-        {showSchema && (
+        {mode === "yaml" && showSchema && (
           <CaseTypeSchemaPane
             fields={options.fields}
             tables={options.tables}
@@ -557,15 +591,64 @@ function CaseTypeYamlEditor({
       </div>
       <div className="flex h-11 flex-none items-center justify-between gap-3 border-t px-3 text-xs text-muted-foreground">
         <div className="flex min-w-0 items-center gap-3">
+          <TooltipProvider delayDuration={300}>
+            <Tabs
+              value={mode}
+              onValueChange={(value) => {
+                if (value === "form" || value === "yaml") {
+                  setMode(value)
+                }
+              }}
+            >
+              <TabsList className="h-7 rounded-md p-0.5">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      className="inline-flex"
+                      tabIndex={parsed.draft === null ? 0 : undefined}
+                    >
+                      <TabsTrigger
+                        value="form"
+                        disabled={parsed.draft === null}
+                        disableUnderline
+                        className="h-6 px-2 py-0 text-xs"
+                      >
+                        Form
+                      </TabsTrigger>
+                    </span>
+                  </TooltipTrigger>
+                  {parsed.draft === null && (
+                    <TooltipContent>
+                      Fix the YAML errors to use the form
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+                <TabsTrigger
+                  value="yaml"
+                  disableUnderline
+                  className="h-6 px-2 py-0 text-xs"
+                >
+                  YAML
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </TooltipProvider>
           <CaseTypeYamlStatus
             isChecking={isChecking}
             problems={diagnostics}
-            onSelect={revealProblem}
+            onSelect={(problem) => {
+              setPendingProblem(problem)
+              setMode("yaml")
+            }}
           />
-          <span className="hidden flex-none tabular-nums sm:inline">
-            Ln {cursor.line}, Col {cursor.column}
-          </span>
-          <span className="hidden flex-none sm:inline">YAML</span>
+          {mode === "yaml" && (
+            <>
+              <span className="hidden flex-none tabular-nums sm:inline">
+                Ln {cursor.line}, Col {cursor.column}
+              </span>
+              <span className="hidden flex-none sm:inline">YAML</span>
+            </>
+          )}
           {parsed.draft && (
             <CaseTypeBadge
               caseType={parsed.draft}
@@ -574,16 +657,18 @@ function CaseTypeYamlEditor({
           )}
         </div>
         <div className="flex flex-none items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="hidden h-7 gap-1.5 px-2 text-xs lg:flex"
-            aria-pressed={showSchema}
-            onClick={() => setShowSchema((shown) => !shown)}
-          >
-            <PanelRightIcon className="size-3.5" />
-            Schema
-          </Button>
+          {mode === "yaml" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="hidden h-7 gap-1.5 px-2 text-xs lg:flex"
+              aria-pressed={showSchema}
+              onClick={() => setShowSchema((shown) => !shown)}
+            >
+              <PanelRightIcon className="size-3.5" />
+              Schema
+            </Button>
+          )}
           <Button size="sm" disabled={!canSave} onClick={() => void save()}>
             {isEdit ? "Save" : "Create"}
           </Button>

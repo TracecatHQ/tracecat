@@ -1,5 +1,6 @@
 import type { CaseTypeRead } from "@/client"
 import {
+  caseTypeDraftToYaml,
   caseTypeToYaml,
   caseTypeYamlRange,
   caseTypeYamlSlot,
@@ -104,6 +105,76 @@ describe("caseTypeToYaml", () => {
       definition: caseType.definition,
     })
   })
+
+  it("preserves the existing YAML output", () => {
+    const caseType = {
+      id: "3c1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a44",
+      ref: "phishing",
+      name: "Phishing",
+      description: "Reported phishing email.",
+      icon: "lucide:shield-check",
+      icon_color: "#ef4444",
+      version: 2,
+      latest_version: 2,
+      definition: {
+        fields: ["sender_domain"],
+        tables: ["iocs"],
+        task_groups: [{ title: "Triage", tasks: [{ title: "Review" }] }],
+        tasks: [],
+      },
+      eligible_fields: [],
+    } as unknown as CaseTypeRead
+    expect(caseTypeToYaml(caseType)).toBe(
+      `ref: phishing
+name: Phishing
+description: Reported phishing email.
+icon: lucide:shield-check
+icon_color: "#ef4444"
+fields:
+  - sender_domain
+tables:
+  - iocs
+task_groups:
+  - title: Triage
+    tasks:
+      - title: Review
+tasks: []
+`
+    )
+  })
+
+  it("round-trips a draft with groups and task values", () => {
+    const draft = {
+      ref: "phishing",
+      name: "Phishing",
+      description: "Reported phishing email.",
+      icon: "lucide:shield-check",
+      icon_color: "#ef4444",
+      definition: {
+        fields: ["sender_domain"],
+        tables: ["iocs"],
+        task_groups: [
+          {
+            title: "Triage",
+            tasks: [
+              {
+                title: "Review",
+                description: "Review the report",
+                priority: "high" as const,
+                response_action: "action-id",
+                args: { channel: "security", nested: { enabled: true } },
+              },
+            ],
+          },
+        ],
+        tasks: [
+          { title: "Close", priority: "low" as const, args: { done: true } },
+        ],
+      },
+    }
+    expect(parseCaseTypeYaml(caseTypeDraftToYaml(draft)).draft).toEqual(draft)
+  })
+
   it("rejects an unquoted hex color, which YAML reads as a comment", () => {
     const { draft, problems } = parseCaseTypeYaml(
       "ref: phishing\nname: Phishing\nicon_color: #ef4444\n"
