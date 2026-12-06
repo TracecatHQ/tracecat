@@ -1,12 +1,17 @@
 import ipaddress
 import uuid
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, MagicMock
 
+import orjson
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 
 from tracecat.auth import ip_allowlist_enforcement
 from tracecat.auth.ip_allowlist import (
+    IP_ALLOWLIST_ENABLED_KEY,
+    IP_ALLOWLISTS_KEY,
     PLATFORM_ADMIN_IP_ALLOWLIST_DENIED_DETAIL,
     OrgIPAllowlist,
     compile_allowlist,
@@ -15,6 +20,7 @@ from tracecat.auth.ip_allowlist import (
     parse_client_ip,
 )
 from tracecat.contexts import RequestAuditContext, ctx_request_audit
+from tracecat.db.models import OrganizationSetting
 from tracecat.settings.schemas import (
     IPAllowlist,
     SecuritySettingsUpdate,
@@ -316,3 +322,112 @@ def test_check_ip_against_allowlists() -> None:
             "bogus", enabled=True, allowlists=allowlists
         )
     assert exc_info.value.status_code == 400
+
+
+@pytest.mark.anyio
+async def test_get_org_ip_allowlist_reads_both_settings_in_one_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cache miss should fetch enabled + allowlists in a single DB query."""
+    org_id = uuid.uuid4()
+    enabled_row = OrganizationSetting(
+        organization_id=org_id,
+        key=IP_ALLOWLIST_ENABLED_KEY,
+        value=orjson.dumps(True),
+        value_type="bool",
+        is_encrypted=False,
+    )
+    lists_row = OrganizationSetting(
+        organization_id=org_id,
+        key=IP_ALLOWLISTS_KEY,
+        value=orjson.dumps([{"name": "Office", "cidrs": ["203.0.113.0/24"]}]),
+        value_type="list",
+        is_encrypted=False,
+    )
+    scalars_mock = MagicMock()
+    scalars_mock.all.return_value = [enabled_row, lists_row]
+    result_mock = MagicMock()
+    result_mock.scalars.return_value = scalars_mock
+    fake_session = MagicMock()
+    fake_session.execute = AsyncMock(return_value=result_mock)
+
+    @asynccontextmanager
+    async def _fake_auth_session():
+        yield fake_session
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement,
+        "get_async_session_auth_context_manager",
+        _fake_auth_session,
+    )
+    ip_allowlist_enforcement.clear_ip_allowlist_cache()
+    try:
+        allowlist = await ip_allowlist_enforcement.get_org_ip_allowlist(org_id)
+        assert allowlist.enforced
+        assert allowlist.match(ipaddress.ip_address("203.0.113.7")) is not None
+        assert fake_session.execute.await_count == 1
+    finally:
+        ip_allowlist_enforcement.clear_ip_allowlist_cache()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "present_row_kind",
+    ["enabled_only", "lists_only"],
+)
+async def test_get_org_ip_allowlist_applies_default_when_one_setting_row_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    present_row_kind: str,
+) -> None:
+    """Missing one of the two org settings falls back to that key's default."""
+    org_id = uuid.uuid4()
+    if present_row_kind == "enabled_only":
+        rows = [
+            OrganizationSetting(
+                organization_id=org_id,
+                key=IP_ALLOWLIST_ENABLED_KEY,
+                value=orjson.dumps(True),
+                value_type="bool",
+                is_encrypted=False,
+            )
+        ]
+    else:
+        rows = [
+            OrganizationSetting(
+                organization_id=org_id,
+                key=IP_ALLOWLISTS_KEY,
+                value=orjson.dumps([{"name": "Office", "cidrs": ["203.0.113.0/24"]}]),
+                value_type="list",
+                is_encrypted=False,
+            )
+        ]
+
+    scalars_mock = MagicMock()
+    scalars_mock.all.return_value = rows
+    result_mock = MagicMock()
+    result_mock.scalars.return_value = scalars_mock
+    fake_session = MagicMock()
+    fake_session.execute = AsyncMock(return_value=result_mock)
+
+    @asynccontextmanager
+    async def _fake_auth_session():
+        yield fake_session
+
+    monkeypatch.setattr(
+        ip_allowlist_enforcement,
+        "get_async_session_auth_context_manager",
+        _fake_auth_session,
+    )
+    ip_allowlist_enforcement.clear_ip_allowlist_cache()
+    try:
+        allowlist = await ip_allowlist_enforcement.get_org_ip_allowlist(org_id)
+        # Either enabled=True with default cidrs=[] or default enabled=False with cidrs:
+        # neither enforces blocking, and both are fetched in 1 query.
+        assert not allowlist.enforced
+        assert allowlist.enabled is (present_row_kind == "enabled_only")
+        assert len(allowlist.networks) == (
+            0 if present_row_kind == "enabled_only" else 1
+        )
+        assert fake_session.execute.await_count == 1
+    finally:
+        ip_allowlist_enforcement.clear_ip_allowlist_cache()

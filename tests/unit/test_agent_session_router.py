@@ -545,6 +545,7 @@ async def _call_send_message(
     request: Any,
     role: Role,
 ) -> tuple[Any, AsyncMock]:
+    db_session = fake_svc.session
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -564,8 +565,9 @@ async def _call_send_message(
                 Any,
                 SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
             ),
+            session=db_session,
         )
-    with_session_mock.assert_called_once_with(role=role)
+    with_session_mock.assert_called_once_with(role=role, session=db_session)
     return response, stream_new_mock
 
 
@@ -630,6 +632,7 @@ async def test_send_message_continue_attaches_rotated_stream_or_finishes(
         session_id=session_id,
         request=request,
         active_stream_id=None,
+        validated_session=agent_session,
     )
     if not rotated:
         stream_new_mock.assert_not_awaited()
@@ -719,6 +722,7 @@ async def test_send_message_new_turn_uses_fresh_per_turn_stream(
         request=request,
         active_stream_id=minted_stream_id,
         is_first_prompt=is_first_prompt,
+        validated_session=agent_session,
     )
     if not is_first_prompt:
         fake_svc.build_initial_artifact.assert_not_awaited()
@@ -812,6 +816,7 @@ async def test_send_message_new_turn_preserves_only_uncertain_dispatch(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == 500
@@ -884,6 +889,7 @@ async def test_send_message_maps_conflicting_decision_to_409() -> None:
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == 409
@@ -967,6 +973,7 @@ async def test_send_message_maps_missing_provider_credentials_to_409(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == expected_status
@@ -1020,6 +1027,7 @@ async def test_send_message_rejects_teammate_session() -> None:
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
@@ -1094,10 +1102,125 @@ async def test_a_teammate_may_message_or_decide_only_on_shared_sessions(
                 Any,
                 SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
             ),
+            session=fake_svc.session,
         )
 
     assert exc_info.value.status_code == (409 if allowed else 403)
     assert fake_svc.run_turn.await_count == (1 if allowed else 0)
+
+
+@pytest.mark.anyio
+async def test_send_message_skips_legacy_lookup_for_agent_session() -> None:
+    """Agent sessions skip the legacy chat table lookup on the hot path."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    run_id = uuid.uuid4()
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    role = _execute_role(workspace_id)
+    request = _vercel_chat_request()
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
+        is_legacy_session=AsyncMock(return_value=False),
+        validate_turn_request=AsyncMock(return_value=agent_session),
+        run_turn=AsyncMock(
+            return_value=ChatResponse(
+                stream_url="/stream",
+                chat_id=session_id,
+                curr_run_id=run_id,
+            )
+        ),
+        is_first_prompt_for_session=AsyncMock(return_value=False),
+        build_initial_artifact=AsyncMock(return_value=None),
+    )
+
+    await _call_send_message(
+        fake_svc, _fake_stream(), session_id=session_id, request=request, role=role
+    )
+
+    fake_svc.is_legacy_session.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_send_message_rejects_legacy_chat_when_agent_session_missing() -> None:
+    """Legacy chats still return 403 via real validate_turn_request -> is_legacy_session."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    role = _execute_role(workspace_id)
+    db_session = AsyncMock()
+    svc = AgentSessionService(db_session, role=role)
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService.with_session",
+            return_value=_AsyncContext(svc),
+        ),
+        patch.object(svc, "get_session", AsyncMock(return_value=None)),
+        patch.object(
+            svc,
+            "get_legacy_chat",
+            AsyncMock(return_value=SimpleNamespace(id=session_id)),
+        ) as legacy_mock,
+    ):
+        raw_send_message = cast(Any, send_message).__wrapped__
+        with pytest.raises(HTTPException) as exc_info:
+            await raw_send_message(
+                session_id=session_id,
+                request=_vercel_chat_request(),
+                role=role,
+                http_request=cast(
+                    Any,
+                    SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+                ),
+                session=db_session,
+            )
+
+    assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+    assert "Legacy chat sessions are read-only" in str(exc_info.value.detail)
+    legacy_mock.assert_awaited_once_with(session_id)
+
+
+@pytest.mark.anyio
+async def test_run_turn_uses_validated_session_without_revalidating() -> None:
+    """Passing validated_session avoids repeating validate_turn_request in run_turn."""
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    role = _execute_role(workspace_id)
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    svc = AgentSessionService(AsyncMock(), role=role)
+    request = _vercel_chat_request()
+
+    with (
+        patch.object(
+            svc, "validate_turn_request", AsyncMock(return_value=agent_session)
+        ) as validate_mock,
+        patch.object(svc, "_prompt_origin_run_id", AsyncMock(return_value=None)),
+        patch.object(svc, "_start_new_turn", AsyncMock(return_value=None)),
+    ):
+        await svc.run_turn(
+            session_id=session_id,
+            request=request,
+            validated_session=cast(Any, agent_session),
+        )
+        validate_mock.assert_not_awaited()
+
+        other_session = _agent_session_stub(id=uuid.uuid4(), workspace_id=workspace_id)
+        with pytest.raises(AssertionError, match="does not match session_id"):
+            await svc.run_turn(
+                session_id=session_id,
+                request=request,
+                validated_session=cast(Any, other_session),
+            )
+        validate_mock.assert_not_awaited()
+
+        await svc.run_turn(
+            session_id=session_id,
+            request=request,
+        )
+        validate_mock.assert_awaited_once_with(
+            session_id=session_id,
+            request=request,
+        )
 
 
 @pytest.mark.anyio
@@ -1142,6 +1265,7 @@ async def test_send_message_does_not_reset_stream_when_validation_fails(
         sse=Mock(return_value=_empty_event_stream()),
     )
 
+    db_session = AsyncMock()
     with (
         patch(
             "tracecat.agent.session.router.AgentSessionService.with_session",
@@ -1162,11 +1286,12 @@ async def test_send_message_does_not_reset_stream_when_validation_fails(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=db_session,
             )
 
     assert exc_info.value.status_code == status_code
     assert exc_info.value.detail == str(error)
-    with_session_mock.assert_called_once_with(role=role)
+    with_session_mock.assert_called_once_with(role=role, session=db_session)
     # The stream is created only after validation passes, so a validation
     # failure never mints a stream.
     stream_new_mock.assert_not_awaited()
@@ -1219,6 +1344,7 @@ async def test_send_message_refuses_a_revoked_backend_with_403_and_no_stream() -
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=AsyncMock(),
             )
 
     # Refused before any stream or turn state exists.
@@ -1310,6 +1436,7 @@ async def test_send_message_requires_entitlement_for_workspace_chat_parent(
                     Any,
                     SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
                 ),
+                session=fake_svc.session,
             )
 
     fake_svc.run_turn.assert_not_awaited()
