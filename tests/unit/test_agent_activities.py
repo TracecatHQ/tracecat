@@ -8,6 +8,8 @@ These tests cover:
 from __future__ import annotations
 
 import asyncio
+import errno
+import os
 import shutil
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -3854,6 +3856,111 @@ class TestSandboxedAgentExecutorSkillCaching:
 
         assert cache_dir == tmp_path / manifest_sha256
         assert (cache_dir / "skill-a" / "SKILL.md").read_text() == "ok"
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("race_errno", [errno.ENOTEMPTY, errno.EEXIST])
+    async def test_ensure_cached_skill_dir_tolerates_concurrent_rename_race(
+        self,
+        executor_input: AgentExecutorInput,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        race_errno: int,
+    ) -> None:
+        """Concurrent skill cache fills raising ENOTEMPTY/EEXIST keep the winning dir."""
+
+        mock_executor = SandboxedAgentExecutor(input=executor_input)
+        manifest_sha256 = "race-sha"
+        skill_version_id = uuid.uuid4()
+        winning_cache_dir = tmp_path / manifest_sha256
+        mock_service = AsyncMock()
+        mock_service.get_version_file_materialization.return_value = [
+            (
+                "SKILL.md",
+                MagicMock(
+                    key="k1",
+                    bucket="skills",
+                    sha256="s1",
+                    size_bytes=10,
+                ),
+            )
+        ]
+
+        async def fake_download_file_to_path(
+            *,
+            key: str,
+            bucket: str,
+            output_path: Path,
+            expected_sha256: str | None = None,
+            max_bytes: int | None = None,
+        ) -> int:
+            del key, bucket, expected_sha256, max_bytes
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text("loser")
+            # Simulate a concurrent writer populating cache_dir before rename.
+            winning_cache_dir.mkdir(parents=True, exist_ok=True)
+            (winning_cache_dir / "SKILL.md").write_text("winner")
+            return 5
+
+        real_rename = Path.rename
+
+        def racing_rename(self_path: Path, target: Path) -> Path:
+            if target == winning_cache_dir:
+                raise OSError(race_errno, os.strerror(race_errno))
+            return real_rename(self_path, target)
+
+        monkeypatch.setattr(
+            "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+            str(tmp_path),
+        )
+        monkeypatch.setattr(
+            "tracecat.agent.executor.activity.blob.download_file_to_path",
+            fake_download_file_to_path,
+        )
+        monkeypatch.setattr(Path, "rename", racing_rename)
+
+        cache_dir = await mock_executor._ensure_cached_skill_dir(
+            service=mock_service,
+            manifest_sha256=manifest_sha256,
+            skill_version_id=skill_version_id,
+        )
+
+        assert cache_dir == winning_cache_dir
+        assert (cache_dir / "SKILL.md").read_text() == "winner"
+        assert [p.name for p in tmp_path.iterdir()] == [manifest_sha256]
+
+    @pytest.mark.anyio
+    async def test_ensure_cached_skill_dir_reraises_non_race_rename_oserror(
+        self,
+        executor_input: AgentExecutorInput,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """Non-race rename errors still clean up temp_dir and propagate."""
+
+        mock_executor = SandboxedAgentExecutor(input=executor_input)
+        manifest_sha256 = "error-sha"
+        skill_version_id = uuid.uuid4()
+        mock_service = AsyncMock()
+        mock_service.get_version_file_materialization.return_value = []
+
+        def failing_rename(self_path: Path, target: Path) -> Path:
+            del self_path, target
+            raise OSError(errno.EACCES, "Permission denied")
+
+        monkeypatch.setattr(
+            "tracecat.agent.executor.activity.TRACECAT__AGENT_SKILL_CACHE_DIR",
+            str(tmp_path),
+        )
+        monkeypatch.setattr(Path, "rename", failing_rename)
+
+        with pytest.raises(PermissionError):
+            await mock_executor._ensure_cached_skill_dir(
+                service=mock_service,
+                manifest_sha256=manifest_sha256,
+                skill_version_id=skill_version_id,
+            )
+
+        assert list(tmp_path.iterdir()) == []
 
     @pytest.mark.anyio
     async def test_create_job_directory_cleans_up_when_skill_staging_fails(

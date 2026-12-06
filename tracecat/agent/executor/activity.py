@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import shutil
 import tempfile
 import uuid
@@ -1301,15 +1302,21 @@ class SandboxedAgentExecutor:
 
         temp_dir = cache_root / f".tmp-{manifest_sha256}-{uuid.uuid4().hex}"
         temp_dir.mkdir(parents=True, exist_ok=True)
+
+        def publish_cache_dir() -> None:
+            try:
+                temp_dir.rename(cache_dir)
+            except OSError as exc:
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
         try:
             version_files = await service.get_version_file_materialization(
                 skill_version_id
             )
             if not version_files:
-                try:
-                    temp_dir.rename(cache_dir)
-                except FileExistsError:
-                    shutil.rmtree(temp_dir, ignore_errors=True)
+                publish_cache_dir()
                 return cache_dir
             max_concurrent_downloads = max(
                 1,
@@ -1333,10 +1340,7 @@ class SandboxedAgentExecutor:
             async with asyncio.TaskGroup() as task_group:
                 for path, blob_row in version_files:
                     task_group.create_task(download_version_file(path, blob_row))
-            try:
-                temp_dir.rename(cache_dir)
-            except FileExistsError:
-                shutil.rmtree(temp_dir, ignore_errors=True)
+            publish_cache_dir()
         except Exception:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise
