@@ -1,7 +1,7 @@
 """Add response action revert and check.
 
 Revision ID: b7d2f4a81c63
-Revises: a9c3e5f17b24
+Revises: 18cf609a1822
 Create Date: 2026-12-06 16:00:00.000000
 
 Additive: nullable columns and two new tables. The previous app version
@@ -20,7 +20,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "b7d2f4a81c63"
-down_revision: str | None = "a9c3e5f17b24"
+down_revision: str | None = "18cf609a1822"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
