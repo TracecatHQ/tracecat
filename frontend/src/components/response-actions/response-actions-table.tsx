@@ -282,16 +282,19 @@ function ResponseActionTableRow({
           <div className="truncate text-xs font-medium">
             {responseAction.title}
           </div>
-          {subtitle ? (
-            <div
-              className={cn(
-                "truncate text-[11px] text-muted-foreground",
-                !(isWorkflow && !responseAction.workflow_alias) && "font-mono"
-              )}
-            >
-              {subtitle}
-            </div>
-          ) : null}
+          <div className="truncate text-[11px] text-muted-foreground">
+            <span className="font-mono">{responseAction.ref}</span>
+            {subtitle && subtitle !== responseAction.ref ? (
+              <span
+                className={cn(
+                  !(isWorkflow && !responseAction.workflow_alias) && "font-mono"
+                )}
+              >
+                {" · "}
+                {subtitle}
+              </span>
+            ) : null}
+          </div>
         </div>
       </div>
       <div

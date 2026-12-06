@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import uuid
-from typing import cast
+from typing import Any, cast
 
 from pydantic import BaseModel
 from slugify import slugify
 from sqlalchemy import select
 
 from tracecat.db.models import ResponseAction, Workflow
-from tracecat.exceptions import TracecatValidationError
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 from tracecat.identifiers.workflow import WorkflowUUID
-from tracecat.response_actions.enums import ResponseActionKind
+from tracecat.response_actions.enums import (
+    ResponseActionErrorCode,
+    ResponseActionKind,
+)
 from tracecat.response_actions.schemas import ResponseActionClassification
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.sync import PullDiagnostic
 from tracecat.workspace_sync.adapters.base import (
     FlatManifestAdapter,
@@ -42,6 +46,8 @@ class ResponseActionAdapter(FlatManifestAdapter):
     A response action's Git identity is a UUID, minted from its own row id on
     first push. Its file is named after its title. A workflow target is
     written as the workflow's alias, or its Git source id when it has none.
+    Case type files name it by its ref, so a pull does not rename the ref of
+    one that is in use.
     """
 
     resource_type = SyncResourceType.RESPONSE_ACTION
@@ -103,6 +109,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     continue
                 spec = ResponseActionResourceSpec(
                     id=source_id,
+                    ref=response_action.ref,
                     title=response_action.title or response_action.action_name,
                     description=response_action.description,
                     action=response_action.action_name,
@@ -114,6 +121,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             else:
                 spec = ResponseActionResourceSpec(
                     id=source_id,
+                    ref=response_action.ref,
                     title=response_action.title or workflow.title,
                     description=response_action.description
                     or workflow.description
@@ -201,6 +209,70 @@ class ResponseActionAdapter(FlatManifestAdapter):
             )
         return diagnostics
 
+    async def ref_diagnostics(
+        self,
+        workspace_service: SyncMappingService,
+        spec: WorkspaceSpec,
+        *,
+        paths: PathsByType,
+    ) -> list[PullDiagnostic]:
+        """Block pulls that reuse a ref or rename the ref of one in use."""
+        service = _refs_service(workspace_service)
+        diagnostics: list[PullDiagnostic] = []
+        seen: dict[str, str] = {}
+        # Rows the commit's files already own, which no other file adopts
+        owned: set[uuid.UUID] = set()
+        for source_id in spec.response_actions:
+            if owner := await self._row_for_source_id(workspace_service, source_id):
+                owned.add(owner.id)
+        for source_id, response_action in sorted(spec.response_actions.items()):
+            if (ref := response_action.ref) is None:
+                continue
+            message: str | None = None
+            details: dict[str, Any] = {}
+            if ref in seen:
+                message = f"Ref {ref!r} is used by more than one response action"
+                details = {"code": ResponseActionErrorCode.REF_TAKEN.value}
+            else:
+                row = await self._row_for_source_id(workspace_service, source_id)
+                if row is None:
+                    # Not synced before: the import adopts the same target's row
+                    row = await self._row_for_target(
+                        workspace_service,
+                        workflow_id=(
+                            None
+                            if response_action.action is not None
+                            else await _local_workflow_id(
+                                workspace_service, response_action
+                            )
+                        ),
+                        action_name=response_action.action,
+                    )
+                    if row is not None and row.id in owned:
+                        # Its own file moves it to another target
+                        row = None
+                try:
+                    if row is None:
+                        await service.check_ref_free(ref)
+                    else:
+                        await service.check_ref_change(row, ref)
+                except TracecatConflictError as e:
+                    message = str(e)
+                    details = dict(e.detail or {})
+            seen.setdefault(ref, source_id)
+            if message is None:
+                continue
+            diagnostics.append(
+                PullDiagnostic(
+                    workflow_path=self.path_in(paths, source_id),
+                    workflow_title=self.display_name(response_action),
+                    error_type="conflict",
+                    message=message,
+                    details=details,
+                )
+            )
+        return diagnostics
+
     async def import_specs(
         self,
         workspace_service: SyncMappingService,
@@ -208,8 +280,25 @@ class ResponseActionAdapter(FlatManifestAdapter):
     ) -> list[ImportedResource]:
         """Reconcile response action specs. Runs after workflows are imported."""
         session = workspace_service.session
+        refs = _refs_service(workspace_service)
+        # A file from before refs must not take a ref another file asks for
+        file_refs = {
+            spec.ref
+            for spec in workspace_spec.response_actions.values()
+            if spec.ref is not None
+        }
         imported: list[ImportedResource] = []
-        for source_id, spec in sorted(workspace_spec.response_actions.items()):
+        synced = {
+            source_id
+            for source_id in workspace_spec.response_actions
+            if await self._row_for_source_id(workspace_service, source_id)
+        }
+        # Synced rows first: one that moves off a target frees it for a new file
+        ordered = sorted(
+            workspace_spec.response_actions.items(),
+            key=lambda item: (item[0] not in synced, item[0]),
+        )
+        for source_id, spec in ordered:
             workflow: Workflow | None = None
             if spec.action is None:
                 workflow_id = await _local_workflow_id(workspace_service, spec)
@@ -225,16 +314,10 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         f"Response action {self.display_name(spec)!r} references "
                         "a workflow that does not exist in this workspace"
                     )
-            target = (
-                ResponseAction.workflow_id == workflow.id
-                if workflow is not None
-                else ResponseAction.action_name == spec.action
-            )
-            by_target = await session.scalar(
-                select(ResponseAction).where(
-                    ResponseAction.workspace_id == workspace_service.workspace_id,
-                    target,
-                )
+            by_target = await self._row_for_target(
+                workspace_service,
+                workflow_id=workflow.id if workflow is not None else None,
+                action_name=spec.action,
             )
             response_action = await self._row_for_source_id(
                 workspace_service, source_id
@@ -248,8 +331,16 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     "workflow or action that another response action already runs"
                 )
             if response_action is None:
+                if spec.ref is not None:
+                    await refs.check_ref_free(spec.ref)
                 response_action = ResponseAction(
-                    workspace_id=workspace_service.workspace_id
+                    workspace_id=workspace_service.workspace_id,
+                    # A file from before refs: the workspace names it
+                    ref=spec.ref
+                    or await refs.new_ref(
+                        spec.workflow_alias or self.display_name(spec) or "",
+                        reserved=file_refs,
+                    ),
                 )
             if workflow is not None:
                 response_action.kind = ResponseActionKind.WORKFLOW.value
@@ -278,10 +369,33 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 if spec.classification
                 else {}
             )
+            if spec.ref is not None:
+                await refs.change_ref(response_action, spec.ref)
             session.add(response_action)
             await session.flush()
             imported.append(self.imported_resource(source_id, response_action.id))
         return imported
+
+    async def _row_for_target(
+        self,
+        workspace_service: SyncMappingService,
+        *,
+        workflow_id: uuid.UUID | None,
+        action_name: str | None,
+    ) -> ResponseAction | None:
+        """Load the response action that runs the workflow or registry action."""
+        if workflow_id is not None:
+            target = ResponseAction.workflow_id == workflow_id
+        elif action_name is not None:
+            target = ResponseAction.action_name == action_name
+        else:
+            return None
+        return await workspace_service.session.scalar(
+            select(ResponseAction).where(
+                ResponseAction.workspace_id == workspace_service.workspace_id,
+                target,
+            )
+        )
 
     async def _row_for_source_id(
         self, workspace_service: SyncMappingService, source_id: str
@@ -301,6 +415,12 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 ResponseAction.id == uuid.UUID(source_id),
             )
         )
+
+
+def _refs_service(workspace_service: SyncMappingService) -> ResponseActionsService:
+    return ResponseActionsService(
+        workspace_service.session, role=workspace_service.role
+    )
 
 
 async def _workflow_source_ids(

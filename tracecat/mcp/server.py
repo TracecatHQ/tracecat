@@ -9248,7 +9248,7 @@ async def create_case_comment(
     case_id: uuid.UUID,
     content: str,
     parent_id: uuid.UUID | None = None,
-    response_action_id: uuid.UUID | None = None,
+    response_action_id: uuid.UUID | str | None = None,
 ) -> MCPMessageResponse:
     """Create a new comment on a case. Provide `parent_id` to reply to an
     existing comment, or `response_action_id` to run a response action from the
@@ -9260,8 +9260,8 @@ async def create_case_comment(
         content: Comment text (up to 25 000 characters). May be empty when
             `response_action_id` is set.
         parent_id: Optional parent comment UUID for creating a reply.
-        response_action_id: Optional response action UUID from `list_response_actions`
-            to run with this comment as its trigger. Needs `workflow:execute`
+        response_action_id: Optional ref or ID of a response action from
+            `list_response_actions` to run with this comment as its trigger. Needs `workflow:execute`
             and the `case_addons` plan feature.
 
     Returns a confirmation message.
@@ -9271,10 +9271,6 @@ async def create_case_comment(
         case_id = _coerce_uuid_arg(case_id, "case_id")
         if parent_id is not None:
             parent_id = _coerce_uuid_arg(parent_id, "parent_id")
-        if response_action_id is not None:
-            response_action_id = _coerce_uuid_arg(
-                response_action_id, "response_action_id"
-            )
         _, role = await _resolve_workspace_role(workspace_id)
         async with CasesService.with_session(role=role) as svc:
             case = await svc.get_case(case_id)
@@ -9477,7 +9473,7 @@ async def create_case_task(
     assignee_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
     default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | None = None,
+    response_action_id: uuid.UUID | str | None = None,
 ) -> CaseTaskResponse:
     """Create a new task on a case.
 
@@ -9497,8 +9493,8 @@ async def create_case_task(
         default_trigger_values: Optional default inputs for the associated
             workflow or action. Only valid when ``workflow_id`` or
             ``response_action_id`` is set.
-        response_action_id: Optional response action ID from ``list_response_actions``.
-            Use this to attach a registry action. Takes precedence over
+        response_action_id: Optional ref or ID of a response action from
+            ``list_response_actions``. Use this to attach a registry action. Takes precedence over
             ``workflow_id``.
 
     Returns JSON with the created task details.
@@ -9551,7 +9547,7 @@ async def update_case_task(
     assignee_id: uuid.UUID | None = None,
     workflow_id: MCPWorkflowUUID | None = None,
     default_trigger_values: dict[str, Any] | None = None,
-    response_action_id: uuid.UUID | None = None,
+    response_action_id: uuid.UUID | str | None = None,
 ) -> CaseTaskResponse:
     """Update a case task. Only provided fields are changed.
 
@@ -9569,8 +9565,8 @@ async def update_case_task(
         workflow_id: Workflow ID to associate with the task. The workflow
             must be a response action; see ``list_response_actions``.
         default_trigger_values: Default inputs for the workflow or action.
-        response_action_id: Response action ID from ``list_response_actions`` to associate
-            with the task. Takes precedence over ``workflow_id``.
+        response_action_id: Ref or ID of a response action from
+            ``list_response_actions`` to associate with the task. Takes precedence over ``workflow_id``.
 
     Returns JSON with the updated task details.
     """
@@ -9978,7 +9974,7 @@ async def create_case_type(
             ``tables`` (table names always shown on the case), ``task_groups``
             (each with ``title`` and ``tasks``) and ungrouped ``tasks``. A task
             has ``title``, optional ``description``, ``priority``,
-            ``response_action`` (ID from ``list_response_actions``) and static
+            ``response_action`` (ref from ``list_response_actions``; an ID also works) and static
             ``args`` for it.
         description: Optional description of the type.
         icon: Optional Lucide icon as ``lucide:<icon name>``, such as
@@ -10123,8 +10119,8 @@ async def list_response_actions(
 
     Args:
         workspace_id: The workspace ID.
-        search: Optional text matched against workflow title, workflow alias,
-            and action name.
+        search: Optional text matched against ref, title, workflow alias and
+            action name.
         kind: Optional filter, ``workflow`` or ``action``.
         defend_technique: Optional MITRE D3FEND technique ID such as
             ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
@@ -10134,7 +10130,7 @@ async def list_response_actions(
         limit: Page size.
         cursor: Cursor from a previous page.
 
-    Returns a page of response actions with ``id``, ``kind``, ``title``,
+    Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
     ``workflow_id`` or ``action_name``, default ``args``, ``classification``
     (``defend`` techniques, each with ``id``, ``name``, ``tactic`` and ``url``),
     and ``task_count``.
@@ -10181,6 +10177,7 @@ async def create_response_action(
     title: str | None = None,
     description: str | None = None,
     classification: ResponseActionClassification | None = None,
+    ref: str | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -10208,6 +10205,10 @@ async def create_response_action(
             maps to, one list per framework, such as ``{"defend": ["D3-NI"]}``
             for MITRE D3FEND techniques. Find IDs with
             ``list_defend_techniques``.
+        ref: Optional slug that case types, case tasks and other tools name
+            the response action by, such as ``isolate_host``. Lowercase
+            letters, digits and underscores, starting with a letter. Defaults
+            to one built from the workflow's alias or the title.
 
     Returns JSON with the created response action.
     """
@@ -10223,6 +10224,7 @@ async def create_response_action(
             title=title,
             description=description,
             classification=classification,
+            ref=ref,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -10244,22 +10246,25 @@ async def create_response_action(
 @mcp.tool()
 async def update_response_action(
     workspace_id: uuid.UUID,
-    response_action_id: uuid.UUID,
+    response_action_id: uuid.UUID | str,
     args: dict[str, Any] | None = None,
     icon: str | None = None,
     icon_color: str | None = None,
     title: str | None = None,
     description: str | None = None,
     classification: ResponseActionClassification | None = None,
+    ref: str | None = None,
 ) -> ResponseActionRead:
-    """Update a response action's title, description, default arguments, icon
-    or security framework classification.
+    """Update a response action's ref, title, description, default arguments,
+    icon or security framework classification.
 
-    Fields left out keep their current value.
+    Fields left out keep their current value. Changing the ref fails while a
+    case type or case task uses the response action.
 
     Args:
         workspace_id: The workspace ID.
-        response_action_id: Response action ID from ``list_response_actions``.
+        response_action_id: Ref or ID of the response action, from
+            ``list_response_actions``.
         args: New inputs: an action's arguments, or the base of a workflow's
             trigger payload. Pass an empty
             object to clear them. Omit to keep the current arguments.
@@ -10276,12 +10281,13 @@ async def update_response_action(
             as ``{"defend": ["D3-NI"]}`` for MITRE D3FEND techniques. Each
             framework that is set replaces its current list; pass an empty
             list to clear it. Omit to keep the current classification.
+        ref: New slug that case types, case tasks and other tools name the
+            response action by. Omit to keep the current ref.
 
     Returns JSON with the updated response action.
     """
 
     try:
-        response_action_id = _coerce_uuid_arg(response_action_id, "response_action_id")
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
             update: dict[str, Any] = {}
@@ -10297,13 +10303,20 @@ async def update_response_action(
                 update["icon_color"] = icon_color or None
             if classification is not None:
                 update["classification"] = classification
+            if ref is not None:
+                update["ref"] = ref
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
             return (await svc.to_read([response_action]))[0]
     except ToolError:
         raise
-    except (ValueError, TracecatValidationError, TracecatNotFoundError) as e:
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to update response action", error_type=type(e).__name__)

@@ -10,7 +10,7 @@ deploy or application rollback (inheriting rows store the documented
 source of truth). Dropping NOT NULL can happen in a later contract migration.
 
 Revision ID: 14b8c67bd1aa
-Revises: c4e1a7d93b52
+Revises: a9c3e5f17b24
 Create Date: 2026-12-06 00:45:30.801646
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "14b8c67bd1aa"
-down_revision: str | None = "c4e1a7d93b52"
+down_revision: str | None = "a9c3e5f17b24"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

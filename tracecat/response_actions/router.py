@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Path, Query, status
 from sqlalchemy import select
 
 from tracecat import config
@@ -27,6 +26,7 @@ from tracecat.response_actions.enums import (
     ResponseActionKind,
     ResponseActionSortBy,
 )
+from tracecat.response_actions.refs import ResponseActionIdentifier
 from tracecat.response_actions.schemas import (
     DEFEND_TECHNIQUE_ID_MAX_LENGTH,
     DEFEND_TECHNIQUE_ID_PATTERN,
@@ -40,6 +40,10 @@ from tracecat.response_actions.service import ResponseActionsService
 from tracecat.workflow.executions.correlation import build_case_task_correlation_id
 from tracecat.workflow.executions.schemas import WorkflowExecutionCreateResponse
 from tracecat.workflow.executions.service import WorkflowExecutionsService
+
+ResponseActionPathIdentifier = Annotated[
+    ResponseActionIdentifier, Path(description="The response action's ref or ID.")
+]
 
 router = APIRouter(prefix="/response-actions", tags=["response-actions"])
 defend_router = APIRouter(prefix="/defend", tags=["response-actions"])
@@ -116,10 +120,13 @@ async def create_response_action(
 async def update_response_action(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    response_action_id: uuid.UUID,
+    response_action_id: ResponseActionPathIdentifier,
     params: ResponseActionUpdate,
 ) -> ResponseActionRead:
-    """Update a response action's title, description, arguments or custom icon."""
+    """Update a response action's ref, title, description, arguments or icon.
+
+    Changing the ref fails with 409 while a case type or case task uses it.
+    """
     service = ResponseActionsService(session, role=role)
     try:
         response_action = await service.update_response_action(
@@ -131,6 +138,11 @@ async def update_response_action(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
         ) from e
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
     return (await service.to_read([response_action]))[0]
 
 
@@ -139,7 +151,7 @@ async def update_response_action(
 async def delete_response_action(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    response_action_id: uuid.UUID,
+    response_action_id: ResponseActionPathIdentifier,
 ) -> None:
     """Remove a response action. Fails with 409 while case tasks use it."""
     try:
@@ -160,7 +172,7 @@ async def delete_response_action(
 async def create_response_action_run(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-    response_action_id: uuid.UUID,
+    response_action_id: ResponseActionPathIdentifier,
     params: ResponseActionRunCreate,
 ) -> WorkflowExecutionCreateResponse:
     """Start a run of a response action, optionally on behalf of a case task."""

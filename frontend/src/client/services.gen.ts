@@ -14155,9 +14155,11 @@ export const responseActionsCreateResponseAction = (
 
 /**
  * Update Response Action
- * Update a response action's title, description, arguments or custom icon.
+ * Update a response action's ref, title, description, arguments or icon.
+ *
+ * Changing the ref fails with 409 while a case type or case task uses it.
  * @param data The data for the request.
- * @param data.responseActionId
+ * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
  * @param data.requestBody
  * @returns ResponseActionRead Successful Response
@@ -14185,7 +14187,7 @@ export const responseActionsUpdateResponseAction = (
  * Delete Response Action
  * Remove a response action. Fails with 409 while case tasks use it.
  * @param data The data for the request.
- * @param data.responseActionId
+ * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
  * @returns void Successful Response
  * @throws ApiError
@@ -14210,7 +14212,7 @@ export const responseActionsDeleteResponseAction = (
  * Create Response Action Run
  * Start a run of a response action, optionally on behalf of a case task.
  * @param data The data for the request.
- * @param data.responseActionId
+ * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId
  * @param data.requestBody
  * @returns WorkflowExecutionCreateResponse Successful Response
