@@ -119,6 +119,19 @@ export type ExecutionId = {
   exec: string
 }
 
+/**
+ * Split a full execution ID ("<workflow>/<execution>" or "<workflow>:<execution>"),
+ * or return null when the value is not one, instead of throwing.
+ */
+export function tryExecutionId(fullExecutionId: string): ExecutionId | null {
+  try {
+    const parts = executionId(fullExecutionId)
+    return parts.wf && parts.exec ? parts : null
+  } catch {
+    return null
+  }
+}
+
 export function executionId(fullExecutionId: string): ExecutionId {
   const [wf, exec] = parseExecutionId(fullExecutionId)
   return { wf, exec }

@@ -18,6 +18,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
 )
 from tracecat.cases.schemas import CaseCommentDeleteMode, CaseRef
+from tracecat.change_sets.schemas import ChangeSetRead
 from tracecat.core.schemas import Schema
 from tracecat.identifiers.workflow import AnyWorkflowID
 
@@ -29,6 +30,9 @@ class CaseEventReadBase(Schema):
         default=None, description="The user who performed the action."
     )
     created_at: datetime = Field(..., description="The timestamp of the event.")
+    actor: ChangeSetRead = Field(
+        ..., description="Who made the event and how it arrived."
+    )
 
 
 class CaseEventBase(Schema):

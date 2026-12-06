@@ -2204,6 +2204,10 @@ export type AssigneeChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type AssistantMessage = {
@@ -2266,6 +2270,10 @@ export type AttachmentCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -2287,6 +2295,10 @@ export type AttachmentDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -4574,6 +4586,10 @@ export type CaseViewedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type CatalogMappingAffectedPreset = {
@@ -4622,6 +4638,74 @@ export type CatalogMappingSelection = {
   source_catalog_id: string
   target_catalog_id: string
 }
+
+/**
+ * Who made a change. Every change has one of these actors.
+ *
+ * Workflows and MCP clients are not actors: they are how an actor made the
+ * change (see ``ChangeVia``).
+ */
+export type ChangeActorType =
+  | "user"
+  | "agent"
+  | "service_account"
+  | "system"
+  | "unknown"
+
+/**
+ * Who made a change, and how.
+ */
+export type ChangeSetRead = {
+  /**
+   * Who made the change: user, agent, service_account or system. Changes recorded before actors were tracked read as user when they had a user_id (even if a workflow or agent made them), otherwise unknown.
+   */
+  actor_type: ChangeActorType
+  /**
+   * User, agent session or service account ID. Null for system and for agents with no Tracecat session (MCP clients).
+   */
+  actor_id?: string | null
+  /**
+   * Current name of an agent (preset name, or session title for the session's owner) or service account actor. Looked up when read, so it follows renames. Null for people, deleted actors, and viewers without agent:read or service account read access.
+   */
+  actor_name?: string | null
+  /**
+   * For an agent, the person whose authority it acted under.
+   */
+  on_behalf_of_user_id?: string | null
+  /**
+   * How the actor made the change: workflow (a workflow action running as the actor), mcp (an external MCP client), or null for directly.
+   */
+  via?: ChangeVia | null
+  /**
+   * Workflow the change was made via.
+   */
+  wf_id?: string | null
+  /**
+   * Current title of that workflow, looked up when read. Null without workflow:read.
+   */
+  wf_title?: string | null
+  /**
+   * Execution of the run the change was made via, or for an agent the run that started its session.
+   */
+  wf_exec_id?: string | null
+  /**
+   * Agent preset the session used at the time.
+   */
+  agent_preset_id?: string | null
+  /**
+   * Agent preset version the session used at the time.
+   */
+  agent_preset_version_id?: string | null
+  /**
+   * The agent tool call that made the change.
+   */
+  tool_call_id?: string | null
+}
+
+/**
+ * How the actor made a change, when not directly.
+ */
+export type ChangeVia = "workflow" | "mcp"
 
 /**
  * Who may act on an agent through a channel; set per bot, never versioned.
@@ -5083,6 +5167,10 @@ export type ClosedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type Code = {
@@ -5141,6 +5229,10 @@ export type CommentCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5168,6 +5260,10 @@ export type CommentDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5190,6 +5286,10 @@ export type CommentReplyCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5217,6 +5317,10 @@ export type CommentReplyDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5239,6 +5343,10 @@ export type CommentReplyUpdatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -5261,6 +5369,10 @@ export type CommentUpdatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type CommitInfo = {
@@ -5363,6 +5475,10 @@ export type CreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type CursorPaginatedResponse_AdminOrgInvitationRead_ = {
@@ -6582,6 +6698,10 @@ export type DropdownValueChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type DynamicToolUIPartInputAvailable = {
@@ -7219,6 +7339,10 @@ export type FieldChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type FieldDiff = {
@@ -10384,6 +10508,10 @@ export type ParentChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type PasswordChange = {
@@ -10408,6 +10536,10 @@ export type PayloadChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -10605,6 +10737,10 @@ export type PriorityChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -11274,6 +11410,10 @@ export type ReopenedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -11824,6 +11964,7 @@ export type RunActionInput = {
   stream_id?: string
   session_id?: string | null
   agent_session_id?: string | null
+  tool_call_id?: string | null
   ack_admission?: boolean
   wake_on_release?: boolean
   registry_lock: RegistryLock
@@ -13088,6 +13229,10 @@ export type SeverityChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -13652,6 +13797,10 @@ export type StatusChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -13699,6 +13848,10 @@ export type SubCasesAddedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -13719,6 +13872,10 @@ export type SubCasesRemovedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14115,6 +14272,10 @@ export type TableRowLinkedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14147,6 +14308,10 @@ export type TableRowUnlinkedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14329,6 +14494,10 @@ export type TagAddedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14382,6 +14551,10 @@ export type TagRemovedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14416,6 +14589,10 @@ export type TaskAssigneeChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14437,6 +14614,10 @@ export type TaskCreatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14458,6 +14639,10 @@ export type TaskDeletedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14481,6 +14666,10 @@ export type TaskPriorityChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14519,6 +14708,10 @@ export type TaskStatusChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**
@@ -14542,6 +14735,10 @@ export type TaskWorkflowChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type TemplateAction = {
@@ -15347,6 +15544,10 @@ export type UpdatedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 export type UserCreate = {
@@ -15677,6 +15878,10 @@ export type VerdictChangedEventRead = {
    * The timestamp of the event.
    */
   created_at: string
+  /**
+   * Who made the event and how it arrived.
+   */
+  actor: ChangeSetRead
 }
 
 /**

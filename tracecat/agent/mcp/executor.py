@@ -162,6 +162,7 @@ async def execute_action(
         registry_lock,
         environment=claims.environment,
         agent_session_id=claims.session_id,
+        tool_call_id=tool_call_id,
         # Resource tools run internal core actions, never customer tunnels.
         tunnel=None if granted_by else claims.tool_tunnels.get(action_name),
     )
@@ -230,6 +231,7 @@ def build_run_input(
     logical_time: datetime | None = None,
     environment: str = DEFAULT_SECRETS_ENVIRONMENT,
     agent_session_id: UUID | None = None,
+    tool_call_id: str | None = None,
     tunnel: str | None = None,
 ) -> RunActionInput:
     """Build a minimal RunActionInput for ActionRunner.
@@ -239,6 +241,7 @@ def build_run_input(
         args: Arguments for the action
         registry_lock: Registry lock with origin→version mappings for action resolution
         agent_session_id: Verified agent session provenance, when available.
+        tool_call_id: The agent's tool call that runs the action, when known.
         tunnel: Workspace tunnel to route the action through, if any.
     """
     task = ActionStatement(
@@ -262,6 +265,7 @@ def build_run_input(
         run_context=run_context,
         exec_context=ExecutionContext(ACTIONS={}, TRIGGER=None),
         agent_session_id=agent_session_id,
+        tool_call_id=tool_call_id,
         registry_lock=registry_lock,
     )
 

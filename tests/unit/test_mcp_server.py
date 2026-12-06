@@ -84,6 +84,7 @@ from tracecat.agent.skill.types import (
     SkillTableResource,
 )
 from tracecat.agent.stream.events import StreamDelta, StreamEnd
+from tracecat.auth.schemas import UserRead
 from tracecat.auth.types import Role
 from tracecat.cases.enums import (
     CaseFieldReadType,
@@ -91,6 +92,7 @@ from tracecat.cases.enums import (
     CaseVerdict,
     CaseViewVisibility,
 )
+from tracecat.cases.event_schemas import CaseEventRead, CaseEventsWithUsers
 from tracecat.cases.schemas import CaseFieldRead
 from tracecat.cases.search_schemas import CaseCriteria, CaseQuery, CaseSearchRequest
 from tracecat.db.models import CaseTrigger, Schedule, Workflow, WorkflowDefinition
@@ -5474,12 +5476,14 @@ async def test_list_case_events(monkeypatch):
     now = datetime.now(UTC)
     case = SimpleNamespace(id=case_id)
 
-    db_events = [
-        SimpleNamespace(
-            type="case_created",
-            user_id=user_id,
-            created_at=now,
-            data={"type": "case_created"},
+    events = [
+        CaseEventRead.model_validate(
+            {
+                "type": "case_created",
+                "user_id": user_id,
+                "created_at": now,
+                "actor": {"actor_type": "user", "actor_id": user_id},
+            }
         ),
     ]
 
@@ -5500,13 +5504,15 @@ async def test_list_case_events(monkeypatch):
     async def _get_case(parsed_id, **kwargs):
         return case
 
-    async def _list_events(c):
-        return db_events
+    async def _list_events_with_users(c):
+        return CaseEventsWithUsers(
+            events=events,
+            users=[
+                UserRead.model_validate(u, from_attributes=True) for u in fake_users
+            ],
+        )
 
-    async def _search_users(*, session, user_ids):
-        return fake_users
-
-    events_svc = SimpleNamespace(list_events=_list_events)
+    events_svc = SimpleNamespace(list_events_with_users=_list_events_with_users)
     cases_service = SimpleNamespace(
         get_case=_get_case,
         events=events_svc,
@@ -5518,7 +5524,6 @@ async def test_list_case_events(monkeypatch):
         "CasesService",
         SimpleNamespace(with_session=lambda role: _AsyncContext(cases_service)),
     )
-    monkeypatch.setattr(mcp_server, "search_users", _search_users)
 
     result = await _tool(mcp_server.list_case_events)(
         workspace_id=str(uuid.uuid4()),

@@ -31,6 +31,7 @@ __all__ = [
     "ctx_session",
     "ctx_request_audit",
     "ctx_agent_session_id",
+    "ctx_executor_provenance",
     "ctx_trigger_chain",
     "ctx_logical_time",
     "get_env",
@@ -49,6 +50,29 @@ class RequestAuditContext:
     """Verbatim User-Agent header, bounded in length."""
 
 
+@dataclass(frozen=True, slots=True)
+class ExecutorProvenance:
+    """Verified claims of the executor token that authenticated this request.
+
+    Set only after the token's signature is checked, so code can trust the
+    workflow run it names. The tool call ID is only a label reported by the
+    agent runtime (see ``tool_call_id``).
+    """
+
+    wf_id: str
+    """Workflow of the run whose action made the request."""
+    wf_exec_id: str
+    """Execution of the run whose action made the request."""
+    service_account_id: uuid.UUID | None
+    """The service account the run acts as, if its API key started the run."""
+    tool_call_id: str | None
+    """The agent's tool call, for an agent's request (see ``ctx_agent_session_id``).
+
+    The sandboxed agent runtime reports this ID, so it is trusted only as a
+    label within the verified agent session, not as proof of anything.
+    """
+
+
 ctx_run: ContextVar[RunContext | None] = ContextVar("run", default=None)
 ctx_role: ContextVar[Role | None] = ContextVar("role", default=None)
 ctx_logger: ContextVar[loguru.Logger | None] = ContextVar("logger", default=None)
@@ -65,6 +89,11 @@ ctx_agent_session_id: ContextVar[uuid.UUID | None] = ContextVar(
     "agent-session-id", default=None
 )
 """Verified agent session associated with the current request, if any."""
+
+ctx_executor_provenance: ContextVar[ExecutorProvenance | None] = ContextVar(
+    "executor-provenance", default=None
+)
+"""Verified executor-token claims of the current request, if any."""
 
 ctx_trigger_chain: ContextVar[tuple[uuid.UUID, ...]] = ContextVar(
     "trigger-chain", default=()
