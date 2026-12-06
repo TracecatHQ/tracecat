@@ -42,6 +42,7 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     cast,
+    desc,
     exists,
     func,
     literal,
@@ -5278,6 +5279,14 @@ class AgentSessionHistory(WorkspaceModel):
             "ix_agent_session_history_author_id",
             "author_id",
             postgresql_where=text("author_id IS NOT NULL"),
+        ),
+        # Serves the agent runtime's checkpoint read (newest index row per
+        # session) and older-checkpoint cleanup on write.
+        Index(
+            "ix_agent_session_history_checkpoint",
+            "session_id",
+            desc("surrogate_id"),
+            postgresql_where=text("content ? 'v' AND content->>'t' = 'index'"),
         ),
     )
 

@@ -2067,5 +2067,5 @@ async def test_get_workspace_variables_sends_no_statements_without_names(
         event.remove(Engine, "before_cursor_execute", record)
 
     assert skipped == 0
-    # RLS set_config twice, then the variable SELECT.
-    assert fetched == 3
+    # RLS set_config once, then the variable SELECT.
+    assert fetched == 2
