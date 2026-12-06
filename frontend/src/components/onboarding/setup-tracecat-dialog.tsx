@@ -115,26 +115,36 @@ export function useSetupTracecat() {
 }
 
 export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
+  const pathname = usePathname()
   const { step, connectId, open, close } = useSetupTracecat()
   const { appInfo, appInfoIsLoading } = useAppInfo()
   const ossSetupEnabled =
     !appInfoIsLoading && appInfo?.ee_multi_tenant === false
   const { contentPack: bundle } = useContentPack(workspaceId)
+  const isWorkspaceIndexRoute =
+    pathname === `/workspaces/${workspaceId}` ||
+    pathname === `/workspaces/${workspaceId}/`
 
-  // Open once for a fresh OSS workspace with no connections yet. Closing it
-  // counts as "skip for now"; the sidebar entry reopens it.
+  // Record the workspace as seen only after `?setup=` is actually observed in
+  // the URL, so a concurrent redirect can never swallow the first-run dialog.
   useEffect(() => {
-    if (!ossSetupEnabled || !bundle || step) return
+    if (!ossSetupEnabled || !step) return
+    window.localStorage.setItem(`tracecat:setup-seen:${workspaceId}`, "1")
+  }, [ossSetupEnabled, step, workspaceId])
+
+  // Open once for a fresh OSS workspace with no connections yet, after the
+  // workspace index route has finished redirecting to its landing page.
+  useEffect(() => {
+    if (!ossSetupEnabled || !bundle || step || isWorkspaceIndexRoute) return
     const key = `tracecat:setup-seen:${workspaceId}`
     if (window.localStorage.getItem(key)) return
     const untouched = bundle.connections.every(
       (c) => c.status === "not_connected"
     )
     if (untouched) {
-      window.localStorage.setItem(key, "1")
       open(bundle.model.ready ? "tools" : "model")
     }
-  }, [ossSetupEnabled, bundle, step, workspaceId, open])
+  }, [ossSetupEnabled, bundle, step, isWorkspaceIndexRoute, workspaceId, open])
 
   if (!bundle) return null
   const connecting = connectId ? connectionById(bundle, connectId) : undefined

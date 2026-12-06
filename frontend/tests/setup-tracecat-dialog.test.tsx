@@ -16,6 +16,7 @@ const mockRefetchBundle = jest.fn()
 const mockInvalidateQueries = jest.fn()
 const mockSetQueryData = jest.fn()
 
+let mockPathname = "/workspaces/ws-1/agents"
 let mockSearchParams = new URLSearchParams()
 let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
   ee_multi_tenant: false,
@@ -24,7 +25,7 @@ let mockBundle: ContentPackRead
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockRouterReplace }),
-  usePathname: () => "/workspaces/ws-1/agents",
+  usePathname: () => mockPathname,
   useSearchParams: () => mockSearchParams,
 }))
 
@@ -224,6 +225,7 @@ describe("SetupTracecatDialog", () => {
     mockSetQueryData.mockReset()
     mockAppInfo = { ee_multi_tenant: false }
     mockOrgScopes = ["agent:update", "agent:read"]
+    mockPathname = "/workspaces/ws-1/agents"
     mockSearchParams = new URLSearchParams("setup=model")
     mockBundle = baseBundle(false)
     mockRefetchBundle.mockReset().mockResolvedValue({ data: baseBundle(true) })
@@ -275,6 +277,36 @@ describe("SetupTracecatDialog", () => {
       "/workspaces/ws-1/agents?setup=model",
       { scroll: false }
     )
+  })
+
+  it("waits for the /workspaces/<id> landing redirect before auto-opening and only marks seen once ?setup= is observed", () => {
+    mockPathname = "/workspaces/ws-1"
+    mockSearchParams = new URLSearchParams()
+    const { rerender } = render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    // While on the transient workspace index route, do not race or burn localStorage.
+    expect(mockRouterReplace).not.toHaveBeenCalled()
+    expect(window.localStorage.getItem("tracecat:setup-seen:ws-1")).toBeNull()
+
+    // After landing redirect finishes on /chat, auto-open fires without burning seen yet.
+    mockPathname = "/workspaces/ws-1/chat"
+    rerender(<SetupTracecatDialog workspaceId="ws-1" />)
+    expect(mockRouterReplace).toHaveBeenCalledWith(
+      "/workspaces/ws-1/chat?setup=model",
+      { scroll: false }
+    )
+    expect(window.localStorage.getItem("tracecat:setup-seen:ws-1")).toBeNull()
+
+    // Once ?setup=model actually lands in the URL, mark seen.
+    mockSearchParams = new URLSearchParams("setup=model")
+    rerender(<SetupTracecatDialog workspaceId="ws-1" />)
+    expect(window.localStorage.getItem("tracecat:setup-seen:ws-1")).toBe("1")
+
+    // Closing the dialog removes ?setup= and must not auto-open again.
+    mockRouterReplace.mockReset()
+    mockSearchParams = new URLSearchParams()
+    rerender(<SetupTracecatDialog workspaceId="ws-1" />)
+    expect(mockRouterReplace).not.toHaveBeenCalled()
   })
 
   it("does not auto-open on multi-tenant deployments", () => {
