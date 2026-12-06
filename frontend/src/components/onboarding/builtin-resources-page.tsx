@@ -11,7 +11,10 @@ import {
   SkillRow,
 } from "@/components/onboarding/builtin-resource-rows"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
-import { contentPackCounts } from "@/components/onboarding/setup-tracecat-model"
+import {
+  contentPackCounts,
+  pluralize,
+} from "@/components/onboarding/setup-tracecat-model"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -30,7 +33,7 @@ import { useAppInfo } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
 type Kind = "skills" | "agents"
-type StatusFilter = "all" | "on" | "off"
+type StatusFilter = "all" | "active" | "inactive"
 
 /** Full-page catalog of built-in content-pack agents and skills for a workspace. */
 export function BuiltinResourcesPage({ workspaceId }: { workspaceId: string }) {
@@ -93,7 +96,7 @@ function ResourcesView({
       (!needle ||
         skill.slug.includes(needle) ||
         skill.description.toLowerCase().includes(needle)) &&
-      (status === "all" || (status === "on") === skill.active) &&
+      (status === "all" || (status === "active") === skill.active) &&
       (vendor === "all" || skill.connection === vendor)
   )
   const agents = bundle.agents.filter((agent) => {
@@ -103,7 +106,7 @@ function ResourcesView({
       (!needle ||
         agent.name.toLowerCase().includes(needle) ||
         agent.description.toLowerCase().includes(needle)) &&
-      (status === "all" || (status === "on") === agent.ready) &&
+      (status === "all" || (status === "active") === agent.ready) &&
       (vendor === "all" || (vendorName && vendors.includes(vendorName)))
     )
   })
@@ -160,7 +163,7 @@ function ResourcesView({
           onChange={(event) => setQuery(event.target.value)}
         />
         <span className="text-xs text-muted-foreground">
-          {total} resources · built in
+          {pluralize(total, "resource")} · built in
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
@@ -168,7 +171,7 @@ function ResourcesView({
           <KindTab
             active={kind === "skills"}
             label="Skills"
-            detail={`${counts.skillsOn}/${bundle.skills.length} on`}
+            detail={`${counts.skillsActive}/${bundle.skills.length} active`}
             onClick={() => setKind(kind === "skills" ? null : "skills")}
           />
           <KindTab
@@ -182,13 +185,13 @@ function ResourcesView({
           value={status}
           onValueChange={(value) => setStatus(value as StatusFilter)}
         >
-          <SelectTrigger className="h-8 w-36 text-xs">
+          <SelectTrigger className="h-8 w-44 text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="on">On or ready</SelectItem>
-            <SelectItem value="off">Off</SelectItem>
+            <SelectItem value="active">Active or ready</SelectItem>
+            <SelectItem value="inactive">Inactive or not ready</SelectItem>
           </SelectContent>
         </Select>
         <Select value={vendor} onValueChange={setVendor}>
@@ -246,7 +249,7 @@ function ResourcesView({
         {showSkills && (
           <Section
             title="Skills"
-            detail={`${counts.skillsOn}/${bundle.skills.length} on`}
+            detail={`${counts.skillsActive}/${bundle.skills.length} active`}
             collapsed={collapsed.has("skills")}
             onToggle={() => toggleSection("skills")}
           >

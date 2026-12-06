@@ -13,11 +13,11 @@ import type {
   ContentPackRead,
   SkillStatusRead,
 } from "@/client"
+import { getIcon, getIconSource } from "@/components/icons"
 import {
   agentMissingConnections,
   connectionById,
   connectionByName,
-  vendorColor,
   vendorInitials,
 } from "@/components/onboarding/setup-tracecat-model"
 import { Button } from "@/components/ui/button"
@@ -29,7 +29,24 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 
-/** Render a colored initials avatar for a content-pack vendor connection. */
+function hasVendorIcon(namespace: string | undefined): boolean {
+  if (!namespace) return false
+  const source = getIconSource(namespace)
+  return source !== "default" && source !== getIconSource("tools")
+}
+
+function avatarSizeClass(size: "sm" | "md" | "lg"): string {
+  if (size === "sm") return "size-4 text-[8px]"
+  if (size === "lg") return "size-7 text-[11px]"
+  return "size-5 text-[9px]"
+}
+
+function logoPaddingClass(size: "sm" | "md" | "lg"): string {
+  if (size === "lg") return "p-1"
+  return "p-0.5"
+}
+
+/** Render a vendor logo (or initials fallback) for a content-pack connection. */
 export function VendorAvatar({
   connection,
   size = "md",
@@ -39,16 +56,25 @@ export function VendorAvatar({
   size?: "sm" | "md" | "lg"
   muted?: boolean
 }) {
+  if (hasVendorIcon(connection.namespace)) {
+    return getIcon(connection.namespace, {
+      inline: true,
+      "aria-hidden": true,
+      className: cn(
+        "shrink-0 rounded",
+        avatarSizeClass(size),
+        logoPaddingClass(size),
+        muted && "opacity-50"
+      ),
+    })
+  }
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center justify-center rounded font-semibold text-white",
-        size === "sm" && "size-4 text-[8px]",
-        size === "md" && "size-5 text-[9px]",
-        size === "lg" && "size-7 text-[11px]",
+        "flex shrink-0 items-center justify-center rounded border bg-muted font-semibold text-muted-foreground",
+        avatarSizeClass(size),
         muted && "opacity-50"
       )}
-      style={{ backgroundColor: vendorColor(connection.id) }}
       aria-hidden="true"
     >
       {vendorInitials(connection)}
@@ -195,15 +221,24 @@ export function SkillRow({
           {connection && (
             <VendorChip connection={connection} muted={!skill.active} />
           )}
-          <StatePill on={skill.active} label={skill.active ? "On" : "Off"} />
+          <StatePill
+            on={skill.active}
+            label={skill.active ? "Active" : "Inactive"}
+          />
+          {!skill.active && connection && (
+            <span className="text-[11px] text-muted-foreground">
+              Connect {connection.name}
+            </span>
+          )}
           {!skill.active && connection && onConnect && (
             <Button
               size="sm"
               variant="outline"
               className="h-7 px-2.5 text-xs"
+              aria-label={`Connect ${connection.name}`}
               onClick={() => onConnect(connection.id)}
             >
-              Connect {connection.name}
+              Connect
             </Button>
           )}
         </>
@@ -220,16 +255,27 @@ export function SkillRow({
   )
 }
 
-function agentStatusText(
+function formatCategoryTarget(categoryName: string): string {
+  if (categoryName === "SIEM") return "a SIEM"
+  if (categoryName === "EDR") return "an EDR"
+  return categoryName
+}
+
+function agentNotReadyReason(
   agent: AgentStatusRead,
   missingSlotNames: string[]
-): string {
-  if (agent.ready) return "Ready"
+): string | null {
+  if (agent.ready) return null
   if (!agent.installed) return "Not installed"
-  if (missingSlotNames.length > 0) {
-    return `Needs ${missingSlotNames.join(" and ")}`
+  const parts: string[] = []
+  if (agent.needs_model) {
+    parts.push("Needs a model")
   }
-  return "Needs a model"
+  if (missingSlotNames.length > 0) {
+    const targets = missingSlotNames.map(formatCategoryTarget).join(" and ")
+    parts.push(`Connect ${targets}`)
+  }
+  return parts.length > 0 ? parts.join(" · ") : null
 }
 
 /** Render a single built-in agent row with active vendors, readiness pill, and optional connect CTA. */
@@ -254,7 +300,7 @@ export function AgentRow({
   const missingSlotNames = agent.slots
     .filter((slot) => (agent.missing_slots ?? []).includes(slot.category))
     .map((slot) => slot.category_name)
-  const status = agentStatusText(agent, missingSlotNames)
+  const reason = agentNotReadyReason(agent, missingSlotNames)
   return (
     <RowShell
       icon={<MousePointerClickIcon className="size-3" />}
@@ -271,18 +317,22 @@ export function AgentRow({
               muted={false}
             />
           ))}
-          <StatePill on={agent.ready} label={agent.ready ? "Ready" : "Off"} />
+          <StatePill
+            on={agent.ready}
+            label={agent.ready ? "Ready" : "Not ready"}
+          />
+          {!agent.ready && reason && (
+            <span className="text-[11px] text-muted-foreground">{reason}</span>
+          )}
           {!agent.ready && missing.length > 0 && onConnect && (
             <Button
               size="sm"
               variant="outline"
               className="h-7 px-2.5 text-xs"
-              title={status}
+              aria-label={`Connect ${missing[0].name}`}
               onClick={() => onConnect(missing[0].id)}
             >
-              {missing.length === 1
-                ? `Connect ${missing[0].name}`
-                : `Connect ${missingSlotNames.join(" + ")}`}
+              Connect
             </Button>
           )}
         </>

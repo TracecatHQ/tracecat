@@ -40,6 +40,15 @@ jest.mock("@/client", () => ({
 jest.mock("@/components/icons", () => ({
   ProviderIcon: () => <span data-testid="provider-icon" />,
   getModelProviderIconId: (provider: string) => provider,
+  getIconSource: (key: string) =>
+    key === "tools"
+      ? "tools-generic"
+      : key.startsWith("tools.") && key !== "tools.unknown_vendor"
+        ? `icon-${key}`
+        : "default",
+  getIcon: (key: string, props?: { className?: string }) => (
+    <span data-testid={`vendor-logo-${key}`} className={props?.className} />
+  ),
 }))
 
 jest.mock("@/components/service-account-json-uploader", () => ({
@@ -363,7 +372,7 @@ describe("SetupTracecatDialog", () => {
     }
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
-    expect(screen.getByText("What turned on")).toBeInTheDocument()
+    expect(screen.getByText("Activated resources")).toBeInTheDocument()
     expect(screen.queryByText("Add built-in resources")).not.toBeInTheDocument()
   })
 
@@ -448,5 +457,97 @@ describe("SetupTracecatDialog", () => {
       screen.queryByRole("link", { name: /Try Detection agent/i })
     ).not.toBeInTheDocument()
     expect(screen.getByText("Detection agent")).toBeInTheDocument()
+    expect(screen.getByText("Not ready")).toBeInTheDocument()
+    expect(screen.getByText("Connect a SIEM")).toBeInTheDocument()
+  })
+
+  it("renders vendor logos, Active/Inactive skill status with reasons, and Ready/Not ready agent reasons", () => {
+    mockSearchParams = new URLSearchParams("setup=done")
+    mockBundle = {
+      ...baseBundle(false),
+      categories: [
+        { id: "siem", name: "SIEM" },
+        { id: "identity", name: "Identity" },
+      ],
+      connections: [
+        {
+          id: "okta",
+          name: "Okta",
+          category: "identity",
+          namespace: "tools.okta",
+          status: "connected",
+          auth: [],
+          settings_variable: "okta",
+          settings: [],
+        },
+        {
+          id: "custom_siem",
+          name: "Custom SIEM",
+          category: "siem",
+          namespace: "tools.unknown_vendor",
+          status: "not_connected",
+          auth: [],
+          settings_variable: null,
+          settings: [],
+        },
+      ],
+      skills: [
+        {
+          slug: "tc-identity-okta",
+          description: "Read Okta events.",
+          category: "identity",
+          connection: "okta",
+          tools: [],
+          active: true,
+        },
+        {
+          slug: "tc-siem-custom",
+          description: "Query custom SIEM.",
+          category: "siem",
+          connection: "custom_siem",
+          tools: [],
+          active: false,
+        },
+      ],
+      agents: [
+        {
+          slug: "tc-identity-agent",
+          name: "Identity agent",
+          description: "Investigates identity alerts.",
+          starter_prompt: "Check sign-ins.",
+          installed: true,
+          ready: false,
+          slots: [
+            {
+              category: "identity",
+              category_name: "Identity",
+              required: true,
+              active_skills: ["tc-identity-okta"],
+              connections: ["Okta"],
+            },
+          ],
+          missing_slots: [],
+          needs_model: true,
+        },
+      ],
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.getByText("Choose a model")).toBeInTheDocument()
+    expect(screen.getByText("Connect tools")).toBeInTheDocument()
+    expect(screen.getByText("Review activated resources")).toBeInTheDocument()
+    expect(
+      screen.getByText("1 skill active · 0 agents ready")
+    ).toBeInTheDocument()
+    expect(screen.getByText("Not active yet")).toBeInTheDocument()
+    expect(screen.getByText("Inactive")).toBeInTheDocument()
+    expect(screen.getByText("Connect Custom SIEM")).toBeInTheDocument()
+    expect(screen.getByText("Not ready")).toBeInTheDocument()
+    expect(screen.getByText("Needs a model")).toBeInTheDocument()
+    expect(
+      screen.getAllByTestId("vendor-logo-tools.okta").length
+    ).toBeGreaterThan(0)
+    expect(screen.getByText("CS")).toBeInTheDocument()
   })
 })

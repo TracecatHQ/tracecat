@@ -6,17 +6,6 @@ import type {
   WorkspaceAgentModelRead,
 } from "@/client"
 
-/** Vendor badge colors; anything unknown falls back to neutral. */
-const VENDOR_COLORS: Record<string, string> = {
-  crowdstrike: "#dc2626",
-  sentinel_one: "#7c3aed",
-  splunk: "#3f3f46",
-  elastic_security: "#0f766e",
-  datadog: "#632ca6",
-  okta: "#1d4ed8",
-  jira: "#2563eb",
-}
-
 const VENDOR_INITIALS: Record<string, string> = {
   crowdstrike: "CS",
   sentinel_one: "S1",
@@ -24,9 +13,13 @@ const VENDOR_INITIALS: Record<string, string> = {
   datadog: "DD",
 }
 
-/** Return the badge background color for a vendor connection ID. */
-export function vendorColor(connectionId: string): string {
-  return VENDOR_COLORS[connectionId] ?? "#3f3f46"
+/** Format a count with singular/plural noun (e.g. "1 skill", "7 skills"). */
+export function pluralize(
+  count: number,
+  singular: string,
+  plural = `${singular}s`
+): string {
+  return `${count} ${count === 1 ? singular : plural}`
 }
 
 /** Derive the two-letter initials badge for a vendor connection. */
@@ -59,7 +52,7 @@ export function authLabel(connection: ConnectionRead): string {
 export function actionCountLabel(connection: ConnectionRead): string | null {
   const count = connection.action_count
   if (count === null || count === undefined) return null
-  return `${count} action${count === 1 ? "" : "s"}`
+  return pluralize(count, "action")
 }
 
 /** Look up the display name for a content-pack category ID. */
@@ -106,7 +99,7 @@ export type TurnsOnItem =
   | { kind: "skill"; skill: SkillStatusRead }
   | { kind: "agent"; agent: AgentStatusRead; alsoNeeds: string[] }
 
-/** What connecting this tool turns on, and what still needs another tool. */
+/** What connecting this tool activates, and what still needs another tool. */
 export function turnsOn(
   pack: ContentPackRead,
   connection: ConnectionRead
@@ -172,18 +165,18 @@ export function pickPreferredDefaultModel(
   return pool[0]
 }
 
-/** Summarize active/inactive skills, ready/off agents, and connected vendors. */
+/** Summarize active/inactive skills, ready/not-ready agents, and connected vendors. */
 export function contentPackCounts(pack: ContentPackRead) {
-  const skillsOn = pack.skills.filter((s) => s.active).length
+  const skillsActive = pack.skills.filter((s) => s.active).length
   const agentsReady = pack.agents.filter((a) => a.ready).length
   const connected = pack.connections.filter(
     (c) => c.status === "connected"
   ).length
   return {
-    skillsOn,
-    skillsOff: pack.skills.length - skillsOn,
+    skillsActive,
+    skillsInactive: pack.skills.length - skillsActive,
     agentsReady,
-    agentsOff: pack.agents.length - agentsReady,
+    agentsNotReady: pack.agents.length - agentsReady,
     connected,
   }
 }

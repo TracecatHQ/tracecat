@@ -35,6 +35,7 @@ import {
   connectionById,
   contentPackCounts,
   pickPreferredDefaultModel,
+  pluralize,
   type TurnsOnItem,
   turnsOn,
 } from "@/components/onboarding/setup-tracecat-model"
@@ -91,9 +92,9 @@ const MODEL_REASON: Record<ModelUnavailableReason, string> = {
 }
 
 const STEPS: { id: SetupStep; label: string }[] = [
-  { id: "model", label: "Model provider" },
-  { id: "tools", label: "Connect your tools" },
-  { id: "done", label: "See what turned on" },
+  { id: "model", label: "Choose a model" },
+  { id: "tools", label: "Connect tools" },
+  { id: "done", label: "Review activated resources" },
 ]
 
 /** Open and close the dialog through the `?setup=` and `?connect=` params. */
@@ -188,7 +189,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   if (connecting) {
     crumb = `Connect ${connecting.name}`
   } else if (step === "done") {
-    crumb = "What turned on"
+    crumb = "Activated resources"
   }
 
   return (
@@ -408,8 +409,8 @@ function ModelStep({
         </p>
         <p className="text-muted-foreground">{adminModelAsk(model)}</p>
         <p className="text-muted-foreground">
-          You can still connect your security tools now — agents will turn on as
-          soon as the default model is ready.
+          You can still connect your security tools now — agents will activate
+          as soon as the default model is ready.
         </p>
       </div>
     )
@@ -796,19 +797,21 @@ function ToolsStep({
             Connect the tools your team runs
           </h2>
           <p className="text-xs text-muted-foreground">
-            Each connection makes that vendor&apos;s actions available and turns
-            on the built-in skills and agents that use them.
+            Each connection makes that vendor&apos;s actions available and
+            activates the built-in skills and agents that use them.
           </p>
         </div>
         <div className="flex shrink-0 gap-4 pt-0.5 text-xs text-muted-foreground">
           <span>
-            <b className="text-foreground">{counts.skillsOn}</b> skills on
+            <b className="text-foreground">{counts.skillsActive}</b>{" "}
+            {counts.skillsActive === 1 ? "skill" : "skills"} active
           </span>
           <span>
-            <b className="text-foreground">{counts.agentsReady}</b> agents ready
+            <b className="text-foreground">{counts.agentsReady}</b>{" "}
+            {counts.agentsReady === 1 ? "agent" : "agents"} ready
           </span>
           <span>
-            <b className="text-foreground">{counts.skillsOff}</b> waiting
+            <b className="text-foreground">{counts.skillsInactive}</b> inactive
           </span>
         </div>
       </div>
@@ -822,7 +825,8 @@ function ToolsStep({
           onChange={(event) => setQuery(event.target.value)}
         />
         <span className="text-xs text-muted-foreground">
-          {bundle.connections.length} vendors · {counts.connected} connected
+          {pluralize(bundle.connections.length, "vendor")} · {counts.connected}{" "}
+          connected
         </span>
       </div>
       <DialogBody className="gap-0 p-0 text-[13px]">
@@ -951,7 +955,7 @@ function ConnectView({
   )
   const [secretValues, setSecretValues] = useState<Record<string, string>>({})
   const [settingValues, setSettingValues] = useState<Record<string, string>>({})
-  // What this connection turns on, captured before saving so the success
+  // What this connection activates, captured before saving so the success
   // view can say what changed.
   const preview = useMemo(
     () => turnsOn(bundle, connection),
@@ -1030,7 +1034,7 @@ function ConnectView({
             </div>
             {skills.length > 0 && (
               <p className="rounded-md border border-emerald-900 bg-emerald-950/60 px-2.5 py-2 text-xs text-emerald-300">
-                {skills.length} skill{skills.length === 1 ? "" : "s"} turned on:{" "}
+                Activated:{" "}
                 <span className="font-mono">
                   {skills
                     .map((i) => (i.kind === "skill" ? i.skill.slug : ""))
@@ -1327,7 +1331,7 @@ function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
   return (
     <div className="overflow-hidden rounded-md border">
       <p className="bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-        This turns on
+        Activates
       </p>
       {items.map((item) => {
         const key = item.kind === "skill" ? item.skill.slug : item.agent.slug
@@ -1348,7 +1352,7 @@ function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
             </span>
             {needs.length === 0 ? (
               <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
-                turns on
+                {item.kind === "agent" ? "ready" : "activates"}
               </span>
             ) : (
               <span className="rounded border px-1.5 py-px text-[11px] text-muted-foreground">
@@ -1362,7 +1366,7 @@ function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
   )
 }
 
-/* ── Step 3: what turned on ────────────────────────────────────────────── */
+/* ── Step 3: activated resources ───────────────────────────────────────── */
 
 function tryAgentHref(
   workspaceId: string,
@@ -1389,10 +1393,10 @@ function DoneStep({
 }) {
   const counts = contentPackCounts(bundle)
   const connected = bundle.connections.filter((c) => c.status === "connected")
-  const skillsOn = bundle.skills.filter((s) => s.active)
-  const skillsOff = bundle.skills.filter((s) => !s.active)
+  const skillsActive = bundle.skills.filter((s) => s.active)
+  const skillsInactive = bundle.skills.filter((s) => !s.active)
   const agentsReady = bundle.agents.filter((a) => a.ready)
-  const agentsOff = bundle.agents.filter((a) => !a.ready)
+  const agentsNotReady = bundle.agents.filter((a) => !a.ready)
   const readyTryableAgents = agentsReady.flatMap((agent) => {
     const agentId = bundle.install.agent_ids?.[agent.slug]
     return agentId ? [{ agent, agentId }] : []
@@ -1400,17 +1404,19 @@ function DoneStep({
   const idle = connected.filter(
     (c) => !bundle.skills.some((s) => s.connection === c.id)
   )
+  const inactiveTotal = skillsInactive.length + agentsNotReady.length
 
   return (
     <>
       <div className="border-b px-4 py-3">
         <h2 className="text-sm font-semibold">
-          {counts.skillsOn} skills on, {counts.agentsReady} agents ready
+          {pluralize(counts.skillsActive, "skill")} active ·{" "}
+          {pluralize(counts.agentsReady, "agent")} ready
         </h2>
         <p className="text-xs text-muted-foreground">
           {connected.length > 0
             ? `Connected: ${connected.map((c) => c.name).join(", ")}. Agents can use these skills now.`
-            : "Nothing connected yet. Connect a tool to turn on its skills and agents."}
+            : "Nothing connected yet. Connect a tool to activate its skills and agents."}
         </p>
         {readyTryableAgents.length > 0 && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -1432,11 +1438,11 @@ function DoneStep({
         )}
       </div>
       <DialogBody className="gap-0 p-0 text-[13px]">
-        {(skillsOn.length > 0 || agentsReady.length > 0) && (
+        {(skillsActive.length > 0 || agentsReady.length > 0) && (
           <>
             <SectionHeader
-              title="Turned on"
-              detail={`${skillsOn.length} skills · ${agentsReady.length} agents`}
+              title="Active"
+              detail={`${pluralize(skillsActive.length, "skill")} · ${pluralize(agentsReady.length, "agent")}`}
             />
             {agentsReady.map((agent) => (
               <AgentRow
@@ -1447,7 +1453,7 @@ function DoneStep({
                 onConnect={onConnect}
               />
             ))}
-            {skillsOn.map((skill) => (
+            {skillsActive.map((skill) => (
               <SkillRow
                 key={skill.slug}
                 workspaceId={workspaceId}
@@ -1458,13 +1464,13 @@ function DoneStep({
             ))}
           </>
         )}
-        {(skillsOff.length > 0 || agentsOff.length > 0) && (
+        {(skillsInactive.length > 0 || agentsNotReady.length > 0) && (
           <>
             <SectionHeader
-              title="Still off"
-              detail={`${skillsOff.length + agentsOff.length} · connect a tool to turn them on`}
+              title="Not active yet"
+              detail={`${pluralize(inactiveTotal, "resource")} · connect a tool to activate`}
             />
-            {agentsOff.map((agent) => (
+            {agentsNotReady.map((agent) => (
               <AgentRow
                 key={agent.slug}
                 workspaceId={workspaceId}
@@ -1473,7 +1479,7 @@ function DoneStep({
                 onConnect={onConnect}
               />
             ))}
-            {skillsOff.map((skill) => (
+            {skillsInactive.map((skill) => (
               <SkillRow
                 key={skill.slug}
                 workspaceId={workspaceId}
@@ -1488,7 +1494,7 @@ function DoneStep({
           <>
             <SectionHeader
               title="Connected with no built-in content"
-              detail={`${idle.length} tool${idle.length === 1 ? "" : "s"}`}
+              detail={pluralize(idle.length, "tool")}
             />
             {idle.map((connection) => (
               <div

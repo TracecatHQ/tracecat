@@ -5,6 +5,7 @@ import type {
 } from "@/client"
 import {
   pickPreferredDefaultModel,
+  pluralize,
   turnsOn,
 } from "@/components/onboarding/setup-tracecat-model"
 
@@ -148,5 +149,13 @@ describe("pickPreferredDefaultModel", () => {
       "anthropic"
     )
     expect(picked).toBeUndefined()
+  })
+})
+
+describe("pluralize", () => {
+  it("formats singular and plural counts cleanly", () => {
+    expect(pluralize(0, "skill")).toBe("0 skills")
+    expect(pluralize(1, "skill")).toBe("1 skill")
+    expect(pluralize(2, "skill")).toBe("2 skills")
   })
 })
