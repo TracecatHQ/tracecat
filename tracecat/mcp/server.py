@@ -10104,6 +10104,7 @@ async def list_response_actions(
     kind: Literal["workflow", "action"] | None = None,
     defend_technique: str | None = None,
     defend_tactic: DefendTactic | None = None,
+    revertible: bool | None = None,
     sort_by: Literal["name", "created_at", "updated_at"] = "name",
     descending: bool = False,
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
@@ -10120,6 +10121,8 @@ async def list_response_actions(
         defend_technique: Optional MITRE D3FEND technique ID such as
             ``D3-NI``. Also matches the techniques below it in the D3FEND tree.
         defend_tactic: Optional D3FEND tactic such as ``Isolate`` or ``Evict``.
+        revertible: Optional filter. True lists the response actions that have
+            a revert action, false the ones that have none.
         sort_by: Sort field. Default: name.
         descending: Sort descending. Default: false.
         limit: Page size.
@@ -10128,7 +10131,8 @@ async def list_response_actions(
     Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
     ``workflow_id`` or ``action_name``, default ``args``, ``classification``
     (``defend`` techniques, each with ``id``, ``name``, ``tactic`` and ``url``),
-    and ``task_count``.
+    ``revert_action`` (ref of the response action that undoes it, or null),
+    ``revertible`` and ``task_count``.
     """
 
     try:
@@ -10149,6 +10153,7 @@ async def list_response_actions(
                 if defend_technique
                 else None,
                 defend_tactic=defend_tactic,
+                revertible=revertible,
                 sort_by=ResponseActionSortBy(sort_by),
                 descending=descending,
             )
@@ -10173,6 +10178,7 @@ async def create_response_action(
     description: str | None = None,
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
+    revert_action: str | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -10204,6 +10210,9 @@ async def create_response_action(
             the response action by, such as ``isolate_host``. Lowercase
             letters, digits and underscores, starting with a letter. Defaults
             to one built from the workflow's alias or the title.
+        revert_action: Optional ref or ID of the response action that undoes
+            this one, such as ``unisolate_host`` for ``isolate_host``. It must
+            already be a response action.
 
     Returns JSON with the created response action.
     """
@@ -10220,6 +10229,7 @@ async def create_response_action(
             description=description,
             classification=classification,
             ref=ref,
+            revert_action=revert_action,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -10249,9 +10259,10 @@ async def update_response_action(
     description: str | None = None,
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
+    revert_action: str | None = None,
 ) -> ResponseActionRead:
     """Update a response action's ref, title, description, default arguments,
-    icon or security framework classification.
+    icon, security framework classification or revert action.
 
     Fields left out keep their current value. Changing the ref fails while a
     case type or case task uses the response action.
@@ -10278,6 +10289,8 @@ async def update_response_action(
             list to clear it. Omit to keep the current classification.
         ref: New slug that case types, case tasks and other tools name the
             response action by. Omit to keep the current ref.
+        revert_action: Ref or ID of the response action that undoes this one.
+            Pass an empty string to remove it. Omit to keep the current one.
 
     Returns JSON with the updated response action.
     """
@@ -10300,6 +10313,8 @@ async def update_response_action(
                 update["classification"] = classification
             if ref is not None:
                 update["ref"] = ref
+            if revert_action is not None:
+                update["revert_action"] = revert_action.strip() or None
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )

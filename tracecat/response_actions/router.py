@@ -70,6 +70,10 @@ async def list_response_actions(
         ),
     ] = None,
     defend_tactic: Annotated[DefendTactic | None, Query()] = None,
+    revertible: Annotated[
+        bool | None,
+        Query(description="True for those with a revert action, false for the rest."),
+    ] = None,
     sort_by: Annotated[ResponseActionSortBy, Query()] = ResponseActionSortBy.NAME,
     descending: Annotated[bool, Query()] = False,
 ) -> Page[ResponseActionRead]:
@@ -81,6 +85,7 @@ async def list_response_actions(
             kind=kind,
             defend_technique=defend_technique,
             defend_tactic=defend_tactic,
+            revertible=revertible,
             sort_by=sort_by,
             descending=descending,
         )
@@ -123,7 +128,7 @@ async def update_response_action(
     response_action_id: ResponseActionPathIdentifier,
     params: ResponseActionUpdate,
 ) -> ResponseActionRead:
-    """Update a response action's ref, title, description, arguments or icon.
+    """Update a response action's ref, title, description, arguments, icon or revert action.
 
     Changing the ref fails with 409 while a case type or case task uses it.
     """
@@ -153,7 +158,10 @@ async def delete_response_action(
     session: AsyncDBSession,
     response_action_id: ResponseActionPathIdentifier,
 ) -> None:
-    """Remove a response action. Fails with 409 while case tasks use it."""
+    """Remove a response action.
+
+    Fails with 409 while case tasks use it or it is another's revert action.
+    """
     try:
         await ResponseActionsService(session, role=role).delete_response_action(
             response_action_id

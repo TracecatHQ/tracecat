@@ -5366,6 +5366,31 @@ async def test_response_action_tools_call_service(monkeypatch):
             workspace_id=workspace_id, response_action_id="reshape", ref="Not A Ref"
         )
 
+    # Revert action: filter, set, keep when omitted, clear with an empty string
+    assert calls["list"]["revertible"] is None
+    await _tool(mcp_server.list_response_actions)(
+        workspace_id=workspace_id, revertible=True
+    )
+    assert calls["list"]["revertible"] is True
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        revert_action="undo_reshape",
+    )
+    assert calls["create"].revert_action == "undo_reshape"
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id,
+        response_action_id="reshape",
+        revert_action="undo_reshape",
+    )
+    assert calls["update"][1].model_fields_set == {"revert_action"}
+    assert calls["update"][1].revert_action == "undo_reshape"
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id="reshape", revert_action=""
+    )
+    assert calls["update"][1].model_fields_set == {"revert_action"}
+    assert calls["update"][1].revert_action is None
+
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
         action_name="core.transform.reshape",

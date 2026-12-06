@@ -37197,6 +37197,24 @@ export const $ResponseActionCreate = {
       description:
         'Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. D3FEND IDs must be in the bundled catalog.',
     },
+    revert_action: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revert Action",
+      description:
+        "Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`.",
+    },
   },
   type: "object",
   title: "ResponseActionCreate",
@@ -37359,6 +37377,25 @@ export const $ResponseActionRead = {
       $ref: "#/components/schemas/ResponseActionClassificationRead",
       description: "Security framework mappings, resolved to names.",
     },
+    revert_action: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revert Action",
+      description:
+        "Ref of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null when it has no inverse.",
+    },
+    revertible: {
+      type: "boolean",
+      title: "Revertible",
+      description: "Whether it has a revert action.",
+      default: false,
+    },
     task_count: {
       type: "integer",
       title: "Task Count",
@@ -37515,6 +37552,24 @@ export const $ResponseActionUpdate = {
       ],
       description:
         'Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. Each framework that is set replaces its current list, and null or an empty list clears it. Frameworks left out keep their value. Null clears every framework.',
+    },
+    revert_action: {
+      anyOf: [
+        {
+          type: "string",
+          format: "uuid",
+        },
+        {
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]{0,63}$",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revert Action",
+      description:
+        "Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null removes it.",
     },
   },
   type: "object",

@@ -37,6 +37,8 @@ export interface ResponseActionsListFilters {
   search?: string
   kind?: ResponseActionKind
   defendTactic?: DefendTactic
+  /** True for those with a revert action, false for the rest. */
+  revertible?: boolean
   sortBy?: ResponseActionSortBy
   descending?: boolean
 }
@@ -48,6 +50,7 @@ export function useResponseActions(
     search,
     kind,
     defendTactic,
+    revertible,
     sortBy = "name",
     descending = false,
   }: ResponseActionsListFilters
@@ -65,6 +68,7 @@ export function useResponseActions(
       search ?? "",
       kind ?? null,
       defendTactic ?? null,
+      revertible ?? null,
       sortBy,
       descending,
     ],
@@ -74,6 +78,7 @@ export function useResponseActions(
         search: search || undefined,
         kind,
         defendTactic,
+        revertible,
         sortBy,
         descending,
         limit: RESPONSE_ACTIONS_PAGE_SIZE,
@@ -170,6 +175,8 @@ export function useResponseActionMutations(workspaceId: string) {
       title: string | null
       description: string | null
       defendTechniques: string[]
+      /** Ref of the response action that undoes it; null for none. */
+      revertAction: string | null
     }
   >({
     mutationFn: async ({
@@ -178,6 +185,7 @@ export function useResponseActionMutations(workspaceId: string) {
       title,
       description,
       defendTechniques,
+      revertAction,
     }) =>
       await responseActionsUpdateResponseAction({
         workspaceId,
@@ -187,6 +195,7 @@ export function useResponseActionMutations(workspaceId: string) {
           title,
           description,
           classification: { defend: defendTechniques },
+          revert_action: revertAction,
         },
       }),
     onSuccess: invalidate,

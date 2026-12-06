@@ -91,13 +91,22 @@ class ResponseActionAdapter(FlatManifestAdapter):
     ) -> ResourceProjection:
         """Project response actions into specs."""
         rows = (
-            await workspace_service.session.execute(
-                select(ResponseAction, Workflow)
-                .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
-                .where(ResponseAction.workspace_id == workspace_service.workspace_id)
-                .order_by(ResponseAction.created_at.asc(), ResponseAction.id.asc())
+            (
+                await workspace_service.session.execute(
+                    select(ResponseAction, Workflow)
+                    .outerjoin(Workflow, Workflow.id == ResponseAction.workflow_id)
+                    .where(
+                        ResponseAction.workspace_id == workspace_service.workspace_id
+                    )
+                    .order_by(ResponseAction.created_at.asc(), ResponseAction.id.asc())
+                )
             )
-        ).tuples()
+            .tuples()
+            .all()
+        )
+        refs_by_id = {
+            response_action.id: response_action.ref for response_action, _ in rows
+        }
         mapped = await self.source_ids_by_local_id(workspace_service)
         workflow_source_ids = await _workflow_source_ids(workspace_service)
         specs: dict[str, BaseModel] = {}
@@ -140,9 +149,34 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         response_action.classification
                     ),
                 )
+            if response_action.revert_action_id is not None:
+                spec.revert_action = refs_by_id.get(response_action.revert_action_id)
             specs[source_id] = spec
             resources.append(self.projected_resource(source_id, response_action.id))
         return ResourceProjection(specs=specs, resources=resources)
+
+    async def with_revert_actions(
+        self, workspace_service: SyncMappingService, local_ids: set[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        """Return the selected response actions plus the ones that revert them.
+
+        Follows chains, so a revert action's own revert action is included.
+        """
+        selected = set(local_ids)
+        frontier = selected
+        while frontier:
+            revert_ids = await workspace_service.session.scalars(
+                select(ResponseAction.revert_action_id).where(
+                    ResponseAction.workspace_id == workspace_service.workspace_id,
+                    ResponseAction.id.in_(frontier),
+                    ResponseAction.revert_action_id.is_not(None),
+                )
+            )
+            frontier = {
+                revert_id for revert_id in revert_ids.all() if revert_id is not None
+            } - selected
+            selected |= frontier
+        return selected
 
     async def referenced_workflow_ids(
         self, workspace_service: SyncMappingService, local_ids: set[uuid.UUID]
@@ -288,6 +322,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             if spec.ref is not None
         }
         imported: list[ImportedResource] = []
+        rows: dict[str, ResponseAction] = {}
         synced = {
             source_id
             for source_id in workspace_spec.response_actions
@@ -374,6 +409,22 @@ class ResponseActionAdapter(FlatManifestAdapter):
             session.add(response_action)
             await session.flush()
             imported.append(self.imported_resource(source_id, response_action.id))
+            rows[source_id] = response_action
+        # Revert actions last: a file may name one that a later file creates
+        for source_id, spec in ordered:
+            response_action = rows[source_id]
+            if spec.revert_action is None:
+                response_action.revert_action_id = None
+                continue
+            try:
+                response_action.revert_action_id = await refs.resolve_revert_action(
+                    spec.revert_action, of=response_action.id
+                )
+            except TracecatValidationError as e:
+                raise TracecatValidationError(
+                    f"Response action {self.display_name(spec)!r}: {e}"
+                ) from e
+        await session.flush()
         return imported
 
     async def _row_for_target(
