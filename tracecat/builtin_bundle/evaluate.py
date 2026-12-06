@@ -129,13 +129,23 @@ def active_skill_slugs(
     )
 
 
+def inactive_skill_connections(
+    manifest: BundleManifest, connected: frozenset[str]
+) -> dict[str, str]:
+    """Map each inactive builtin skill slug to its required connection name."""
+    connection_names = {c.id: c.name for c in manifest.connections}
+    return {
+        skill.slug: connection_names[skill.connection]
+        for skill in manifest.skills
+        if skill.connection not in connected
+    }
+
+
 def inactive_skill_slugs(
     manifest: BundleManifest, connected: frozenset[str]
 ) -> frozenset[str]:
     """Return builtin skills to hide from every agent."""
-    return frozenset(
-        skill.slug for skill in manifest.skills if skill.connection not in connected
-    )
+    return frozenset(inactive_skill_connections(manifest, connected))
 
 
 def evaluate_agent(

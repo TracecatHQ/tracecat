@@ -12,6 +12,8 @@ from fastapi import HTTPException
 
 from tracecat import config
 from tracecat.agent.preset.schemas import AgentPresetCreate
+from tracecat.agent.preset.tool_policy import resolve_tool_policy
+from tracecat.agent.preset.types import PresetToolInputs
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.auth.types import Role
 from tracecat.builtin_bundle import gate as gate_module
@@ -21,6 +23,7 @@ from tracecat.builtin_bundle.evaluate import evaluate_bundle, evaluate_connectio
 from tracecat.builtin_bundle.gate import (
     BuiltinAgentUnavailableError,
     gate_resolved_skills,
+    inactive_builtin_skill_connections,
 )
 from tracecat.builtin_bundle.manifest import (
     BundleManifestError,
@@ -361,6 +364,62 @@ async def test_gate_refuses_unavailable_builtin_agent(
     assert detail is not None
     assert detail["code"] == "builtin_agent_unavailable"
     assert detail["missing_slots"] == {"edr": ["CrowdStrike Falcon", "SentinelOne"]}
+
+
+@pytest.mark.anyio
+async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy(
+    facts_with, workspace_role: Role
+) -> None:
+    """Identity agent with Okta connected and Jira missing marks Jira tools 'needs Jira'."""
+    facts_with(
+        _facts(
+            secrets={"okta": {"OKTA_API_TOKEN"}},
+            variables={"okta": {"base_url"}},
+        )
+    )
+    inactive_vendors = await inactive_builtin_skill_connections(
+        cast(Any, None),
+        workspace_role,
+        skill_names=["tc-identity-okta", "tc-ticketing-jira"],
+    )
+    assert inactive_vendors == {"tc-ticketing-jira": "Jira"}
+
+    policy = resolve_tool_policy(
+        PresetToolInputs(
+            key=uuid.uuid4(),
+            actions=(),
+            namespaces=(),
+            mcp_integrations=(),
+            tool_approvals={},
+            skill_version_ids=(),
+            library_skills=["tc-identity-okta", "tc-ticketing-jira"],
+        ),
+        versions={},
+        integrations={},
+        inactive_skill_vendors=inactive_vendors,
+    )
+    manifest = load_manifest()
+    jira_skill = next(s for s in manifest.skills if s.slug == "tc-ticketing-jira")
+    okta_skill = next(s for s in manifest.skills if s.slug == "tc-identity-okta")
+    jira_tools = set(skill_tools(jira_skill))
+    okta_tools = set(skill_tools(okta_skill))
+
+    # All tools stay listed in skill_actions; only Jira tools carry the missing vendor.
+    assert jira_tools.issubset(set(policy.skill_actions))
+    assert okta_tools.issubset(set(policy.skill_actions))
+    assert policy.inactive_skill_actions == dict.fromkeys(jira_tools, "Jira")
+    assert len(policy.inactive_skill_actions) == 3
+
+    # Non-builtin skills cost no facts queries.
+    calls = facts_with(_facts())
+    before = len(calls)
+    assert (
+        await inactive_builtin_skill_connections(
+            cast(Any, None), workspace_role, skill_names=["my-custom-skill"]
+        )
+        == {}
+    )
+    assert len(calls) == before
 
 
 # === Install & router error mapping ===

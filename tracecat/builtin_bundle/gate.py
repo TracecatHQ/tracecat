@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,7 @@ from tracecat.builtin_bundle.evaluate import (
     builtin_skill_slugs,
     connected_ids,
     evaluate_agent,
+    inactive_skill_connections,
     inactive_skill_slugs,
     missing_slot_connections,
 )
@@ -32,6 +33,28 @@ class GatedSkills:
 
     resolved_skills: list[ResolvedSkillRef]
     library_skills: list[str]
+
+
+async def inactive_builtin_skill_connections(
+    session: AsyncSession,
+    role: Role,
+    *,
+    skill_names: Iterable[str],
+) -> dict[str, str]:
+    """Map inactive builtin skills in ``skill_names`` to their required vendor name.
+
+    Uses the exact same manifest and connection evaluation as
+    :func:`gate_resolved_skills`. Costs no queries when none of
+    ``skill_names`` are builtin skills.
+    """
+    manifest = load_manifest()
+    builtin_skills = builtin_skill_slugs(manifest)
+    relevant = {name for name in skill_names if name in builtin_skills}
+    if not relevant:
+        return {}
+    facts = await BuiltinBundleFactsService(session, role=role).connection_facts()
+    inactive = inactive_skill_connections(manifest, connected_ids(manifest, facts))
+    return {slug: inactive[slug] for slug in relevant if slug in inactive}
 
 
 async def gate_resolved_skills(

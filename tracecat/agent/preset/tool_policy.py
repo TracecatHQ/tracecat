@@ -20,6 +20,7 @@ from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.library.catalog import load_library
 from tracecat.agent.skill.types import SkillMcpGrant, SkillToolMetadata
 from tracecat.agent.tools import EXCLUDED_AGENT_ACTIONS
+from tracecat.builtin_bundle.gate import inactive_builtin_skill_connections
 from tracecat.db.models import MCPIntegration, SkillVersion
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.registry.actions.service import RegistryActionsService
@@ -48,9 +49,19 @@ class PresetToolPolicyService(BaseWorkspaceService):
                 mid for item in inputs for mid in item.mcp_integrations
             ],
         )
+        skill_names = {
+            *(slug for item in inputs for slug in item.library_skills),
+            *(version.name for version in metadata.versions.values()),
+        }
+        inactive_vendors = await inactive_builtin_skill_connections(
+            self.session, self.role, skill_names=skill_names
+        )
         policies = {
             item.key: resolve_tool_policy(
-                item, metadata.versions, metadata.integrations
+                item,
+                metadata.versions,
+                metadata.integrations,
+                inactive_skill_vendors=inactive_vendors,
             )
             for item in inputs
         }
@@ -66,7 +77,23 @@ class PresetToolPolicyService(BaseWorkspaceService):
         self, inputs: PresetToolInputs, metadata: SkillToolMetadata
     ) -> EffectivePresetTools:
         """Resolve one preset's policy from already loaded metadata."""
-        policy = resolve_tool_policy(inputs, metadata.versions, metadata.integrations)
+        skill_names = {
+            *inputs.library_skills,
+            *(
+                metadata.versions[vid].name
+                for vid in inputs.skill_version_ids
+                if vid in metadata.versions
+            ),
+        }
+        inactive_vendors = await inactive_builtin_skill_connections(
+            self.session, self.role, skill_names=skill_names
+        )
+        policy = resolve_tool_policy(
+            inputs,
+            metadata.versions,
+            metadata.integrations,
+            inactive_skill_vendors=inactive_vendors,
+        )
         defaults = await self.registry_approval_defaults(policy.actions)
         return apply_registry_approval_defaults(policy, defaults)
 
@@ -107,6 +134,8 @@ def resolve_tool_policy(
     inputs: PresetToolInputs,
     versions: Mapping[uuid.UUID, SkillVersion],
     integrations: Mapping[uuid.UUID, MCPIntegration],
+    *,
+    inactive_skill_vendors: Mapping[str, str] | None = None,
 ) -> EffectivePresetTools:
     """Combine declarations, then derive policy once regardless of origin."""
     registry_sources = [PresetToolSource(tool_id=tool) for tool in inputs.actions]
@@ -152,6 +181,9 @@ def resolve_tool_policy(
 
     actions: dict[str, None] = {}
     skill_actions: dict[str, None] = {}
+    active_sources: set[str] = set()
+    inactive_sources: dict[str, str] = {}
+    inactive_vendors = inactive_skill_vendors or {}
     blocked: list[PresetToolSource] = []
     for source in registry_sources:
         if inputs.namespaces and not any(
@@ -160,8 +192,23 @@ def resolve_tool_policy(
             blocked.append(source)
         elif source.tool_id not in EXCLUDED_AGENT_ACTIONS:
             actions[source.tool_id] = None
-            if source.skill_id is not None or source.skill_name is not None:
+            is_skill = source.skill_id is not None or source.skill_name is not None
+            if is_skill:
                 skill_actions[source.tool_id] = None
+            vendor = (
+                inactive_vendors.get(source.skill_name)
+                if source.skill_name is not None
+                else None
+            )
+            if vendor is not None:
+                inactive_sources.setdefault(source.tool_id, vendor)
+            else:
+                active_sources.add(source.tool_id)
+    inactive_skill_actions = {
+        tool_id: vendor
+        for tool_id, vendor in inactive_sources.items()
+        if tool_id in skill_actions and tool_id not in active_sources
+    }
 
     grants: dict[uuid.UUID, set[str] | None] = {}
     internet_sources: list[PresetToolSource] = []
@@ -220,4 +267,5 @@ def resolve_tool_policy(
         requires_internet_access=bool(internet_sources),
         blocked_tools=tuple(blocked),
         internet_sources=tuple(internet_sources),
+        inactive_skill_actions=inactive_skill_actions,
     )

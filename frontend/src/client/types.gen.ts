@@ -1268,6 +1268,12 @@ export type AgentPresetToolPolicyRead = {
    * Effective registry actions granted by attached skills.
    */
   skill_actions?: Array<string>
+  /**
+   * Skill-granted registry actions currently hidden at run time because their required connection is missing, mapped to the vendor display name (e.g. 'Jira').
+   */
+  inactive_skill_actions?: {
+    [key: string]: string
+  }
   max_tools?: number | null
   requires_internet_access?: boolean
   has_approvals?: boolean

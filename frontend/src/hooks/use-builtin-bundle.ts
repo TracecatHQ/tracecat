@@ -156,6 +156,15 @@ export function useSaveConnection(workspaceId: string) {
       queryClient.invalidateQueries({ queryKey: bundleQueryKey(workspaceId) })
       queryClient.invalidateQueries({ queryKey: ["workspace-secrets"] })
       queryClient.invalidateQueries({ queryKey: ["workspace-variables"] })
+      queryClient.invalidateQueries({
+        queryKey: ["agent-preset", workspaceId],
+      })
+      queryClient.invalidateQueries({
+        queryKey: ["agent-presets", workspaceId],
+      })
+      queryClient.invalidateQueries({
+        queryKey: ["agent-preset-tool-policy-preview", workspaceId],
+      })
     },
   })
   return { saveConnection: saveConnectionAsync, savePending, saveError }

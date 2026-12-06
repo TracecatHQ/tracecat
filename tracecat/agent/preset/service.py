@@ -349,6 +349,7 @@ class AgentPresetService(BaseWorkspaceService):
         return AgentPresetToolPolicyRead(
             actions=list(policy.actions),
             skill_actions=list(policy.skill_actions),
+            inactive_skill_actions=dict(policy.inactive_skill_actions),
             max_tools=config.TRACECAT__AGENT_MAX_TOOLS
             if config.TRACECAT__AGENT_MAX_TOOLS > 0
             else None,

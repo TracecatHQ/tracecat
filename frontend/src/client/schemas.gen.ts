@@ -4351,6 +4351,15 @@ export const $AgentPresetToolPolicyRead = {
       title: "Skill Actions",
       description: "Effective registry actions granted by attached skills.",
     },
+    inactive_skill_actions: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Inactive Skill Actions",
+      description:
+        "Skill-granted registry actions currently hidden at run time because their required connection is missing, mapped to the vendor display name (e.g. 'Jira').",
+    },
     max_tools: {
       anyOf: [
         {

@@ -65,3 +65,4 @@ class EffectivePresetTools:
     requires_internet_access: bool
     blocked_tools: tuple[PresetToolSource, ...]
     internet_sources: tuple[PresetToolSource, ...]
+    inactive_skill_actions: Mapping[str, str] = field(default_factory=dict)
