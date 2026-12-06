@@ -46,7 +46,8 @@ class CaseTagRead(TypedDict):
 class CaseFieldRead(TypedDict):
     """Case field with value."""
 
-    id: str  # Field name (e.g., 'id', 'created_at', 'custom_field')
+    id: str  # Alias of name, kept for backwards compatibility
+    name: str  # Field name (e.g., 'id', 'created_at', 'custom_field')
     display_name: str
     type: str
     description: str | None

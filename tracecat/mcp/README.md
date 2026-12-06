@@ -431,7 +431,7 @@ There is no tool to remove a response action; use the Response actions page.
 
 ## Case field tools
 
-- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `id`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
+- `list_case_fields(workspace_id, limit=20, cursor=None)` returns field objects with `name`, `id` (alias of `name`), `display_name`, `type`, `description`, `nullable`, `default`, `reserved`, `options`, and optional `kind`
 - `create_case_field(workspace_id, name, type, kind=None, options=None)` where `kind` is create-only; valid values are `LONG_TEXT` with `type=TEXT` and `URL` with `type=JSONB`
 - `update_case_field(workspace_id, field_id, name=None, type=None, options=None)`
 

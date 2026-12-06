@@ -3693,7 +3693,14 @@ export type CaseFieldKind = "LONG_TEXT" | "URL"
  * Read model for a case field.
  */
 export type CaseFieldRead = {
+  /**
+   * Alias of `name`, kept for backwards compatibility.
+   */
   id: string
+  /**
+   * Field name: the case column name used to create, update, and reference the field.
+   */
+  name: string
   display_name: string
   type: CaseFieldReadType
   description: string
@@ -3710,7 +3717,14 @@ export type CaseFieldRead = {
  * Minimal read model for a case field.
  */
 export type CaseFieldReadMinimal = {
+  /**
+   * Alias of `name`, kept for backwards compatibility.
+   */
   id: string
+  /**
+   * Field name: the case column name used to create, update, and reference the field.
+   */
+  name: string
   display_name: string
   type: CaseFieldReadType
   description: string

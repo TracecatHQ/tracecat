@@ -4776,6 +4776,7 @@ async def test_get_case(monkeypatch):
         return [
             CaseFieldRead(
                 id="my_field",
+                name="my_field",
                 display_name="my_field",
                 type=CaseFieldReadType.TEXT,
                 description="",
@@ -12928,6 +12929,7 @@ async def test_case_type_tools_call_service(monkeypatch):
             "eligible_fields": [
                 {
                     "id": "sender_domain",
+                    "name": "sender_domain",
                     "display_name": "Sender domain",
                     "type": "TEXT",
                     "description": "",

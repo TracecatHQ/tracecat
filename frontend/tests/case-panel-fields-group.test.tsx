@@ -30,6 +30,7 @@ function makeField(
 ): CaseFieldRead {
   return {
     // The API defaults a field's display name to its identifier.
+    name: overrides.id,
     display_name: overrides.id,
     description: "",
     nullable: true,

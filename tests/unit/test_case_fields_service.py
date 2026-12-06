@@ -176,6 +176,7 @@ class TestCaseFieldsService:
         field = CaseFieldReadMinimal.from_column(column, field_schema=field_schema)
 
         assert field.id == field_id
+        assert field.name == field_id
         assert field.display_name == expected_display_name
 
     async def test_create_field(self, case_fields_service: CaseFieldsService) -> None:

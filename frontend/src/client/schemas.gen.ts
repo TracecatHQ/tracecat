@@ -12777,6 +12777,13 @@ export const $CaseFieldRead = {
     id: {
       type: "string",
       title: "Id",
+      description: "Alias of `name`, kept for backwards compatibility.",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+      description:
+        "Field name: the case column name used to create, update, and reference the field.",
     },
     display_name: {
       type: "string",
@@ -12844,6 +12851,7 @@ export const $CaseFieldRead = {
   type: "object",
   required: [
     "id",
+    "name",
     "display_name",
     "type",
     "description",
@@ -12861,6 +12869,13 @@ export const $CaseFieldReadMinimal = {
     id: {
       type: "string",
       title: "Id",
+      description: "Alias of `name`, kept for backwards compatibility.",
+    },
+    name: {
+      type: "string",
+      title: "Name",
+      description:
+        "Field name: the case column name used to create, update, and reference the field.",
     },
     display_name: {
       type: "string",
@@ -12925,6 +12940,7 @@ export const $CaseFieldReadMinimal = {
   type: "object",
   required: [
     "id",
+    "name",
     "display_name",
     "type",
     "description",

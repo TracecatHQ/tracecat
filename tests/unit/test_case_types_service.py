@@ -666,6 +666,7 @@ async def test_default_type_lists_more_fields_than_a_type_may_hold(
         return [
             CaseFieldReadMinimal(
                 id=name,
+                name=name,
                 display_name=name,
                 type=CaseFieldReadType.TEXT,
                 description="",
