@@ -230,6 +230,19 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 details = {"code": ResponseActionErrorCode.REF_TAKEN.value}
             else:
                 row = await self._row_for_source_id(workspace_service, source_id)
+                if row is None:
+                    # Not synced before: the import adopts the same target's row
+                    row = await self._row_for_target(
+                        workspace_service,
+                        workflow_id=(
+                            None
+                            if response_action.action is not None
+                            else await _local_workflow_id(
+                                workspace_service, response_action
+                            )
+                        ),
+                        action_name=response_action.action,
+                    )
                 try:
                     if row is None:
                         await service.check_ref_free(ref)
@@ -260,6 +273,12 @@ class ResponseActionAdapter(FlatManifestAdapter):
         """Reconcile response action specs. Runs after workflows are imported."""
         session = workspace_service.session
         refs = _refs_service(workspace_service)
+        # A file from before refs must not take a ref another file asks for
+        file_refs = {
+            spec.ref
+            for spec in workspace_spec.response_actions.values()
+            if spec.ref is not None
+        }
         imported: list[ImportedResource] = []
         for source_id, spec in sorted(workspace_spec.response_actions.items()):
             workflow: Workflow | None = None
@@ -277,16 +296,10 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         f"Response action {self.display_name(spec)!r} references "
                         "a workflow that does not exist in this workspace"
                     )
-            target = (
-                ResponseAction.workflow_id == workflow.id
-                if workflow is not None
-                else ResponseAction.action_name == spec.action
-            )
-            by_target = await session.scalar(
-                select(ResponseAction).where(
-                    ResponseAction.workspace_id == workspace_service.workspace_id,
-                    target,
-                )
+            by_target = await self._row_for_target(
+                workspace_service,
+                workflow_id=workflow.id if workflow is not None else None,
+                action_name=spec.action,
             )
             response_action = await self._row_for_source_id(
                 workspace_service, source_id
@@ -307,7 +320,8 @@ class ResponseActionAdapter(FlatManifestAdapter):
                     # A file from before refs: the workspace names it
                     ref=spec.ref
                     or await refs.new_ref(
-                        spec.workflow_alias or self.display_name(spec) or ""
+                        spec.workflow_alias or self.display_name(spec) or "",
+                        reserved=file_refs,
                     ),
                 )
             if workflow is not None:
@@ -343,6 +357,27 @@ class ResponseActionAdapter(FlatManifestAdapter):
             await session.flush()
             imported.append(self.imported_resource(source_id, response_action.id))
         return imported
+
+    async def _row_for_target(
+        self,
+        workspace_service: SyncMappingService,
+        *,
+        workflow_id: uuid.UUID | None,
+        action_name: str | None,
+    ) -> ResponseAction | None:
+        """Load the response action that runs the workflow or registry action."""
+        if workflow_id is not None:
+            target = ResponseAction.workflow_id == workflow_id
+        elif action_name is not None:
+            target = ResponseAction.action_name == action_name
+        else:
+            return None
+        return await workspace_service.session.scalar(
+            select(ResponseAction).where(
+                ResponseAction.workspace_id == workspace_service.workspace_id,
+                target,
+            )
+        )
 
     async def _row_for_source_id(
         self, workspace_service: SyncMappingService, source_id: str

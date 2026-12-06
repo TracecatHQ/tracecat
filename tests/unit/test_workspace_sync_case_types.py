@@ -288,6 +288,28 @@ async def test_missing_references_block_the_pull(
     )
     (diagnostic,) = await adapter.reference_diagnostics(sync, by_ref, paths=paths)
     assert "missing_ref" not in diagnostic.message
+
+    # A ref the same commit renames away is missing after the pull
+    existing = ResponseAction(
+        workspace_id=svc_role.workspace_id,
+        kind="action",
+        action_name="core.transform.reshape",
+        ref="old_ref",
+    )
+    session.add(existing)
+    await session.flush()
+    renaming = WorkspaceSpec(
+        case_types={
+            CASE_TYPE_SOURCE_ID: CaseTypeResourceSpec.model_validate(_file("old_ref"))
+        },
+        response_actions={
+            str(existing.id): ResponseActionResourceSpec(
+                id=str(existing.id), ref="new_ref", action="core.transform.reshape"
+            )
+        },
+    )
+    (diagnostic,) = await adapter.reference_diagnostics(sync, renaming, paths=paths)
+    assert "old_ref" in diagnostic.message
     with pytest.raises(TracecatValidationError):
         await adapter.import_specs(sync, spec)
 

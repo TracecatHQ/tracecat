@@ -378,5 +378,51 @@ async def test_pull_renames_a_ref_only_while_the_response_action_is_unused(
     clash.response_actions[other_id] = ResponseActionResourceSpec(
         id=other_id, ref="reshape_case", title="Other", action="core.http_request"
     )
-    (diagnostic,) = await adapter.ref_diagnostics(sync, clash, paths=paths)
-    assert diagnostic.details["code"] == ResponseActionErrorCode.REF_TAKEN.value
+    diagnostics = await adapter.ref_diagnostics(sync, clash, paths=paths)
+    assert diagnostics
+    assert {diagnostic.details["code"] for diagnostic in diagnostics} == {
+        ResponseActionErrorCode.REF_TAKEN.value
+    }
+
+
+async def test_first_pull_adopts_a_response_action_and_keeps_requested_refs_free(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    existing = ResponseAction(
+        workspace_id=svc_role.workspace_id,
+        kind="action",
+        action_name=ACTION_NAME,
+        ref="reshape",
+    )
+    session.add(existing)
+    await session.flush()
+    # Sorted first, so the file without a ref is imported first
+    legacy_id, adopted_id, named_id = sorted(str(uuid.uuid4()) for _ in range(3))
+    spec = WorkspaceSpec(
+        response_actions={
+            # Same target and ref as the workspace's row, under another id
+            adopted_id: ResponseActionResourceSpec(
+                id=adopted_id, ref="reshape", action=ACTION_NAME
+            ),
+            # Its derived ref is the one the next file asks for
+            legacy_id: ResponseActionResourceSpec(
+                id=legacy_id, title="HTTP request", action="core.http_request"
+            ),
+            named_id: ResponseActionResourceSpec(
+                id=named_id, ref="http_request", action="core.grpc.request"
+            ),
+        }
+    )
+
+    assert await adapter.ref_diagnostics(sync, spec, paths={}) == []
+    await adapter.import_specs(sync, spec)
+
+    rows = await _response_actions(session, svc_role)
+    assert {row.action_name: row.ref for row in rows} == {
+        ACTION_NAME: "reshape",
+        "core.http_request": "http_request_2",
+        "core.grpc.request": "http_request",
+    }
+    assert existing.id in {row.id for row in rows}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from typing import Any
 
 import sqlalchemy as sa
@@ -273,9 +274,14 @@ class ResponseActionsService(BaseWorkspaceService):
         )
         return set(refs)
 
-    async def new_ref(self, source: str) -> str:
-        """Build a ref from ``source`` that no response action in the workspace has."""
-        return derive_ref(source, taken=await self._taken_refs())
+    async def new_ref(self, source: str, *, reserved: Collection[str] = ()) -> str:
+        """Build a ref from ``source`` that no response action in the workspace has.
+
+        Args:
+            source: Text the ref is built from.
+            reserved: Refs to leave free, as well as the ones in use.
+        """
+        return derive_ref(source, taken={*await self._taken_refs(), *reserved})
 
     async def change_ref(self, response_action: ResponseAction, ref: str) -> None:
         """Rename a response action's ref without committing.

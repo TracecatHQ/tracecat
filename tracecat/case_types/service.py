@@ -442,9 +442,14 @@ class CaseTypesService(BaseWorkspaceService):
             raise TracecatValidationError(
                 "; ".join(problem.message for problem in problems)
             )
-        return definition.with_response_actions(
+        stored = definition.with_response_actions(
             await self._response_action_ids(definition)
         )
+        # A ref renamed since the check above would be saved as a dangling name
+        if unresolved := stored.response_actions() - stored.response_action_ids():
+            names = ", ".join(repr(str(name)) for name in sorted(unresolved, key=str))
+            raise TracecatValidationError(f"Response action {names} does not exist")
+        return stored
 
     async def _to_read(self, pinned: PinnedCaseType) -> CaseTypeRead:
         allowed = set(pinned.definition.fields)

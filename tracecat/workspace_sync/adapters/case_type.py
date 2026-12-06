@@ -129,6 +129,16 @@ class CaseTypeAdapter(FlatManifestAdapter):
         incoming_refs = {
             response_action.ref for response_action in spec.response_actions.values()
         }
+        # Rows the commit renames: their workspace ref is gone after the pull
+        renamed: set[uuid.UUID] = set()
+        for action_source_id, response_action in spec.response_actions.items():
+            if response_action.ref is None:
+                continue
+            local_id = await _local_response_action_id(
+                workspace_service, uuid.UUID(action_source_id)
+            )
+            if local_id is not None:
+                renamed.add(local_id)
         local_fields = {
             field.id
             for field in await CaseFieldsService(
@@ -161,7 +171,10 @@ class CaseTypeAdapter(FlatManifestAdapter):
             for action in sorted(definition.response_actions(), key=str):
                 if str(action) in spec.response_actions or action in incoming_refs:
                     continue
-                if await _local_response_action_id(workspace_service, action):
+                local_id = await _local_response_action_id(workspace_service, action)
+                if local_id is not None and not (
+                    isinstance(action, str) and local_id in renamed
+                ):
                     continue
                 missing.append(f"response action {str(action)!r}")
             if not missing:
