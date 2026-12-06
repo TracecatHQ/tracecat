@@ -155,6 +155,29 @@ class ResponseActionAdapter(FlatManifestAdapter):
             resources.append(self.projected_resource(source_id, response_action.id))
         return ResourceProjection(specs=specs, resources=resources)
 
+    async def with_revert_actions(
+        self, workspace_service: SyncMappingService, local_ids: set[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        """Return the selected response actions plus the ones that revert them.
+
+        Follows chains, so a revert action's own revert action is included.
+        """
+        selected = set(local_ids)
+        frontier = selected
+        while frontier:
+            revert_ids = await workspace_service.session.scalars(
+                select(ResponseAction.revert_action_id).where(
+                    ResponseAction.workspace_id == workspace_service.workspace_id,
+                    ResponseAction.id.in_(frontier),
+                    ResponseAction.revert_action_id.is_not(None),
+                )
+            )
+            frontier = {
+                revert_id for revert_id in revert_ids.all() if revert_id is not None
+            } - selected
+            selected |= frontier
+        return selected
+
     async def referenced_workflow_ids(
         self, workspace_service: SyncMappingService, local_ids: set[uuid.UUID]
     ) -> set[uuid.UUID]:

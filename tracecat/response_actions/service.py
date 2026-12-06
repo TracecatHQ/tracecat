@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from tracecat.authz.controls import require_scope
+from tracecat.authz.controls import has_scope, require_scope
 from tracecat.case_types.references import CaseTypeErrorCode, response_action_case_types
 from tracecat.db.models import CaseTask, ResponseAction, Workflow
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
@@ -607,12 +607,18 @@ class ResponseActionsService(BaseWorkspaceService):
             )
         ).all()
         if reverted_refs:
+            detail: dict[str, str | list[str]] = {
+                "code": ResponseActionErrorCode.REVERTS_ANOTHER.value
+            }
+            # Listing response actions needs case:read, so their refs do too
+            if not has_scope(self.role.scopes or frozenset(), "case:read"):
+                raise TracecatConflictError(
+                    "Response action is the revert action of another",
+                    detail=detail,
+                )
             raise TracecatConflictError(
                 "Response action is the revert action of: " + ", ".join(reverted_refs),
-                detail={
-                    "code": ResponseActionErrorCode.REVERTS_ANOTHER.value,
-                    "referenced_by": list(reverted_refs),
-                },
+                detail={**detail, "referenced_by": list(reverted_refs)},
             )
         await self.session.delete(response_action)
         await self.session.commit()

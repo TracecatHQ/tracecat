@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
+from tracecat.case_types.references import ensure_workflows_not_referenced
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
 from tracecat.cases.service import CasesService, CaseTasksService
@@ -614,6 +615,16 @@ async def test_revert_action_is_set_listed_filtered_and_cleared(
         "code": ResponseActionErrorCode.REVERTS_ANOTHER.value,
         "referenced_by": ["isolate_host"],
     }
+    # Refs are left out for a caller who may not list response actions
+    without_case_read = ResponseActionsService(
+        session=session,
+        role=svc_role.model_copy(update={"scopes": frozenset({"workflow:update"})}),
+    )
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await without_case_read.delete_response_action(unisolate.id)
+    assert exc_info.value.detail == {
+        "code": ResponseActionErrorCode.REVERTS_ANOTHER.value
+    }
 
     # An edit that leaves it out keeps it; null removes it; an ID also names it
     await service.update_response_action(
@@ -628,6 +639,54 @@ async def test_revert_action_is_set_listed_filtered_and_cleared(
         isolate.id, ResponseActionUpdate(revert_action=unisolate.id)
     )
     assert isolate.revert_action_id == unisolate.id
+
+
+async def test_workflow_of_a_revert_action_cannot_be_deleted_alone(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    workspace_id = svc_role.workspace_id
+    assert workspace_id is not None
+    unisolate_workflow = await _workflow(session, svc_role, "Unisolate host")
+    isolate_workflow = await _workflow(session, svc_role, "Isolate host")
+    await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(unisolate_workflow.id), ref="unisolate_host"
+        )
+    )
+    await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(isolate_workflow.id),
+            ref="isolate_host",
+            revert_action="unisolate_host",
+        )
+    )
+
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await ensure_workflows_not_referenced(
+            session, workspace_id, [unisolate_workflow.id], show_names=True
+        )
+    assert exc_info.value.detail == {
+        "code": ResponseActionErrorCode.REVERTS_ANOTHER.value,
+        "referenced_by": ["isolate_host"],
+    }
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await ensure_workflows_not_referenced(
+            session, workspace_id, [unisolate_workflow.id], show_names=False
+        )
+    assert exc_info.value.detail == {
+        "code": ResponseActionErrorCode.REVERTS_ANOTHER.value
+    }
+
+    # Deleting both, or only the one that is reverted, loses no revert action
+    await ensure_workflows_not_referenced(
+        session,
+        workspace_id,
+        [unisolate_workflow.id, isolate_workflow.id],
+        show_names=True,
+    )
+    await ensure_workflows_not_referenced(
+        session, workspace_id, [isolate_workflow.id], show_names=True
+    )
 
 
 async def test_revert_action_must_be_another_response_action_in_the_workspace(

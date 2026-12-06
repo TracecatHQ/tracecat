@@ -230,6 +230,9 @@ export function ResponseActionDetailsDialog({
                   {revertOptions.map((option) => (
                     <SelectItem key={option.id} value={option.ref}>
                       {option.title}
+                      <span className="ml-2 text-muted-foreground">
+                        {option.ref}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
