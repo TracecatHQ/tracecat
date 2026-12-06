@@ -117,10 +117,12 @@ async def _ensure_workflows_not_revert_actions(
     workflow_ids: Sequence[uuid.UUID],
     *,
     show_names: bool,
+    deleted_with: Sequence[uuid.UUID],
 ) -> None:
     """Refuse to delete workflows whose response action reverts another.
 
-    Response actions deleted along with these workflows do not count.
+    Response actions deleted along with these workflows, or with the
+    ``deleted_with`` ones, do not count.
 
     Raises:
         TracecatConflictError: With the refs of the response actions that
@@ -137,7 +139,7 @@ async def _ensure_workflows_not_revert_actions(
                 revert_action.workflow_id.in_(workflow_ids),
                 sa.or_(
                     ResponseAction.workflow_id.is_(None),
-                    ResponseAction.workflow_id.not_in(workflow_ids),
+                    ResponseAction.workflow_id.not_in([*workflow_ids, *deleted_with]),
                 ),
             )
             .order_by(ResponseAction.ref)
@@ -165,6 +167,7 @@ async def ensure_workflows_not_referenced(
     workflow_ids: Sequence[uuid.UUID],
     *,
     show_names: bool,
+    deleted_with: Sequence[uuid.UUID] = (),
 ) -> None:
     """Refuse to delete workflows whose response action is still needed.
 
@@ -174,6 +177,8 @@ async def ensure_workflows_not_referenced(
     Args:
         show_names: Whether the caller may read cases. The case type names are
             left out of the error otherwise.
+        deleted_with: Workflows the caller deletes after these. A response
+            action of theirs may keep one of these as its revert action.
 
     Raises:
         TracecatConflictError: With the case type names, or the refs of the
@@ -193,7 +198,11 @@ async def ensure_workflows_not_referenced(
         names.update(await response_action_case_types(session, workspace_id, action_id))
     if not names:
         await _ensure_workflows_not_revert_actions(
-            session, workspace_id, workflow_ids, show_names=show_names
+            session,
+            workspace_id,
+            workflow_ids,
+            show_names=show_names,
+            deleted_with=deleted_with,
         )
         return
     detail: dict[str, str | list[str]] = {"code": CaseTypeErrorCode.REFERENCED.value}

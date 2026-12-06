@@ -568,9 +568,9 @@ class WorkflowFolderService(BaseWorkspaceService):
         )
         management = WorkflowsManagementService(self.session, role=self.role)
         for workflow_id in workflow_ids:
-            # Checked together above: one of these may revert another
+            # One of these may revert another
             await management.delete_workflow(
-                WorkflowUUID.new(workflow_id), check_references=False
+                WorkflowUUID.new(workflow_id), deleted_with=workflow_ids
             )
 
     async def get_folder_tree(self, root_path: str = "/") -> Sequence[WorkflowFolder]:
