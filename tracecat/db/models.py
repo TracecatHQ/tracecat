@@ -4590,6 +4590,11 @@ class ResponseActionRevert(WorkspaceModel):
     wf_exec_id: Mapped[str] = mapped_column(
         String, nullable=False, doc="The run that is reverted."
     )
+    run_id: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        doc="Its Temporal run ID. A reset gives the run a new one.",
+    )
     revert_wf_exec_id: Mapped[str | None] = mapped_column(
         String,
         nullable=True,

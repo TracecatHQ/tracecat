@@ -16,7 +16,7 @@ from tracecat.response_actions.enums import (
     ResponseActionErrorCode,
     ResponseActionKind,
 )
-from tracecat.response_actions.revert import build_revert_inputs
+from tracecat.response_actions.revert import build_revert_inputs, reads_run_result
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.workflow.executions.correlation import CASE_TASK_CORRELATION_KIND
 from tracecat.workflow.executions.enums import TemporalSearchAttr
@@ -63,6 +63,7 @@ async def _replaceable_revert(
     service: ResponseActionsService,
     executions: WorkflowExecutionsService,
     wf_exec_id: str,
+    run_id: str,
 ) -> ResponseActionRevert | None:
     """An earlier revert of the run that a new one may replace.
 
@@ -73,6 +74,9 @@ async def _replaceable_revert(
     revert = await service.get_revert(wf_exec_id)
     if revert is None:
         return None
+    if revert.run_id != run_id:
+        # The run was reset since: the earlier revert is not of this run
+        return revert
     if not await revert_run_failed(
         executions, revert.revert_wf_exec_id, revert.updated_at
     ):
@@ -107,7 +111,9 @@ async def start_revert_run(
     revert_action = await service.get_response_action(response_action.revert_action_id)
     try:
         execution = await executions.require_execution(wf_exec_id)
-        inputs, result = await executions.get_run_inputs_and_result(wf_exec_id)
+        inputs, result = await executions.get_run_inputs_and_result(
+            wf_exec_id, with_result=reads_run_result(response_action.revert_args)
+        )
     except WorkflowExecutionNotFoundError as e:
         raise TracecatNotFoundError("Run not found") from e
     except ValueError as e:
@@ -139,7 +145,10 @@ async def start_revert_run(
     target = await service.build_run_target(revert_action)
     revert = await service.claim_revert(
         wf_exec_id,
-        replace=await _replaceable_revert(service, executions, wf_exec_id),
+        execution.run_id,
+        replace=await _replaceable_revert(
+            service, executions, wf_exec_id, execution.run_id
+        ),
     )
     try:
         response = executions.create_workflow_execution_nowait(

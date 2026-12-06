@@ -1039,14 +1039,18 @@ class WorkflowExecutionsService:
         return events
 
     async def get_run_inputs_and_result(
-        self, wf_exec_id: WorkflowExecutionID
+        self, wf_exec_id: WorkflowExecutionID, *, with_result: bool = True
     ) -> tuple[Any, Any]:
         """The trigger inputs a completed run started with and what it returned.
 
+        Args:
+            wf_exec_id: The run to read.
+            with_result: Whether to read what it returned, or leave it ``None``.
+
         Raises:
             WorkflowExecutionNotFoundError: If the run is not in this workspace.
-            ValueError: If the run has not completed, or its history can no
-                longer be read.
+            ValueError: If the run has not completed, or its history or stored
+                result can no longer be read.
         """
         execution = await self.require_execution(wf_exec_id)
         if execution.status is not WorkflowExecutionStatus.COMPLETED:
@@ -1064,6 +1068,8 @@ class WorkflowExecutionsService:
                 )
             break
         result: Any = None
+        if not with_result:
+            return inputs, result
         async for event in handle.fetch_history_events(
             event_filter_type=WorkflowHistoryEventFilterType.CLOSE_EVENT
         ):
@@ -1074,7 +1080,10 @@ class WorkflowExecutionsService:
                 continue
             # Load a result kept in object storage, not its reference
             if (stored := await get_stored_result(event)) is not None:
-                result = await retrieve_stored_object(stored)
+                try:
+                    result = await retrieve_stored_object(stored)
+                except FileNotFoundError as e:
+                    raise ValueError("The run's result can no longer be read.") from e
             else:
                 result = await get_result(event)
         return inputs, result

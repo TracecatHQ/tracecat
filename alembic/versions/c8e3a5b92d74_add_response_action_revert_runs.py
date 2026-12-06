@@ -52,6 +52,7 @@ def upgrade() -> None:
         sa.Column("workspace_id", sa.UUID(), nullable=False),
         sa.Column("id", sa.UUID(), nullable=False),
         sa.Column("wf_exec_id", sa.String(), nullable=False),
+        sa.Column("run_id", sa.String(), nullable=False),
         sa.Column("revert_wf_exec_id", sa.String(), nullable=True),
         sa.ForeignKeyConstraint(
             ["workspace_id"],

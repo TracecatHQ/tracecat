@@ -28,9 +28,9 @@ class RunRevertState:
 
     has_revert_action: bool = False
     """Whether its response action has a revert action."""
-    """Whether a revert of it was started, even if that run is not known yet."""
-    reverted_by: str | None = None
     revert_started_at: datetime.datetime | None = None
+    """When a revert of it was started, even if that run is not known yet."""
+    reverted_by: str | None = None
     """The run that reverts it."""
     reverts: str | None = None
     """The run it reverts."""

@@ -139,6 +139,7 @@ async def test_revert_args_are_saved_validated_and_cleared(
 class _Execution:
     status: WorkflowExecutionStatus = WorkflowExecutionStatus.COMPLETED
     correlation_id: str | None = None
+    run_id: str = "run-1"
 
     @property
     def typed_search_attributes(self) -> dict[Any, str | None]:
@@ -152,6 +153,7 @@ class _Executions:
     runs: dict[str, _Execution] = field(default_factory=dict)
     inputs: Any = None
     result: Any = None
+    result_expired: bool = False
     started: list[dict[str, Any]] = field(default_factory=list)
 
     async def get_execution(self, wf_exec_id: str) -> _Execution | None:
@@ -162,9 +164,15 @@ class _Executions:
             raise WorkflowExecutionNotFoundError(wf_exec_id)
         return run
 
-    async def get_run_inputs_and_result(self, wf_exec_id: str) -> tuple[Any, Any]:
+    async def get_run_inputs_and_result(
+        self, wf_exec_id: str, *, with_result: bool = True
+    ) -> tuple[Any, Any]:
         if self.runs[wf_exec_id].status is not WorkflowExecutionStatus.COMPLETED:
             raise ValueError("Only a completed run has inputs and a result to read.")
+        if not with_result:
+            return self.inputs, None
+        if self.result_expired:
+            raise ValueError("The run's result can no longer be read.")
         return self.inputs, self.result
 
     def create_workflow_execution_nowait(self, **kwargs: Any) -> dict[str, Any]:
@@ -197,7 +205,9 @@ async def test_revert_runs_the_revert_action_once(
         inputs={"db_instance_id": "db-1", "case_id": "c", "task_id": "t"},
         result={"final_snapshot_id": "snap-1"},
     )
-    assert (await service.revert_states([wf_exec_id]))[wf_exec_id].has_revert_action
+    assert (await service.revert_states({wf_exec_id: "run-1"}))[
+        wf_exec_id
+    ].has_revert_action
 
     revert_exec_id = await _revert(service, executions, wf_exec_id)
 
@@ -211,7 +221,7 @@ async def test_revert_runs_the_revert_action_once(
         "task_id": "t",
     }
     assert started["correlation_id"] == executions.runs[wf_exec_id].correlation_id
-    states = await service.revert_states([wf_exec_id, revert_exec_id])
+    states = await service.revert_states({wf_exec_id: "run-1", revert_exec_id: "run-1"})
     assert states[wf_exec_id].reverted_by == revert_exec_id
     assert states[revert_exec_id].reverts == wf_exec_id
     assert not states[revert_exec_id].has_revert_action
@@ -229,8 +239,17 @@ async def test_revert_runs_the_revert_action_once(
     # A revert that failed can be retried
     executions.runs[revert_exec_id].status = WorkflowExecutionStatus.FAILED
     retry_exec_id = await _revert(service, executions, wf_exec_id)
-    states = await service.revert_states([wf_exec_id])
+    states = await service.revert_states({wf_exec_id: "run-1"})
     assert states[wf_exec_id].reverted_by == retry_exec_id
+
+    # A reset gives the run a new run ID, which the earlier revert does not cover
+    executions.runs[retry_exec_id].status = WorkflowExecutionStatus.COMPLETED
+    executions.runs[wf_exec_id].run_id = "run-2"
+    states = await service.revert_states({wf_exec_id: "run-2"})
+    assert states[wf_exec_id].reverted_by is None
+    reset_revert_exec_id = await _revert(service, executions, wf_exec_id)
+    states = await service.revert_states({wf_exec_id: "run-2"})
+    assert states[wf_exec_id].reverted_by == reset_revert_exec_id
 
 
 async def test_revert_rejects_runs_it_cannot_revert(
@@ -266,5 +285,20 @@ async def test_revert_rejects_runs_it_cannot_revert(
     with pytest.raises(TracecatValidationError, match="RUN.result.final_snapshot_id"):
         await _revert(service, executions, wf_exec_id)
 
+    # Its result is gone from object storage
+    executions.result_expired = True
+    with pytest.raises(TracecatValidationError, match="no longer be read"):
+        await _revert(service, executions, wf_exec_id)
+
     assert executions.started == []
     assert await service.get_revert(wf_exec_id) is None
+
+    # Revert args that read only the inputs do not need the result
+    await service.update_response_action(
+        delete.id,
+        ResponseActionUpdate(
+            revert_args={"db_instance_id": "${{ RUN.inputs.db_instance_id }}"}
+        ),
+    )
+    await _revert(service, executions, wf_exec_id)
+    assert executions.started[0]["payload"] == {"db_instance_id": "db-1"}

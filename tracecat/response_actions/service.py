@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from typing import Any
 
 import sqlalchemy as sa
@@ -672,12 +672,17 @@ class ResponseActionsService(BaseWorkspaceService):
         return response_action
 
     async def claim_revert(
-        self, wf_exec_id: str, *, replace: ResponseActionRevert | None = None
+        self,
+        wf_exec_id: str,
+        run_id: str,
+        *,
+        replace: ResponseActionRevert | None = None,
     ) -> ResponseActionRevert:
         """Reserve the revert of a run, so that only one revert of it starts.
 
         Args:
             wf_exec_id: The run to revert.
+            run_id: Its Temporal run ID.
             replace: An earlier revert of the run that did not succeed.
 
         Raises:
@@ -687,7 +692,7 @@ class ResponseActionsService(BaseWorkspaceService):
             await self.session.delete(replace)
             await self.session.flush()
         revert = ResponseActionRevert(
-            workspace_id=self.workspace_id, wf_exec_id=wf_exec_id
+            workspace_id=self.workspace_id, wf_exec_id=wf_exec_id, run_id=run_id
         )
         self.session.add(revert)
         try:
@@ -710,19 +715,20 @@ class ResponseActionsService(BaseWorkspaceService):
         )
 
     async def revert_states(
-        self, wf_exec_ids: Collection[str]
+        self, run_ids: Mapping[str, str]
     ) -> dict[str, RunRevertState]:
         """What the given runs revert, are reverted by, and whether they can be.
 
         A run can be reverted when its response action has a revert action and
         it has no revert yet. The caller still checks that it completed.
         """
-        states = {wf_exec_id: RunRevertState() for wf_exec_id in wf_exec_ids}
+        states = {wf_exec_id: RunRevertState() for wf_exec_id in run_ids}
         if not states:
             return states
         reverts = await self.session.execute(
             select(
                 ResponseActionRevert.wf_exec_id,
+                ResponseActionRevert.run_id,
                 ResponseActionRevert.revert_wf_exec_id,
                 ResponseActionRevert.updated_at,
             ).where(
@@ -733,8 +739,9 @@ class ResponseActionsService(BaseWorkspaceService):
                 ),
             )
         )
-        for reverted, revert, started_at in reverts.tuples().all():
-            if reverted in states:
+        for reverted, run_id, revert, started_at in reverts.tuples().all():
+            # A reset run is a new run that the earlier revert does not cover
+            if run_ids.get(reverted) == run_id:
                 states[reverted].revert_started_at = started_at
                 states[reverted].reverted_by = revert
             if revert in states:

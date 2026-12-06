@@ -574,7 +574,7 @@ async def search_workflow_executions(
     ]
     if role.workspace_id is not None:
         revert_states = await ResponseActionsService(session, role=role).revert_states(
-            [item.id for item in items]
+            {item.id: item.run_id for item in items}
         )
         for item in items:
             state = revert_states[item.id]

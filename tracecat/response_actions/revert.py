@@ -82,6 +82,17 @@ def _visit_revert_args(revert_args: Mapping[str, Any]) -> _Contexts:
     return visitor
 
 
+def reads_run_result(revert_args: Mapping[str, Any] | None) -> bool:
+    """Whether revert args read the result of the run they revert."""
+    if not revert_args:
+        return False
+    prefix = "." + RUN_RESULT_KEY
+    return any(
+        path == prefix or path.startswith((prefix + ".", prefix + "["))
+        for path in _visit_revert_args(revert_args).run_paths
+    )
+
+
 def build_revert_inputs(
     revert_args: Mapping[str, Any] | None, *, inputs: Any, result: Any
 ) -> Any:
