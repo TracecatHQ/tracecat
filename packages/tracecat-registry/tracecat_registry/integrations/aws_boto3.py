@@ -489,13 +489,30 @@ async def _read_streaming_values(obj: Any) -> Any:
     return obj
 
 
-def drop_none_params(params: dict[str, Any] | None) -> dict[str, Any]:
-    """Drop top-level `None` parameters.
+def drop_none_params(
+    client: Any, method_name: str, params: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Drop top-level `None` parameters that botocore would reject.
 
-    Botocore rejects `None` for every parameter, so an unset optional
-    template input must be omitted rather than forwarded.
+    Botocore rejects `None` for every parameter type except documents, where
+    it is a JSON null. An unset optional template input must therefore be
+    omitted rather than forwarded, while document nulls are kept.
     """
-    return {k: v for k, v in (params or {}).items() if v is not None}
+    params = params or {}
+    members: dict[str, Any] = {}
+    if operation_name := client.meta.method_to_api_mapping.get(method_name):
+        operation_model = client.meta.service_model.operation_model(operation_name)
+        if input_shape := operation_model.input_shape:
+            members = input_shape.members
+    return {
+        k: v
+        for k, v in params.items()
+        if v is not None
+        or (
+            (shape := members.get(k)) is not None
+            and getattr(shape, "is_document_type", False)
+        )
+    }
 
 
 @registry.register(
@@ -532,7 +549,6 @@ async def call_api(
     external_id: ExternalId = None,
     duration_seconds: DurationSeconds = None,
 ) -> dict[str, Any]:
-    params = drop_none_params(params)
     session = await get_session(
         region_name=region_name,
         role_arn=role_arn,
@@ -541,7 +557,9 @@ async def call_api(
         duration_seconds=duration_seconds,
     )
     async with session.client(service_name, endpoint_url=endpoint_url) as client:  # type: ignore
-        response = await getattr(client, method_name)(**params)
+        response = await getattr(client, method_name)(
+            **drop_none_params(client, method_name, params)
+        )
         return await _read_streaming_values(response)
 
 
@@ -579,7 +597,6 @@ async def call_paginated_api(
     external_id: ExternalId = None,
     duration_seconds: DurationSeconds = None,
 ) -> list[dict[str, Any]]:
-    params = drop_none_params(params)
     session = await get_session(
         region_name=region_name,
         role_arn=role_arn,
@@ -589,7 +606,7 @@ async def call_paginated_api(
     )
     async with session.client(service_name, endpoint_url=endpoint_url) as client:  # type: ignore
         paginator = client.get_paginator(paginator_name)
-        pages = paginator.paginate(**params)
+        pages = paginator.paginate(**drop_none_params(client, paginator_name, params))
 
         results = []
         async for page in pages:

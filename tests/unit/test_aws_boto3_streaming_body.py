@@ -100,9 +100,36 @@ def test_drop_none_params_omits_unset_optional_inputs() -> None:
             params, operation_model, endpoint_url="https://example.com"
         )
 
-    pruned = aws_boto3.drop_none_params(params)
+    pruned = aws_boto3.drop_none_params(client, "stop_instances", params)
     assert pruned == {"InstanceIds": ["i-00000000000000000"], "DryRun": False}
     client._convert_to_request_dict(  # pyright: ignore[reportAttributeAccessIssue]
         pruned, operation_model, endpoint_url="https://example.com"
     )
-    assert aws_boto3.drop_none_params(None) == {}
+    assert aws_boto3.drop_none_params(client, "stop_instances", None) == {}
+
+
+def test_drop_none_params_keeps_document_nulls() -> None:
+    """A `None` document parameter is a JSON null that botocore accepts."""
+    import botocore.session
+
+    client = botocore.session.get_session().create_client(
+        "mwaa",
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    params = {
+        "Name": "example",
+        "Path": "/dags",
+        "Method": "POST",
+        "Body": None,
+        "QueryParameters": None,
+    }
+
+    assert aws_boto3.drop_none_params(client, "invoke_rest_api", params) == {
+        "Name": "example",
+        "Path": "/dags",
+        "Method": "POST",
+        "Body": None,
+        "QueryParameters": None,
+    }

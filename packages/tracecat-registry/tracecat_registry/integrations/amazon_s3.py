@@ -123,7 +123,7 @@ async def call_method(
     )
     async with session.client("s3", endpoint_url=endpoint_url) as s3_client:  # type: ignore
         return await getattr(s3_client, method_name)(
-            **aws_boto3.drop_none_params(params)
+            **aws_boto3.drop_none_params(s3_client, method_name, params)
         )
 
 
