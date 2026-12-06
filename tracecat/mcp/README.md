@@ -521,7 +521,7 @@ OAuth integrations and variables in the `default` environment.
 
 - `get_content_pack_status(workspace_id)`: every status, which built-in agents are ready, which connections fill their empty required slots, the default-model check and what is installed. Needs `agent:read`.
 - `list_connections(workspace_id, limit=20, cursor=None)`: connections with status, missing secret keys and settings, and the skills each unlocks. Never returns credential values. Needs `agent:read`.
-- `install_content_pack(workspace_id)`: creates the built-in skills, agents and tables that don't exist yet on single-tenant (OSS) deployments; idempotent, never overwrites or deletes. Built-in agents inherit the workspace/organization default model at run time. Needs `agent:create`, `agent:update`, and `table:create`.
+- `install_content_pack(workspace_id)`: installs or upgrades the built-in skills, agents and tables as Tracecat-managed resources on single-tenant (OSS) deployments; upgrades pack-owned rows when a newer SemVer pack ships while preserving customer-added skill bindings, blocks atomically with zero writes on name collisions, and refuses managed-rollout workspaces. Built-in agents inherit the workspace/organization default model at run time. Needs `agent:create`, `agent:update`, and `table:create`.
 
 ## Integration and agent tools
 

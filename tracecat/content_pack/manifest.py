@@ -15,6 +15,7 @@ from tracecat.content_pack.types import (
     Connection,
     ContentPackManifest,
     ContentPackSkill,
+    parse_pack_version,
 )
 
 PACK_DIR = Path(__file__).parent
@@ -75,6 +76,10 @@ def validate_manifest(
         ContentPackManifestError: When the manifest is inconsistent.
     """
     problems: list[str] = []
+    try:
+        parse_pack_version(manifest.version)
+    except ValueError as exc:
+        problems.append(str(exc))
     categories: set[str] = set()
     for category in manifest.categories:
         if category.id in categories:

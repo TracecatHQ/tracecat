@@ -81,6 +81,7 @@ from tracecat.agent.skill.validation import (
     get_mcp_grant_support_error,
 )
 from tracecat.authz.controls import require_scope
+from tracecat.content_pack.types import BUILTIN_SLUG_PREFIX
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentPreset,
@@ -105,7 +106,11 @@ from tracecat.exceptions import TracecatNotFoundError, TracecatValidationError
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.integrations.service import IntegrationService
 from tracecat.logger import logger
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    bypass_active,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     BaseCursorPaginator,
     CursorPaginatedResponse,
@@ -1844,7 +1849,19 @@ class SkillService(SkillBindingService):
         and silently suffixing would diverge from the commit. Interactive
         creation uses ``_allocate_skill_slug`` instead.
         """
-
+        if (
+            not config.TRACECAT__EE_MULTI_TENANT
+            and not bypass_active()
+            and slug.startswith(BUILTIN_SLUG_PREFIX)
+        ):
+            raise TracecatValidationError(
+                f"Skill slug '{slug}' uses the reserved '{BUILTIN_SLUG_PREFIX}' "
+                "prefix for built-in resources",
+                detail={
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_SLUG_PREFIX,
+                },
+            )
         if await self._skill_slug_exists(slug):
             raise TracecatValidationError(
                 f"Skill slug '{slug}' is already in use for this workspace",
@@ -1910,6 +1927,19 @@ class SkillService(SkillBindingService):
         before_commit: SkillBeforeCreateCommit | None = None,
     ) -> Skill:
         """Create a skill and draft, then atomically run optional preparation."""
+        if (
+            not config.TRACECAT__EE_MULTI_TENANT
+            and not bypass_active()
+            and name.startswith(BUILTIN_SLUG_PREFIX)
+        ):
+            raise TracecatValidationError(
+                f"Skill name '{name}' uses the reserved '{BUILTIN_SLUG_PREFIX}' "
+                "prefix for built-in resources",
+                detail={
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_SLUG_PREFIX,
+                },
+            )
 
         for _ in range(SKILL_SLUG_INSERT_ATTEMPTS):
             # Every create path comes through here. A failed attempt rolls

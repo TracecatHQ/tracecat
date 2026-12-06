@@ -12286,11 +12286,14 @@ async def list_connections(
 
 @mcp.tool()
 async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
-    """Install the built-in SOC content pack's skills, agents and tables.
+    """Install or upgrade the built-in SOC content pack as Tracecat-managed resources.
 
-    Creates only resources whose reserved name doesn't exist yet, so running it
-    again changes nothing. It never overwrites or deletes anything. Built-in
-    agents inherit the workspace/organization default model at run time.
+    Single-tenant (OSS) deployments only; refuses workspaces owned by managed
+    rollouts. Installs built-in skills, agents and tables atomically as managed
+    resources, upgrades pack-owned rows when a newer SemVer pack ships (while
+    preserving customer-added skill bindings), and blocks with zero writes on
+    name collisions with non-pack resources. Built-in agents inherit the
+    workspace/organization default model at run time.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -12300,7 +12303,11 @@ async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except (ContentPackDisabledError, TracecatValidationError) as e:
+    except (
+        ContentPackDisabledError,
+        TracecatConflictError,
+        TracecatValidationError,
+    ) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
         logger.error("Failed to install content pack", error=str(e))

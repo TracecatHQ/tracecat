@@ -1,0 +1,965 @@
+"""Database-backed tests for managed content-pack delivery, upgrades, and isolation.
+
+Covers every required scenario for FTUX v1 Item 1:
+- SemVer upgrade really updates published skill & preset rows and preserves
+  customer-added skill bindings, without downgrading during rolling deploys.
+- Managed rollout apply AND unassign leave content-pack ManagedResource and
+  ManagedPresetSkillBinding rows completely untouched.
+- Spec 13a mutual exclusion enforced in both directions (content-pack install
+  refuses ManagedTarget / managed_rollout workspaces; assign_target refuses
+  workspaces with content_pack rows; multi-tenant disables GET/runtime reconcile).
+- Decision 10a fresh vs existing workspace eligibility & blocked-version markers.
+- Atomic collision blocking with zero DB writes and clean retry after rename.
+- Runtime gate (resolve_agent_preset_config) reconciles stale pack versions.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+from tracecat_ee.admin.managed_resources.schemas import (
+    ManagedRolloutApplyRequest,
+    ManagedRolloutPreviewRequest,
+    ManagedTargetCreate,
+)
+from tracecat_ee.admin.managed_resources.service import AdminManagedResourcesService
+
+from tests.support.fake_vcs import FakeVcsServer
+from tests.support.managed_resources import (
+    GIT_URL,
+    REPO_URL,
+    no_registry_lock,
+    seed_workspace,
+)
+from tracecat import config
+from tracecat.agent.preset.schemas import AgentPresetSkillBindingBase, AgentPresetUpdate
+from tracecat.agent.preset.service import (
+    AgentPresetService,
+    PresetDefaultModelUnavailableError,
+)
+from tracecat.agent.skill.dependencies import SkillToolDependencyService
+from tracecat.agent.skill.schemas import SkillCreate
+from tracecat.agent.skill.service import SkillService
+from tracecat.auth.types import PlatformRole, Role
+from tracecat.content_pack import manifest as pack_manifest_module
+from tracecat.content_pack import service as pack_service_module
+from tracecat.content_pack.manifest import load_manifest, read_skill_markdown
+from tracecat.content_pack.service import ContentPackDisabledError, ContentPackService
+from tracecat.content_pack.types import ContentPackManifest, ContentPackSkill
+from tracecat.db.engine import get_async_engine
+from tracecat.db.locks import derive_lock_key_from_parts, hold_pg_advisory_xact_lock
+from tracecat.db.models import (
+    AgentPreset,
+    AgentPresetSkill,
+    ManagedPresetSkillBinding,
+    ManagedResource,
+    ManagedTarget,
+    Organization,
+    PlatformSetting,
+    Skill,
+    SkillBlob,
+    SkillVersion,
+    SkillVersionFile,
+    Table,
+    User,
+    Workspace,
+    WorkspaceSyncResourceMapping,
+)
+from tracecat.exceptions import TracecatConflictError
+from tracecat.managed_resources.enums import (
+    ManagedResourcePackage,
+    ManagedRolloutStatus,
+)
+from tracecat.managed_resources.guard import (
+    ManagedResourceLockedError,
+    managed_write_bypass,
+)
+from tracecat.managed_resources.rollout import ManagedRolloutEngine
+from tracecat.managed_resources.source_setting import (
+    MANAGED_RESOURCES_SOURCE_KEY,
+    ManagedSourceSetting,
+)
+from tracecat.tables.enums import SqlType
+from tracecat.tables.schemas import TableColumnCreate, TableCreate, TableUpdate
+from tracecat.tables.service import TablesService
+from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
+from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
+from tracecat.workspace_sync.schemas import WorkspaceSyncExportRequest
+
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("db", "blob_store")]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def workflow_bucket() -> Iterator[None]:
+    """Disable MinIO-dependent workflow bucket setup for these tests."""
+    yield
+
+
+@pytest.fixture(autouse=True)
+def single_tenant_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run delivery tests in single-tenant OSS mode without requiring registry index sync."""
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+
+    async def _no_missing_tools(self: Any, _tool_ids: Any) -> list[str]:
+        return []
+
+    monkeypatch.setattr(
+        SkillToolDependencyService, "missing_registry_tools", _no_missing_tools
+    )
+
+
+def _oss_role(workspace: Workspace, scopes: set[str] | None = None) -> Role:
+    return Role(
+        type="user",
+        user_id=uuid.uuid4(),
+        service_id="tracecat-api",
+        organization_id=workspace.organization_id,
+        workspace_id=workspace.id,
+        scopes=frozenset(
+            scopes
+            if scopes is not None
+            else {
+                "agent:read",
+                "agent:create",
+                "agent:update",
+                "table:read",
+                "table:create",
+                "table:update",
+            }
+        ),
+    )
+
+
+async def _new_workspace(
+    session: AsyncSession,
+    org: Organization,
+    *,
+    name: str,
+    eligible: bool = True,
+) -> Workspace:
+    ws = Workspace(
+        name=name,
+        organization_id=org.id,
+        content_pack_auto_install_eligible=eligible,
+    )
+    session.add(ws)
+    await session.commit()
+    return ws
+
+
+async def test_fresh_vs_existing_workspace_auto_install_rules(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Decision 10a: only untouched fresh workspaces auto-install once."""
+    audited: list[dict[str, Any]] = []
+
+    async def _capture_audit(_session: AsyncSession, **kwargs: Any) -> None:
+        audited.append(kwargs)
+
+    monkeypatch.setattr(pack_service_module, "audit_managed_event", _capture_audit)
+    # 1. Pre-existing workspace (eligible=False, even when completely empty) never auto-installs.
+    existing_ws = await _new_workspace(
+        session, svc_organization, name="preexisting-empty", eligible=False
+    )
+    existing_svc = ContentPackService(session, role=_oss_role(existing_ws))
+    assert await existing_svc.ensure_auto_installed_or_reconciled() is False
+    status = await existing_svc.get_status()
+    assert status.install.installed is False
+    assert status.install.can_auto_install is False
+
+    # 2. Fresh workspace with a custom resource never auto-installs and flips eligible=False.
+    dirty_ws = await _new_workspace(
+        session, svc_organization, name="fresh-with-custom-table", eligible=True
+    )
+    dirty_role = _oss_role(dirty_ws)
+    await TablesService(session, role=dirty_role).create_table(
+        TableCreate(
+            name="custom_alerts",
+            columns=[TableColumnCreate(name="title", type=SqlType.TEXT)],
+        )
+    )
+    dirty_svc = ContentPackService(session, role=dirty_role)
+    assert await dirty_svc.ensure_auto_installed_or_reconciled() is False
+    await session.refresh(dirty_ws)
+    assert dirty_ws.content_pack_auto_install_eligible is False
+    assert (await dirty_svc.get_status()).install.installed is False
+
+    # 3. Untouched fresh workspace auto-installs once as managed content_pack rows.
+    fresh_ws = await _new_workspace(
+        session, svc_organization, name="fresh-untouched", eligible=True
+    )
+    fresh_svc = ContentPackService(session, role=_oss_role(fresh_ws))
+    assert await fresh_svc.ensure_auto_installed_or_reconciled() is True
+    await session.refresh(fresh_ws)
+    assert fresh_ws.content_pack_auto_install_eligible is False
+    assert fresh_ws.content_pack_blocked_version is None
+
+    # Second GET is a no-op.
+    assert await fresh_svc.ensure_auto_installed_or_reconciled() is False
+
+    status = await fresh_svc.get_status()
+    manifest = load_manifest()
+    assert status.install.installed is True
+    assert status.install.installed_version == manifest.version
+    assert status.install.available_version == manifest.version
+    assert status.install.collisions == []
+
+    rows = (
+        await session.scalars(
+            select(ManagedResource).where(ManagedResource.workspace_id == fresh_ws.id)
+        )
+    ).all()
+    expected_count = len(manifest.skills) + len(manifest.agents) + len(manifest.tables)
+    assert len(rows) == expected_count
+    assert all(row.package == ManagedResourcePackage.CONTENT_PACK.value for row in rows)
+    assert all(row.source_id.startswith("content_pack:") for row in rows)
+    assert all(bool(row.source_path) for row in rows)
+    assert all(row.deployed_tag == manifest.version for row in rows)
+
+    # Managed write guard locks installed pack rows for normal customer edits.
+    okta_preset = await session.scalar(
+        select(AgentPreset).where(
+            AgentPreset.workspace_id == fresh_ws.id,
+            AgentPreset.slug == "tc-identity-agent",
+        )
+    )
+    assert okta_preset is not None
+    with pytest.raises(ManagedResourceLockedError):
+        await AgentPresetService(session, role=_oss_role(fresh_ws)).update_preset(
+            okta_preset,
+            AgentPresetUpdate(name="Mutated by user"),
+        )
+
+    # System-actor audit event delivered to organization sink.
+    assert len(audited) == 1
+    assert audited[0]["actor"] is None
+    assert audited[0]["resource_type"] == "content_pack"
+    assert audited[0]["action"] == "apply"
+    assert audited[0]["target_workspace_id"] == fresh_ws.id
+    assert audited[0]["target_organization_id"] == fresh_ws.organization_id
+
+
+async def test_upgrade_updates_skill_row_preserves_customer_bindings_and_never_downgrades(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upgrading SemVer updates SKILL.md on the published row (not a no-op!) and preserves customer skills."""
+    ws = await _new_workspace(
+        session, svc_organization, name="upgrade-target", eligible=True
+    )
+    role = _oss_role(ws)
+    svc = ContentPackService(session, role=role)
+    await svc.install()
+
+    # Record v0.1.0 skill version for tc-identity-okta.
+    okta_skill = await session.scalar(
+        select(Skill).where(
+            Skill.workspace_id == ws.id, Skill.slug == "tc-identity-okta"
+        )
+    )
+    assert okta_skill is not None
+    v1_version_id = okta_skill.current_version_id
+    assert v1_version_id is not None
+
+    # Bind a customer-created custom skill onto the managed built-in preset.
+    skill_svc = SkillService(session, role=role)
+    custom_skill = await skill_svc.create_skill(
+        SkillCreate(name="team-custom-runbook", description="Custom SOC helper")
+    )
+    await skill_svc.publish_skill(custom_skill.id)
+    identity_preset = await session.scalar(
+        select(AgentPreset).where(
+            AgentPreset.workspace_id == ws.id,
+            AgentPreset.slug == "tc-identity-agent",
+        )
+    )
+    assert identity_preset is not None
+    existing_skill_ids = list(
+        await session.scalars(
+            select(AgentPresetSkill.skill_id).where(
+                AgentPresetSkill.workspace_id == ws.id,
+                AgentPresetSkill.preset_id == identity_preset.id,
+            )
+        )
+    )
+    await AgentPresetService(session, role=role).update_preset(
+        identity_preset,
+        AgentPresetUpdate(
+            skills=[
+                *(
+                    AgentPresetSkillBindingBase(skill_id=sid)
+                    for sid in existing_skill_ids
+                ),
+                AgentPresetSkillBindingBase(skill_id=custom_skill.id),
+            ]
+        ),
+    )
+
+    # Simulate an image upgrade to 0.2.0 with updated SKILL.md for tc-identity-okta.
+    base_manifest = load_manifest()
+    v2_manifest: ContentPackManifest = base_manifest.model_copy(
+        update={"version": "0.2.0"}
+    )
+    original_md = read_skill_markdown(
+        next(s for s in base_manifest.skills if s.slug == "tc-identity-okta")
+    )
+    updated_md = original_md + "\n\n## v0.2.0 Guidance\nCheck MFA fatigue patterns.\n"
+
+    def _patched_read_skill_markdown(skill: ContentPackSkill) -> str:
+        if skill.slug == "tc-identity-okta":
+            return updated_md
+        return read_skill_markdown(skill)
+
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _self: v2_manifest)
+    )
+    monkeypatch.setattr(
+        pack_manifest_module, "read_skill_markdown", _patched_read_skill_markdown
+    )
+    import tracecat.content_pack.snapshot as snapshot_module
+
+    monkeypatch.setattr(
+        snapshot_module, "read_skill_markdown", _patched_read_skill_markdown
+    )
+
+    upgraded = await svc.ensure_auto_installed_or_reconciled()
+    assert upgraded is True
+
+    # Verify the published skill row actually moved to a new SkillVersion AND
+    # that the new SKILL.md content is stored on the published version blob.
+    await session.refresh(okta_skill)
+    assert okta_skill.current_version_id != v1_version_id
+    new_version = await session.scalar(
+        select(SkillVersion).where(SkillVersion.id == okta_skill.current_version_id)
+    )
+    assert new_version is not None
+    skill_md_blob = await session.scalar(
+        select(SkillBlob)
+        .join(SkillVersionFile, SkillVersionFile.blob_id == SkillBlob.id)
+        .where(
+            SkillVersionFile.skill_version_id == new_version.id,
+            SkillVersionFile.path == "SKILL.md",
+        )
+    )
+    assert skill_md_blob is not None
+    from tracecat.storage import blob as blob_module
+
+    stored_md = (
+        await blob_module.download_file(
+            key=skill_md_blob.key, bucket=skill_md_blob.bucket
+        )
+    ).decode("utf-8")
+    assert "Check MFA fatigue patterns." in stored_md
+
+    # Verify ManagedResource stamps advanced to 0.2.0.
+    tags = set(
+        await session.scalars(
+            select(ManagedResource.deployed_tag).where(
+                ManagedResource.workspace_id == ws.id,
+                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+            )
+        )
+    )
+    assert tags == {"0.2.0"}
+
+    # Verify customer-added custom skill binding survived the upgrade.
+    post_upgrade_skill_ids = set(
+        await session.scalars(
+            select(AgentPresetSkill.skill_id).where(
+                AgentPresetSkill.workspace_id == ws.id,
+                AgentPresetSkill.preset_id == identity_preset.id,
+            )
+        )
+    )
+    assert custom_skill.id in post_upgrade_skill_ids
+
+    # Rolling deploy safety: an older pod running 0.1.0 must NOT downgrade or reconcile.
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _self: base_manifest)
+    )
+    monkeypatch.setattr(
+        pack_manifest_module, "read_skill_markdown", read_skill_markdown
+    )
+    monkeypatch.setattr(snapshot_module, "read_skill_markdown", read_skill_markdown)
+
+    assert await svc.ensure_auto_installed_or_reconciled() is False
+    await svc.install()
+    tags_after_old_pod = set(
+        await session.scalars(
+            select(ManagedResource.deployed_tag).where(
+                ManagedResource.workspace_id == ws.id,
+                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+            )
+        )
+    )
+    assert tags_after_old_pod == {"0.2.0"}
+
+
+async def test_collision_blocks_atomically_with_zero_writes_and_retries_after_rename(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    """A name collision writes zero pack rows, persists blocked_version, and succeeds after rename."""
+    ws = await _new_workspace(
+        session, svc_organization, name="collision-ws", eligible=True
+    )
+    role = _oss_role(ws)
+    # Seed a legacy unmanaged tc_devices table (under bypass to simulate pre-v1 state).
+    with managed_write_bypass():
+        colliding_table = await TablesService(session, role=role).create_table(
+            TableCreate(
+                name="tc_devices",
+                columns=[TableColumnCreate(name="hostname", type=SqlType.TEXT)],
+            )
+        )
+
+    svc = ContentPackService(session, role=role)
+    # Explicit install must fail with 409 conflict and write ZERO pack rows.
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await svc.install()
+    assert exc_info.value.detail is not None
+    assert exc_info.value.detail["code"] == "content_pack_name_collision"
+
+    assert (
+        await session.scalar(
+            select(func.count(ManagedResource.id)).where(
+                ManagedResource.workspace_id == ws.id
+            )
+        )
+        == 0
+    )
+    assert (
+        await session.scalar(
+            select(func.count(Skill.id)).where(Skill.workspace_id == ws.id)
+        )
+        == 0
+    )
+    assert (
+        await session.scalar(
+            select(func.count(AgentPreset.id)).where(AgentPreset.workspace_id == ws.id)
+        )
+        == 0
+    )
+    assert (
+        await session.scalar(
+            select(func.count(Table.id)).where(Table.workspace_id == ws.id)
+        )
+        == 1
+    )
+
+    await session.refresh(ws)
+    assert ws.content_pack_blocked_version == load_manifest().version
+    assert ws.content_pack_auto_install_eligible is False
+
+    status = await svc.get_status()
+    assert status.install.installed is False
+    assert [c.identity for c in status.install.collisions] == ["tc_devices"]
+
+    # Rename the colliding table away from tc_ and retry install -> succeeds cleanly.
+    await TablesService(session, role=role).update_table(
+        colliding_table, TableUpdate(name="legacy_devices")
+    )
+    installed_status = await svc.install()
+    assert installed_status.install.installed is True
+    assert installed_status.install.collisions == []
+    await session.refresh(ws)
+    assert ws.content_pack_blocked_version is None
+
+
+async def test_spec_13a_mutual_exclusion_in_both_directions(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_role: Role,
+) -> None:
+    """Spec 13a: Cloud managed rollouts and content pack never share a workspace."""
+    fake_vcs = FakeVcsServer()
+    source = await seed_workspace(session, svc_role, fake_vcs=fake_vcs)
+    assert svc_role.workspace_id is not None
+    session.add(
+        PlatformSetting(
+            key=MANAGED_RESOURCES_SOURCE_KEY,
+            value=ManagedSourceSetting(
+                workspace_id=svc_role.workspace_id,
+                git_provider=VcsProvider.GITHUB,
+                git_repo_url=REPO_URL,
+            )
+            .model_dump_json()
+            .encode(),
+            value_type="json",
+            is_encrypted=False,
+        )
+    )
+    await session.commit()
+    await source.export_workspace(
+        WorkspaceSyncExportRequest(
+            message="Package v1.0.0",
+            branch="main",
+            package_include=["tables/qa_indicators/**"],
+        )
+    )
+    fake_vcs.create_tag(GIT_URL, tag="v1.0.0", ref="main")
+
+    admin_user = User(
+        id=uuid.uuid4(),
+        email=f"admin-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="test",
+    )
+    session.add(admin_user)
+    await session.commit()
+    admin = AdminManagedResourcesService(
+        session,
+        PlatformRole(type="user", user_id=admin_user.id, service_id="tracecat-api"),
+        transport_factory=fake_vcs.transport_factory,
+    )
+
+    # Direction 1: workspace with ManagedTarget refuses content-pack install.
+    rollout_ws = await _new_workspace(
+        session, svc_organization, name="cloud-managed-ws", eligible=True
+    )
+    await admin.assign_target(
+        ManagedTargetCreate(workspace_id=rollout_ws.id, pinned_tag="v1.0.0")
+    )
+    pack_svc_on_rollout = ContentPackService(session, role=_oss_role(rollout_ws))
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await pack_svc_on_rollout.install()
+    assert exc_info.value.detail is not None
+    assert exc_info.value.detail["code"] == "content_pack_managed_workspace_conflict"
+    assert (await pack_svc_on_rollout.get_status()).install.has_managed_target is True
+
+    # Direction 2: workspace with content_pack rows refuses assign_target.
+    pack_ws = await _new_workspace(
+        session, svc_organization, name="oss-pack-ws", eligible=True
+    )
+    await ContentPackService(session, role=_oss_role(pack_ws)).install()
+    with pytest.raises(TracecatConflictError, match="built-in content pack"):
+        await admin.assign_target(
+            ManagedTargetCreate(workspace_id=pack_ws.id, pinned_tag="v1.0.0")
+        )
+
+
+async def test_rollout_apply_and_unassign_leave_content_pack_rows_untouched(
+    session: AsyncSession,
+    svc_organization: Organization,
+    svc_role: Role,
+) -> None:
+    """Defense in depth: ManagedRolloutEngine apply + unassign ignore content_pack rows."""
+    fake_vcs = FakeVcsServer()
+    source = await seed_workspace(session, svc_role, fake_vcs=fake_vcs)
+    assert svc_role.workspace_id is not None
+    session.add(
+        PlatformSetting(
+            key=MANAGED_RESOURCES_SOURCE_KEY,
+            value=ManagedSourceSetting(
+                workspace_id=svc_role.workspace_id,
+                git_provider=VcsProvider.GITHUB,
+                git_repo_url=REPO_URL,
+            )
+            .model_dump_json()
+            .encode(),
+            value_type="json",
+            is_encrypted=False,
+        )
+    )
+    await session.commit()
+    # Bind a published rollout skill to qa-triage-parent so the rollout exercises
+    # _record_package_skills and _clear_target's ManagedPresetSkillBinding delete.
+    source_skill_svc = SkillService(session, role=svc_role)
+    rollout_skill = await source_skill_svc.create_skill(
+        SkillCreate(name="rollout-helper-skill", description="Rollout test skill")
+    )
+    await source_skill_svc.publish_skill(rollout_skill.id)
+    source_preset = await session.scalar(
+        select(AgentPreset).where(
+            AgentPreset.workspace_id == svc_role.workspace_id,
+            AgentPreset.slug == "qa-triage-parent",
+        )
+    )
+    assert source_preset is not None
+    await AgentPresetService(session, role=svc_role).update_preset(
+        source_preset,
+        AgentPresetUpdate(
+            skills=[AgentPresetSkillBindingBase(skill_id=rollout_skill.id)]
+        ),
+    )
+
+    await source.export_workspace(
+        WorkspaceSyncExportRequest(
+            message="Package v1.0.0",
+            branch="main",
+            package_include=[
+                "skills/rollout-helper-skill/**",
+                "agent_presets/qa-triage-parent/**",
+                "tables/qa_indicators/**",
+            ],
+        )
+    )
+    fake_vcs.create_tag(GIT_URL, tag="v1.0.0", ref="main")
+
+    # Install content pack into a workspace, then bypass assign_target guard by
+    # inserting ManagedTarget directly to verify rollout engine isolation itself.
+    ws = await _new_workspace(
+        session, svc_organization, name="dual-isolation-ws", eligible=True
+    )
+    await ContentPackService(session, role=_oss_role(ws)).install()
+
+    pack_rows_before = set(
+        await session.scalars(
+            select(ManagedResource.id).where(
+                ManagedResource.workspace_id == ws.id,
+                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+            )
+        )
+    )
+    pack_bindings_before = set(
+        (
+            await session.execute(
+                select(
+                    ManagedPresetSkillBinding.preset_id,
+                    ManagedPresetSkillBinding.skill_id,
+                ).where(ManagedPresetSkillBinding.workspace_id == ws.id)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert pack_rows_before
+    assert pack_bindings_before
+
+    target = ManagedTarget(workspace_id=ws.id, pinned_tag="v1.0.0")
+    session.add(target)
+    await session.commit()
+
+    admin_user = User(
+        id=uuid.uuid4(),
+        email=f"rollout-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password="test",
+    )
+    session.add(admin_user)
+    await session.commit()
+    engine = ManagedRolloutEngine(session, transport_factory=fake_vcs.transport_factory)
+
+    class _InlineRunner:
+        async def start(self, rollout_id: uuid.UUID, phase: Any) -> None:
+            if phase == "preview":
+                await engine.preview(rollout_id)
+            else:
+                await engine.apply(rollout_id)
+
+    admin = AdminManagedResourcesService(
+        session,
+        PlatformRole(type="user", user_id=admin_user.id, service_id="tracecat-api"),
+        transport_factory=fake_vcs.transport_factory,
+        runner=_InlineRunner(),
+    )
+
+    # 1. Apply rollout v1.0.0.
+    with no_registry_lock():
+        previews = await admin.preview_rollouts(
+            ManagedRolloutPreviewRequest(target_ids=[target.id], tag="v1.0.0")
+        )
+        applied = await admin.apply_rollouts(
+            ManagedRolloutApplyRequest(rollout_ids=[p.id for p in previews])
+        )
+    assert [r.status for r in applied] == [ManagedRolloutStatus.APPLIED]
+
+    pack_rows_after_apply = set(
+        await session.scalars(
+            select(ManagedResource.id).where(
+                ManagedResource.workspace_id == ws.id,
+                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+            )
+        )
+    )
+    assert pack_rows_after_apply == pack_rows_before
+
+    # Verify rollout recorded its own preset skill binding alongside content-pack's.
+    all_bindings_after_apply = set(
+        (
+            await session.execute(
+                select(
+                    ManagedPresetSkillBinding.preset_id,
+                    ManagedPresetSkillBinding.skill_id,
+                ).where(ManagedPresetSkillBinding.workspace_id == ws.id)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert pack_bindings_before.issubset(all_bindings_after_apply)
+    assert len(all_bindings_after_apply) > len(pack_bindings_before)
+
+    # 2. Unassign rollout target (preview + apply).
+    with no_registry_lock():
+        unassign_preview = await admin.unassign_target(target.id)
+        unassign_applied = await admin.apply_rollouts(
+            ManagedRolloutApplyRequest(rollout_ids=[unassign_preview.id])
+        )
+    assert [r.status for r in unassign_applied] == [ManagedRolloutStatus.APPLIED]
+
+    # All managed_rollout rows are gone, while ALL content_pack rows & bindings survive!
+    rollout_rows_remaining = (
+        await session.scalars(
+            select(ManagedResource.id).where(
+                ManagedResource.workspace_id == ws.id,
+                ManagedResource.package == ManagedResourcePackage.MANAGED_ROLLOUT.value,
+            )
+        )
+    ).all()
+    assert rollout_rows_remaining == []
+
+    pack_rows_after_unassign = set(
+        await session.scalars(
+            select(ManagedResource.id).where(
+                ManagedResource.workspace_id == ws.id,
+                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+            )
+        )
+    )
+    pack_bindings_after_unassign = set(
+        (
+            await session.execute(
+                select(
+                    ManagedPresetSkillBinding.preset_id,
+                    ManagedPresetSkillBinding.skill_id,
+                ).where(ManagedPresetSkillBinding.workspace_id == ws.id)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert pack_rows_after_unassign == pack_rows_before
+    assert pack_bindings_after_unassign == pack_bindings_before
+
+
+async def test_retired_pack_item_converges_in_one_reconcile_without_deleting_resource(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dropping a skill in v0.2.0 converges in one reconcile and unlocks (never deletes) it."""
+    ws = await _new_workspace(
+        session, svc_organization, name="retire-item-ws", eligible=True
+    )
+    role = _oss_role(ws)
+    svc = ContentPackService(session, role=role)
+    await svc.install()
+
+    base_manifest = load_manifest()
+    retired_slug = "tc-edr-sentinel-one"
+    v2_manifest = base_manifest.model_copy(
+        update={
+            "version": "0.2.0",
+            "skills": [s for s in base_manifest.skills if s.slug != retired_slug],
+        }
+    )
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _self: v2_manifest)
+    )
+
+    assert await svc.ensure_auto_installed_or_reconciled() is True
+    # Must converge in ONE reconcile — second call is a no-op (no infinite loop!).
+    assert await svc.ensure_auto_installed_or_reconciled() is False
+
+    status = await svc.get_status()
+    assert status.install.installed is True
+    assert status.install.installed_version == "0.2.0"
+
+    # Retired skill row still exists in workspace, but its managed ownership & mapping are gone.
+    retired_skill = await session.scalar(
+        select(Skill).where(Skill.workspace_id == ws.id, Skill.slug == retired_slug)
+    )
+    assert retired_skill is not None
+    retired_managed = await session.scalar(
+        select(ManagedResource).where(
+            ManagedResource.workspace_id == ws.id,
+            ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+            ManagedResource.resource_type == SyncResourceType.SKILL.value,
+            ManagedResource.local_id == retired_skill.id,
+        )
+    )
+    assert retired_managed is None
+    retired_mapping = await session.scalar(
+        select(WorkspaceSyncResourceMapping).where(
+            WorkspaceSyncResourceMapping.workspace_id == ws.id,
+            WorkspaceSyncResourceMapping.provider == CONTENT_PACK_MAPPING_NAMESPACE,
+            WorkspaceSyncResourceMapping.resource_type == SyncResourceType.SKILL.value,
+            WorkspaceSyncResourceMapping.local_id == retired_skill.id,
+        )
+    )
+    assert retired_mapping is None
+
+
+async def test_concurrent_reconcile_skips_when_advisory_lock_held(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under wait=False, a second reconciler skips immediately while the PG lock is held."""
+    ws = await _new_workspace(
+        session, svc_organization, name="concurrent-lock-ws", eligible=True
+    )
+    role = _oss_role(ws)
+    svc = ContentPackService(session, role=role)
+    await svc.install()
+
+    v2_manifest = load_manifest().model_copy(update={"version": "0.2.0"})
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _self: v2_manifest)
+    )
+
+    lock_key = derive_lock_key_from_parts("content_pack_install", str(ws.id))
+    async with hold_pg_advisory_xact_lock(get_async_engine(), lock_key, wait=True):
+        assert await svc.ensure_auto_installed_or_reconciled() is False
+
+    # Still on 0.1.0 because the second caller skipped cleanly.
+    assert (await svc.get_status()).install.installed_version == load_manifest().version
+
+
+async def test_runtime_gate_reconciles_in_isolated_session_preserving_caller_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runtime reconcile uses its own session so caller row locks and tx state stay intact."""
+    engine = get_async_engine()
+    org_id = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    base_manifest = load_manifest()
+
+    # Seed committed org + workspace + v0.1.0 pack on a real connection so a second
+    # isolated session sees them, and clean up thoroughly in finally.
+    async with AsyncSession(engine, expire_on_commit=False) as setup_session:
+        org = Organization(
+            id=org_id,
+            name="Runtime Reconcile Org",
+            slug=f"rt-reconcile-{org_id.hex[:8]}",
+            is_active=True,
+        )
+        ws = Workspace(
+            id=ws_id,
+            organization_id=org_id,
+            name="runtime-reconcile-ws",
+            content_pack_auto_install_eligible=True,
+        )
+        setup_session.add_all([org, ws])
+        await setup_session.commit()
+        role = _oss_role(ws)
+        await ContentPackService(setup_session, role=role).install()
+
+    try:
+        updated_agents = [
+            agent.model_copy(
+                update={"instructions": agent.instructions + "\nRuntime v0.2.0 rule."}
+            )
+            if agent.slug == "tc-identity-agent"
+            else agent
+            for agent in base_manifest.agents
+        ]
+        v2_manifest = base_manifest.model_copy(
+            update={"version": "0.2.0", "agents": updated_agents}
+        )
+        monkeypatch.setattr(
+            ContentPackService, "manifest", property(lambda _self: v2_manifest)
+        )
+
+        # Simulate run_turn: caller holds SELECT ... FOR UPDATE on a row AND has
+        # uncommitted state in its transaction when resolve_agent_preset_config runs.
+        async with AsyncSession(engine, expire_on_commit=False) as caller_session:
+            locked_org = await caller_session.scalar(
+                select(Organization).where(Organization.id == org_id).with_for_update()
+            )
+            assert locked_org is not None
+            locked_org.name = "Uncommitted Caller Name"
+            await caller_session.flush()
+
+            with pytest.raises(PresetDefaultModelUnavailableError):
+                await AgentPresetService(
+                    caller_session, role=role
+                ).resolve_agent_preset_config(slug="tc-identity-agent")
+
+            # 1. Caller's FOR UPDATE row lock MUST still be held (another connection
+            #    trying FOR UPDATE NOWAIT must fail with LockNotAvailable).
+            async with AsyncSession(engine, expire_on_commit=False) as probe_session:
+                with pytest.raises(DBAPIError):
+                    await probe_session.execute(
+                        text(
+                            "SELECT id FROM organization WHERE id = :org_id FOR UPDATE NOWAIT"
+                        ),
+                        {"org_id": org_id},
+                    )
+                await probe_session.rollback()
+
+            # 2. Caller's uncommitted write is still pending on caller_session.
+            assert locked_org.name == "Uncommitted Caller Name"
+
+            # 3. Meanwhile, the isolated reconcile upgraded the pack to v0.2.0.
+            async with AsyncSession(engine, expire_on_commit=False) as check_session:
+                preset = await check_session.scalar(
+                    select(AgentPreset).where(
+                        AgentPreset.workspace_id == ws_id,
+                        AgentPreset.slug == "tc-identity-agent",
+                    )
+                )
+                assert preset is not None
+                assert "Runtime v0.2.0 rule." in (preset.instructions or "")
+
+            # 4. A failing runtime reconcile (non-Tracecat RuntimeError) must NOT
+            #    roll back caller_session and MUST persist content_pack_blocked_version.
+            v3_manifest = v2_manifest.model_copy(update={"version": "0.3.0"})
+            monkeypatch.setattr(
+                ContentPackService, "manifest", property(lambda _self: v3_manifest)
+            )
+
+            async def _boom(*_args: Any, **_kwargs: Any) -> bool:
+                raise RuntimeError("Unexpected runtime reconcile crash")
+
+            monkeypatch.setattr(ContentPackService, "_apply_under_lock", _boom)
+            assert (
+                await ContentPackService(caller_session, role=role).ensure_reconciled()
+                is False
+            )
+            # Caller's row lock and uncommitted change are still untouched!
+            assert locked_org.name == "Uncommitted Caller Name"
+            async with AsyncSession(engine, expire_on_commit=False) as probe_session:
+                with pytest.raises(DBAPIError):
+                    await probe_session.execute(
+                        text(
+                            "SELECT id FROM organization WHERE id = :org_id FOR UPDATE NOWAIT"
+                        ),
+                        {"org_id": org_id},
+                    )
+                await probe_session.rollback()
+                refreshed_ws = await probe_session.scalar(
+                    select(Workspace).where(Workspace.id == ws_id)
+                )
+                assert refreshed_ws is not None
+                assert refreshed_ws.content_pack_blocked_version == "0.3.0"
+
+            await caller_session.rollback()
+
+        # 5. Multi-tenant skips runtime reconcile and refuses explicit install.
+        monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+        async with AsyncSession(engine, expire_on_commit=False) as mt_session:
+            assert (
+                await ContentPackService(mt_session, role=role).ensure_reconciled()
+                is False
+            )
+            with pytest.raises(ContentPackDisabledError):
+                await ContentPackService(mt_session, role=role).install()
+    finally:
+        monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+        async with AsyncSession(engine, expire_on_commit=False) as cleanup_session:
+            await cleanup_session.execute(
+                delete(Workspace).where(Workspace.id == ws_id)
+            )
+            await cleanup_session.execute(
+                delete(Organization).where(Organization.id == org_id)
+            )
+            await cleanup_session.commit()

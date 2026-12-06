@@ -48,9 +48,9 @@ class PresetToolPolicyService(BaseWorkspaceService):
                 mid for item in inputs for mid in item.mcp_integrations
             ],
         )
-        skill_names = {version.name for version in metadata.versions.values()}
+        skill_ids = {version.skill_id for version in metadata.versions.values()}
         inactive_vendors = await inactive_builtin_skill_connections(
-            self.session, self.role, skill_names=skill_names
+            self.session, self.role, skill_ids=skill_ids
         )
         policies = {
             item.key: resolve_tool_policy(
@@ -77,15 +77,15 @@ class PresetToolPolicyService(BaseWorkspaceService):
         include_inactive_builtin_vendors: bool = True,
     ) -> EffectivePresetTools:
         """Resolve one preset's policy from already loaded metadata."""
-        inactive_vendors: dict[str, str] = {}
+        inactive_vendors: dict[uuid.UUID, str] = {}
         if include_inactive_builtin_vendors:
-            skill_names = {
-                metadata.versions[vid].name
+            skill_ids = {
+                metadata.versions[vid].skill_id
                 for vid in inputs.skill_version_ids
                 if vid in metadata.versions
             }
             inactive_vendors = await inactive_builtin_skill_connections(
-                self.session, self.role, skill_names=skill_names
+                self.session, self.role, skill_ids=skill_ids
             )
         policy = resolve_tool_policy(
             inputs,
@@ -134,7 +134,7 @@ def resolve_tool_policy(
     versions: Mapping[uuid.UUID, SkillVersion],
     integrations: Mapping[uuid.UUID, MCPIntegration],
     *,
-    inactive_skill_vendors: Mapping[str, str] | None = None,
+    inactive_skill_vendors: Mapping[uuid.UUID, str] | None = None,
 ) -> EffectivePresetTools:
     """Combine declarations, then derive policy once regardless of origin."""
     registry_sources = [PresetToolSource(tool_id=tool) for tool in inputs.actions]
@@ -187,8 +187,8 @@ def resolve_tool_policy(
             if is_skill:
                 skill_actions[source.tool_id] = None
             vendor = (
-                inactive_vendors.get(source.skill_name)
-                if source.skill_name is not None
+                inactive_vendors.get(source.skill_id)
+                if source.skill_id is not None
                 else None
             )
             if vendor is not None:

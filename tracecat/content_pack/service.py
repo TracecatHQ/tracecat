@@ -1,44 +1,66 @@
-"""Compute the content pack's status and install it."""
+"""Compute the content pack's status and deliver it as managed resources."""
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
+from typing import Literal
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError, ProgrammingError
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat import config
 from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.default_model import resolve_org_default_model
-from tracecat.agent.preset.schemas import (
-    AgentPresetCreate,
-    AgentPresetSkillBindingBase,
-)
-from tracecat.agent.preset.service import AgentPresetService
+from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.service import AgentManagementService
-from tracecat.agent.skill.schemas import SkillUpload, SkillUploadFile
-from tracecat.agent.skill.service import SkillService
 from tracecat.authz.controls import has_scope
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
-from tracecat.content_pack.manifest import load_manifest, read_skill_markdown
+from tracecat.content_pack.manifest import load_manifest
 from tracecat.content_pack.schemas import (
     ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
+    ResourceCollisionRead,
 )
-from tracecat.content_pack.types import ContentPackManifest, ModelUnavailableReason
-from tracecat.db.engine import get_async_engine
-from tracecat.db.locks import derive_lock_key_from_parts, hold_pg_advisory_xact_lock
+from tracecat.content_pack.snapshot import (
+    build_content_pack_snapshot,
+    content_pack_identity_from_source_id,
+    content_pack_source_id,
+    content_pack_writer_role,
+)
+from tracecat.content_pack.types import (
+    ContentPackManifest,
+    ModelUnavailableReason,
+    SemVer,
+    is_newer_version,
+    parse_pack_version,
+)
+from tracecat.db.engine import (
+    get_async_engine,
+    get_async_session_tenant_context_manager,
+)
+from tracecat.db.exceptions import AdvisoryLockLostError
+from tracecat.db.locks import (
+    derive_lock_key_from_parts,
+    hold_lock_holder_on_commit,
+    hold_pg_advisory_xact_lock,
+)
 from tracecat.db.models import (
     AgentPreset,
     AgentPresetSkill,
+    ManagedPresetSkillBinding,
+    ManagedResource,
+    ManagedTarget,
     Skill,
     SkillVersion,
     Table,
+    Workflow,
+    Workspace,
+    WorkspaceSyncResourceMapping,
 )
 from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import (
@@ -47,10 +69,34 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.managed_resources.audit import audit_managed_event
+from tracecat.managed_resources.enums import ManagedResourcePackage
+from tracecat.managed_resources.guard import (
+    hold_ownership_lock,
+    managed_write_bypass,
+    try_hold_ownership_lock,
+)
+from tracecat.managed_resources.identities import workspace_identities
+from tracecat.managed_resources.presets import preserve_customer_skill_bindings
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.service import BaseWorkspaceService
-from tracecat.tables.schemas import TableColumnCreate, TableCreate
-from tracecat.tables.service import TablesService
+from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
+from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
+from tracecat.workspace_sync.schemas import WorkspaceRemoteSnapshot
+from tracecat.workspace_sync.service import WorkspaceSyncService
+
+_PACK_RESOURCE_TYPES: tuple[SyncResourceType, ...] = (
+    SyncResourceType.SKILL,
+    SyncResourceType.AGENT_PRESET,
+    SyncResourceType.TABLE,
+)
+
+type _ApplyTrigger = Literal[
+    "auto_install",
+    "explicit_install",
+    "upgrade_get",
+    "upgrade_runtime",
+]
 
 
 class ContentPackDisabledError(TracecatAuthorizationError):
@@ -129,59 +175,75 @@ class ContentPackService(BaseWorkspaceService):
         )
 
     async def install_status(self) -> InstallStatusRead:
+        """Report installed managed content-pack rows, version, and any collisions."""
         manifest = self.manifest
-        skill_ids = await self._existing_skill_ids([s.slug for s in manifest.skills])
-        agent_ids = await self._existing_preset_ids([a.slug for a in manifest.agents])
-        table_ids = await self._existing_table_ids([t.name for t in manifest.tables])
+        managed_rows = await self._content_pack_managed_rows()
+        live_identities = await workspace_identities(
+            self.session,
+            self.workspace_id,
+            resource_types=_PACK_RESOURCE_TYPES,
+        )
+        live_ids_by_type: dict[str, set[uuid.UUID]] = {}
+        for (resource_type, _identity), local_id in live_identities.items():
+            live_ids_by_type.setdefault(resource_type, set()).add(local_id)
+
+        manifest_skills = {skill.slug for skill in manifest.skills}
+        manifest_agents = {agent.slug for agent in manifest.agents}
+        manifest_tables = {table.name for table in manifest.tables}
+
+        skill_ids: dict[str, uuid.UUID] = {}
+        agent_ids: dict[str, uuid.UUID] = {}
+        table_ids: dict[str, uuid.UUID] = {}
+        for row in managed_rows:
+            identity = content_pack_identity_from_source_id(row.source_id)
+            if identity is None:
+                continue
+            if row.local_id not in live_ids_by_type.get(row.resource_type, ()):
+                continue
+            if (
+                row.resource_type == SyncResourceType.SKILL.value
+                and identity in manifest_skills
+            ):
+                skill_ids[identity] = row.local_id
+            elif (
+                row.resource_type == SyncResourceType.AGENT_PRESET.value
+                and identity in manifest_agents
+            ):
+                agent_ids[identity] = row.local_id
+            elif (
+                row.resource_type == SyncResourceType.TABLE.value
+                and identity in manifest_tables
+            ):
+                table_ids[identity] = row.local_id
+
         installed = (
             len(skill_ids) == len(manifest.skills)
             and len(agent_ids) == len(manifest.agents)
             and len(table_ids) == len(manifest.tables)
         )
+        installed_version = _min_deployed_version(managed_rows)
+        has_managed_target = await self._has_managed_rollout_owner()
+        collisions = _find_collisions(manifest, managed_rows, live_identities)
+        workspace = await self._load_workspace()
+        can_auto_install = (
+            not config.TRACECAT__EE_MULTI_TENANT
+            and not has_managed_target
+            and not managed_rows
+            and workspace is not None
+            and workspace.content_pack_auto_install_eligible
+            and not await self._has_any_workspace_resources()
+        )
         return InstallStatusRead(
             installed=installed,
+            installed_version=installed_version,
+            available_version=manifest.version,
+            can_auto_install=can_auto_install,
+            has_managed_target=has_managed_target,
+            collisions=collisions,
             agent_ids=agent_ids,
             skill_ids=skill_ids,
             table_ids=table_ids,
         )
-
-    async def _existing_skill_rows(
-        self, slugs: Sequence[str]
-    ) -> dict[str, tuple[uuid.UUID, uuid.UUID | None]]:
-        rows = (
-            await self.session.execute(
-                select(Skill.slug, Skill.id, Skill.current_version_id).where(
-                    Skill.workspace_id == self.workspace_id,
-                    Skill.slug.in_(slugs),
-                    Skill.deleted_at.is_(None),
-                )
-            )
-        ).tuples()
-        return {
-            slug: (skill_id, current_version_id)
-            for slug, skill_id, current_version_id in rows
-            if slug is not None
-        }
-
-    async def _existing_skill_ids(self, slugs: Sequence[str]) -> dict[str, uuid.UUID]:
-        rows = await self._existing_skill_rows(slugs)
-        return {
-            slug: skill_id
-            for slug, (skill_id, current_version_id) in rows.items()
-            if current_version_id is not None
-        }
-
-    async def _existing_preset_ids(self, slugs: Sequence[str]) -> dict[str, uuid.UUID]:
-        rows = (
-            await self.session.execute(
-                select(AgentPreset.slug, AgentPreset.id).where(
-                    AgentPreset.workspace_id == self.workspace_id,
-                    AgentPreset.slug.in_(slugs),
-                    AgentPreset.deleted_at.is_(None),
-                )
-            )
-        ).tuples()
-        return dict(rows.all())
 
     async def _existing_agent_skill_names(
         self, agent_ids: Mapping[str, uuid.UUID]
@@ -207,18 +269,7 @@ class ContentPackService(BaseWorkspaceService):
                 bound[agent_slug].add(skill_name)
         return {slug: frozenset(names) for slug, names in bound.items()}
 
-    async def _existing_table_ids(self, names: Sequence[str]) -> dict[str, uuid.UUID]:
-        rows = (
-            await self.session.execute(
-                select(Table.name, Table.id).where(
-                    Table.workspace_id == self.workspace_id,
-                    Table.name.in_(names),
-                )
-            )
-        ).tuples()
-        return dict(rows.all())
-
-    # === Install ===
+    # === Install & Upgrade Reconcile ===
 
     def _can_auto_install(self) -> bool:
         scopes = self.role.scopes
@@ -232,7 +283,7 @@ class ContentPackService(BaseWorkspaceService):
 
     @contextlib.asynccontextmanager
     async def _install_lock(self, *, wait: bool) -> AsyncIterator[bool]:
-        """Serialize content-pack installs per workspace across concurrent requests."""
+        """Serialize content-pack installs per workspace and guard commits."""
         if self.session is None:
             yield True
             return
@@ -240,111 +291,226 @@ class ContentPackService(BaseWorkspaceService):
         async with hold_pg_advisory_xact_lock(
             get_async_engine(), key, wait=wait
         ) as holder:
-            yield holder is not None
+            if holder is None:
+                yield False
+                return
+            with hold_lock_holder_on_commit(self.session, holder, key):
+                yield True
 
-    async def _has_installed_pack_resources(
-        self, manifest: ContentPackManifest
-    ) -> bool:
-        """Return True if this workspace has ever completed or deleted pack resources.
+    async def _load_workspace(self) -> Workspace | None:
+        return await self.session.scalar(
+            select(Workspace)
+            .where(Workspace.id == self.workspace_id)
+            .execution_options(populate_existing=True)
+        )
 
-        Uses ``with_deleted`` so soft-deleted tombstones are visible despite the
-        global soft-delete ORM filter. Deliberately ignores live skills when no
-        soft-deleted skill, agent, or table exists yet so a partial initial
-        install that failed mid-skill-upload recovers on the next GET.
+    async def _content_pack_managed_rows(self) -> list[ManagedResource]:
+        return list(
+            await self.session.scalars(
+                select(ManagedResource)
+                .where(
+                    ManagedResource.workspace_id == self.workspace_id,
+                    ManagedResource.package
+                    == ManagedResourcePackage.CONTENT_PACK.value,
+                )
+                .execution_options(populate_existing=True)
+            )
+        )
+
+    async def _content_pack_deployed_tags(self) -> list[str]:
+        return list(
+            await self.session.scalars(
+                select(ManagedResource.deployed_tag).where(
+                    ManagedResource.workspace_id == self.workspace_id,
+                    ManagedResource.package
+                    == ManagedResourcePackage.CONTENT_PACK.value,
+                )
+            )
+        )
+
+    async def _has_managed_rollout_owner(self) -> bool:
+        """Return True when Cloud/managed rollouts own this workspace (spec 13a)."""
+        target = await self.session.scalar(
+            select(ManagedTarget.id)
+            .where(ManagedTarget.workspace_id == self.workspace_id)
+            .limit(1)
+        )
+        if target is not None:
+            return True
+        rollout_row = await self.session.scalar(
+            select(ManagedResource.id)
+            .where(
+                ManagedResource.workspace_id == self.workspace_id,
+                ManagedResource.package == ManagedResourcePackage.MANAGED_ROLLOUT.value,
+            )
+            .limit(1)
+        )
+        return rollout_row is not None
+
+    async def _has_any_workspace_resources(self) -> bool:
+        """Return True if any skill, agent preset, table, or workflow exists.
+
+        Includes soft-deleted skills and presets so an untouched-workspace
+        check never auto-installs over a workspace that already had resources.
         """
-        skill_slugs = [skill.slug for skill in manifest.skills]
-        if skill_slugs:
-            deleted_skill = (
-                await self.session.execute(
-                    with_deleted(
-                        select(Skill.id)
-                        .where(
-                            Skill.workspace_id == self.workspace_id,
-                            Skill.slug.in_(skill_slugs),
-                            Skill.deleted_at.is_not(None),
-                        )
-                        .limit(1)
-                    )
-                )
-            ).scalar_one_or_none()
-            if deleted_skill is not None:
-                return True
-        agent_slugs = [agent.slug for agent in manifest.agents]
-        if agent_slugs:
-            any_agent = (
-                await self.session.execute(
-                    with_deleted(
-                        select(AgentPreset.id)
-                        .where(
-                            AgentPreset.workspace_id == self.workspace_id,
-                            AgentPreset.slug.in_(agent_slugs),
-                        )
-                        .limit(1)
-                    )
-                )
-            ).scalar_one_or_none()
-            if any_agent is not None:
-                return True
-        table_names = [table.name for table in manifest.tables]
-        if table_names:
-            any_table = (
-                await self.session.execute(
-                    select(Table.id)
-                    .where(
-                        Table.workspace_id == self.workspace_id,
-                        Table.name.in_(table_names),
-                    )
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            if any_table is not None:
+        for stmt in (
+            with_deleted(
+                select(Skill.id).where(Skill.workspace_id == self.workspace_id).limit(1)
+            ),
+            with_deleted(
+                select(AgentPreset.id)
+                .where(AgentPreset.workspace_id == self.workspace_id)
+                .limit(1)
+            ),
+            select(Table.id).where(Table.workspace_id == self.workspace_id).limit(1),
+            select(Workflow.id)
+            .where(Workflow.workspace_id == self.workspace_id)
+            .limit(1),
+        ):
+            if (await self.session.execute(stmt)).scalar_one_or_none() is not None:
                 return True
         return False
 
-    async def ensure_auto_installed(self) -> bool:
-        """Auto-install the content pack once for an untouched OSS workspace.
+    async def ensure_auto_installed_or_reconciled(self) -> bool:
+        """Auto-install on a fresh OSS workspace or reconcile a newer pack version.
 
-        No-op when running in multi-tenant mode, when the caller cannot create
-        and publish skills/agents and create tables, when another request is
-        already installing, or when any builtin agent (live or soft-deleted),
-        soft-deleted builtin skill, or builtin table exists in the workspace.
+        GET-triggered writes are intentionally bounded here:
+        - Disabled on multi-tenant deployments (single-tenant OSS only).
+        - Writes only image-fixed content packaged in the container image,
+          never caller-supplied payloads.
+        - Auto-install runs at most once on an untouched fresh workspace when
+          the caller holds create scopes; upgrade reconcile runs strictly when
+          the image's SemVer exceeds the deployed tag.
+        - Every write runs under the narrow system writer role and is audited
+          in the organization audit log under the system actor ("Tracecat").
+
+        Takes the per-workspace advisory lock (``wait=False``) *before* any
+        ``get_status()`` ownership lock so concurrent reconcilers cannot
+        deadlock upgrading shared -> exclusive ownership locks.
         """
-        if config.TRACECAT__EE_MULTI_TENANT:
-            return False
-        if not self._can_auto_install():
+        if config.TRACECAT__EE_MULTI_TENANT or self.session is None:
             return False
         manifest = self.manifest
-        if await self._has_installed_pack_resources(manifest):
+        workspace = await self._load_workspace()
+        if workspace is None:
             return False
+        if workspace.content_pack_blocked_version == manifest.version:
+            return False
+        deployed_tags = await self._content_pack_deployed_tags()
+        if deployed_tags:
+            if not _needs_upgrade(deployed_tags, manifest.version):
+                return False
+        elif not (
+            workspace.content_pack_auto_install_eligible and self._can_auto_install()
+        ):
+            return False
+
         async with self._install_lock(wait=False) as acquired:
             if not acquired:
                 return False
-            if await self._has_installed_pack_resources(manifest):
+            workspace = await self._load_workspace()
+            if workspace is None:
                 return False
-            try:
-                await self._install_all(manifest)
-            except (
-                TracecatValidationError,
-                TracecatNotFoundError,
-                TracecatConflictError,
-            ) as exc:
-                await self.session.rollback()
-                self.logger.warning(
-                    "Skipped automatic content pack install",
-                    error=str(exc),
-                )
+            if workspace.content_pack_blocked_version == manifest.version:
                 return False
-        return True
+            if await self._has_managed_rollout_owner():
+                if workspace.content_pack_auto_install_eligible:
+                    workspace.content_pack_auto_install_eligible = False
+                    await self.session.commit()
+                return False
+
+            managed_rows = await self._content_pack_managed_rows()
+            trigger: _ApplyTrigger
+            if managed_rows:
+                if not _needs_upgrade(
+                    [row.deployed_tag for row in managed_rows], manifest.version
+                ):
+                    return False
+                trigger = "upgrade_get"
+            else:
+                if not (
+                    workspace.content_pack_auto_install_eligible
+                    and self._can_auto_install()
+                ):
+                    return False
+                if await self._has_any_workspace_resources():
+                    workspace.content_pack_auto_install_eligible = False
+                    await self.session.commit()
+                    return False
+                trigger = "auto_install"
+
+            return await self._apply_safely(
+                workspace,
+                manifest,
+                managed_rows,
+                trigger=trigger,
+            )
+
+    def _open_reconcile_session(
+        self,
+    ) -> contextlib.AbstractAsyncContextManager[AsyncSession]:
+        """Open a dedicated tenant-scoped session for out-of-band runtime reconcile."""
+        return get_async_session_tenant_context_manager(workspace_id=self.workspace_id)
+
+    async def ensure_reconciled(self) -> bool:
+        """Upgrade an already-installed content pack on the runtime agent gate.
+
+        Never auto-installs into an uninstalled workspace, and never commits or
+        rolls back the caller's ``self.session`` (which may hold row locks such
+        as ``AgentSession ... FOR UPDATE`` in ``run_turn``). Performs a cheap
+        read-only version pre-check on ``self.session``; only when an upgrade is
+        needed does it open an isolated tenant-scoped session and take a
+        non-blocking ownership lock so it skips cleanly if the caller's
+        transaction holds a conflicting lock.
+        """
+        if config.TRACECAT__EE_MULTI_TENANT or self.session is None:
+            return False
+        manifest = self.manifest
+        deployed_tags = await self._content_pack_deployed_tags()
+        if not deployed_tags or not _needs_upgrade(deployed_tags, manifest.version):
+            return False
+        workspace = await self._load_workspace()
+        if workspace is None:
+            return False
+        if workspace.content_pack_blocked_version == manifest.version:
+            return False
+
+        async with self._open_reconcile_session() as reconcile_session:
+            reconciler = ContentPackService(reconcile_session, role=self.role)
+            return await reconciler._reconcile_in_own_session()
+
+    async def _reconcile_in_own_session(self) -> bool:
+        """Run a non-blocking upgrade reconcile inside this service's isolated session."""
+        manifest = self.manifest
+        async with self._install_lock(wait=False) as acquired:
+            if not acquired:
+                return False
+            workspace = await self._load_workspace()
+            if workspace is None:
+                return False
+            if workspace.content_pack_blocked_version == manifest.version:
+                return False
+            if await self._has_managed_rollout_owner():
+                return False
+            managed_rows = await self._content_pack_managed_rows()
+            if not managed_rows or not _needs_upgrade(
+                [row.deployed_tag for row in managed_rows], manifest.version
+            ):
+                return False
+            return await self._apply_safely(
+                workspace,
+                manifest,
+                managed_rows,
+                trigger="upgrade_runtime",
+                nonblocking_ownership_lock=True,
+            )
 
     async def install(self) -> ContentPackRead:
-        """Install the builtin workspace skills, agents and tables that don't exist yet.
+        """Explicitly install or upgrade the built-in content pack.
 
-        Only enabled on single-tenant (OSS) deployments. Builtin skills are
-        created and published as ordinary workspace skills from the packaged
-        content pack. Builtin agents install with ``inherit_default_model=True``
-        and bind those workspace skills, so install succeeds even before an
-        organization default model is chosen. Idempotent: skips existing
-        resources and never publishes or binds pre-existing unpublished drafts.
+        Refuses multi-tenant deployments (403), workspaces owned by managed
+        rollouts (409, spec 13a), and name collisions with non-pack resources
+        (409 with zero writes). Never downgrades a newer deployed version.
         """
         if config.TRACECAT__EE_MULTI_TENANT:
             raise ContentPackDisabledError(
@@ -352,105 +518,606 @@ class ContentPackService(BaseWorkspaceService):
                 "single-tenant (OSS) deployments.",
                 detail={"code": "content_pack_disabled"},
             )
+        manifest = self.manifest
         async with self._install_lock(wait=True):
-            await self._install_all(self.manifest)
+            workspace = await self._load_workspace()
+            if workspace is None:
+                raise TracecatNotFoundError("Workspace not found")
+            if await self._has_managed_rollout_owner():
+                raise TracecatConflictError(
+                    "This workspace is managed by Tracecat rollouts and cannot "
+                    "install the built-in content pack.",
+                    detail={"code": "content_pack_managed_workspace_conflict"},
+                )
+            managed_rows = await self._content_pack_managed_rows()
+            if _is_complete_and_current_or_newer(manifest, managed_rows):
+                if (
+                    workspace.content_pack_auto_install_eligible
+                    or workspace.content_pack_blocked_version is not None
+                ):
+                    workspace.content_pack_auto_install_eligible = False
+                    workspace.content_pack_blocked_version = None
+                    await self.session.commit()
+            else:
+                await self._apply_under_lock(
+                    workspace,
+                    manifest,
+                    managed_rows,
+                    trigger="explicit_install",
+                    raise_on_collision=True,
+                )
         return await self.get_status()
 
-    async def _install_all(self, manifest: ContentPackManifest) -> None:
-        skill_ids = await self._install_skills(manifest)
-        await self._install_agents(manifest, skill_ids)
-        await self._install_tables(manifest)
-
-    async def _install_skills(
-        self, manifest: ContentPackManifest
-    ) -> dict[str, uuid.UUID]:
-        existing_rows = await self._existing_skill_rows(
-            [s.slug for s in manifest.skills]
-        )
-        skill_ids: dict[str, uuid.UUID] = {}
-        skills = SkillService(self.session, role=self.role)
-        for skill in manifest.skills:
-            if existing := existing_rows.get(skill.slug):
-                existing_id, current_version_id = existing
-                # Never publish or bind a pre-existing unpublished draft:
-                # another principal may have uploaded it without publish rights.
-                if current_version_id is not None:
-                    skill_ids[skill.slug] = existing_id
-                continue
-            content = base64.b64encode(read_skill_markdown(skill).encode()).decode()
-            try:
-                created = await skills.upload_skill(
-                    SkillUpload(
-                        name=skill.slug,
-                        files=[
-                            SkillUploadFile(
-                                path="SKILL.md",
-                                content_base64=content,
-                                content_type="text/markdown",
-                            )
-                        ],
-                    )
-                )
-                await skills.publish_skill(created.id)
-                skill_ids[skill.slug] = created.id
-            except (TracecatValidationError, TracecatConflictError):
-                raced = await self._existing_skill_ids([skill.slug])
-                if skill.slug in raced:
-                    skill_ids[skill.slug] = raced[skill.slug]
-                    continue
-                raise
-        return skill_ids
-
-    async def _install_agents(
+    async def _apply_safely(
         self,
+        workspace: Workspace,
         manifest: ContentPackManifest,
-        skill_ids: dict[str, uuid.UUID],
-    ) -> None:
-        existing = await self._existing_preset_ids([a.slug for a in manifest.agents])
-        presets = AgentPresetService(self.session, role=self.role)
-        for agent in manifest.agents:
-            if agent.slug in existing:
-                continue
-            categories = {slot.category for slot in agent.slots}
-            bindings = [
-                AgentPresetSkillBindingBase(skill_id=skill_ids[skill.slug])
-                for skill in manifest.skills
-                if skill.category in categories and skill.slug in skill_ids
-            ]
+        managed_rows: Sequence[ManagedResource],
+        *,
+        trigger: _ApplyTrigger,
+        nonblocking_ownership_lock: bool = False,
+    ) -> bool:
+        """Run automatic install/reconcile and persist failure markers on any error."""
+        try:
+            return await self._apply_under_lock(
+                workspace,
+                manifest,
+                managed_rows,
+                trigger=trigger,
+                raise_on_collision=False,
+                nonblocking_ownership_lock=nonblocking_ownership_lock,
+            )
+        except AdvisoryLockLostError as exc:
+            await self.session.rollback()
+            self.logger.warning(
+                "Skipped automatic content pack apply after losing advisory lock",
+                trigger=trigger,
+                version=manifest.version,
+                error=str(exc),
+            )
+            return False
+        except Exception as exc:
+            await self.session.rollback()
             try:
-                await presets.create_preset(
-                    AgentPresetCreate(
-                        name=agent.name,
-                        slug=agent.slug,
-                        description=agent.description,
-                        instructions=agent.instructions,
-                        inherit_default_model=True,
-                        skills=bindings,
-                    )
+                await self._persist_blocked_marker(
+                    manifest.version,
+                    mark_ineligible=(trigger == "auto_install"),
                 )
-            except TracecatValidationError:
-                if agent.slug in await self._existing_preset_ids([agent.slug]):
-                    continue
-                raise
-
-    async def _install_tables(self, manifest: ContentPackManifest) -> None:
-        existing = await self._existing_table_ids([t.name for t in manifest.tables])
-        tables = TablesService(self.session, role=self.role)
-        for table in manifest.tables:
-            if table.name in existing:
-                continue
-            try:
-                await tables.create_table(
-                    TableCreate(
-                        name=table.name,
-                        columns=[
-                            TableColumnCreate(name=column.name, type=column.type)
-                            for column in table.columns
-                        ],
-                    )
-                )
-            except (TracecatConflictError, IntegrityError, ProgrammingError):
+            except Exception as marker_exc:
                 await self.session.rollback()
-                if table.name in await self._existing_table_ids([table.name]):
-                    continue
-                raise
+                self.logger.opt(exception=marker_exc).warning(
+                    "Could not persist content pack blocked marker after failure",
+                    trigger=trigger,
+                    version=manifest.version,
+                )
+            self.logger.opt(exception=exc).warning(
+                "Skipped automatic content pack apply",
+                trigger=trigger,
+                version=manifest.version,
+                error=str(exc),
+            )
+            return False
+
+    async def _persist_blocked_marker(
+        self,
+        version: str,
+        *,
+        mark_ineligible: bool,
+    ) -> None:
+        """Commit the blocked-version marker in its own transaction inside the lock."""
+        workspace = await self._load_workspace()
+        if workspace is None:
+            return
+        workspace.content_pack_blocked_version = version
+        if mark_ineligible:
+            workspace.content_pack_auto_install_eligible = False
+        await self.session.commit()
+
+    async def _apply_under_lock(
+        self,
+        workspace: Workspace,
+        manifest: ContentPackManifest,
+        managed_rows: Sequence[ManagedResource],
+        *,
+        trigger: _ApplyTrigger,
+        raise_on_collision: bool,
+        nonblocking_ownership_lock: bool = False,
+    ) -> bool:
+        """Apply the content pack atomically under the workspace advisory lock."""
+        if nonblocking_ownership_lock:
+            if not await try_hold_ownership_lock(
+                self.session, workspace.id, shared=False
+            ):
+                return False
+        else:
+            await hold_ownership_lock(self.session, workspace.id, shared=False)
+
+        # Re-check spec 13a mutual exclusion AFTER acquiring the exclusive
+        # ownership lock so assign_target cannot race with an install/reconcile.
+        if await self._has_managed_rollout_owner():
+            if raise_on_collision:
+                raise TracecatConflictError(
+                    "This workspace is managed by Tracecat rollouts and cannot "
+                    "install the built-in content pack.",
+                    detail={"code": "content_pack_managed_workspace_conflict"},
+                )
+            if workspace.content_pack_auto_install_eligible:
+                workspace.content_pack_auto_install_eligible = False
+                await self.session.commit()
+            return False
+
+        live_identities = await workspace_identities(
+            self.session,
+            workspace.id,
+            resource_types=_PACK_RESOURCE_TYPES,
+        )
+        collisions = _find_collisions(manifest, managed_rows, live_identities)
+        if collisions:
+            workspace.content_pack_blocked_version = manifest.version
+            if trigger in ("auto_install", "explicit_install"):
+                workspace.content_pack_auto_install_eligible = False
+            await self.session.commit()
+            if raise_on_collision:
+                names = ", ".join(c.identity for c in collisions)
+                raise TracecatConflictError(
+                    f"Cannot install built-in content pack because existing "
+                    f"workspace resources use reserved names: {names}. Rename "
+                    "or remove them and retry.",
+                    detail={
+                        "code": "content_pack_name_collision",
+                        "collisions": [c.model_dump(mode="json") for c in collisions],
+                    },
+                )
+            return False
+
+        snapshot, content_sha = build_content_pack_snapshot(manifest)
+        incoming_keys = (
+            {
+                (SyncResourceType.SKILL.value, source_id)
+                for source_id in snapshot.spec.skills
+            }
+            | {
+                (SyncResourceType.AGENT_PRESET.value, source_id)
+                for source_id in snapshot.spec.agent_presets
+            }
+            | {
+                (SyncResourceType.TABLE.value, source_id)
+                for source_id in snapshot.spec.tables
+            }
+        )
+
+        await self._sync_content_pack_mappings(workspace.id, managed_rows)
+        customer_bindings = await self._customer_skill_bindings(
+            workspace.id, managed_rows
+        )
+        writer_role = content_pack_writer_role(workspace, snapshot.spec)
+        sync = WorkspaceSyncService(
+            self.session,
+            writer_role,
+            provider=VcsProvider.GITHUB,
+            mapping_namespace=CONTENT_PACK_MAPPING_NAMESPACE,
+        )
+
+        with (
+            managed_write_bypass(),
+            preserve_customer_skill_bindings(customer_bindings),
+        ):
+            prepared = await sync.prepare_pull_preview(snapshot, sync_schedules=False)
+            if not prepared.preview.success:
+                message = (
+                    "; ".join(d.message for d in prepared.preview.diagnostics)
+                    or "Content pack preview failed"
+                )
+                raise TracecatValidationError(message)
+            result = await sync.import_prepared_snapshot(
+                prepared.snapshot, sync_schedules=False, commit=False
+            )
+            if not result.success:
+                message = (
+                    "; ".join(d.message for d in result.diagnostics)
+                    or result.message
+                    or "Content pack import failed"
+                )
+                raise TracecatValidationError(message)
+
+            await self._record_managed(
+                workspace.id,
+                manifest.version,
+                content_sha,
+                incoming_keys,
+            )
+            await self._sync_preset_descriptions(workspace.id, manifest)
+            await self._record_package_skills(workspace.id, prepared.snapshot)
+            workspace.content_pack_auto_install_eligible = False
+            workspace.content_pack_blocked_version = None
+            await self.session.commit()
+
+        await audit_managed_event(
+            self.session,
+            actor=None,
+            resource_type="content_pack",
+            action="apply",
+            data={
+                "version": manifest.version,
+                "content_sha": content_sha,
+                "trigger": trigger,
+            },
+            target_organization_id=workspace.organization_id,
+            target_workspace_id=workspace.id,
+        )
+        return True
+
+    async def _sync_content_pack_mappings(
+        self,
+        workspace_id: uuid.UUID,
+        managed_rows: Sequence[ManagedResource],
+    ) -> None:
+        """Rebuild the ``content-pack`` sync mapping namespace from ``managed_resource``."""
+        await self.session.execute(
+            delete(WorkspaceSyncResourceMapping).where(
+                WorkspaceSyncResourceMapping.workspace_id == workspace_id,
+                WorkspaceSyncResourceMapping.provider == CONTENT_PACK_MAPPING_NAMESPACE,
+            )
+        )
+        rows = [
+            {
+                "workspace_id": workspace_id,
+                "provider": CONTENT_PACK_MAPPING_NAMESPACE,
+                "resource_type": row.resource_type,
+                "source_id": row.source_id,
+                "source_path": row.source_path,
+                "local_id": row.local_id,
+            }
+            for row in managed_rows
+        ]
+        if rows:
+            await self.session.execute(
+                insert(WorkspaceSyncResourceMapping).values(rows)
+            )
+        await self.session.flush()
+
+    async def _customer_skill_bindings(
+        self,
+        workspace_id: uuid.UUID,
+        managed_rows: Sequence[ManagedResource],
+    ) -> dict[uuid.UUID, list[SkillBindingSpec]]:
+        """Return, per managed content-pack preset, skill bindings added by the customer."""
+        preset_ids = [
+            row.local_id
+            for row in managed_rows
+            if row.resource_type == SyncResourceType.AGENT_PRESET.value
+        ]
+        if not preset_ids:
+            return {}
+        package = set(
+            (
+                await self.session.execute(
+                    select(
+                        ManagedPresetSkillBinding.preset_id,
+                        ManagedPresetSkillBinding.skill_id,
+                    ).where(
+                        ManagedPresetSkillBinding.workspace_id == workspace_id,
+                        ManagedPresetSkillBinding.preset_id.in_(preset_ids),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        bindings: dict[uuid.UUID, list[SkillBindingSpec]] = {}
+        rows = (
+            await self.session.execute(
+                select(
+                    AgentPresetSkill.preset_id,
+                    AgentPresetSkill.skill_id,
+                    AgentPresetSkill.skill_version_id,
+                ).where(
+                    AgentPresetSkill.workspace_id == workspace_id,
+                    AgentPresetSkill.preset_id.in_(preset_ids),
+                )
+            )
+        ).tuples()
+        for preset_id, skill_id, version_id in rows:
+            if (preset_id, skill_id) in package:
+                continue
+            bindings.setdefault(preset_id, []).append(
+                SkillBindingSpec(skill_id=skill_id, skill_version_id=version_id)
+            )
+        return bindings
+
+    async def _record_managed(
+        self,
+        workspace_id: uuid.UUID,
+        version: str,
+        content_sha: str,
+        incoming_keys: set[tuple[str, str]],
+    ) -> None:
+        """Upsert ``managed_resource(package='content_pack')`` rows for imported items."""
+        mappings = (
+            await self.session.scalars(
+                select(WorkspaceSyncResourceMapping).where(
+                    WorkspaceSyncResourceMapping.workspace_id == workspace_id,
+                    WorkspaceSyncResourceMapping.provider
+                    == CONTENT_PACK_MAPPING_NAMESPACE,
+                )
+            )
+        ).all()
+        rows = [
+            {
+                "workspace_id": workspace_id,
+                "package": ManagedResourcePackage.CONTENT_PACK.value,
+                "resource_type": mapping.resource_type,
+                "local_id": mapping.local_id,
+                "source_id": mapping.source_id,
+                "source_path": mapping.source_path or mapping.source_id,
+                "deployed_tag": version,
+                "deployed_commit_sha": content_sha,
+                "deployed_at": func.now(),
+                "rollout_id": None,
+            }
+            for mapping in mappings
+            if (mapping.resource_type, mapping.source_id) in incoming_keys
+        ]
+        for row in rows:
+            await self.session.execute(
+                delete(ManagedResource).where(
+                    ManagedResource.workspace_id == workspace_id,
+                    ManagedResource.package
+                    == ManagedResourcePackage.CONTENT_PACK.value,
+                    ManagedResource.resource_type == row["resource_type"],
+                    ManagedResource.source_id == row["source_id"],
+                    ManagedResource.local_id != row["local_id"],
+                )
+            )
+        for offset in range(0, len(rows), 500):
+            stmt = insert(ManagedResource).values(rows[offset : offset + 500])
+            await self.session.execute(
+                stmt.on_conflict_do_update(
+                    constraint="uq_managed_resource_local",
+                    set_={
+                        "source_id": stmt.excluded.source_id,
+                        "source_path": stmt.excluded.source_path,
+                        "deployed_tag": stmt.excluded.deployed_tag,
+                        "deployed_commit_sha": stmt.excluded.deployed_commit_sha,
+                        "deployed_at": stmt.excluded.deployed_at,
+                        "rollout_id": None,
+                    },
+                    where=(
+                        ManagedResource.package
+                        == ManagedResourcePackage.CONTENT_PACK.value
+                    ),
+                )
+            )
+        # Retire items dropped from the manifest (spec item 9): never hard-delete
+        # the underlying Skill/AgentPreset/Table or any detached copies, but drop
+        # their ``managed_resource`` ownership row and ``content-pack`` sync
+        # mapping so retired items unlock cleanly and reconcile converges in one
+        # pass (no stale ``deployed_tag`` left behind to re-trigger upgrades).
+        existing_rows = await self._content_pack_managed_rows()
+        retired = [
+            row
+            for row in existing_rows
+            if (row.resource_type, row.source_id) not in incoming_keys
+        ]
+        if retired:
+            await self.session.execute(
+                delete(ManagedResource).where(
+                    ManagedResource.id.in_([row.id for row in retired])
+                )
+            )
+            retired_preset_ids = [
+                row.local_id
+                for row in retired
+                if row.resource_type == SyncResourceType.AGENT_PRESET.value
+            ]
+            if retired_preset_ids:
+                await self.session.execute(
+                    delete(ManagedPresetSkillBinding).where(
+                        ManagedPresetSkillBinding.workspace_id == workspace_id,
+                        ManagedPresetSkillBinding.preset_id.in_(retired_preset_ids),
+                    )
+                )
+            for row in retired:
+                await self.session.execute(
+                    delete(WorkspaceSyncResourceMapping).where(
+                        WorkspaceSyncResourceMapping.workspace_id == workspace_id,
+                        WorkspaceSyncResourceMapping.provider
+                        == CONTENT_PACK_MAPPING_NAMESPACE,
+                        WorkspaceSyncResourceMapping.resource_type == row.resource_type,
+                        WorkspaceSyncResourceMapping.source_id == row.source_id,
+                    )
+                )
+        await self.session.flush()
+
+    async def _sync_preset_descriptions(
+        self, workspace_id: uuid.UUID, manifest: ContentPackManifest
+    ) -> None:
+        """Populate manifest descriptions on content-pack presets."""
+        descriptions_by_source_id = {
+            content_pack_source_id(agent.slug): agent.description
+            for agent in manifest.agents
+        }
+        if not descriptions_by_source_id:
+            return
+        rows = (
+            await self.session.execute(
+                select(ManagedResource.source_id, AgentPreset)
+                .join(
+                    AgentPreset,
+                    (AgentPreset.workspace_id == ManagedResource.workspace_id)
+                    & (AgentPreset.id == ManagedResource.local_id),
+                )
+                .where(
+                    ManagedResource.workspace_id == workspace_id,
+                    ManagedResource.package
+                    == ManagedResourcePackage.CONTENT_PACK.value,
+                    ManagedResource.resource_type
+                    == SyncResourceType.AGENT_PRESET.value,
+                    ManagedResource.source_id.in_(list(descriptions_by_source_id)),
+                )
+            )
+        ).tuples()
+        for source_id, preset in rows:
+            preset.description = descriptions_by_source_id[source_id]
+        await self.session.flush()
+
+    async def _record_package_skills(
+        self, workspace_id: uuid.UUID, snapshot: WorkspaceRemoteSnapshot
+    ) -> None:
+        """Record which skill bindings on content-pack presets belong to the pack."""
+        slugs = {
+            binding.slug
+            for preset in snapshot.spec.agent_presets.values()
+            for binding in preset.skills
+        }
+        skill_ids = (
+            dict(
+                (
+                    await self.session.execute(
+                        select(Skill.slug, Skill.id).where(
+                            Skill.workspace_id == workspace_id,
+                            Skill.slug.in_(slugs),
+                            Skill.deleted_at.is_(None),
+                            Skill.archived_at.is_(None),
+                        )
+                    )
+                )
+                .tuples()
+                .all()
+            )
+            if slugs
+            else {}
+        )
+        preset_ids = dict(
+            (
+                await self.session.execute(
+                    select(AgentPreset.slug, AgentPreset.id)
+                    .join(
+                        ManagedResource,
+                        (ManagedResource.workspace_id == AgentPreset.workspace_id)
+                        & (ManagedResource.local_id == AgentPreset.id)
+                        & (
+                            ManagedResource.resource_type
+                            == SyncResourceType.AGENT_PRESET.value
+                        )
+                        & (
+                            ManagedResource.package
+                            == ManagedResourcePackage.CONTENT_PACK.value
+                        ),
+                    )
+                    .where(
+                        AgentPreset.workspace_id == workspace_id,
+                        AgentPreset.slug.in_(
+                            [p.slug for p in snapshot.spec.agent_presets.values()]
+                        ),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        if preset_ids:
+            await self.session.execute(
+                delete(ManagedPresetSkillBinding).where(
+                    ManagedPresetSkillBinding.workspace_id == workspace_id,
+                    ManagedPresetSkillBinding.preset_id.in_(list(preset_ids.values())),
+                )
+            )
+        for preset in snapshot.spec.agent_presets.values():
+            if (preset_id := preset_ids.get(preset.slug)) is None:
+                continue
+            for binding in preset.skills:
+                if (skill_id := skill_ids.get(binding.slug)) is not None:
+                    self.session.add(
+                        ManagedPresetSkillBinding(
+                            workspace_id=workspace_id,
+                            preset_id=preset_id,
+                            skill_id=skill_id,
+                        )
+                    )
+        await self.session.flush()
+
+
+def _needs_upgrade(deployed_tags: Sequence[str], target_version: str) -> bool:
+    """Return True iff any deployed pack row is strictly older (SemVer) than target."""
+    for tag in deployed_tags:
+        try:
+            if is_newer_version(target_version, tag):
+                return True
+        except ValueError:
+            # Unparseable legacy tag cannot safely order; skip rather than flip-flop.
+            continue
+    return False
+
+
+def _min_deployed_version(managed_rows: Sequence[ManagedResource]) -> str | None:
+    """Return the lowest SemVer ``deployed_tag`` across ``managed_rows``, or None."""
+    parsed: list[tuple[SemVer, str]] = []
+    for row in managed_rows:
+        try:
+            parsed.append((parse_pack_version(row.deployed_tag), row.deployed_tag))
+        except ValueError:
+            continue
+    if not parsed:
+        return None
+    return min(parsed, key=lambda item: item[0])[1]
+
+
+def _is_complete_and_current_or_newer(
+    manifest: ContentPackManifest,
+    managed_rows: Sequence[ManagedResource],
+) -> bool:
+    """Return True when every manifest item is owned and no row is older than manifest."""
+    expected = (
+        {
+            (SyncResourceType.SKILL.value, content_pack_source_id(s.slug))
+            for s in manifest.skills
+        }
+        | {
+            (SyncResourceType.AGENT_PRESET.value, content_pack_source_id(a.slug))
+            for a in manifest.agents
+        }
+        | {
+            (SyncResourceType.TABLE.value, content_pack_source_id(t.name))
+            for t in manifest.tables
+        }
+    )
+    owned = {(row.resource_type, row.source_id) for row in managed_rows}
+    if not expected.issubset(owned):
+        return False
+    return not _needs_upgrade(
+        [row.deployed_tag for row in managed_rows], manifest.version
+    )
+
+
+def _find_collisions(
+    manifest: ContentPackManifest,
+    managed_rows: Sequence[ManagedResource],
+    live_identities: Mapping[tuple[str, tuple[str, ...]], uuid.UUID],
+) -> list[ResourceCollisionRead]:
+    """Return non-pack live workspace resources whose natural identity collides."""
+    owned_ids_by_type: dict[str, set[uuid.UUID]] = {}
+    for row in managed_rows:
+        owned_ids_by_type.setdefault(row.resource_type, set()).add(row.local_id)
+
+    collisions: list[ResourceCollisionRead] = []
+    checks: list[tuple[SyncResourceType, str, str]] = [
+        *((SyncResourceType.SKILL, s.slug, s.slug) for s in manifest.skills),
+        *((SyncResourceType.AGENT_PRESET, a.slug, a.name) for a in manifest.agents),
+        *((SyncResourceType.TABLE, t.name, t.name) for t in manifest.tables),
+    ]
+    for resource_type, identity, display_name in checks:
+        local_id = live_identities.get((resource_type.value, (identity,)))
+        if local_id is None:
+            continue
+        if local_id in owned_ids_by_type.get(resource_type.value, ()):
+            continue
+        collisions.append(
+            ResourceCollisionRead(
+                resource_type=resource_type,
+                identity=identity,
+                display_name=display_name,
+                local_id=local_id,
+            )
+        )
+    return collisions

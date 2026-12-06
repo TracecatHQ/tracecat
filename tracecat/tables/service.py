@@ -38,17 +38,23 @@ from tracecat.audit.logger import audit_log
 from tracecat.auth.types import Role
 from tracecat.authz.controls import require_scope
 from tracecat.case_types.references import CaseTypeReferenceKind, ensure_not_referenced
+from tracecat.content_pack.types import BUILTIN_NAME_PREFIX
 from tracecat.db.errors import find_db_error
 from tracecat.db.locks import derive_lock_key_from_parts, pg_advisory_xact_lock
 from tracecat.db.models import Table, TableColumn
 from tracecat.exceptions import (
     TracecatImportError,
     TracecatNotFoundError,
+    TracecatValidationError,
 )
 from tracecat.identifiers import TableColumnID, TableID
 from tracecat.identifiers.workflow import WorkspaceUUID
 from tracecat.logger import logger
-from tracecat.managed_resources.guard import ensure_unmanaged, hold_for_customer_write
+from tracecat.managed_resources.guard import (
+    bypass_active,
+    ensure_unmanaged,
+    hold_for_customer_write,
+)
 from tracecat.pagination import (
     BaseCursorPaginator,
     CursorPaginatedResponse,
@@ -802,6 +808,19 @@ class BaseTablesService(BaseWorkspaceService):
         """
         schema_name = self._get_schema_name(self.ws_uuid)
         table_name = validate_identifier(params.name)
+        if (
+            not config.TRACECAT__EE_MULTI_TENANT
+            and not bypass_active()
+            and table_name.startswith(BUILTIN_NAME_PREFIX)
+        ):
+            raise TracecatValidationError(
+                f"Table name '{table_name}' uses the reserved "
+                f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
+                detail={
+                    "code": "reserved_builtin_prefix",
+                    "prefix": BUILTIN_NAME_PREFIX,
+                },
+            )
         await hold_for_customer_write(self.session, self.workspace_id)
 
         # Create schema if it doesn't exist
@@ -907,10 +926,24 @@ class BaseTablesService(BaseWorkspaceService):
                 self.session, self.workspace_id, CaseTypeReferenceKind.TABLE, table.name
             )
         if new_name := set_fields.get("name"):
+            sanitized_new_name = validate_identifier(new_name)
+            if (
+                not config.TRACECAT__EE_MULTI_TENANT
+                and not bypass_active()
+                and sanitized_new_name != table.name
+                and sanitized_new_name.startswith(BUILTIN_NAME_PREFIX)
+            ):
+                raise TracecatValidationError(
+                    f"Table name '{sanitized_new_name}' uses the reserved "
+                    f"'{BUILTIN_NAME_PREFIX}' prefix for built-in resources",
+                    detail={
+                        "code": "reserved_builtin_prefix",
+                        "prefix": BUILTIN_NAME_PREFIX,
+                    },
+                )
             try:
                 conn = await self.session.connection()
                 old_full_table_name = self._full_table_name(table.name)
-                sanitized_new_name = validate_identifier(new_name)
                 await conn.execute(
                     sa.DDL(
                         "ALTER TABLE %s RENAME TO %s",

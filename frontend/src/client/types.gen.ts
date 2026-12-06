@@ -8759,6 +8759,11 @@ export type InlineObject = {
  */
 export type InstallStatusRead = {
   installed: boolean
+  installed_version?: string | null
+  available_version?: string | null
+  can_auto_install?: boolean
+  has_managed_target?: boolean
+  collisions?: Array<ResourceCollisionRead>
   agent_ids?: {
     [key: string]: string
   }
@@ -11719,6 +11724,16 @@ export type ResourceBinding = {
   kind: ResourceKind
   resource_id: string
   access: ResourceAccess
+}
+
+/**
+ * A workspace resource whose name collides with a built-in content-pack item.
+ */
+export type ResourceCollisionRead = {
+  resource_type: SyncResourceType
+  identity: string
+  display_name: string
+  local_id: string
 }
 
 /**

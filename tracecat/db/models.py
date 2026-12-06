@@ -99,6 +99,7 @@ from tracecat.integrations.enums import IntegrationStatus, MCPAuthType, OAuthGra
 from tracecat.invitations.enums import InvitationStatus
 from tracecat.managed_resources.enums import (
     ManagedReferenceKind,
+    ManagedResourcePackage,
     ManagedRolloutKind,
     ManagedRolloutStatus,
     ManagedTargetStatus,
@@ -521,6 +522,24 @@ class Workspace(OrganizationModel):
         default=WorkspaceSettings(workflow_unlimited_timeout_enabled=True),
         nullable=True,
     )
+    content_pack_auto_install_eligible: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=text("false"),
+        nullable=False,
+        doc=(
+            "Whether an untouched single-tenant workspace is eligible for "
+            "automatic first-login content-pack install."
+        ),
+    )
+    content_pack_blocked_version: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        doc=(
+            "Content-pack version blocked by a name collision or install "
+            "failure; suppresses automatic retries until explicit install succeeds."
+        ),
+    )
     members: Mapped[list[User]] = relationship(
         "User",
         secondary=lambda: Membership.__table__,
@@ -720,10 +739,18 @@ class ManagedResource(WorkspaceModel):
             "source_id",
             name="uq_managed_resource_source",
         ),
+        Index("ix_managed_resource_workspace_package", "workspace_id", "package"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID, default=uuid.uuid4, nullable=False, unique=True, index=True
+    )
+    package: Mapped[str] = mapped_column(
+        String(64),
+        default=ManagedResourcePackage.MANAGED_ROLLOUT.value,
+        server_default=text("'managed_rollout'"),
+        nullable=False,
+        doc="Managed package that owns this row ('managed_rollout' or 'content_pack').",
     )
     resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
     local_id: Mapped[uuid.UUID] = mapped_column(UUID, nullable=False)

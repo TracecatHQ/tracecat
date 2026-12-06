@@ -15,6 +15,7 @@ from tracecat.audit.types import AuditAction, AuditMetadata, AuditResourceType
 from tracecat.auth.types import PlatformRole
 from tracecat.db.models import (
     ManagedReferenceMatch,
+    ManagedResource,
     ManagedRollout,
     ManagedTarget,
     Organization,
@@ -30,9 +31,11 @@ from tracecat.logger import logger
 from tracecat.managed_resources.audit import audit_managed_event
 from tracecat.managed_resources.enums import (
     ManagedReferenceKind,
+    ManagedResourcePackage,
     ManagedRolloutKind,
     ManagedRolloutStatus,
 )
+from tracecat.managed_resources.guard import hold_ownership_lock
 from tracecat.managed_resources.schemas import ManagedRolloutRead, RolloutPreview
 from tracecat.managed_resources.source import (
     MANAGED_RESOURCES_SOURCE_KEY,
@@ -260,11 +263,28 @@ class AdminManagedResourcesService(BasePlatformService):
         if workspace is None:
             raise TracecatNotFoundError("Workspace not found")
         await self._require_tag(source, params.pinned_tag)
+        # Serialize against concurrent content-pack installs in this workspace
+        # so spec 13a mutual exclusion cannot race between check and insert.
+        await hold_ownership_lock(self.session, workspace.id, shared=False)
         existing = await self.session.scalar(
             select(ManagedTarget).where(ManagedTarget.workspace_id == workspace.id)
         )
         if existing is not None:
             raise TracecatConflictError("The workspace is already a target")
+        # Spec 13a: Cloud rollouts and the OSS content pack never share a workspace.
+        has_content_pack = await self.session.scalar(
+            select(ManagedResource.id)
+            .where(
+                ManagedResource.workspace_id == workspace.id,
+                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+            )
+            .limit(1)
+        )
+        if has_content_pack is not None:
+            raise TracecatConflictError(
+                "This workspace has the built-in content pack installed and "
+                "cannot be assigned as a managed rollout target."
+            )
         target = ManagedTarget(
             workspace_id=workspace.id,
             pinned_tag=params.pinned_tag,

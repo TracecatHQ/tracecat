@@ -97,7 +97,9 @@ from tracecat.authz.controls import require_scope
 from tracecat.content_pack.gate import (
     content_pack_stripped_tool_args,
     gate_resolved_skills,
+    managed_content_pack_skill_ids,
 )
+from tracecat.content_pack.types import BUILTIN_SLUG_PREFIX
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,
@@ -1368,6 +1370,9 @@ class AgentPresetService(BaseWorkspaceService):
         ``prune_tool_tunnels=False`` keeps the version's whole tool tunnel map
         for callers that change the actions afterwards and prune themselves.
         """
+        from tracecat.content_pack.service import ContentPackService
+
+        await ContentPackService(self.session, role=self.role).ensure_reconciled()
         version = await self.resolve_agent_preset_version(
             preset_id=preset_id,
             slug=slug,
@@ -2255,6 +2260,35 @@ class AgentPresetService(BaseWorkspaceService):
         slug = slugify(base, separator="-")
         if not slug:
             raise TracecatValidationError("Agent preset slug cannot be empty")
+        if (
+            not config.TRACECAT__EE_MULTI_TENANT
+            and not bypass_active()
+            and slug.startswith(BUILTIN_SLUG_PREFIX)
+        ):
+            allow_unchanged = False
+            if exclude_id is not None:
+                existing_slug = await self.session.scalar(
+                    select(AgentPreset.slug).where(
+                        AgentPreset.workspace_id == self.workspace_id,
+                        AgentPreset.id == exclude_id,
+                    )
+                )
+                allow_unchanged = existing_slug == slug
+            if not allow_unchanged:
+                source_hint = (
+                    f" (derived from name '{fallback_name}')"
+                    if not proposed_slug
+                    else ""
+                )
+                raise TracecatValidationError(
+                    f"Agent preset slug '{slug}'{source_hint} uses the reserved "
+                    f"'{BUILTIN_SLUG_PREFIX}' prefix for built-in resources. "
+                    "Choose a different slug or name.",
+                    detail={
+                        "code": "reserved_builtin_prefix",
+                        "prefix": BUILTIN_SLUG_PREFIX,
+                    },
+                )
 
         stmt = select(AgentPreset).where(
             AgentPreset.workspace_id == self.workspace_id,
@@ -3119,13 +3153,10 @@ class AgentPresetService(BaseWorkspaceService):
             version.id,
             use_latest_versions=resolve_dependencies_from_heads,
         )
-        preset_slug = await self.session.scalar(
-            select(AgentPreset.slug).where(AgentPreset.id == version.preset_id)
-        )
         resolved_skills = await gate_resolved_skills(
             self.session,
             self.role,
-            preset_slug=preset_slug,
+            preset_id=version.preset_id,
             resolved_skills=resolved_skills,
             environment=environment,
         )
@@ -3189,8 +3220,14 @@ class AgentPresetService(BaseWorkspaceService):
             agents = AgentSubagentsConfig(
                 subagents=list(binding.subagents),
             )
+        managed_skill_ids = await managed_content_pack_skill_ids(
+            self.session,
+            self.workspace_id,
+            skill_ids={ref.skill_id for ref in resolved_skills},
+        )
         raw_stripped_tool_args = content_pack_stripped_tool_args(
             resolved_skills=resolved_skills,
+            managed_skill_ids=managed_skill_ids,
         )
         return AgentConfig(
             model_name=model_name,

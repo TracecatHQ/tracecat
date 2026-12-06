@@ -56,9 +56,9 @@ class ManagedResourceLockedError(TracecatAuthorizationError):
 
 @contextmanager
 def managed_write_bypass() -> Iterator[None]:
-    """Let the rollout engine or detach write managed resources.
+    """Let the rollout engine, detach, or content pack write managed resources.
 
-    Only those two internal paths may enter this context. It is a context
+    Only those three internal paths may enter this context. It is a context
     variable, so it covers exactly the code awaited inside the block.
     """
     token = _bypass.set(True)
@@ -93,6 +93,23 @@ async def hold_ownership_lock(
     await session.execute(
         text(f"SELECT {function}(:key)"), {"key": ownership_lock_key(workspace_id)}
     )
+
+
+async def try_hold_ownership_lock(
+    session: AsyncSession, workspace_id: uuid.UUID, *, shared: bool
+) -> bool:
+    """Non-blocking variant of :func:`hold_ownership_lock`.
+
+    Returns ``True`` if the lock was acquired for the current transaction, or
+    ``False`` if another transaction currently holds an incompatible lock.
+    """
+    function = (
+        "pg_try_advisory_xact_lock_shared" if shared else "pg_try_advisory_xact_lock"
+    )
+    result = await session.execute(
+        text(f"SELECT {function}(:key)"), {"key": ownership_lock_key(workspace_id)}
+    )
+    return result.scalar() is True
 
 
 async def hold_for_customer_write(

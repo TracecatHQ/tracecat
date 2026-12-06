@@ -46,10 +46,11 @@ async def get_content_pack(
     """Return the content pack with every status computed for this workspace.
 
     On single-tenant (OSS) deployments, auto-installs the content pack once on
-    an untouched workspace when the caller has create scopes.
+    an untouched workspace (when the caller has create scopes) or reconciles
+    an already-installed pack when the image ships a newer SemVer version.
     """
     svc = ContentPackService(session, role=role)
-    await svc.ensure_auto_installed()
+    await svc.ensure_auto_installed_or_reconciled()
     return await svc.get_status()
 
 

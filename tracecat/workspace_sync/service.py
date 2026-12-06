@@ -40,6 +40,7 @@ from tracecat.exceptions import (
 from tracecat.git.types import GitUrl
 from tracecat.git.utils import parse_git_url
 from tracecat.identifiers.workflow import WorkflowUUID
+from tracecat.managed_resources.enums import ManagedResourcePackage
 from tracecat.managed_resources.guard import hold_for_customer_write
 from tracecat.managed_resources.include import (
     PACKAGE_INCLUDE_FILENAME,
@@ -486,17 +487,29 @@ class WorkspaceSyncService(SyncMappingService):
         branches = await transport.list_branches(url=url, limit=10000)
         return next((branch.name for branch in branches if branch.is_default), None)
 
-    async def _managed_ids_by_type(self) -> dict[SyncResourceType, set[uuid.UUID]]:
-        """Return this workspace's managed local ids, grouped by resource type."""
+    async def _managed_ids_by_type(
+        self, *, exclude_package: ManagedResourcePackage | None = None
+    ) -> dict[SyncResourceType, set[uuid.UUID]]:
+        """Return this workspace's managed local ids, grouped by resource type.
+
+        When ``exclude_package`` is set, rows owned by that package are omitted
+        so a managed writer can update its own rows while still skipping rows
+        owned by any other managed package.
+        """
+        predicates = [
+            ManagedResource.workspace_id == self.workspace_id,
+            # Registry repositories a package installed are recorded
+            # here too, but they are not workspace sync resources.
+            ManagedResource.resource_type.in_(
+                [resource_type.value for resource_type in SyncResourceType]
+            ),
+        ]
+        if exclude_package is not None:
+            predicates.append(ManagedResource.package != exclude_package.value)
         rows = (
             await self.session.execute(
                 select(ManagedResource.resource_type, ManagedResource.local_id).where(
-                    ManagedResource.workspace_id == self.workspace_id,
-                    # Registry repositories a package installed are recorded
-                    # here too, but they are not workspace sync resources.
-                    ManagedResource.resource_type.in_(
-                        [resource_type.value for resource_type in SyncResourceType]
-                    ),
+                    *predicates
                 )
             )
         ).tuples()
@@ -514,7 +527,7 @@ class WorkspaceSyncService(SyncMappingService):
         managed one still export with the reference as written. The
         customer's repository just never holds the managed definition.
         """
-        if self.is_managed_rollout:
+        if self.is_managed_writer:
             return projection
         managed = await self._managed_ids_by_type()
         if not managed:
@@ -583,12 +596,11 @@ class WorkspaceSyncService(SyncMappingService):
         Returns:
             The filtered snapshot and the repository paths that were skipped.
         """
-        if self.is_managed_rollout:
-            return snapshot, []
-        # Held until the caller's transaction ends, so no rollout can claim a
-        # resource between this check and the import that follows it.
-        await hold_for_customer_write(self.session, self.workspace_id)
-        managed = await self._managed_ids_by_type()
+        if self.managed_package is None:
+            # Held until the caller's transaction ends, so no rollout can claim a
+            # resource between this check and the import that follows it.
+            await hold_for_customer_write(self.session, self.workspace_id)
+        managed = await self._managed_ids_by_type(exclude_package=self.managed_package)
         if not managed:
             return snapshot, []
         current = await self.project_workspace(
@@ -2274,9 +2286,9 @@ class WorkspaceSyncService(SyncMappingService):
             resource_ids=_resource_type_selection_from_spec(target_spec),
             include_schedules=sync_schedules,
             create_missing_mappings=False,
-            # A rollout target's own unpublished workflows are not part of
+            # A managed target's own unpublished workflows are not part of
             # the package and must not block its preview.
-            skip_unpublished=self.is_managed_rollout,
+            skip_unpublished=self.is_managed_writer,
         )
         current_spec = _rekey_adopted_resources(current_projection.spec, target_spec)
         target_presets = dict(target_spec.agent_presets)

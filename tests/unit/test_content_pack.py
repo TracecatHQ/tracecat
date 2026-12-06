@@ -11,7 +11,6 @@ import yaml
 from fastapi import HTTPException
 
 from tracecat import config
-from tracecat.agent.preset.schemas import AgentPresetCreate
 from tracecat.agent.preset.tool_policy import resolve_tool_policy
 from tracecat.agent.preset.types import PresetToolInputs
 from tracecat.agent.skill.types import ResolvedSkillRef
@@ -334,16 +333,63 @@ def facts_with(monkeypatch: pytest.MonkeyPatch):
     return _set
 
 
+def _fake_managed_identities(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    preset_identity: str | None = None,
+    skill_identities: dict[uuid.UUID, str] | None = None,
+) -> None:
+    import tracecat.content_pack.gate as gate_module
+
+    async def _lookup(
+        _session: Any,
+        _workspace_id: uuid.UUID,
+        *,
+        preset_id: uuid.UUID | None,
+        skill_ids: Any,
+    ) -> tuple[str | None, dict[uuid.UUID, str]]:
+        matched_preset = preset_identity if preset_id is not None else None
+        matched_skills = {
+            sid: slug
+            for sid, slug in (skill_identities or {}).items()
+            if sid in skill_ids
+        }
+        return matched_preset, matched_skills
+
+    monkeypatch.setattr(gate_module, "_managed_content_pack_identities", _lookup)
+
+
 @pytest.mark.anyio
 async def test_gate_skips_presets_without_builtin_parts(
-    facts_with, workspace_role: Role
+    monkeypatch: pytest.MonkeyPatch, facts_with, workspace_role: Role
 ) -> None:
+    _fake_managed_identities(monkeypatch)
     calls = facts_with(_facts())
     refs = [_ref("my-custom-skill")]
     result = await gate_resolved_skills(
         session=cast(Any, None),
         role=workspace_role,
-        preset_slug="my-agent",
+        preset_id=uuid.uuid4(),
+        resolved_skills=refs,
+    )
+    assert result == refs
+    assert calls == []
+
+
+@pytest.mark.anyio
+async def test_gate_ignores_unmanaged_tc_slug_spoof_and_detached_skills(
+    monkeypatch: pytest.MonkeyPatch, facts_with, workspace_role: Role
+) -> None:
+    """Custom presets/detached skills without managed_resource(content_pack) are untouched."""
+    _fake_managed_identities(monkeypatch)
+    calls = facts_with(_facts())
+    # Even if a custom preset/skill happens to carry a tc-* name, without a
+    # managed_resource(package='content_pack') row the gate must not hide or refuse it.
+    refs = [_ref("tc-edr-crowdstrike"), _ref("edr-crowdstrike-copy")]
+    result = await gate_resolved_skills(
+        session=cast(Any, None),
+        role=workspace_role,
+        preset_id=uuid.uuid4(),
         resolved_skills=refs,
     )
     assert result == refs
@@ -352,15 +398,25 @@ async def test_gate_skips_presets_without_builtin_parts(
 
 @pytest.mark.anyio
 async def test_gate_hides_inactive_builtin_skills_on_custom_agents(
-    facts_with, workspace_role: Role
+    monkeypatch: pytest.MonkeyPatch, facts_with, workspace_role: Role
 ) -> None:
+    cs_ref = _ref("tc-edr-crowdstrike")
+    s1_ref = _ref("tc-edr-sentinel-one")
+    custom_ref = _ref("mine")
+    _fake_managed_identities(
+        monkeypatch,
+        preset_identity=None,
+        skill_identities={
+            cs_ref.skill_id: "tc-edr-crowdstrike",
+            s1_ref.skill_id: "tc-edr-sentinel-one",
+        },
+    )
     facts_with(_facts(secrets=CROWDSTRIKE_SECRETS))
-    refs = [_ref("tc-edr-crowdstrike"), _ref("tc-edr-sentinel-one"), _ref("mine")]
     result = await gate_resolved_skills(
         session=cast(Any, None),
         role=workspace_role,
-        preset_slug="my-copy-of-triage",
-        resolved_skills=refs,
+        preset_id=uuid.uuid4(),
+        resolved_skills=[cs_ref, s1_ref, custom_ref],
     )
     assert [ref.skill_name for ref in result] == [
         "tc-edr-crowdstrike",
@@ -370,15 +426,25 @@ async def test_gate_hides_inactive_builtin_skills_on_custom_agents(
 
 @pytest.mark.anyio
 async def test_gate_refuses_unavailable_builtin_agent(
-    facts_with, workspace_role: Role
+    monkeypatch: pytest.MonkeyPatch, facts_with, workspace_role: Role
 ) -> None:
+    cs_ref = _ref("tc-edr-crowdstrike")
+    jira_ref = _ref("tc-ticketing-jira")
+    _fake_managed_identities(
+        monkeypatch,
+        preset_identity="tc-endpoint-triage-agent",
+        skill_identities={
+            cs_ref.skill_id: "tc-edr-crowdstrike",
+            jira_ref.skill_id: "tc-ticketing-jira",
+        },
+    )
     facts_with(_facts(secrets=JIRA_SECRETS, variables={"jira": {"base_url"}}))
     with pytest.raises(BuiltinAgentUnavailableError) as exc_info:
         await gate_resolved_skills(
             session=cast(Any, None),
             role=workspace_role,
-            preset_slug="tc-endpoint-triage-agent",
-            resolved_skills=[_ref("tc-edr-crowdstrike"), _ref("tc-ticketing-jira")],
+            preset_id=uuid.uuid4(),
+            resolved_skills=[cs_ref, jira_ref],
         )
     assert str(exc_info.value) == (
         "Endpoint triage agent is unavailable: "
@@ -392,11 +458,21 @@ async def test_gate_refuses_unavailable_builtin_agent(
 
 @pytest.mark.anyio
 async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy(
-    facts_with, workspace_role: Role
+    monkeypatch: pytest.MonkeyPatch, facts_with, workspace_role: Role
 ) -> None:
     """Identity agent with Okta connected and Jira missing marks Jira tools 'needs Jira'."""
     from types import SimpleNamespace
 
+    okta_skill_id = uuid.uuid4()
+    jira_skill_id = uuid.uuid4()
+    detached_skill_id = uuid.uuid4()
+    _fake_managed_identities(
+        monkeypatch,
+        skill_identities={
+            okta_skill_id: "tc-identity-okta",
+            jira_skill_id: "tc-ticketing-jira",
+        },
+    )
     facts_with(
         _facts(
             secrets={"okta": {"OKTA_API_TOKEN"}},
@@ -406,9 +482,9 @@ async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy
     inactive_vendors = await inactive_builtin_skill_connections(
         cast(Any, None),
         workspace_role,
-        skill_names=["tc-identity-okta", "tc-ticketing-jira"],
+        skill_ids=[okta_skill_id, jira_skill_id, detached_skill_id],
     )
-    assert inactive_vendors == {"tc-ticketing-jira": "Jira"}
+    assert inactive_vendors == {jira_skill_id: "Jira"}
 
     manifest = load_manifest()
     jira_skill = next(s for s in manifest.skills if s.slug == "tc-ticketing-jira")
@@ -420,13 +496,13 @@ async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy
     jira_version_id = uuid.uuid4()
     versions: Any = {
         okta_version_id: SimpleNamespace(
-            skill_id=uuid.uuid4(),
+            skill_id=okta_skill_id,
             name="tc-identity-okta",
             tools=[SimpleNamespace(tool_id=t) for t in sorted(okta_tools)],
             mcp_tools=[],
         ),
         jira_version_id: SimpleNamespace(
-            skill_id=uuid.uuid4(),
+            skill_id=jira_skill_id,
             name="tc-ticketing-jira",
             tools=[SimpleNamespace(tool_id=t) for t in sorted(jira_tools)],
             mcp_tools=[],
@@ -453,102 +529,134 @@ async def test_inactive_builtin_skill_tools_report_missing_vendor_in_tool_policy
     assert policy.inactive_skill_actions == dict.fromkeys(jira_tools, "Jira")
     assert len(policy.inactive_skill_actions) == 3
 
-    # Non-builtin skills cost no facts queries.
+    # Non-builtin / detached skills cost no facts queries.
     calls = facts_with(_facts())
     before = len(calls)
     assert (
         await inactive_builtin_skill_connections(
-            cast(Any, None), workspace_role, skill_names=["my-custom-skill"]
+            cast(Any, None), workspace_role, skill_ids=[detached_skill_id]
         )
         == {}
     )
     assert len(calls) == before
 
 
-# === Install & router error mapping ===
+# === Snapshot, writer scopes, SemVer & workspace-sync package scoping ===
 
 
-@pytest.mark.anyio
-async def test_install_creates_builtin_agents_inheriting_default_model_without_org_default(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    from types import SimpleNamespace
-
-    created_presets: list[AgentPresetCreate] = []
-    uploaded_skills: list[str] = []
-    published_skill_ids: list[uuid.UUID] = []
-    created_tables: list[str] = []
-
-    class _FakeSkillService:
-        def __init__(self, session: Any, role: Any) -> None:
-            pass
-
-        async def upload_skill(self, params: Any) -> Any:
-            uploaded_skills.append(params.name)
-            return SimpleNamespace(id=uuid.uuid4(), slug=params.name)
-
-        async def publish_skill(self, skill_id: uuid.UUID) -> None:
-            published_skill_ids.append(skill_id)
-
-    class _FakePresetService:
-        def __init__(self, session: Any, role: Any) -> None:
-            pass
-
-        async def create_preset(self, params: AgentPresetCreate) -> None:
-            created_presets.append(params)
-
-    class _FakeTablesService:
-        def __init__(self, session: Any, role: Any) -> None:
-            pass
-
-        async def create_table(self, params: Any) -> None:
-            created_tables.append(params.name)
-
-    svc = ContentPackService(cast(Any, None), role=workspace_role)
-
-    async def _empty_ids(_names: Any) -> dict[str, uuid.UUID]:
-        return {}
-
-    async def _empty_skill_rows(
-        _names: Any,
-    ) -> dict[str, tuple[uuid.UUID, uuid.UUID | None]]:
-        return {}
-
-    async def _fake_status() -> Any:
-        return evaluate_content_pack(
-            load_manifest(),
-            _facts(),
-            model=ModelStatusRead(
-                ready=False, reason=ModelUnavailableReason.NO_DEFAULT
-            ),
-            install=InstallStatusRead(installed=True),
-        )
-
-    monkeypatch.setattr(pack_service_module, "SkillService", _FakeSkillService)
-    monkeypatch.setattr(pack_service_module, "AgentPresetService", _FakePresetService)
-    monkeypatch.setattr(pack_service_module, "TablesService", _FakeTablesService)
-    monkeypatch.setattr(svc, "_existing_skill_rows", _empty_skill_rows)
-    monkeypatch.setattr(svc, "_existing_preset_ids", _empty_ids)
-    monkeypatch.setattr(svc, "_existing_table_ids", _empty_ids)
-    monkeypatch.setattr(svc, "get_status", _fake_status)
-
-    result = await svc.install()
+def test_build_content_pack_snapshot_and_derived_writer_scopes() -> None:
+    from tracecat.content_pack.snapshot import (
+        CONTENT_PACK_SOURCE_ID_PREFIX,
+        build_content_pack_snapshot,
+        content_pack_writer_role,
+        content_pack_writer_scopes,
+    )
+    from tracecat.db.models import Workspace
+    from tracecat.workspace_sync.enums import SyncResourceType
+    from tracecat.workspace_sync.service import _pull_scopes_for_spec
 
     manifest = load_manifest()
-    assert result.install.installed is True
-    assert result.model.reason == ModelUnavailableReason.NO_DEFAULT
-    assert uploaded_skills == [skill.slug for skill in manifest.skills]
-    assert len(published_skill_ids) == len(manifest.skills)
-    assert len(created_presets) == len(manifest.agents)
-    for preset in created_presets:
-        assert preset.inherit_default_model is True
-        assert preset.model_name is None
-        assert preset.model_provider is None
-        assert preset.catalog_id is None
-        assert preset.skills
-        assert all(binding.skill_id in published_skill_ids for binding in preset.skills)
-    assert set(created_tables) == {"tc_devices", "tc_users"}
+    snapshot, content_sha = build_content_pack_snapshot(manifest)
+
+    assert len(content_sha) == 64
+    assert snapshot.commit_sha == content_sha
+    assert len(snapshot.spec.skills) == len(manifest.skills)
+    assert len(snapshot.spec.agent_presets) == len(manifest.agents)
+    assert len(snapshot.spec.tables) == len(manifest.tables)
+
+    for source_id, skill_spec in snapshot.spec.skills.items():
+        assert source_id == f"{CONTENT_PACK_SOURCE_ID_PREFIX}{skill_spec.slug}"
+        assert snapshot.paths[SyncResourceType.SKILL][source_id].endswith("skill.yml")
+        assert skill_spec.file_contents["SKILL.md"]
+    for source_id, preset_spec in snapshot.spec.agent_presets.items():
+        assert source_id == f"{CONTENT_PACK_SOURCE_ID_PREFIX}{preset_spec.slug}"
+        assert preset_spec.inherit_default_model is True
+        assert preset_spec.is_workspace_default is None
+        assert preset_spec.model_name is None
+        assert preset_spec.model_provider is None
+        assert preset_spec.catalog_id is None
+        assert preset_spec.skills
+        assert snapshot.paths[SyncResourceType.AGENT_PRESET][source_id].endswith(".yml")
+    for source_id, table_spec in snapshot.spec.tables.items():
+        assert source_id == f"{CONTENT_PACK_SOURCE_ID_PREFIX}{table_spec.name}"
+        assert snapshot.paths[SyncResourceType.TABLE][source_id].endswith("table.yml")
+
+    # Writer scopes must cover every scope required by preview & apply and
+    # must never leak wildcard, secret, variable, or workspace:update scopes.
+    scopes = content_pack_writer_scopes(snapshot.spec)
+    required_apply = _pull_scopes_for_spec(snapshot.spec, dry_run=False)
+    required_preview = _pull_scopes_for_spec(snapshot.spec, dry_run=True)
+    assert required_apply.issubset(scopes)
+    assert required_preview.issubset(scopes)
+    assert "*" not in scopes
+    assert "workspace:update" not in scopes
+    assert not any(scope.startswith(("secret:", "variable:")) for scope in scopes)
+
+    ws = Workspace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        name="oss-default",
+    )
+    role = content_pack_writer_role(ws, snapshot.spec)
+    assert role.type == "service"
+    assert role.workspace_id == ws.id
+    assert role.organization_id == ws.organization_id
+    assert role.scopes == scopes
+
+
+def test_semver_upgrade_ordering_prevents_rolling_deploy_flip_flop() -> None:
+    from tracecat.content_pack.service import _needs_upgrade
+    from tracecat.content_pack.types import is_newer_version, parse_pack_version
+
+    assert parse_pack_version("0.1.0-alpha.1") < parse_pack_version("0.1.0-alpha.2")
+    assert parse_pack_version("0.1.0-alpha.2") < parse_pack_version("0.1.0-beta.1")
+    assert parse_pack_version("0.1.0-beta.1") < parse_pack_version("0.1.0")
+    assert parse_pack_version("0.1.0") < parse_pack_version("0.2.0")
+    assert parse_pack_version("0.2.0") < parse_pack_version("1.0.0")
+    assert is_newer_version("0.2.0", "0.1.0") is True
+    assert is_newer_version("0.1.0", "0.1.0") is False
+    assert is_newer_version("0.1.0", "0.2.0") is False
+
+    # Rolling deploy: old pod (0.1.0) seeing rows already upgraded to 0.2.0 must NOT reconcile.
+    assert _needs_upgrade(["0.2.0", "0.2.0"], "0.1.0") is False
+    assert _needs_upgrade(["0.1.0", "0.1.0"], "0.1.0") is False
+    assert _needs_upgrade(["0.1.0", "0.2.0"], "0.2.0") is True
+
+
+def test_workspace_sync_service_writer_package_classification(
+    workspace_role: Role,
+) -> None:
+    from tracecat.managed_resources.enums import ManagedResourcePackage
+    from tracecat.workspace_sync.adapters.base import (
+        CONTENT_PACK_MAPPING_NAMESPACE,
+        MANAGED_MAPPING_NAMESPACE,
+    )
+    from tracecat.workspace_sync.service import WorkspaceSyncService
+
+    rollout_sync = WorkspaceSyncService(
+        cast(Any, None), workspace_role, mapping_namespace=MANAGED_MAPPING_NAMESPACE
+    )
+    pack_sync = WorkspaceSyncService(
+        cast(Any, None),
+        workspace_role,
+        mapping_namespace=CONTENT_PACK_MAPPING_NAMESPACE,
+    )
+    customer_sync = WorkspaceSyncService(cast(Any, None), workspace_role)
+
+    assert rollout_sync.managed_package == ManagedResourcePackage.MANAGED_ROLLOUT
+    assert rollout_sync.is_managed_writer is True
+    assert rollout_sync.is_managed_rollout is True
+
+    assert pack_sync.managed_package == ManagedResourcePackage.CONTENT_PACK
+    assert pack_sync.is_managed_writer is True
+    assert pack_sync.is_managed_rollout is False
+
+    assert customer_sync.managed_package is None
+    assert customer_sync.is_managed_writer is False
+    assert customer_sync.is_managed_rollout is False
+
+
+# === Install & router error mapping ===
 
 
 @pytest.mark.anyio
@@ -563,7 +671,7 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
         (
             "conflict",
             409,
-            "already_exists",
+            "content_pack_name_collision",
         ),
     ],
 )
@@ -602,7 +710,7 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
     }
 
 
-# === Auto-install & OSS-only multi-tenant gate ===
+# === Auto-install, reconcile, 13a & failure-marker behavior ===
 
 
 @pytest.mark.anyio
@@ -610,17 +718,53 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
     monkeypatch: pytest.MonkeyPatch,
     workspace_role: Role,
 ) -> None:
+    from types import SimpleNamespace
+
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+    ws = SimpleNamespace(
+        id=workspace_role.workspace_id,
+        organization_id=workspace_role.organization_id,
+        content_pack_auto_install_eligible=True,
+        content_pack_blocked_version=None,
+    )
     installed = False
     install_calls = 0
 
-    async def _has_resources(self: Any, _manifest: Any) -> bool:
+    class _FakeSession:
+        async def commit(self) -> None:
+            pass
+
+    async def _load_workspace(self: Any) -> Any:
+        return ws
+
+    async def _deployed_tags(self: Any) -> list[str]:
+        return [load_manifest().version] if installed else []
+
+    async def _managed_rows(self: Any) -> list[Any]:
+        return (
+            [SimpleNamespace(deployed_tag=load_manifest().version)] if installed else []
+        )
+
+    async def _no_rollout(self: Any) -> bool:
+        return False
+
+    async def _no_resources(self: Any) -> bool:
         return installed
 
-    async def _install_all(self: Any, _manifest: Any) -> None:
+    async def _apply_safely(
+        self: Any,
+        workspace: Any,
+        _manifest: Any,
+        _managed: Any,
+        *,
+        trigger: str,
+    ) -> bool:
         nonlocal installed, install_calls
+        assert trigger == "auto_install"
         install_calls += 1
         installed = True
+        workspace.content_pack_auto_install_eligible = False
+        return True
 
     async def _get_status(self: Any) -> Any:
         return evaluate_content_pack(
@@ -632,20 +776,44 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
             install=_installed_all() if installed else NOT_INSTALLED,
         )
 
+    import contextlib
+
+    @contextlib.asynccontextmanager
+    async def _fake_lock(self: Any, *, wait: bool):
+        assert wait is False
+        yield True
+
     monkeypatch.setattr(
-        pack_service_module.ContentPackService,
-        "_has_installed_pack_resources",
-        _has_resources,
+        pack_service_module.ContentPackService, "_load_workspace", _load_workspace
     )
     monkeypatch.setattr(
         pack_service_module.ContentPackService,
-        "_install_all",
-        _install_all,
+        "_content_pack_deployed_tags",
+        _deployed_tags,
     )
     monkeypatch.setattr(
         pack_service_module.ContentPackService,
-        "get_status",
-        _get_status,
+        "_content_pack_managed_rows",
+        _managed_rows,
+    )
+    monkeypatch.setattr(
+        pack_service_module.ContentPackService,
+        "_has_managed_rollout_owner",
+        _no_rollout,
+    )
+    monkeypatch.setattr(
+        pack_service_module.ContentPackService,
+        "_has_any_workspace_resources",
+        _no_resources,
+    )
+    monkeypatch.setattr(
+        pack_service_module.ContentPackService, "_install_lock", _fake_lock
+    )
+    monkeypatch.setattr(
+        pack_service_module.ContentPackService, "_apply_safely", _apply_safely
+    )
+    monkeypatch.setattr(
+        pack_service_module.ContentPackService, "get_status", _get_status
     )
     scoped_role = workspace_role.model_copy(
         update={
@@ -656,10 +824,10 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
     )
 
     first = await pack_router.get_content_pack(
-        role=scoped_role, session=cast(Any, None)
+        role=scoped_role, session=cast(Any, _FakeSession())
     )
     second = await pack_router.get_content_pack(
-        role=scoped_role, session=cast(Any, None)
+        role=scoped_role, session=cast(Any, _FakeSession())
     )
 
     assert install_calls == 1
@@ -673,40 +841,63 @@ async def test_auto_install_skips_when_caller_lacks_create_scopes(
     monkeypatch: pytest.MonkeyPatch,
     workspace_role: Role,
 ) -> None:
+    from types import SimpleNamespace
+
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
     install_calls = 0
 
-    async def _install_all(self: Any, _manifest: Any) -> None:
+    async def _load_workspace() -> Any:
+        return SimpleNamespace(
+            content_pack_auto_install_eligible=True,
+            content_pack_blocked_version=None,
+        )
+
+    async def _empty_tags() -> list[str]:
+        return []
+
+    async def _apply_safely(*_args: Any, **_kwargs: Any) -> bool:
         nonlocal install_calls
         install_calls += 1
+        return True
 
     read_only_role = workspace_role.model_copy(
         update={"scopes": frozenset({"agent:read"})}
     )
-    svc = ContentPackService(cast(Any, None), role=read_only_role)
-    monkeypatch.setattr(svc, "_install_all", _install_all)
+    svc = ContentPackService(cast(Any, object()), role=read_only_role)
+    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
+    monkeypatch.setattr(svc, "_content_pack_deployed_tags", _empty_tags)
+    monkeypatch.setattr(svc, "_apply_safely", _apply_safely)
 
-    ran = await svc.ensure_auto_installed()
+    ran = await svc.ensure_auto_installed_or_reconciled()
 
     assert ran is False
     assert install_calls == 0
 
 
 @pytest.mark.anyio
-async def test_auto_install_does_not_resurrect_previously_installed_resources(
+async def test_auto_install_skips_preexisting_ineligible_workspace(
     monkeypatch: pytest.MonkeyPatch,
     workspace_role: Role,
 ) -> None:
+    """Pre-existing workspaces migrated with eligible=False never auto-install."""
+    from types import SimpleNamespace
+
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
     install_calls = 0
 
-    async def _has_resources(_manifest: Any) -> bool:
-        # Simulates a soft-deleted builtin AgentPreset or existing table row.
-        return True
+    async def _load_workspace() -> Any:
+        return SimpleNamespace(
+            content_pack_auto_install_eligible=False,
+            content_pack_blocked_version=None,
+        )
 
-    async def _install_all(_manifest: Any) -> None:
+    async def _empty_tags() -> list[str]:
+        return []
+
+    async def _apply_safely(*_args: Any, **_kwargs: Any) -> bool:
         nonlocal install_calls
         install_calls += 1
+        return True
 
     scoped_role = workspace_role.model_copy(
         update={
@@ -715,18 +906,173 @@ async def test_auto_install_does_not_resurrect_previously_installed_resources(
             )
         }
     )
-    svc = ContentPackService(cast(Any, None), role=scoped_role)
-    monkeypatch.setattr(svc, "_has_installed_pack_resources", _has_resources)
-    monkeypatch.setattr(svc, "_install_all", _install_all)
+    svc = ContentPackService(cast(Any, object()), role=scoped_role)
+    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
+    monkeypatch.setattr(svc, "_content_pack_deployed_tags", _empty_tags)
+    monkeypatch.setattr(svc, "_apply_safely", _apply_safely)
 
-    ran = await svc.ensure_auto_installed()
+    ran = await svc.ensure_auto_installed_or_reconciled()
 
     assert ran is False
     assert install_calls == 0
 
 
 @pytest.mark.anyio
-async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_runtime_gate(
+async def test_apply_safely_persists_blocked_version_and_ineligible_after_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    """A failing auto-install (even a non-Tracecat error) rolls back and persists blocked marker."""
+    from types import SimpleNamespace
+
+    from tracecat.db.exceptions import AdvisoryLockLostError
+
+    ws = SimpleNamespace(
+        id=workspace_role.workspace_id,
+        organization_id=workspace_role.organization_id,
+        content_pack_auto_install_eligible=True,
+        content_pack_blocked_version=None,
+    )
+    events: list[str] = []
+
+    class _FakeSession:
+        async def rollback(self) -> None:
+            events.append("rollback")
+
+        async def commit(self) -> None:
+            events.append("commit")
+
+    async def _load_workspace() -> Any:
+        return ws
+
+    async def _failing_apply(*_args: Any, **_kwargs: Any) -> bool:
+        raise KeyError("unexpected_manifest_key")
+
+    svc = ContentPackService(cast(Any, _FakeSession()), role=workspace_role)
+    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
+    monkeypatch.setattr(svc, "_apply_under_lock", _failing_apply)
+
+    ran = await svc._apply_safely(
+        cast(Any, ws), load_manifest(), [], trigger="auto_install"
+    )
+
+    assert ran is False
+    assert events == ["rollback", "commit"]
+    assert ws.content_pack_auto_install_eligible is False
+    assert ws.content_pack_blocked_version == load_manifest().version
+
+    # Losing the advisory lock rolls back and returns False without attempting another commit.
+    events.clear()
+    ws.content_pack_blocked_version = None
+
+    async def _lost_lock_apply(*_args: Any, **_kwargs: Any) -> bool:
+        raise AdvisoryLockLostError("Advisory lock is no longer held")
+
+    monkeypatch.setattr(svc, "_apply_under_lock", _lost_lock_apply)
+    ran_lost = await svc._apply_safely(
+        cast(Any, ws), load_manifest(), [], trigger="upgrade_get"
+    )
+    assert ran_lost is False
+    assert events == ["rollback"]
+    assert ws.content_pack_blocked_version is None
+
+
+@pytest.mark.anyio
+async def test_apply_under_lock_checks_import_result_success_before_stamping(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    """If import_prepared_snapshot returns success=False, no ManagedResource is stamped."""
+    from types import SimpleNamespace
+
+    from tracecat.sync import PullDiagnostic, PullResult
+
+    ws = SimpleNamespace(
+        id=workspace_role.workspace_id,
+        organization_id=workspace_role.organization_id,
+        content_pack_auto_install_eligible=True,
+        content_pack_blocked_version=None,
+    )
+    stamped = False
+
+    async def _noop_lock(*_args: Any, **_kwargs: Any) -> None:
+        pass
+
+    async def _empty_identities(*_args: Any, **_kwargs: Any) -> dict[Any, Any]:
+        return {}
+
+    async def _noop_mappings(*_args: Any, **_kwargs: Any) -> None:
+        pass
+
+    async def _empty_bindings(*_args: Any, **_kwargs: Any) -> dict[Any, Any]:
+        return {}
+
+    async def _record_managed(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal stamped
+        stamped = True
+
+    class _FakeSync:
+        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+            pass
+
+        async def prepare_pull_preview(
+            self, snapshot: Any, *, sync_schedules: bool
+        ) -> Any:
+            assert sync_schedules is False
+            return SimpleNamespace(
+                preview=SimpleNamespace(success=True, diagnostics=[]),
+                snapshot=snapshot,
+            )
+
+        async def import_prepared_snapshot(
+            self, snapshot: Any, *, sync_schedules: bool, commit: bool = False
+        ) -> PullResult:
+            assert sync_schedules is False
+            assert commit is False
+            return PullResult(
+                success=False,
+                commit_sha=snapshot.commit_sha,
+                workflows_found=0,
+                workflows_imported=0,
+                diagnostics=[
+                    PullDiagnostic(
+                        workflow_path="skills/tc-identity-okta/skill.yml",
+                        workflow_title="tc-identity-okta",
+                        error_type="validation",
+                        message="Import validation failed",
+                        details={},
+                    )
+                ],
+                message="Import failed",
+            )
+
+    monkeypatch.setattr(pack_service_module, "hold_ownership_lock", _noop_lock)
+    monkeypatch.setattr(pack_service_module, "workspace_identities", _empty_identities)
+    monkeypatch.setattr(pack_service_module, "WorkspaceSyncService", _FakeSync)
+
+    async def _no_rollout() -> bool:
+        return False
+
+    svc = ContentPackService(cast(Any, object()), role=workspace_role)
+    monkeypatch.setattr(svc, "_has_managed_rollout_owner", _no_rollout)
+    monkeypatch.setattr(svc, "_sync_content_pack_mappings", _noop_mappings)
+    monkeypatch.setattr(svc, "_customer_skill_bindings", _empty_bindings)
+    monkeypatch.setattr(svc, "_record_managed", _record_managed)
+
+    with pytest.raises(TracecatValidationError, match="Import validation failed"):
+        await svc._apply_under_lock(
+            cast(Any, ws),
+            load_manifest(),
+            [],
+            trigger="explicit_install",
+            raise_on_collision=True,
+        )
+
+    assert stamped is False
+
+
+@pytest.mark.anyio
+async def test_multi_tenant_disables_auto_install_reconcile_and_install_route_but_keeps_runtime_gate(
     monkeypatch: pytest.MonkeyPatch,
     facts_with,
     workspace_role: Role,
@@ -734,9 +1080,10 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
     install_calls = 0
 
-    async def _install_all(self: Any, _manifest: Any) -> None:
+    async def _apply_under_lock(*_args: Any, **_kwargs: Any) -> bool:
         nonlocal install_calls
         install_calls += 1
+        return True
 
     async def _get_status(self: Any) -> Any:
         return evaluate_content_pack(
@@ -748,8 +1095,8 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
 
     monkeypatch.setattr(
         pack_service_module.ContentPackService,
-        "_install_all",
-        _install_all,
+        "_apply_under_lock",
+        _apply_under_lock,
     )
     monkeypatch.setattr(
         pack_service_module.ContentPackService,
@@ -764,7 +1111,7 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
         }
     )
 
-    # 1. GET /content-pack skips auto-install and never reports uninstalled agents ready.
+    # 1. GET /content-pack skips auto-install and upgrade reconcile on multi-tenant.
     status_read = await pack_router.get_content_pack(
         role=scoped_role, session=cast(Any, None)
     )
@@ -772,13 +1119,17 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
     assert status_read.install.installed is False
     assert all(not agent.installed and not agent.ready for agent in status_read.agents)
 
-    # 2. Direct service.install() refuses on multi-tenant.
-    svc = ContentPackService(cast(Any, None), role=scoped_role)
+    # 2. Runtime gate reconcile skips on multi-tenant.
+    svc = ContentPackService(cast(Any, object()), role=scoped_role)
+    assert await svc.ensure_reconciled() is False
+    assert install_calls == 0
+
+    # 3. Direct service.install() refuses on multi-tenant.
     with pytest.raises(ContentPackDisabledError):
         await svc.install()
     assert install_calls == 0
 
-    # 3. POST /content-pack/installation returns 403 Forbidden.
+    # 4. POST /content-pack/installation returns 403 Forbidden.
     with pytest.raises(HTTPException) as http_exc:
         await pack_router.install_content_pack(
             role=scoped_role, session=cast(Any, None)
@@ -788,14 +1139,24 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
     assert isinstance(detail, dict)
     assert detail["code"] == "content_pack_disabled"
 
-    # 4. Run-time gate stays on in multi-tenant mode.
+    # 5. Run-time gate stays on in multi-tenant mode for managed content-pack rows.
+    cs_ref = _ref("tc-edr-crowdstrike")
+    jira_ref = _ref("tc-ticketing-jira")
+    _fake_managed_identities(
+        monkeypatch,
+        preset_identity="tc-endpoint-triage-agent",
+        skill_identities={
+            cs_ref.skill_id: "tc-edr-crowdstrike",
+            jira_ref.skill_id: "tc-ticketing-jira",
+        },
+    )
     facts_with(_facts(secrets=JIRA_SECRETS, variables={"jira": {"base_url"}}))
     with pytest.raises(BuiltinAgentUnavailableError):
         await gate_resolved_skills(
             session=cast(Any, None),
             role=scoped_role,
-            preset_slug="tc-endpoint-triage-agent",
-            resolved_skills=[_ref("tc-edr-crowdstrike"), _ref("tc-ticketing-jira")],
+            preset_id=uuid.uuid4(),
+            resolved_skills=[cs_ref, jira_ref],
         )
 
 
@@ -811,9 +1172,20 @@ def test_stripped_skill_tool_args_covers_every_content_pack_skill() -> None:
             assert "base_url" in arg_names, f"{tool_id} missing base_url strip"
 
     assert stripped_skill_tool_args(manifest, ["custom-team-skill"]) == {}
+    okta_ref = _ref("tc-identity-okta")
+    custom_ref = _ref("custom-team-skill")
     assert content_pack_stripped_tool_args(
-        resolved_skills=[_ref("custom-team-skill"), _ref("tc-identity-okta")],
+        resolved_skills=[custom_ref, okta_ref],
+        managed_skill_ids={okta_ref.skill_id},
     )["tools.okta.get_user"] == ["base_url"]
+    # When managed_skill_ids excludes the skill (e.g. unmanaged/detached copy), nothing is stripped.
+    assert (
+        content_pack_stripped_tool_args(
+            resolved_skills=[okta_ref],
+            managed_skill_ids=frozenset(),
+        )
+        == {}
+    )
 
 
 def test_workflow_config_and_preset_overrides_preserve_stripped_tool_args() -> None:
@@ -883,100 +1255,33 @@ def test_detached_skill_binding_marks_installed_agent_not_ready() -> None:
 
 @pytest.mark.anyio
 async def test_gate_forwards_run_environment_to_facts(
-    facts_with, workspace_role: Role
+    monkeypatch: pytest.MonkeyPatch, facts_with, workspace_role: Role
 ) -> None:
+    okta_ref = _ref("tc-identity-okta")
+    _fake_managed_identities(
+        monkeypatch,
+        preset_identity="tc-identity-agent",
+        skill_identities={okta_ref.skill_id: "tc-identity-okta"},
+    )
     calls = facts_with(
         _facts(
             secrets={"okta": {"OKTA_API_TOKEN"}},
             variables={"okta": {"base_url"}},
         )
     )
-    refs = [_ref("tc-identity-okta")]
     visible = await gate_resolved_skills(
         session=cast(Any, None),
         role=workspace_role,
-        preset_slug="tc-identity-agent",
-        resolved_skills=refs,
+        preset_id=uuid.uuid4(),
+        resolved_skills=[okta_ref],
         environment="production",
     )
-    assert visible == refs
+    assert visible == [okta_ref]
     assert calls[-1] == "production"
 
 
 @pytest.mark.anyio
-async def test_install_never_publishes_or_binds_preexisting_unpublished_skill_draft(
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_role: Role,
-) -> None:
-    from types import SimpleNamespace
-
-    preexisting_draft_id = uuid.uuid4()
-    uploaded_skills: list[str] = []
-    published_skill_ids: list[uuid.UUID] = []
-    created_presets: list[AgentPresetCreate] = []
-
-    class _FakeSkillService:
-        def __init__(self, session: Any, role: Any) -> None:
-            pass
-
-        async def upload_skill(self, params: Any) -> Any:
-            uploaded_skills.append(params.name)
-            return SimpleNamespace(id=uuid.uuid4(), slug=params.name)
-
-        async def publish_skill(self, skill_id: uuid.UUID) -> None:
-            published_skill_ids.append(skill_id)
-
-    class _FakePresetService:
-        def __init__(self, session: Any, role: Any) -> None:
-            pass
-
-        async def create_preset(self, params: AgentPresetCreate) -> None:
-            created_presets.append(params)
-
-    class _FakeTablesService:
-        def __init__(self, session: Any, role: Any) -> None:
-            pass
-
-        async def create_table(self, params: Any) -> None:
-            pass
-
-    svc = ContentPackService(cast(Any, None), role=workspace_role)
-
-    async def _existing_skill_rows(
-        _slugs: Any,
-    ) -> dict[str, tuple[uuid.UUID, uuid.UUID | None]]:
-        return {"tc-identity-okta": (preexisting_draft_id, None)}
-
-    async def _empty_ids(_names: Any) -> dict[str, uuid.UUID]:
-        return {}
-
-    async def _fake_status() -> Any:
-        return evaluate_content_pack(
-            load_manifest(),
-            _facts(),
-            model=READY_MODEL,
-            install=NOT_INSTALLED,
-        )
-
-    monkeypatch.setattr(pack_service_module, "SkillService", _FakeSkillService)
-    monkeypatch.setattr(pack_service_module, "AgentPresetService", _FakePresetService)
-    monkeypatch.setattr(pack_service_module, "TablesService", _FakeTablesService)
-    monkeypatch.setattr(svc, "_existing_skill_rows", _existing_skill_rows)
-    monkeypatch.setattr(svc, "_existing_preset_ids", _empty_ids)
-    monkeypatch.setattr(svc, "_existing_table_ids", _empty_ids)
-    monkeypatch.setattr(svc, "get_status", _fake_status)
-
-    await svc.install()
-
-    assert "tc-identity-okta" not in uploaded_skills
-    assert preexisting_draft_id not in published_skill_ids
-    for preset in created_presets:
-        bound_ids = {b.skill_id for b in (preset.skills or [])}
-        assert preexisting_draft_id not in bound_ids
-
-
-@pytest.mark.anyio
-async def test_has_installed_pack_resources_uses_with_deleted_and_allows_partial_skill_recovery(
+async def test_has_any_workspace_resources_uses_with_deleted(
     workspace_role: Role,
 ) -> None:
     executed_statements: list[Any] = []
@@ -991,13 +1296,12 @@ async def test_has_installed_pack_resources_uses_with_deleted_and_allows_partial
             return _EmptyResult()
 
     svc = ContentPackService(cast(Any, _CapturingSession()), role=workspace_role)
-    has_resources = await svc._has_installed_pack_resources(load_manifest())
+    has_resources = await svc._has_any_workspace_resources()
 
     assert has_resources is False
-    assert len(executed_statements) == 3
-    # Both Skill and AgentPreset tombstone checks must opt out of the soft-delete filter.
+    assert len(executed_statements) == 4
+    # Both Skill and AgentPreset freshness checks must opt out of the soft-delete filter.
     assert executed_statements[0].get_execution_options().get("include_deleted") is True
-    assert "deleted_at IS NOT NULL" in str(executed_statements[0])
     assert executed_statements[1].get_execution_options().get("include_deleted") is True
 
 
@@ -1007,6 +1311,7 @@ async def test_ensure_auto_installed_skips_when_install_lock_is_busy(
     workspace_role: Role,
 ) -> None:
     import contextlib
+    from types import SimpleNamespace
 
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
     install_calls = 0
@@ -1016,12 +1321,19 @@ async def test_ensure_auto_installed_skips_when_install_lock_is_busy(
         assert wait is False
         yield False
 
-    async def _no_resources(_manifest: Any) -> bool:
-        return False
+    async def _load_workspace() -> Any:
+        return SimpleNamespace(
+            content_pack_auto_install_eligible=True,
+            content_pack_blocked_version=None,
+        )
 
-    async def _install_all(_manifest: Any) -> None:
+    async def _empty_tags() -> list[str]:
+        return []
+
+    async def _apply_safely(*_args: Any, **_kwargs: Any) -> bool:
         nonlocal install_calls
         install_calls += 1
+        return True
 
     scoped_role = workspace_role.model_copy(
         update={
@@ -1030,12 +1342,94 @@ async def test_ensure_auto_installed_skips_when_install_lock_is_busy(
             )
         }
     )
-    svc = ContentPackService(cast(Any, None), role=scoped_role)
-    monkeypatch.setattr(svc, "_has_installed_pack_resources", _no_resources)
+    svc = ContentPackService(cast(Any, object()), role=scoped_role)
+    monkeypatch.setattr(svc, "_load_workspace", _load_workspace)
+    monkeypatch.setattr(svc, "_content_pack_deployed_tags", _empty_tags)
     monkeypatch.setattr(svc, "_install_lock", _busy_lock)
-    monkeypatch.setattr(svc, "_install_all", _install_all)
+    monkeypatch.setattr(svc, "_apply_safely", _apply_safely)
 
-    ran = await svc.ensure_auto_installed()
+    ran = await svc.ensure_auto_installed_or_reconciled()
 
     assert ran is False
     assert install_calls == 0
+
+
+@pytest.mark.anyio
+async def test_reserved_tc_prefix_rejected_on_customer_writes_and_allowed_under_bypass(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    from tracecat.agent.preset.service import AgentPresetService
+    from tracecat.agent.skill.service import SkillService
+    from tracecat.managed_resources.guard import managed_write_bypass
+    from tracecat.tables.enums import SqlType
+    from tracecat.tables.schemas import TableColumnCreate, TableCreate
+    from tracecat.tables.service import BaseTablesService
+
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+
+    skill_svc = SkillService(cast(Any, None), role=workspace_role)
+    with pytest.raises(TracecatValidationError, match="reserved 'tc-' prefix"):
+        await skill_svc._validate_skill_slug_available("tc-custom-skill")
+    with pytest.raises(TracecatValidationError, match="reserved 'tc-' prefix"):
+        await skill_svc._create_skill_with_slug_retry(
+            name="tc-custom-skill",
+            description=None,
+            path_to_blob_factory=cast(Any, None),
+        )
+
+    preset_svc = AgentPresetService(cast(Any, None), role=workspace_role)
+    with pytest.raises(TracecatValidationError, match="reserved 'tc-' prefix"):
+        await preset_svc._normalize_and_validate_slug(
+            proposed_slug="tc-custom-agent",
+            fallback_name="Custom Agent",
+        )
+    # Derived slug from name ("TC Foo" -> "tc-foo") produces a clear message naming both.
+    with pytest.raises(
+        TracecatValidationError,
+        match=r"Agent preset slug 'tc-foo' \(derived from name 'TC Foo'\)",
+    ):
+        await preset_svc._normalize_and_validate_slug(
+            proposed_slug=None,
+            fallback_name="TC Foo",
+        )
+
+    table_svc = BaseTablesService(cast(Any, None), role=workspace_role)
+    with pytest.raises(TracecatValidationError, match="reserved 'tc_' prefix"):
+        await table_svc.create_table(
+            TableCreate(
+                name="tc_custom_table",
+                columns=[TableColumnCreate(name="col", type=SqlType.TEXT)],
+            )
+        )
+
+    # Under managed_write_bypass, the prefix check lets managed writers through.
+    class _EmptySession:
+        async def execute(self, _stmt: Any) -> Any:
+            from types import SimpleNamespace
+
+            return SimpleNamespace(
+                scalar_one=lambda: False,
+                scalars=lambda: SimpleNamespace(first=lambda: None),
+            )
+
+    bypass_skill_svc = SkillService(cast(Any, _EmptySession()), role=workspace_role)
+    bypass_preset_svc = AgentPresetService(
+        cast(Any, _EmptySession()), role=workspace_role
+    )
+    with managed_write_bypass():
+        await bypass_skill_svc._validate_skill_slug_available("tc-edr-crowdstrike")
+        slug = await bypass_preset_svc._normalize_and_validate_slug(
+            proposed_slug="tc-identity-agent",
+            fallback_name="Identity agent",
+        )
+        assert slug == "tc-identity-agent"
+
+    # On multi-tenant (Cloud), no built-in content pack exists so tc-/tc_ names are not blocked.
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", True)
+    await bypass_skill_svc._validate_skill_slug_available("tc-cloud-skill")
+    cloud_slug = await bypass_preset_svc._normalize_and_validate_slug(
+        proposed_slug=None,
+        fallback_name="TC Cloud Agent",
+    )
+    assert cloud_slug == "tc-cloud-agent"

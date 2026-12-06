@@ -27852,6 +27852,45 @@ export const $InstallStatusRead = {
       type: "boolean",
       title: "Installed",
     },
+    installed_version: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Installed Version",
+    },
+    available_version: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Available Version",
+    },
+    can_auto_install: {
+      type: "boolean",
+      title: "Can Auto Install",
+      default: false,
+    },
+    has_managed_target: {
+      type: "boolean",
+      title: "Has Managed Target",
+      default: false,
+    },
+    collisions: {
+      items: {
+        $ref: "#/components/schemas/ResourceCollisionRead",
+      },
+      type: "array",
+      title: "Collisions",
+    },
     agent_ids: {
       additionalProperties: {
         type: "string",
@@ -37501,6 +37540,32 @@ export const $ResourceBinding = {
   required: ["kind", "resource_id", "access"],
   title: "ResourceBinding",
   description: "One resource an agent may use, by ID, with its access level.",
+} as const
+
+export const $ResourceCollisionRead = {
+  properties: {
+    resource_type: {
+      $ref: "#/components/schemas/SyncResourceType",
+    },
+    identity: {
+      type: "string",
+      title: "Identity",
+    },
+    display_name: {
+      type: "string",
+      title: "Display Name",
+    },
+    local_id: {
+      type: "string",
+      format: "uuid",
+      title: "Local Id",
+    },
+  },
+  type: "object",
+  required: ["resource_type", "identity", "display_name", "local_id"],
+  title: "ResourceCollisionRead",
+  description:
+    "A workspace resource whose name collides with a built-in content-pack item.",
 } as const
 
 export const $ResourceKind = {
