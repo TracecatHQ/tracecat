@@ -2,13 +2,16 @@
 
 import {
   CaseSensitiveIcon,
+  CheckIcon,
   ClockPlusIcon,
   ListChecksIcon,
   PencilLineIcon,
   ShapesIcon,
   ShieldIcon,
   SquareFunctionIcon,
+  Undo2Icon,
   WorkflowIcon,
+  XIcon,
 } from "lucide-react"
 import { useState } from "react"
 import type {
@@ -64,6 +67,7 @@ import { useWorkspaceId } from "@/providers/workspace-id"
 
 type KindFilter = "all" | "workflow" | "action"
 type TacticFilter = "all" | DefendTactic
+type RevertibleFilter = "all" | "true" | "false"
 
 const RESPONSE_ACTION_SORT_OPTIONS: Array<
   ListSortFieldOption<ResponseActionSortBy>
@@ -81,6 +85,8 @@ export function ResponseActionsDashboard() {
   const [debouncedSearch] = useDebounce(searchQuery, 300)
   const [kindFilter, setKindFilter] = useState<KindFilter>("all")
   const [tacticFilter, setTacticFilter] = useState<TacticFilter>("all")
+  const [revertibleFilter, setRevertibleFilter] =
+    useState<RevertibleFilter>("all")
   const [sort, setSort] = useState<ListSortValue<ResponseActionSortBy>>({
     field: "name",
     direction: "asc",
@@ -108,6 +114,8 @@ export function ResponseActionsDashboard() {
     search: debouncedSearch.trim(),
     kind: kindFilter === "all" ? undefined : kindFilter,
     defendTactic: tacticFilter === "all" ? undefined : tacticFilter,
+    revertible:
+      revertibleFilter === "all" ? undefined : revertibleFilter === "true",
     sortBy: sort.field,
     descending: sort.direction === "desc",
   })
@@ -143,6 +151,19 @@ export function ResponseActionsDashboard() {
       ],
       widthClassName: "w-[150px]",
     },
+    {
+      key: "revertible",
+      value: revertibleFilter,
+      onValueChange: (value) => setRevertibleFilter(value as RevertibleFilter),
+      placeholder: "Revertible",
+      allValue: "all",
+      options: [
+        { value: "all", label: "All", icon: Undo2Icon },
+        { value: "true", label: "Revertible", icon: CheckIcon },
+        { value: "false", label: "Not revertible", icon: XIcon },
+      ],
+      widthClassName: "w-[150px]",
+    },
   ]
 
   function confirmDelete(responseAction: ResponseActionRead) {
@@ -154,12 +175,19 @@ export function ResponseActionsDashboard() {
         })
       },
       onError: (deleteError: ApiError) => {
+        let description = deleteError.message
+        if (deleteError.status === 409) {
+          const detail = (
+            deleteError.body as { detail?: { code?: string } } | undefined
+          )?.detail
+          description =
+            detail?.code === "response_action_reverts_another"
+              ? "It is the revert action of another response action. Remove it there first."
+              : "Case tasks still use it. Detach it from those tasks first."
+        }
         toast({
           title: "Could not remove response action",
-          description:
-            deleteError.status === 409
-              ? "Case tasks still use it. Detach it from those tasks first."
-              : deleteError.message,
+          description,
           variant: "destructive",
         })
       },
@@ -177,7 +205,8 @@ export function ResponseActionsDashboard() {
   const hasFilters =
     debouncedSearch.trim() !== "" ||
     kindFilter !== "all" ||
-    tacticFilter !== "all"
+    tacticFilter !== "all" ||
+    revertibleFilter !== "all"
 
   let countLabel = "response actions"
   if (hasNextPage) {

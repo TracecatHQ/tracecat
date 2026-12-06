@@ -101,6 +101,7 @@ class ResponseActionsService(BaseWorkspaceService):
         kind: ResponseActionKind | None = None,
         defend_technique: str | None = None,
         defend_tactic: DefendTactic | None = None,
+        revertible: bool | None = None,
         sort_by: ResponseActionSortBy = ResponseActionSortBy.NAME,
         descending: bool = False,
     ) -> Page[ResponseActionRead]:
@@ -108,6 +109,8 @@ class ResponseActionsService(BaseWorkspaceService):
 
         ``defend_technique`` also matches the techniques below it in the
         D3FEND tree, and ``defend_tactic`` matches any technique in the tactic.
+        ``revertible`` keeps the ones that have a revert action, or the ones
+        that have none.
         """
         statement = (
             select(ResponseAction)
@@ -124,6 +127,12 @@ class ResponseActionsService(BaseWorkspaceService):
                 ResponseAction.classification["defend"].has_any(
                     sa.cast(sorted(technique_ids), ARRAY(sa.Text))
                 )
+            )
+        if revertible is not None:
+            statement = statement.where(
+                ResponseAction.revert_action_id.is_not(None)
+                if revertible
+                else ResponseAction.revert_action_id.is_(None)
             )
         if search and (term := search.strip()):
             pattern = f"%{term}%"
@@ -180,6 +189,13 @@ class ResponseActionsService(BaseWorkspaceService):
             .group_by(CaseTask.response_action_id)
         )
         counts = dict(counts_result.tuples().all())
+        revert_refs = await self._refs_by_id(
+            {
+                response_action.revert_action_id
+                for response_action in response_actions
+                if response_action.revert_action_id is not None
+            }
+        )
 
         items: list[ResponseActionRead] = []
         for response_action in response_actions:
@@ -198,6 +214,10 @@ class ResponseActionsService(BaseWorkspaceService):
                         )
                     ]
                 },
+                "revert_action": (
+                    revert_ref := revert_refs.get(response_action.revert_action_id)
+                ),
+                "revertible": revert_ref is not None,
                 "task_count": counts.get(response_action.id, 0),
                 "created_at": response_action.created_at,
                 "updated_at": response_action.updated_at,
@@ -233,6 +253,43 @@ class ResponseActionsService(BaseWorkspaceService):
                 )
             )
         return items
+
+    async def _refs_by_id(self, ids: set[uuid.UUID]) -> dict[uuid.UUID | None, str]:
+        """Refs of these response actions, keyed by ID."""
+        if not ids:
+            return {}
+        rows = await self.session.execute(
+            select(ResponseAction.id, ResponseAction.ref).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.id.in_(ids),
+            )
+        )
+        return dict(rows.tuples().all())
+
+    async def resolve_revert_action(
+        self, identifier: uuid.UUID | str, *, of: uuid.UUID | None = None
+    ) -> uuid.UUID:
+        """Return the ID of the response action that ``identifier`` names.
+
+        Args:
+            identifier: Ref or ID of the revert action.
+            of: ID of the response action it reverts, which it may not be.
+
+        Raises:
+            TracecatValidationError: If no response action has that ref or ID,
+                or it is the response action itself.
+        """
+        try:
+            revert_action = await self.get_response_action(identifier)
+        except TracecatNotFoundError as e:
+            raise TracecatValidationError(
+                f"Revert action {identifier} is not a response action"
+            ) from e
+        if revert_action.id == of:
+            raise TracecatValidationError(
+                "A response action cannot be its own revert action"
+            )
+        return revert_action.id
 
     async def _index_entries(self, action_names: set[str]) -> dict[str, IndexEntry]:
         """Registry index entries for these actions, keyed by action name."""
@@ -434,6 +491,10 @@ class ResponseActionsService(BaseWorkspaceService):
                 "args": params.args,
             }
             ref_source = title or params.action_name
+        if params.revert_action is not None:
+            values["revert_action_id"] = await self.resolve_revert_action(
+                params.revert_action
+            )
         if params.ref is None:
             values["ref"] = await self.new_ref(ref_source or "")
         else:
@@ -488,6 +549,14 @@ class ResponseActionsService(BaseWorkspaceService):
             response_action.classification = _merge_classification(
                 params.classification, saved=response_action.classification
             )
+        if "revert_action" in fields:
+            response_action.revert_action_id = (
+                None
+                if params.revert_action is None
+                else await self.resolve_revert_action(
+                    params.revert_action, of=response_action.id
+                )
+            )
         if "icon" in fields:
             if is_action and params.icon is not None:
                 raise TracecatValidationError("A custom icon applies to workflows only")
@@ -511,7 +580,12 @@ class ResponseActionsService(BaseWorkspaceService):
 
     @require_scope("workflow:update")
     async def delete_response_action(self, response_action_id: uuid.UUID | str) -> None:
-        """Remove a response action that no case task uses."""
+        """Remove a response action that nothing uses.
+
+        Raises:
+            TracecatConflictError: If a case task or case type uses it, or it
+                is the revert action of another response action.
+        """
         response_action = await self.get_response_action(response_action_id)
         # Wait out any task that is being linked right now, so the usage check
         # below sees it instead of the delete nulling the new link
@@ -521,6 +595,25 @@ class ResponseActionsService(BaseWorkspaceService):
             .with_for_update()
         )
         await self._ensure_unused(response_action, action="Response action")
+        reverted_refs = (
+            await self.session.scalars(
+                select(ResponseAction.ref)
+                .where(
+                    ResponseAction.workspace_id == self.workspace_id,
+                    ResponseAction.revert_action_id == response_action.id,
+                )
+                .order_by(ResponseAction.ref)
+                .limit(20)
+            )
+        ).all()
+        if reverted_refs:
+            raise TracecatConflictError(
+                "Response action is the revert action of: " + ", ".join(reverted_refs),
+                detail={
+                    "code": ResponseActionErrorCode.REVERTS_ANOTHER.value,
+                    "referenced_by": list(reverted_refs),
+                },
+            )
         await self.session.delete(response_action)
         await self.session.commit()
 

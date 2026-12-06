@@ -16,7 +16,11 @@ from tracecat.core.schemas import Schema
 from tracecat.dsl.schemas import TriggerInputs
 from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowIDShort, WorkflowUUID
 from tracecat.response_actions.enums import DefendTactic, ResponseActionKind
-from tracecat.response_actions.refs import ResponseActionRef, looks_like_uuid
+from tracecat.response_actions.refs import (
+    ResponseActionIdentifier,
+    ResponseActionRef,
+    looks_like_uuid,
+)
 
 DEFEND_TECHNIQUE_ID_PATTERN = r"^D3-[A-Z0-9]+$"
 DEFEND_TECHNIQUE_ID_MAX_LENGTH = 16
@@ -72,6 +76,10 @@ _REF_DESCRIPTION = (
 )
 _DESCRIPTION_DESCRIPTION = (
     "Description. Defaults to the description of the workflow or registry action."
+)
+_REVERT_ACTION_DESCRIPTION = (
+    "The response action that undoes this one, for example `unisolate_host` "
+    "for `isolate_host`."
 )
 
 
@@ -173,6 +181,16 @@ class ResponseActionRead(Schema):
         default_factory=ResponseActionClassificationRead,
         description="Security framework mappings, resolved to names.",
     )
+    revert_action: str | None = Field(
+        default=None,
+        description="Ref of "
+        + _REVERT_ACTION_DESCRIPTION[0].lower()
+        + _REVERT_ACTION_DESCRIPTION[1:]
+        + " Null when it has no inverse.",
+    )
+    revertible: bool = Field(
+        default=False, description="Whether it has a revert action."
+    )
     task_count: int = Field(default=0, description="Case tasks that use it.")
     created_at: datetime
     updated_at: datetime
@@ -224,6 +242,12 @@ class ResponseActionCreate(Schema):
         description=_CLASSIFICATION_DESCRIPTION
         + " D3FEND IDs must be in the bundled catalog.",
     )
+    revert_action: ResponseActionIdentifier | None = Field(
+        default=None,
+        description="Ref or ID of "
+        + _REVERT_ACTION_DESCRIPTION[0].lower()
+        + _REVERT_ACTION_DESCRIPTION[1:],
+    )
 
     @field_validator("ref")
     @classmethod
@@ -271,6 +295,13 @@ class ResponseActionUpdate(Schema):
         + " Each framework that is set replaces its current list, and null or "
         "an empty list clears it. Frameworks left out keep their value. Null "
         "clears every framework.",
+    )
+    revert_action: ResponseActionIdentifier | None = Field(
+        default=None,
+        description="Ref or ID of "
+        + _REVERT_ACTION_DESCRIPTION[0].lower()
+        + _REVERT_ACTION_DESCRIPTION[1:]
+        + " Null removes it.",
     )
 
     @field_validator("ref")

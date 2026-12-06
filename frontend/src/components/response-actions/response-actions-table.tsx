@@ -47,6 +47,7 @@ const COLUMNS: TableColumn[] = [
   { key: "type", label: "Type", width: 160 },
   { key: "tactics", label: "D3FEND tactics", width: 160 },
   { key: "techniques", label: "D3FEND techniques", width: 0 },
+  { key: "revertible", label: "Revertible", width: 88 },
   { key: "tasks", label: "Used by", width: 80 },
   { key: "updated", label: "Updated", width: 88, sortField: "updated_at" },
   { key: "created", label: "Created", width: 88, sortField: "created_at" },
@@ -318,6 +319,17 @@ function ResponseActionTableRow({
       </div>
       <div role="gridcell" className="min-w-0 pr-3">
         <DefendTechniqueBadges techniques={techniques} />
+      </div>
+      <div
+        role="gridcell"
+        className="truncate pr-3 text-xs text-muted-foreground"
+        title={
+          responseAction.revert_action
+            ? `Reverted by ${responseAction.revert_action}`
+            : undefined
+        }
+      >
+        {responseAction.revertible ? "True" : "False"}
       </div>
       <div
         role="gridcell"

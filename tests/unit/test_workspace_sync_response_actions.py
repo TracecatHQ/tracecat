@@ -1,4 +1,5 @@
 import uuid
+from typing import cast
 
 import pytest
 import yaml
@@ -462,3 +463,61 @@ async def test_preview_allows_a_new_response_action_on_a_vacated_target(
         "core.http_request": "reshape",
         ACTION_NAME: "reshape_again",
     }
+
+
+async def test_revert_action_round_trips_by_ref(
+    session: AsyncSession, svc_role: Role
+) -> None:
+    sync = _SyncService(session=session, role=svc_role)
+    adapter = ResponseActionAdapter()
+    # The file that names the revert action sorts before the one that creates it
+    isolate_id, unisolate_id = sorted(str(uuid.uuid4()) for _ in range(2))
+    spec = WorkspaceSpec(
+        response_actions={
+            isolate_id: ResponseActionResourceSpec(
+                id=isolate_id,
+                ref="isolate_host",
+                title="Isolate host",
+                action=ACTION_NAME,
+                revert_action="unisolate_host",
+            ),
+            unisolate_id: ResponseActionResourceSpec(
+                id=unisolate_id,
+                ref="unisolate_host",
+                title="Unisolate host",
+                action="core.http_request",
+            ),
+        }
+    )
+    await adapter.import_specs(sync, spec)
+    rows = {row.ref: row for row in await _response_actions(session, svc_role)}
+    assert rows["isolate_host"].revert_action_id == rows["unisolate_host"].id
+    assert rows["unisolate_host"].revert_action_id is None
+
+    projected = (await adapter.project(sync)).specs
+    by_ref = {
+        cast(ResponseActionResourceSpec, item).ref: cast(
+            ResponseActionResourceSpec, item
+        )
+        for item in projected.values()
+    }
+    assert by_ref["isolate_host"].revert_action == "unisolate_host"
+    assert by_ref["unisolate_host"].revert_action is None
+
+    # A ref no response action has blocks the pull
+    broken = spec.response_actions[isolate_id].model_copy(
+        update={"revert_action": "missing"}
+    )
+    with pytest.raises(TracecatValidationError, match="not a response action"):
+        await adapter.import_specs(
+            sync, spec.model_copy(update={"response_actions": {isolate_id: broken}})
+        )
+
+    # A file without it removes it
+    cleared = spec.response_actions[isolate_id].model_copy(
+        update={"revert_action": None}
+    )
+    await adapter.import_specs(
+        sync, spec.model_copy(update={"response_actions": {isolate_id: cleared}})
+    )
+    assert rows["isolate_host"].revert_action_id is None

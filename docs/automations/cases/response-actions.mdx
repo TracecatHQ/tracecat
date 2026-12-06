@@ -17,7 +17,7 @@ Case tasks and `/` commands in comments list response actions only, so analysts 
 ![New response action dialog](/img/cases/response-actions-new.png)
 
 Search by title, filter by type, and sort the list from the controls above it.
-The table shows each response action's type, D3FEND tactics and techniques, the number of case tasks that use it, and when it was updated and added. Select a column header to sort by name, updated or created.
+The table shows each response action's type, D3FEND tactics and techniques, whether it is revertible, the number of case tasks that use it, and when it was updated and added. Select a column header to sort by name, updated or created.
 
 ## Rename a response action
 
@@ -62,6 +62,24 @@ classification:
 ```
 
 A pull keeps IDs that this version's catalog does not list, such as IDs added in a newer D3FEND release, and shows them as unknown.
+
+## Set a revert action
+
+A revert action is the response action that undoes another, such as `Unisolate endpoint` for `Isolate endpoint`.
+
+1. Add both response actions.
+2. Open the row menu of the one to undo and select `Edit details`.
+3. Pick the other under `Revert action`.
+4. Select `Save`.
+
+The `Revertible` column shows `True` for a response action with a revert action. Filter the list with the `Revertible` filter.
+Select `None` to clear it. Tracecat keeps a response action while another names it as its revert action.
+
+Git sync writes the revert action's ref to the response action's YAML file:
+
+```yaml
+revert_action: unisolate_endpoint
+```
 
 ## Set inputs
 
@@ -116,6 +134,7 @@ Tracecat rejects a workflow or action that is not a response action, in the app,
 
 Open the row menu and select `Remove`.
 Tracecat keeps a response action while a case task uses it, so clear it from those tasks first.
+It also keeps one that is the revert action of another, so clear it there first.
 
 ## Permissions
 

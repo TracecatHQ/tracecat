@@ -4499,6 +4499,7 @@ class ResponseAction(WorkspaceModel):
             " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
             name="kind_target",
         ),
+        CheckConstraint("revert_action_id <> id", name="revert_action_not_self"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4551,6 +4552,15 @@ class ResponseAction(WorkspaceModel):
             "Security framework IDs it maps to, a sorted list per framework, "
             'such as {"defend": ["D3-NI"]}.'
         ),
+    )
+
+    revert_action_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID,
+        # use_alter: the referenced unique index on id is created after the table
+        ForeignKey("response_action.id", ondelete="SET NULL", use_alter=True),
+        nullable=True,
+        index=True,
+        doc="The response action that undoes this one.",
     )
 
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")

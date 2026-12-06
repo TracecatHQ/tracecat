@@ -11677,6 +11677,10 @@ export type ResponseActionCreate = {
    * Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. D3FEND IDs must be in the bundled catalog.
    */
   classification?: ResponseActionClassification | null
+  /**
+   * Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`.
+   */
+  revert_action?: string | null
 }
 
 /**
@@ -11728,6 +11732,14 @@ export type ResponseActionRead = {
    */
   classification?: ResponseActionClassificationRead
   /**
+   * Ref of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null when it has no inverse.
+   */
+  revert_action?: string | null
+  /**
+   * Whether it has a revert action.
+   */
+  revertible?: boolean
+  /**
    * Case tasks that use it.
    */
   task_count?: number
@@ -11776,6 +11788,10 @@ export type ResponseActionUpdate = {
    * Security framework IDs this response action maps to, one list per framework, for example `{"defend": ["D3-NI"]}`. Each framework that is set replaces its current list, and null or an empty list clears it. Frameworks left out keep their value. Null clears every framework.
    */
   classification?: ResponseActionClassification | null
+  /**
+   * Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null removes it.
+   */
+  revert_action?: string | null
 }
 
 export type ResultMessage = {
@@ -21829,6 +21845,10 @@ export type ResponseActionsListResponseActionsData = {
   descending?: boolean
   kind?: ResponseActionKind | null
   limit?: number
+  /**
+   * True for those with a revert action, false for the rest.
+   */
+  revertible?: boolean | null
   search?: string | null
   sortBy?: ResponseActionSortBy
   workspaceId: string

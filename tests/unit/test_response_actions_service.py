@@ -8,7 +8,7 @@ from tracecat.auth.types import Role
 from tracecat.cases.enums import CasePriority, CaseSeverity, CaseStatus
 from tracecat.cases.schemas import CaseCreate, CaseTaskCreate
 from tracecat.cases.service import CasesService, CaseTasksService
-from tracecat.db.models import ResponseAction, Workflow
+from tracecat.db.models import ResponseAction, Workflow, Workspace
 from tracecat.dsl.common import DSLInput
 from tracecat.exceptions import (
     TracecatConflictError,
@@ -572,3 +572,94 @@ async def test_ref_changes_only_while_the_response_action_is_unused(
         "reshape_case", ResponseActionUpdate(ref="renamed")
     )
     assert freed.ref == "renamed"
+
+
+async def test_revert_action_is_set_listed_filtered_and_cleared(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    unisolate = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME, ref="unisolate_host")
+    )
+    workflow = await _workflow(session, svc_role, "Isolate host")
+    isolate = await service.create_response_action(
+        ResponseActionCreate(
+            workflow_id=WorkflowUUID.new(workflow.id),
+            ref="isolate_host",
+            revert_action="unisolate_host",
+        )
+    )
+    assert isolate.revert_action_id == unisolate.id
+
+    reads = {read.ref: read for read in await service.to_read([isolate, unisolate])}
+    assert (reads["isolate_host"].revert_action, reads["isolate_host"].revertible) == (
+        "unisolate_host",
+        True,
+    )
+    assert (
+        reads["unisolate_host"].revert_action,
+        reads["unisolate_host"].revertible,
+    ) == (None, False)
+
+    page = PageParams(limit=10)
+    revertible = await service.list_response_actions(page=page, revertible=True)
+    assert [item.ref for item in revertible.items] == ["isolate_host"]
+    rest = await service.list_response_actions(page=page, revertible=False)
+    assert [item.ref for item in rest.items] == ["unisolate_host"]
+    assert len((await service.list_response_actions(page=page)).items) == 2
+
+    # The revert action cannot be removed while another names it
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await service.delete_response_action(unisolate.id)
+    assert exc_info.value.detail == {
+        "code": ResponseActionErrorCode.REVERTS_ANOTHER.value,
+        "referenced_by": ["isolate_host"],
+    }
+
+    # An edit that leaves it out keeps it; null removes it; an ID also names it
+    await service.update_response_action(
+        isolate.id, ResponseActionUpdate(title="Isolate")
+    )
+    assert isolate.revert_action_id == unisolate.id
+    await service.update_response_action(
+        isolate.id, ResponseActionUpdate(revert_action=None)
+    )
+    assert isolate.revert_action_id is None
+    await service.update_response_action(
+        isolate.id, ResponseActionUpdate(revert_action=unisolate.id)
+    )
+    assert isolate.revert_action_id == unisolate.id
+
+
+async def test_revert_action_must_be_another_response_action_in_the_workspace(
+    service: ResponseActionsService, session: AsyncSession, svc_role: Role
+) -> None:
+    isolate = await service.create_response_action(
+        ResponseActionCreate(action_name=ACTION_NAME, ref="isolate_host")
+    )
+    with pytest.raises(TracecatValidationError, match="own revert action"):
+        await service.update_response_action(
+            isolate.id, ResponseActionUpdate(revert_action="isolate_host")
+        )
+    with pytest.raises(TracecatValidationError, match="not a response action"):
+        await service.update_response_action(
+            isolate.id, ResponseActionUpdate(revert_action="missing")
+        )
+
+    # One in another workspace is not found
+    other_workspace = Workspace(name="other", organization_id=svc_role.organization_id)
+    session.add(other_workspace)
+    await session.flush()
+    foreign = ResponseAction(
+        workspace_id=other_workspace.id,
+        kind=ResponseActionKind.ACTION.value,
+        action_name="core.http_request",
+        ref="unisolate_host",
+    )
+    session.add(foreign)
+    await session.flush()
+    for identifier in ("unisolate_host", foreign.id):
+        with pytest.raises(TracecatValidationError, match="not a response action"):
+            await service.update_response_action(
+                isolate.id, ResponseActionUpdate(revert_action=identifier)
+            )
+    assert isolate.revert_action_id is None

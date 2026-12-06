@@ -31,3 +31,4 @@ class ResponseActionErrorCode(StrEnum):
     ALREADY_EXISTS = "response_action_already_exists"
     IN_USE = "response_action_in_use"
     REF_TAKEN = "response_action_ref_taken"
+    REVERTS_ANOTHER = "response_action_reverts_another"

@@ -726,6 +726,13 @@ class ResponseActionResourceSpec(BaseModel):
             "are kept as written."
         ),
     )
+    revert_action: ResponseActionRef | None = Field(
+        default=None,
+        description=(
+            "Ref of the response action that undoes this one, such as "
+            "`unisolate_host` for `isolate_host`."
+        ),
+    )
 
     @field_validator("classification")
     @classmethod

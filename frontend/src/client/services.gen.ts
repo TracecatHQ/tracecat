@@ -14044,6 +14044,7 @@ export const registryRepositoriesGetPreviousRegistryVersion = (
  * @param data.kind
  * @param data.defendTechnique D3FEND technique ID; also matches techniques below it.
  * @param data.defendTactic
+ * @param data.revertible True for those with a revert action, false for the rest.
  * @param data.sortBy
  * @param data.descending
  * @returns Page_ResponseActionRead_ Successful Response
@@ -14065,6 +14066,7 @@ export const responseActionsListResponseActions = (
       kind: data.kind,
       defend_technique: data.defendTechnique,
       defend_tactic: data.defendTactic,
+      revertible: data.revertible,
       sort_by: data.sortBy,
       descending: data.descending,
     },
@@ -14102,7 +14104,7 @@ export const responseActionsCreateResponseAction = (
 
 /**
  * Update Response Action
- * Update a response action's ref, title, description, arguments or icon.
+ * Update a response action's ref, title, description, arguments, icon or revert action.
  *
  * Changing the ref fails with 409 while a case type or case task uses it.
  * @param data The data for the request.
@@ -14132,7 +14134,9 @@ export const responseActionsUpdateResponseAction = (
 
 /**
  * Delete Response Action
- * Remove a response action. Fails with 409 while case tasks use it.
+ * Remove a response action.
+ *
+ * Fails with 409 while case tasks use it or it is another's revert action.
  * @param data The data for the request.
  * @param data.responseActionId The response action's ref or ID.
  * @param data.workspaceId

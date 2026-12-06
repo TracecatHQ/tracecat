@@ -15,14 +15,23 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/use-toast"
 import {
+  useAllResponseActions,
   useDefendCatalog,
   useResponseActionMutations,
 } from "@/hooks/use-response-actions"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
+const NO_REVERT_ACTION = "__none__"
 const FORM_ID = "response-action-details-form"
 const REF_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
 /** 32 hex digits read as a response action ID, so they cannot be a ref. */
@@ -47,7 +56,7 @@ export interface ResponseActionDetailsDialogProps {
   onClose: () => void
 }
 
-/** Edit the ref, title, description and D3FEND techniques of a response action. */
+/** Edit the ref, title, description, D3FEND techniques and revert action of a response action. */
 export function ResponseActionDetailsDialog({
   responseAction,
   onClose,
@@ -66,6 +75,13 @@ export function ResponseActionDetailsDialog({
     savedTechniques.map((technique) => technique.id)
   )
   const { catalog } = useDefendCatalog(workspaceId)
+  const [revertAction, setRevertAction] = useState(
+    responseAction.revert_action ?? NO_REVERT_ACTION
+  )
+  const { responseActions } = useAllResponseActions(workspaceId)
+  const revertOptions = responseActions.filter(
+    (candidate) => candidate.id !== responseAction.id
+  )
   const target =
     responseAction.kind === "workflow" ? "workflow" : "registry action"
 
@@ -88,6 +104,7 @@ export function ResponseActionDetailsDialog({
         title: title.trim() || null,
         description: description.trim() || null,
         defendTechniques,
+        revertAction: revertAction === NO_REVERT_ACTION ? null : revertAction,
       },
       {
         onSuccess: () => {
@@ -187,6 +204,36 @@ export function ResponseActionDetailsDialog({
                 techniques={catalog?.techniques ?? []}
                 saved={savedTechniques}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="response-action-revert" className="text-xs">
+                Revert action
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                The response action that undoes this one, such as releasing a
+                host that this one isolates.
+              </p>
+              <Select value={revertAction} onValueChange={setRevertAction}>
+                <SelectTrigger id="response-action-revert" className="text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_REVERT_ACTION}>None</SelectItem>
+                  {responseAction.revert_action &&
+                  !revertOptions.some(
+                    (option) => option.ref === responseAction.revert_action
+                  ) ? (
+                    <SelectItem value={responseAction.revert_action}>
+                      {responseAction.revert_action}
+                    </SelectItem>
+                  ) : null}
+                  {revertOptions.map((option) => (
+                    <SelectItem key={option.id} value={option.ref}>
+                      {option.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </form>
         </DialogBody>
