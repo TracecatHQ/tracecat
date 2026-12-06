@@ -6,7 +6,11 @@ from fastapi import APIRouter, HTTPException, status
 
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
-from tracecat.content_pack.schemas import ContentPackRead
+from tracecat.content_pack.schemas import (
+    ConnectionTestRead,
+    ConnectionTestRequest,
+    ContentPackRead,
+)
 from tracecat.content_pack.service import (
     ContentPackDisabledError,
     ContentPackService,
@@ -86,5 +90,34 @@ async def install_content_pack(
     except TracecatConflictError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
+            detail=_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/connections/{connection_id}/test",
+    response_model=ConnectionTestRead,
+)
+@require_scope("secret:update", "variable:update")
+async def test_content_pack_connection(
+    connection_id: str,
+    request: ConnectionTestRequest | None = None,
+    *,
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+) -> ConnectionTestRead:
+    """Run one advisory read probe for a built-in vendor connection."""
+    try:
+        return await ContentPackService(session, role=role).test_connection(
+            connection_id, request
+        )
+    except TracecatNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=_error_detail(exc),
+        ) from exc
+    except TracecatValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
             detail=_error_detail(exc),
         ) from exc

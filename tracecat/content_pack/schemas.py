@@ -3,12 +3,49 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from tracecat.content_pack.types import ConnectionStatus, ModelUnavailableReason
 from tracecat.workspace_sync.enums import SyncResourceType
+
+
+class ConnectionTestOutcome(StrEnum):
+    """Advisory connection test outcome. Never changes Configured/Ready status."""
+
+    OK = "ok"
+    AUTH_FAILED = "auth_failed"
+    ERROR = "error"
+    NOT_CONFIGURED = "not_configured"
+
+
+class ConnectionTestRequest(BaseModel):
+    """Optional candidate credentials/settings to test before saving."""
+
+    auth_id: str | None = Field(default=None)
+    secret_values: dict[str, str] = Field(default_factory=dict)
+    setting_values: dict[str, str] = Field(default_factory=dict)
+    persist: bool = Field(
+        default=True,
+        description=(
+            "Persist this result as the connection's last test on the workspace "
+            "(set false for unsaved pre-save probes)."
+        ),
+    )
+
+
+class ConnectionTestRead(BaseModel):
+    """Result of one advisory connection test (cheap read call to the vendor)."""
+
+    connection_id: str
+    outcome: ConnectionTestOutcome
+    definitive_auth_failure: bool = Field(default=False)
+    http_status: int | None = Field(default=None)
+    message: str
+    tested_at: datetime
 
 
 class CategoryRead(BaseModel):
@@ -54,6 +91,7 @@ class ConnectionRead(BaseModel):
     settings: list[ConnectionSettingRead] = Field(default_factory=list)
     unlocks_skills: list[str] = Field(default_factory=list)
     unlocks_workflows: list[str] = Field(default_factory=list)
+    last_test: ConnectionTestRead | None = Field(default=None)
 
 
 class SkillStatusRead(BaseModel):

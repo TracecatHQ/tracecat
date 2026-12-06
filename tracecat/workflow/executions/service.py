@@ -405,9 +405,12 @@ class WorkflowExecutionsService:
 
         try:
             if use_caller_session and self.session is not None:
-                alias = await lookup_content_pack_workflow_alias(
-                    self.session, ws_id, wf_id
-                )
+                # Isolate the optional lookup in a SAVEPOINT so a DB failure
+                # cannot leave the caller's transaction aborted before dispatch.
+                async with self.session.begin_nested():
+                    alias = await lookup_content_pack_workflow_alias(
+                        self.session, ws_id, wf_id
+                    )
             else:
                 async with get_async_session_tenant_context_manager(
                     workspace_id=ws_id
@@ -1798,6 +1801,7 @@ class WorkflowExecutionsService:
             trigger_id=trigger_id,
             trigger_chain=trigger_chain,
             execution_timeout=execution_timeout,
+            use_caller_session=True,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -1935,6 +1939,7 @@ class WorkflowExecutionsService:
             registry_lock=registry_lock,
             fixed_action_results=fixed_action_results,
             trigger_chain=trigger_chain,
+            use_caller_session=True,
         )
 
         return WorkflowExecutionCreateResponse(
@@ -2230,6 +2235,7 @@ class WorkflowExecutionsService:
         trigger_id: uuid.UUID | None = None,
         trigger_chain: Sequence[uuid.UUID] = (),
         execution_timeout: datetime.timedelta | None = None,
+        use_caller_session: bool = False,
         **kwargs: Any,
     ) -> None:
         """Start a DSL workflow run, paced by the org's start rate.
@@ -2329,7 +2335,7 @@ class WorkflowExecutionsService:
         # Apply the delay last: Temporal counts it from submission.
         self._apply_start_delay(kwargs, start_slot.remaining_delay())
         content_pack_alias = await self._resolve_content_pack_alias(
-            wf_id, use_caller_session=False
+            wf_id, use_caller_session=use_caller_session
         )
 
         try:

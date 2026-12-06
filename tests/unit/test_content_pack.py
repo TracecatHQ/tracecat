@@ -1882,7 +1882,7 @@ async def test_workflow_executions_service_resolves_only_dispatched_alias_and_su
     monkeypatch: pytest.MonkeyPatch,
     workspace_role: Role,
 ) -> None:
-    from unittest.mock import MagicMock
+    from unittest.mock import AsyncMock, MagicMock
 
     from tracecat.content_pack import workflow_gate as wf_gate_module
     from tracecat.workflow.executions.service import WorkflowExecutionsService
@@ -1906,8 +1906,10 @@ async def test_workflow_executions_service_resolves_only_dispatched_alias_and_su
     monkeypatch.setattr(
         wf_gate_module, "lookup_content_pack_workflow_alias", _fake_lookup
     )
+    fake_session = MagicMock()
+    fake_session.begin_nested.return_value = AsyncMock()
     service = WorkflowExecutionsService(
-        client=MagicMock(), role=workspace_role, session=MagicMock()
+        client=MagicMock(), role=workspace_role, session=fake_session
     )
 
     # Looks up only the dispatched wf_id and caches successful lookups.
@@ -1930,6 +1932,227 @@ async def test_workflow_executions_service_resolves_only_dispatched_alias_and_su
     )
     assert seen_ids == [wf_builtin, wf_custom, wf_flaky]
     assert wf_flaky not in service._content_pack_alias_cache
+
+
+# === Item 3: Advisory connection test probes & route ===
+
+
+def test_build_vendor_probe_covers_every_manifest_connection() -> None:
+    from tracecat.content_pack.connection_test import build_vendor_probe
+
+    manifest = load_manifest()
+    by_id = {c.id: c for c in manifest.connections}
+
+    cases: list[tuple[str, dict[str, str], dict[str, str], str | None, str, str]] = [
+        (
+            "crowdstrike",
+            {"CROWDSTRIKE_CLIENT_ID": "cid", "CROWDSTRIKE_CLIENT_SECRET": "csec"},
+            {},
+            None,
+            "POST",
+            "https://api.crowdstrike.com/oauth2/token",
+        ),
+        (
+            "sentinel_one",
+            {"SENTINEL_ONE_API_TOKEN": "s1tok"},
+            {"base_url": "https://usea1.sentinelone.net/"},
+            None,
+            "GET",
+            "https://usea1.sentinelone.net/web/api/v2.1/system/info",
+        ),
+        (
+            "splunk",
+            {"SPLUNK_API_KEY": "sptok"},
+            {"base_url": "https://splunk.example.com:8089"},
+            None,
+            "GET",
+            "https://splunk.example.com:8089/services/authentication/current-context",
+        ),
+        (
+            "elastic_security",
+            {"ELASTIC_API_KEY": "estok"},
+            {"base_url": "https://kibana.example.com"},
+            None,
+            "GET",
+            "https://kibana.example.com/api/status",
+        ),
+        (
+            "datadog",
+            {"DATADOG_API_KEY": "ddapi", "DATADOG_APP_KEY": "ddapp"},
+            {"base_url": "https://api.datadoghq.com"},
+            None,
+            "GET",
+            "https://api.datadoghq.com/api/v2/current_user",
+        ),
+        (
+            "okta",
+            {"OKTA_API_TOKEN": "oktok"},
+            {"base_url": "https://example.okta.com"},
+            None,
+            "GET",
+            "https://example.okta.com/api/v1/users",
+        ),
+        (
+            "jira",
+            {"JIRA_USEREMAIL": "sec@example.com", "JIRA_API_TOKEN": "jtok"},
+            {"base_url": "https://example.atlassian.net"},
+            None,
+            "GET",
+            "https://example.atlassian.net/rest/api/3/myself",
+        ),
+    ]
+
+    assert {c[0] for c in cases} == set(by_id)
+    for conn_id, secrets_map, settings_map, auth_id, method, expected_url in cases:
+        probe, err = build_vendor_probe(
+            by_id[conn_id],
+            auth_id=auth_id,
+            secret_values=secrets_map,
+            setting_values=settings_map,
+        )
+        assert err is None
+        assert probe is not None
+        assert probe.method == method
+        assert probe.url == expected_url
+
+    # Jira OAuth alternative uses Bearer token.
+    jira_oauth_probe, jira_err = build_vendor_probe(
+        by_id["jira"],
+        auth_id="oauth",
+        secret_values={},
+        setting_values={"base_url": "https://api.atlassian.com/ex/jira/cloud-1"},
+        oauth_access_token="oauth-secret-token",
+    )
+    assert jira_err is None
+    assert jira_oauth_probe is not None
+    assert jira_oauth_probe.headers["Authorization"] == "Bearer oauth-secret-token"
+
+    # Missing required credentials returns None + reason without crashing.
+    missing_probe, missing_reason = build_vendor_probe(
+        by_id["okta"], auth_id=None, secret_values={}, setting_values={}
+    )
+    assert missing_probe is None
+    assert missing_reason is not None
+
+
+@pytest.mark.anyio
+async def test_run_connection_test_classifies_ok_auth_failed_errors_and_ssrf(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    import httpx
+
+    from tracecat.content_pack import connection_test as ct_module
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRequest,
+    )
+    from tracecat.outbound import OutboundRequestDenied
+
+    manifest = load_manifest()
+    okta_conn = _connection(manifest, "okta")
+
+    async def _empty_saved(*_args: Any, **_kwargs: Any):
+        return {}, {}, None
+
+    monkeypatch.setattr(ct_module, "_load_saved_credentials", _empty_saved)
+
+    def _client_returning(status_code: int) -> Any:
+        transport = httpx.MockTransport(lambda _req: httpx.Response(status_code))
+        return lambda _origin: httpx.AsyncClient(transport=transport)
+
+    req = ConnectionTestRequest(
+        secret_values={"OKTA_API_TOKEN": "super-secret-token-xyz"},
+        setting_values={"base_url": "https://example.okta.com"},
+        persist=False,
+    )
+
+    # 1. 200 OK
+    ok_res = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=okta_conn,
+        request=req,
+        client_factory=_client_returning(200),
+    )
+    assert ok_res.outcome == ConnectionTestOutcome.OK
+    assert ok_res.definitive_auth_failure is False
+    assert ok_res.http_status == 200
+    assert "super-secret-token-xyz" not in ok_res.message
+
+    # 2. Definitive 401 and 403 set definitive_auth_failure=True
+    for code in (401, 403):
+        auth_res = await ct_module.run_connection_test(
+            cast(Any, None),
+            role=workspace_role,
+            connection=okta_conn,
+            request=req,
+            client_factory=_client_returning(code),
+        )
+        assert auth_res.outcome == ConnectionTestOutcome.AUTH_FAILED
+        assert auth_res.definitive_auth_failure is True
+        assert auth_res.http_status == code
+        assert "super-secret-token-xyz" not in auth_res.message
+
+    # 3. Non-auth HTTP errors (500, 302 redirect) are advisory errors, NOT definitive auth failures
+    for code in (500, 302):
+        err_res = await ct_module.run_connection_test(
+            cast(Any, None),
+            role=workspace_role,
+            connection=okta_conn,
+            request=req,
+            client_factory=_client_returning(code),
+        )
+        assert err_res.outcome == ConnectionTestOutcome.ERROR
+        assert err_res.definitive_auth_failure is False
+        assert err_res.http_status == code
+
+    # 4. SSRF / OutboundRequestDenied
+    def _ssrf_transport(_req: httpx.Request) -> httpx.Response:
+        raise OutboundRequestDenied("Host is not allowed")
+
+    ssrf_res = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=okta_conn,
+        request=req,
+        client_factory=lambda _origin: httpx.AsyncClient(
+            transport=httpx.MockTransport(_ssrf_transport)
+        ),
+    )
+    assert ssrf_res.outcome == ConnectionTestOutcome.ERROR
+    assert ssrf_res.definitive_auth_failure is False
+    assert "outbound network policy" in ssrf_res.message.lower()
+
+    # 5. Timeout
+    def _timeout_transport(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out")
+
+    timeout_res = await ct_module.run_connection_test(
+        cast(Any, None),
+        role=workspace_role,
+        connection=okta_conn,
+        request=req,
+        client_factory=lambda _origin: httpx.AsyncClient(
+            transport=httpx.MockTransport(_timeout_transport)
+        ),
+    )
+    assert timeout_res.outcome == ConnectionTestOutcome.ERROR
+    assert timeout_res.definitive_auth_failure is False
+    assert "timed out" in timeout_res.message.lower()
+
+    # 6. Unknown connection returns 404 on router
+    test_role = workspace_role.model_copy(
+        update={"scopes": frozenset({"secret:update", "variable:update"})}
+    )
+    with pytest.raises(HTTPException) as http_exc:
+        await pack_router.test_content_pack_connection(
+            "nonexistent_vendor",
+            None,
+            role=test_role,
+            session=cast(Any, None),
+        )
+    assert http_exc.value.status_code == 404
 
 
 def test_evaluate_content_pack_workflow_status_and_schedules() -> None:

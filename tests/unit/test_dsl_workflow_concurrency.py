@@ -112,6 +112,7 @@ def _prepared_subflow_stub(
             dsl=_child_dsl(),
             wf_id=WorkflowUUID.new("wf-00000000000000000000000000000001"),
             registry_lock=None,
+            content_pack_alias=None,
             get_config=get_config or (lambda _idx: DSLConfig()),
             get_trigger_input_at=get_trigger_input_at
             or (lambda idx: InlineObject(data={"index": idx})),

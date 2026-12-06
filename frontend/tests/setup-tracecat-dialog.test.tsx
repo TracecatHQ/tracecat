@@ -16,6 +16,8 @@ const mockRefetchBundle = jest.fn()
 const mockInstallContentPack = jest.fn()
 const mockSetWorkflowScheduleStatus = jest.fn()
 const mockDisconnectConnection = jest.fn()
+const mockSaveConnection = jest.fn()
+const mockTestConnection = jest.fn()
 const mockInvalidateQueries = jest.fn()
 const mockSetQueryData = jest.fn()
 
@@ -134,7 +136,15 @@ jest.mock("@/hooks/use-content-pack", () => ({
     disconnectPending: false,
     disconnectError: null,
   }),
-  useSaveConnection: () => ({ saveConnection: jest.fn(), savePending: false }),
+  useSaveConnection: () => ({
+    saveConnection: mockSaveConnection,
+    savePending: false,
+  }),
+  useTestConnection: () => ({
+    testConnection: mockTestConnection,
+    testPending: false,
+    testError: null,
+  }),
 }))
 
 jest.mock("@/hooks/use-integration-actions", () => ({
@@ -260,6 +270,15 @@ describe("SetupTracecatDialog", () => {
     mockInstallContentPack.mockReset().mockResolvedValue(undefined)
     mockSetWorkflowScheduleStatus.mockReset().mockResolvedValue(undefined)
     mockDisconnectConnection.mockReset().mockResolvedValue(undefined)
+    mockSaveConnection.mockReset().mockResolvedValue(undefined)
+    mockTestConnection.mockReset().mockResolvedValue({
+      connection_id: "okta",
+      outcome: "ok",
+      definitive_auth_failure: false,
+      http_status: 200,
+      message: "Connected to Okta (HTTP 200).",
+      tested_at: "2026-12-06T12:00:00Z",
+    })
   })
 
   it("saves provider credentials inline, sets the default model, and continues without putting credentials in the URL", async () => {
@@ -747,5 +766,227 @@ describe("SetupTracecatDialog", () => {
     await waitFor(() => {
       expect(mockDisconnectConnection).toHaveBeenCalledTimes(1)
     })
+  })
+
+  it("shows Configured and Last test separately in the tools list even when the last test failed", () => {
+    mockSearchParams = new URLSearchParams("setup=tools")
+    mockBundle = {
+      ...baseBundle(true),
+      categories: [{ id: "identity", name: "Identity" }],
+      connections: [
+        {
+          id: "okta",
+          name: "Okta",
+          category: "identity",
+          namespace: "tools.okta",
+          status: "connected",
+          auth: [
+            {
+              id: "api_token",
+              name: "API token",
+              kind: "secret",
+              secret: "okta",
+              keys: ["OKTA_API_TOKEN"],
+              satisfied: true,
+            },
+          ],
+          last_test: {
+            connection_id: "okta",
+            outcome: "auth_failed",
+            definitive_auth_failure: true,
+            http_status: 401,
+            message: "Okta rejected these credentials (HTTP 401).",
+            tested_at: "2026-12-06T12:00:00Z",
+          },
+        },
+      ],
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.getByText("Configured")).toBeInTheDocument()
+    expect(screen.getByText("Last test: Auth failed")).toBeInTheDocument()
+  })
+
+  it("tests credentials on demand and asks 'Save anyway?' on a definitive 401/403", async () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=okta")
+    const oktaConnection = {
+      id: "okta",
+      name: "Okta",
+      category: "identity",
+      namespace: "tools.okta",
+      status: "not_connected" as const,
+      settings_variable: "okta",
+      settings: [
+        {
+          key: "base_url",
+          name: "Okta domain",
+          placeholder: "https://example.okta.com",
+          required: true,
+          is_set: false,
+        },
+      ],
+      auth: [
+        {
+          id: "api_token",
+          name: "API token",
+          kind: "secret" as const,
+          secret: "okta",
+          keys: ["OKTA_API_TOKEN"],
+          satisfied: false,
+        },
+      ],
+    }
+    mockBundle = {
+      ...baseBundle(true),
+      connections: [oktaConnection],
+    }
+    mockRefetchBundle.mockResolvedValue({
+      data: {
+        ...mockBundle,
+        connections: [{ ...oktaConnection, status: "connected" }],
+      },
+    })
+    mockTestConnection.mockResolvedValue({
+      connection_id: "okta",
+      outcome: "auth_failed",
+      definitive_auth_failure: true,
+      http_status: 401,
+      message:
+        "Okta rejected these credentials (HTTP 401). Check your credentials and permissions.",
+      tested_at: "2026-12-06T12:00:00Z",
+    })
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    fireEvent.change(screen.getByPlaceholderText("https://example.okta.com"), {
+      target: { value: "https://acme.okta.com" },
+    })
+    fireEvent.change(screen.getByPlaceholderText("Value"), {
+      target: { value: "bad-token" },
+    })
+
+    // Standalone "Test connection" runs an unsaved draft probe.
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }))
+    await waitFor(() => {
+      expect(mockTestConnection).toHaveBeenCalledWith({
+        connectionId: "okta",
+        requestBody: {
+          auth_id: "api_token",
+          secret_values: { OKTA_API_TOKEN: "bad-token" },
+          setting_values: { base_url: "https://acme.okta.com" },
+          persist: false,
+        },
+      })
+    })
+    expect(screen.getByText("Auth failed")).toBeInTheDocument()
+
+    // Clicking save triggers the pre-save check and asks "Save anyway?" on 401.
+    fireEvent.click(screen.getByRole("button", { name: "Create credential" }))
+    await waitFor(() => {
+      expect(screen.getByText("Save anyway?")).toBeInTheDocument()
+    })
+    expect(mockSaveConnection).not.toHaveBeenCalled()
+
+    // Clicking "Edit credentials" cancels without saving.
+    fireEvent.click(screen.getByRole("button", { name: "Edit credentials" }))
+    await waitFor(() => {
+      expect(screen.queryByText("Save anyway?")).not.toBeInTheDocument()
+    })
+    expect(mockSaveConnection).not.toHaveBeenCalled()
+
+    // Trying save again and confirming "Save anyway" writes credentials and persists last_test.
+    fireEvent.click(screen.getByRole("button", { name: "Create credential" }))
+    await waitFor(() => {
+      expect(screen.getByText("Save anyway?")).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Save anyway" }))
+
+    await waitFor(() => {
+      expect(mockSaveConnection).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(mockTestConnection).toHaveBeenCalledWith({
+        connectionId: "okta",
+        requestBody: {
+          auth_id: "api_token",
+          persist: true,
+        },
+      })
+    })
+    await waitFor(() => {
+      expect(screen.getByText("Okta configured")).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Last test: Auth failed/)).toBeInTheDocument()
+  })
+
+  it("saves without blocking when the advisory test hits a non-definitive network error", async () => {
+    mockSearchParams = new URLSearchParams("setup=tools&connect=okta")
+    const oktaConnection = {
+      id: "okta",
+      name: "Okta",
+      category: "identity",
+      namespace: "tools.okta",
+      status: "not_connected" as const,
+      settings_variable: "okta",
+      settings: [
+        {
+          key: "base_url",
+          name: "Okta domain",
+          placeholder: "https://example.okta.com",
+          required: true,
+          is_set: false,
+        },
+      ],
+      auth: [
+        {
+          id: "api_token",
+          name: "API token",
+          kind: "secret" as const,
+          secret: "okta",
+          keys: ["OKTA_API_TOKEN"],
+          satisfied: false,
+        },
+      ],
+    }
+    mockBundle = {
+      ...baseBundle(true),
+      connections: [oktaConnection],
+    }
+    mockRefetchBundle.mockResolvedValue({
+      data: {
+        ...mockBundle,
+        connections: [{ ...oktaConnection, status: "connected" }],
+      },
+    })
+    mockTestConnection.mockResolvedValue({
+      connection_id: "okta",
+      outcome: "error",
+      definitive_auth_failure: false,
+      http_status: null,
+      message: "Timed out reaching Okta.",
+      tested_at: "2026-12-06T12:00:00Z",
+    })
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    fireEvent.change(screen.getByPlaceholderText("https://example.okta.com"), {
+      target: { value: "https://acme.okta.com" },
+    })
+    fireEvent.change(screen.getByPlaceholderText("Value"), {
+      target: { value: "good-token" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Create credential" }))
+
+    await waitFor(() => {
+      expect(mockSaveConnection).toHaveBeenCalledTimes(1)
+    })
+    expect(screen.queryByText("Save anyway?")).not.toBeInTheDocument()
+    // Should not repeat a timed-out outbound call post-save.
+    expect(mockTestConnection).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(screen.getByText("Okta configured")).toBeInTheDocument()
+    })
+    expect(screen.getByText(/Last test: Error/)).toBeInTheDocument()
   })
 })

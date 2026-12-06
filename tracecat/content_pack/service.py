@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
-from typing import Literal
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from typing import Any, Literal
 
+import httpx
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,10 +20,14 @@ from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.service import AgentManagementService
 from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
+from tracecat.content_pack.connection_test import run_connection_test
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
 from tracecat.content_pack.manifest import load_manifest
 from tracecat.content_pack.schemas import (
+    ConnectionTestOutcome,
+    ConnectionTestRead,
+    ConnectionTestRequest,
     ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
@@ -35,6 +41,7 @@ from tracecat.content_pack.snapshot import (
     content_pack_writer_role,
 )
 from tracecat.content_pack.types import (
+    ConnectionStatus,
     ContentPackManifest,
     ModelUnavailableReason,
     SemVer,
@@ -98,6 +105,7 @@ _PACK_RESOURCE_TYPES: tuple[SyncResourceType, ...] = (
     SyncResourceType.WORKFLOW,
     SyncResourceType.TABLE,
 )
+_LAST_TESTS_SETTINGS_KEY = "content_pack_last_tests"
 
 type _ApplyTrigger = Literal[
     "auto_install",
@@ -141,9 +149,79 @@ class ContentPackService(BaseWorkspaceService):
             workflow_schedules=workflow_schedules,
         )
         counts = await self._action_counts([c.namespace for c in pack.connections])
+        last_tests = await self._load_last_tests()
         for connection in pack.connections:
             connection.action_count = counts.get(connection.namespace)
+            if connection.status != ConnectionStatus.NOT_CONNECTED:
+                connection.last_test = last_tests.get(connection.id)
         return pack
+
+    async def test_connection(
+        self,
+        connection_id: str,
+        request: ConnectionTestRequest | None = None,
+        *,
+        client_factory: Callable[[str], httpx.AsyncClient] | None = None,
+    ) -> ConnectionTestRead:
+        """Run one advisory read probe for ``connection_id`` and optionally record it."""
+        connection = next(
+            (c for c in self.manifest.connections if c.id == connection_id),
+            None,
+        )
+        if connection is None:
+            raise TracecatNotFoundError(
+                f"Unknown content pack connection: {connection_id}"
+            )
+        result = await run_connection_test(
+            self.session,
+            role=self.role,
+            connection=connection,
+            request=request,
+            client_factory=client_factory,
+        )
+        should_persist = request is None or request.persist
+        if (
+            should_persist
+            and result.outcome != ConnectionTestOutcome.NOT_CONFIGURED
+            and self.session is not None
+        ):
+            await self._save_last_test(connection_id, result)
+        return result
+
+    async def _load_last_tests(self) -> dict[str, ConnectionTestRead]:
+        if self.session is None:
+            return {}
+        workspace = await self._load_workspace()
+        if workspace is None or not isinstance(workspace.settings, dict):
+            return {}
+        raw = workspace.settings.get(_LAST_TESTS_SETTINGS_KEY)
+        if not isinstance(raw, dict):
+            return {}
+        parsed: dict[str, ConnectionTestRead] = {}
+        for connection_id, payload in raw.items():
+            if not isinstance(connection_id, str) or not isinstance(payload, dict):
+                continue
+            try:
+                parsed[connection_id] = ConnectionTestRead.model_validate(payload)
+            except ValidationError:
+                continue
+        return parsed
+
+    async def _save_last_test(
+        self, connection_id: str, result: ConnectionTestRead
+    ) -> None:
+        workspace = await self._load_workspace()
+        if workspace is None:
+            return
+        settings: dict[str, Any] = dict(workspace.settings or {})
+        existing = settings.get(_LAST_TESTS_SETTINGS_KEY)
+        last_tests: dict[str, Any] = (
+            dict(existing) if isinstance(existing, dict) else {}
+        )
+        last_tests[connection_id] = result.model_dump(mode="json")
+        settings[_LAST_TESTS_SETTINGS_KEY] = last_tests
+        workspace.settings = settings  # type: ignore[assignment]
+        await self.session.commit()
 
     async def _action_counts(self, namespaces: Sequence[str]) -> dict[str, int]:
         """Count the registry actions in each vendor namespace."""

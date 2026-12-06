@@ -4,9 +4,12 @@ import {
   ApiError,
   type ConnectionAuthRead,
   type ConnectionRead,
+  type ConnectionTestRead,
+  type ConnectionTestRequest,
   type ContentPackRead,
   contentPackGetContentPack,
   contentPackInstallContentPack,
+  contentPackTestContentPackConnection,
   integrationsDisconnectIntegration,
   schedulesUpdateSchedule,
   secretsCreateSecret,
@@ -299,6 +302,37 @@ export function useSaveConnection(workspaceId: string) {
     },
   })
   return { saveConnection: saveConnectionAsync, savePending, saveError }
+}
+
+/** Input for executing an advisory connection test against a built-in vendor. */
+export type TestConnectionInput = {
+  connectionId: string
+  requestBody?: ConnectionTestRequest
+}
+
+/** Mutation hook to run a cheap read-only advisory connection test for a vendor. */
+export function useTestConnection(workspaceId: string) {
+  const queryClient = useQueryClient()
+  const {
+    mutateAsync: testConnection,
+    isPending: testPending,
+    error: testError,
+  } = useMutation<ConnectionTestRead, ApiError, TestConnectionInput>({
+    mutationFn: async ({ connectionId, requestBody }) =>
+      await contentPackTestContentPackConnection({
+        workspaceId,
+        connectionId,
+        requestBody,
+      }),
+    onSuccess: (_result, variables) => {
+      if (variables.requestBody?.persist !== false) {
+        queryClient.invalidateQueries({
+          queryKey: contentPackQueryKey(workspaceId),
+        })
+      }
+    },
+  })
+  return { testConnection, testPending, testError }
 }
 
 /** Search param that opens the Set up Tracecat dialog on any workspace page. */

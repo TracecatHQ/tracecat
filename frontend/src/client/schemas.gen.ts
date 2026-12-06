@@ -19396,6 +19396,16 @@ export const $ConnectionRead = {
       type: "array",
       title: "Unlocks Workflows",
     },
+    last_test: {
+      anyOf: [
+        {
+          $ref: "#/components/schemas/ConnectionTestRead",
+        },
+        {
+          type: "null",
+        },
+      ],
+    },
   },
   type: "object",
   required: ["id", "name", "category", "namespace", "status", "auth"],
@@ -19444,6 +19454,96 @@ export const $ConnectionStatus = {
   enum: ["connected", "incomplete", "not_connected"],
   title: "ConnectionStatus",
   description: "Computed state of a connection.",
+} as const
+
+export const $ConnectionTestOutcome = {
+  type: "string",
+  enum: ["ok", "auth_failed", "error", "not_configured"],
+  title: "ConnectionTestOutcome",
+  description:
+    "Advisory connection test outcome. Never changes Configured/Ready status.",
+} as const
+
+export const $ConnectionTestRead = {
+  properties: {
+    connection_id: {
+      type: "string",
+      title: "Connection Id",
+    },
+    outcome: {
+      $ref: "#/components/schemas/ConnectionTestOutcome",
+    },
+    definitive_auth_failure: {
+      type: "boolean",
+      title: "Definitive Auth Failure",
+      default: false,
+    },
+    http_status: {
+      anyOf: [
+        {
+          type: "integer",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Http Status",
+    },
+    message: {
+      type: "string",
+      title: "Message",
+    },
+    tested_at: {
+      type: "string",
+      format: "date-time",
+      title: "Tested At",
+    },
+  },
+  type: "object",
+  required: ["connection_id", "outcome", "message", "tested_at"],
+  title: "ConnectionTestRead",
+  description:
+    "Result of one advisory connection test (cheap read call to the vendor).",
+} as const
+
+export const $ConnectionTestRequest = {
+  properties: {
+    auth_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Auth Id",
+    },
+    secret_values: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Secret Values",
+    },
+    setting_values: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Setting Values",
+    },
+    persist: {
+      type: "boolean",
+      title: "Persist",
+      description:
+        "Persist this result as the connection's last test on the workspace (set false for unsaved pre-save probes).",
+      default: true,
+    },
+  },
+  type: "object",
+  title: "ConnectionTestRequest",
+  description: "Optional candidate credentials/settings to test before saving.",
 } as const
 
 export const $ContentPackRead = {

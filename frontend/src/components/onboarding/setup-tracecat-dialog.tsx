@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -8,6 +9,7 @@ import {
   FlagIcon,
   KeyRoundIcon,
   MessageSquareIcon,
+  RefreshCwIcon,
   SearchIcon,
 } from "lucide-react"
 import Link from "next/link"
@@ -16,6 +18,7 @@ import { useEffect, useMemo, useState } from "react"
 import {
   type ConnectionAuthRead,
   type ConnectionRead,
+  type ConnectionTestRead,
   type ContentPackRead,
   getWorkspaceModels,
   type ModelUnavailableReason,
@@ -84,6 +87,7 @@ import {
   useInstallContentPack,
   useSaveConnection,
   useSetWorkflowScheduleStatus,
+  useTestConnection,
 } from "@/hooks/use-content-pack"
 import { useConnectProvider } from "@/hooks/use-integration-actions"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -556,6 +560,71 @@ function getCredentialSaveLabel(
   return "Create credential"
 }
 
+function configuredStatusLabel(status: ConnectionRead["status"]): string {
+  if (status === "connected") return "Configured"
+  if (status === "incomplete") return "Incomplete"
+  return "Not configured"
+}
+
+function lastTestDisplay(lastTest: ConnectionTestRead | null | undefined): {
+  label: string
+  badgeClassName: string
+  dotClassName: string
+  bannerClassName: string
+} {
+  if (!lastTest) {
+    return {
+      label: "Not tested",
+      badgeClassName: "border-border text-muted-foreground",
+      dotClassName: "bg-muted-foreground/60",
+      bannerClassName: "border-border bg-muted/30 text-muted-foreground",
+    }
+  }
+  if (lastTest.outcome === "ok") {
+    return {
+      label: "Passed",
+      badgeClassName:
+        "border-emerald-700/60 bg-emerald-950/60 text-emerald-400",
+      dotClassName: "bg-emerald-400",
+      bannerClassName: "border-emerald-900 bg-emerald-950/60 text-emerald-300",
+    }
+  }
+  if (lastTest.outcome === "auth_failed") {
+    return {
+      label: "Auth failed",
+      badgeClassName: "border-rose-700/60 bg-rose-950/60 text-rose-300",
+      dotClassName: "bg-rose-400",
+      bannerClassName: "border-rose-900 bg-rose-950/50 text-rose-200",
+    }
+  }
+  if (lastTest.outcome === "error") {
+    return {
+      label: "Error",
+      badgeClassName: "border-amber-700/60 bg-amber-950/60 text-amber-300",
+      dotClassName: "bg-amber-400",
+      bannerClassName: "border-amber-800/70 bg-amber-950/40 text-amber-200",
+    }
+  }
+  return {
+    label: "Not configured",
+    badgeClassName: "border-border text-muted-foreground",
+    dotClassName: "bg-muted-foreground/60",
+    bannerClassName: "border-border bg-muted/30 text-muted-foreground",
+  }
+}
+
+function formatTestTimestamp(testedAt: string | undefined): string | null {
+  if (!testedAt) return null
+  const parsed = new Date(testedAt)
+  if (Number.isNaN(parsed.getTime())) return null
+  return parsed.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+}
+
 function authChoiceDescription(auth: ConnectionAuthRead): string {
   if (auth.kind === "oauth") {
     return "Sign in with your account. Actions run with your permissions."
@@ -950,12 +1019,15 @@ function VendorRow({
   onConnect: () => void
 }) {
   const actions = actionCountLabel(connection)
-  let state = "Not connected"
+  let state = "Not configured"
   if (connection.status === "connected") {
-    state = "Connected · default environment"
+    state = "Configured · default environment"
   } else if (connection.status === "incomplete") {
     state = "Incomplete"
   }
+  const lastTest = connection.last_test ?? null
+  const lastTestInfo = lastTestDisplay(lastTest)
+  const showLastTest = connection.status === "connected" || lastTest !== null
   return (
     <div className="flex items-center gap-3 border-b px-4 py-2">
       <VendorAvatar connection={connection} />
@@ -977,12 +1049,28 @@ function VendorRow({
           {[state, actions].filter(Boolean).join(" · ")}
         </p>
       </div>
-      {connection.status === "connected" && (
-        <span className="flex items-center gap-1 rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
-          <span className="size-1.5 rounded-full bg-emerald-400" />
-          Connected
-        </span>
-      )}
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        {connection.status === "connected" && (
+          <span className="flex items-center gap-1 rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
+            <span className="size-1.5 rounded-full bg-emerald-400" />
+            Configured
+          </span>
+        )}
+        {showLastTest && (
+          <span
+            title={lastTest?.message ?? "No advisory connection test run yet."}
+            className={cn(
+              "flex items-center gap-1 rounded border px-1.5 py-px text-[11px]",
+              lastTestInfo.badgeClassName
+            )}
+          >
+            <span
+              className={cn("size-1.5 rounded-full", lastTestInfo.dotClassName)}
+            />
+            Last test: {lastTestInfo.label}
+          </span>
+        )}
+      </div>
       <Button size="sm" variant="outline" className={BTN} onClick={onConnect}>
         {connection.status === "connected" ? "Configure" : "Connect"}
       </Button>
@@ -1010,6 +1098,7 @@ function ConnectView({
   const { saveConnection, savePending } = useSaveConnection(workspaceId)
   const { disconnectConnection, disconnectPending } =
     useDisconnectConnection(workspaceId)
+  const { testConnection, testPending } = useTestConnection(workspaceId)
   const { refetchContentPack: refetchBundle } = useContentPack(workspaceId)
   const connectProvider = useConnectProvider(workspaceId)
   const [disconnectOpen, setDisconnectOpen] = useState(false)
@@ -1018,6 +1107,14 @@ function ConnectView({
   )
   const [secretValues, setSecretValues] = useState<Record<string, string>>({})
   const [settingValues, setSettingValues] = useState<Record<string, string>>({})
+  const [liveTest, setLiveTest] = useState<{
+    result: ConnectionTestRead
+    isDraft: boolean
+  } | null>(null)
+  const [pendingSaveProbe, setPendingSaveProbe] =
+    useState<ConnectionTestRead | null>(null)
+  const [savedTest, setSavedTest] = useState<ConnectionTestRead | null>(null)
+  const [saveInFlight, setSaveInFlight] = useState(false)
   // What this connection activates, captured before saving so the success
   // view can say what changed.
   const preview = useMemo(
@@ -1041,6 +1138,21 @@ function ConnectView({
   const settingsComplete = settings
     .filter((s) => s.required && !s.is_set)
     .every((s) => (settingValues[s.key] ?? "").trim() !== "")
+  const hasDraftEdits =
+    Object.values(secretValues).some((v) => v.trim() !== "") ||
+    Object.values(settingValues).some((v) => v.trim() !== "")
+  const canTestConnection =
+    auth.kind === "secret"
+      ? secretComplete && settingsComplete
+      : auth.satisfied && settingsComplete
+  const activeTest = liveTest?.result ?? connection.last_test ?? null
+  const activeTestInfo = lastTestDisplay(activeTest)
+  const activeTestTimestamp = formatTestTimestamp(activeTest?.tested_at)
+  const showStatusCard =
+    connection.status === "connected" ||
+    connection.status === "incomplete" ||
+    activeTest !== null
+  const busySaving = savePending || saveInFlight
   const meta = [
     categoryName(bundle, connection.category),
     auth.kind === "oauth" ? "OAuth" : auth.name,
@@ -1049,9 +1161,60 @@ function ConnectView({
     .filter(Boolean)
     .join(" · ")
 
-  async function onSave() {
+  async function onTestConnection() {
+    const persist = !hasDraftEdits && connection.status === "connected"
+    try {
+      const testResult = await testConnection({
+        connectionId: connection.id,
+        requestBody: {
+          auth_id: auth.id,
+          secret_values: secretValues,
+          setting_values: settingValues,
+          persist,
+        },
+      })
+      setLiveTest({ result: testResult, isDraft: !persist })
+      if (persist) {
+        await refetchBundle()
+      }
+    } catch (error) {
+      toast({
+        title: `Could not test ${connection.name}`,
+        description:
+          getApiErrorDetail(error) ??
+          (error instanceof Error ? error.message : String(error)),
+        variant: "destructive",
+      })
+    }
+  }
+
+  async function commitSave(probe: ConnectionTestRead | null) {
+    setSaveInFlight(true)
+    setPendingSaveProbe(null)
     try {
       await saveConnection({ connection, auth, secretValues, settingValues })
+      let recordedTest = probe
+      if (
+        probe &&
+        probe.outcome !== "not_configured" &&
+        probe.http_status != null
+      ) {
+        try {
+          const persisted = await testConnection({
+            connectionId: connection.id,
+            requestBody: {
+              auth_id: auth.id,
+              persist: true,
+            },
+          })
+          if (persisted) {
+            recordedTest = persisted
+            setLiveTest({ result: persisted, isDraft: false })
+          }
+        } catch {
+          // Advisory persistence must never block saving credentials.
+        }
+      }
       const refreshed = (await refetchBundle()).data
       const now = refreshed
         ? connectionById(refreshed, connection.id)
@@ -1070,6 +1233,7 @@ function ConnectView({
           return refreshed?.agents.find((a) => a.slug === item.agent.slug)
             ?.ready
         })
+        setSavedTest(recordedTest ?? now.last_test ?? null)
         setResult(turnedOn)
       } else {
         toast({
@@ -1083,7 +1247,36 @@ function ConnectView({
         description: error instanceof Error ? error.message : String(error),
         variant: "destructive",
       })
+    } finally {
+      setSaveInFlight(false)
     }
+  }
+
+  async function onSave() {
+    setSaveInFlight(true)
+    let probe: ConnectionTestRead | null = null
+    try {
+      probe = await testConnection({
+        connectionId: connection.id,
+        requestBody: {
+          auth_id: auth.id,
+          secret_values: secretValues,
+          setting_values: settingValues,
+          persist: false,
+        },
+      })
+      if (probe) {
+        setLiveTest({ result: probe, isDraft: true })
+      }
+    } catch {
+      // Connection tests are strictly advisory and never block saving.
+    }
+    if (probe?.definitive_auth_failure) {
+      setSaveInFlight(false)
+      setPendingSaveProbe(probe)
+      return
+    }
+    await commitSave(probe)
   }
 
   async function onConfirmDisconnect() {
@@ -1112,6 +1305,7 @@ function ConnectView({
     const skills = result.filter((i) => i.kind === "skill")
     const agents = result.filter((i) => i.kind === "agent")
     const workflows = result.filter((i) => i.kind === "workflow")
+    const savedTestInfo = savedTest ? lastTestDisplay(savedTest) : null
     return (
       <>
         <DialogBody className="gap-0 p-0 text-[13px]">
@@ -1122,7 +1316,7 @@ function ConnectView({
                 <CheckIcon className="size-3.5" />
               </span>
               <div>
-                <p className="font-semibold">{connection.name} connected</p>
+                <p className="font-semibold">{connection.name} configured</p>
                 {connection.action_count != null && (
                   <p className="text-xs text-muted-foreground">
                     {connection.action_count} actions are now available.
@@ -1130,6 +1324,20 @@ function ConnectView({
                 )}
               </div>
             </div>
+            {savedTest && savedTestInfo && (
+              <div
+                className={cn(
+                  "rounded-md border px-2.5 py-2 text-xs",
+                  savedTestInfo.bannerClassName
+                )}
+              >
+                <span className="font-medium">
+                  Last test: {savedTestInfo.label}
+                </span>
+                {" — "}
+                {savedTest.message}
+              </div>
+            )}
             {skills.length > 0 && (
               <p className="rounded-md border border-emerald-900 bg-emerald-950/60 px-2.5 py-2 text-xs text-emerald-300">
                 Activated:{" "}
@@ -1181,6 +1389,62 @@ function ConnectView({
               <p className="text-xs text-muted-foreground">{meta}</p>
             </div>
           </div>
+          {showStatusCard && (
+            <div className="space-y-2 rounded-md border bg-muted/20 px-3 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">Configured:</span>
+                  <span
+                    className={cn(
+                      "font-medium",
+                      connection.status === "connected"
+                        ? "text-emerald-400"
+                        : "text-foreground"
+                    )}
+                  >
+                    {configuredStatusLabel(connection.status)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">Last test:</span>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded border px-1.5 py-px text-[11px]",
+                      activeTestInfo.badgeClassName
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        activeTestInfo.dotClassName
+                      )}
+                    />
+                    {activeTestInfo.label}
+                  </span>
+                  {activeTestTimestamp && !liveTest?.isDraft && (
+                    <span className="text-[11px] text-muted-foreground">
+                      {activeTestTimestamp}
+                    </span>
+                  )}
+                  {liveTest?.isDraft && (
+                    <span className="text-[11px] text-muted-foreground">
+                      (unsaved draft)
+                    </span>
+                  )}
+                </div>
+              </div>
+              {activeTest && (
+                <p
+                  className={cn(
+                    "rounded border px-2 py-1.5 text-[11.5px]",
+                    activeTestInfo.bannerClassName
+                  )}
+                >
+                  {activeTest.message}
+                </p>
+              )}
+            </div>
+          )}
           {connection.auth.length > 1 && (
             <Field label="Authentication">
               <div className="space-y-2">
@@ -1189,7 +1453,10 @@ function ConnectView({
                     key={alternative.id}
                     auth={alternative}
                     selected={alternative.id === auth.id}
-                    onSelect={() => setAuthId(alternative.id)}
+                    onSelect={() => {
+                      setAuthId(alternative.id)
+                      setLiveTest(null)
+                    }}
                   />
                 ))}
               </div>
@@ -1288,12 +1555,26 @@ function ConnectView({
           </Button>
           <Button
             size="sm"
+            variant="outline"
             className={BTN}
-            disabled={savePending || !secretComplete || !settingsComplete}
-            onClick={onSave}
+            disabled={testPending || busySaving || !canTestConnection}
+            onClick={() => void onTestConnection()}
+          >
+            <RefreshCwIcon
+              className={cn("mr-1.5 size-3.5", testPending && "animate-spin")}
+            />
+            {testPending ? "Testing..." : "Test connection"}
+          </Button>
+          <Button
+            size="sm"
+            className={BTN}
+            disabled={
+              busySaving || testPending || !secretComplete || !settingsComplete
+            }
+            onClick={() => void onSave()}
           >
             <KeyRoundIcon className="mr-1.5 size-3.5" />
-            {getCredentialSaveLabel(savePending, secretExists)}
+            {getCredentialSaveLabel(busySaving, secretExists)}
           </Button>
         </Footer>
       ) : (
@@ -1312,6 +1593,20 @@ function ConnectView({
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Back
           </Button>
+          {auth.satisfied && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={BTN}
+              disabled={testPending || !canTestConnection}
+              onClick={() => void onTestConnection()}
+            >
+              <RefreshCwIcon
+                className={cn("mr-1.5 size-3.5", testPending && "animate-spin")}
+              />
+              {testPending ? "Testing..." : "Test connection"}
+            </Button>
+          )}
           <Button
             size="sm"
             className={BTN}
@@ -1333,6 +1628,41 @@ function ConnectView({
           </Button>
         </Footer>
       )}
+      <AlertDialog
+        open={pendingSaveProbe !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingSaveProbe(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <AlertTriangleIcon className="size-4 text-amber-500" />
+              Save anyway?
+            </AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-xs text-muted-foreground">
+                <p className="text-foreground">{pendingSaveProbe?.message}</p>
+                <p>
+                  Connection tests are advisory. Saving anyway marks{" "}
+                  {connection.name} as <strong>Configured</strong> with{" "}
+                  <strong>Last test: Auth failed</strong>, and you can update or
+                  re-test credentials anytime.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Edit credentials</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={busySaving}
+              onClick={() => void commitSave(pendingSaveProbe)}
+            >
+              {busySaving ? "Saving..." : "Save anyway"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

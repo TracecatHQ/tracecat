@@ -623,6 +623,8 @@ import type {
   ContentPackGetContentPackResponse,
   ContentPackInstallContentPackData,
   ContentPackInstallContentPackResponse,
+  ContentPackTestContentPackConnectionData,
+  ContentPackTestContentPackConnectionResponse,
   CreateCatalogEntryData,
   CreateCatalogEntryResponse,
   CreateCustomProviderData,
@@ -10282,6 +10284,34 @@ export const contentPackInstallContentPack = (
     path: {
       workspace_id: data.workspaceId,
     },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Test Content Pack Connection
+ * Run one advisory read probe for a built-in vendor connection.
+ * @param data The data for the request.
+ * @param data.connectionId
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns ConnectionTestRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackTestContentPackConnection = (
+  data: ContentPackTestContentPackConnectionData
+): CancelablePromise<ContentPackTestContentPackConnectionResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/content-pack/connections/{connection_id}/test",
+    path: {
+      connection_id: data.connectionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
     errors: {
       422: "Validation Error",
     },

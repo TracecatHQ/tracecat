@@ -5694,6 +5694,7 @@ export type ConnectionRead = {
   settings?: Array<ConnectionSettingRead>
   unlocks_skills?: Array<string>
   unlocks_workflows?: Array<string>
+  last_test?: ConnectionTestRead | null
 }
 
 /**
@@ -5711,6 +5712,44 @@ export type ConnectionSettingRead = {
  * Computed state of a connection.
  */
 export type ConnectionStatus = "connected" | "incomplete" | "not_connected"
+
+/**
+ * Advisory connection test outcome. Never changes Configured/Ready status.
+ */
+export type ConnectionTestOutcome =
+  | "ok"
+  | "auth_failed"
+  | "error"
+  | "not_configured"
+
+/**
+ * Result of one advisory connection test (cheap read call to the vendor).
+ */
+export type ConnectionTestRead = {
+  connection_id: string
+  outcome: ConnectionTestOutcome
+  definitive_auth_failure?: boolean
+  http_status?: number | null
+  message: string
+  tested_at: string
+}
+
+/**
+ * Optional candidate credentials/settings to test before saving.
+ */
+export type ConnectionTestRequest = {
+  auth_id?: string | null
+  secret_values?: {
+    [key: string]: string
+  }
+  setting_values?: {
+    [key: string]: string
+  }
+  /**
+   * Persist this result as the connection's last test on the workspace (set false for unsaved pre-save probes).
+   */
+  persist?: boolean
+}
 
 /**
  * The content pack with every status computed for this workspace.
@@ -20945,6 +20984,14 @@ export type ContentPackInstallContentPackData = {
 
 export type ContentPackInstallContentPackResponse = ContentPackRead
 
+export type ContentPackTestContentPackConnectionData = {
+  connectionId: string
+  requestBody?: ConnectionTestRequest | null
+  workspaceId: string
+}
+
+export type ContentPackTestContentPackConnectionResponse = ConnectionTestRead
+
 export type EditorListFunctionsData = {
   workspaceId: string
 }
@@ -29055,6 +29102,21 @@ export type $OpenApiTs = {
          * Successful Response
          */
         201: ContentPackRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack/connections/{connection_id}/test": {
+    post: {
+      req: ContentPackTestContentPackConnectionData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ConnectionTestRead
         /**
          * Validation Error
          */

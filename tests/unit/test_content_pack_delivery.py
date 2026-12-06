@@ -1161,3 +1161,134 @@ async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_g
         )
     )
     assert count == 0
+
+
+async def test_advisory_connection_test_persists_last_test_without_changing_configured_status(
+    session: AsyncSession,
+    svc_organization: Organization,
+) -> None:
+    """Decision 2: advisory connection test persists last_test separately from
+    Configured/Connected status; a failed 401 test never flips Configured off.
+    """
+    import httpx
+    from pydantic import SecretStr
+
+    from tracecat.content_pack.schemas import (
+        ConnectionTestOutcome,
+        ConnectionTestRequest,
+    )
+    from tracecat.content_pack.types import ConnectionStatus
+    from tracecat.secrets.enums import SecretType
+    from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
+    from tracecat.secrets.service import SecretsService
+
+    workspace = await _new_workspace(
+        session, svc_organization, name="connection-test-ws", eligible=False
+    )
+    role = _oss_role(workspace)
+    await SecretsService(session, role=role).create_secret(
+        SecretCreate(
+            name="crowdstrike",
+            type=SecretType.CUSTOM,
+            environment="default",
+            keys=[
+                SecretKeyValue(key="CROWDSTRIKE_CLIENT_ID", value=SecretStr("cid")),
+                SecretKeyValue(
+                    key="CROWDSTRIKE_CLIENT_SECRET", value=SecretStr("bad-secret")
+                ),
+            ],
+        )
+    )
+
+    svc = ContentPackService(session, role=role)
+    # 1. Pre-save probe with persist=False does NOT overwrite stored last_test.
+    pre_res = await svc.test_connection(
+        "crowdstrike",
+        ConnectionTestRequest(persist=False),
+        client_factory=lambda _origin: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(401))
+        ),
+    )
+    assert pre_res.outcome == ConnectionTestOutcome.AUTH_FAILED
+    assert pre_res.definitive_auth_failure is True
+    status_before = await svc.get_status()
+    cs_before = next(c for c in status_before.connections if c.id == "crowdstrike")
+    assert cs_before.status == ConnectionStatus.CONNECTED
+    assert cs_before.last_test is None
+
+    # 2. Persisted 401 test records last_test=auth_failed while keeping status=CONNECTED.
+    fail_res = await svc.test_connection(
+        "crowdstrike",
+        ConnectionTestRequest(persist=True),
+        client_factory=lambda _origin: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(401))
+        ),
+    )
+    assert fail_res.outcome == ConnectionTestOutcome.AUTH_FAILED
+    status_after_fail = await svc.get_status()
+    cs_after_fail = next(
+        c for c in status_after_fail.connections if c.id == "crowdstrike"
+    )
+    assert cs_after_fail.status == ConnectionStatus.CONNECTED
+    assert cs_after_fail.last_test is not None
+    assert cs_after_fail.last_test.outcome == ConnectionTestOutcome.AUTH_FAILED
+    assert cs_after_fail.last_test.definitive_auth_failure is True
+
+    # 3. Subsequent passing test updates last_test to ok (HTTP 201).
+    ok_res = await svc.test_connection(
+        "crowdstrike",
+        ConnectionTestRequest(persist=True),
+        client_factory=lambda _origin: httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(201))
+        ),
+    )
+    assert ok_res.outcome == ConnectionTestOutcome.OK
+    status_after_ok = await svc.get_status()
+    cs_after_ok = next(c for c in status_after_ok.connections if c.id == "crowdstrike")
+    assert cs_after_ok.last_test is not None
+    assert cs_after_ok.last_test.outcome == ConnectionTestOutcome.OK
+    assert cs_after_ok.last_test.http_status == 201
+
+
+async def test_resolve_content_pack_alias_savepoint_keeps_caller_session_alive_on_db_error(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A DB error during caller-session alias lookup rolls back only its SAVEPOINT,
+    leaving the caller's Postgres transaction usable for the rest of dispatch.
+    """
+    from unittest.mock import MagicMock
+
+    from sqlalchemy import text
+
+    from tracecat.content_pack import workflow_gate as wf_gate_module
+    from tracecat.workflow.executions.service import WorkflowExecutionsService
+
+    workspace = await _new_workspace(
+        session, svc_organization, name="alias-savepoint-ws", eligible=False
+    )
+    role = _oss_role(workspace)
+
+    async def _failing_sql_lookup(
+        caller_session: AsyncSession, _workspace_id: uuid.UUID, _workflow_id: uuid.UUID
+    ) -> str | None:
+        # Execute a real Postgres error (DivisionByZero) that would abort the
+        # surrounding transaction if not isolated inside begin_nested().
+        await caller_session.execute(text("SELECT 1 / 0"))
+        return None
+
+    monkeypatch.setattr(
+        wf_gate_module, "lookup_content_pack_workflow_alias", _failing_sql_lookup
+    )
+    exec_svc = WorkflowExecutionsService(client=MagicMock(), role=role, session=session)
+    alias = await exec_svc._resolve_content_pack_alias(
+        uuid.uuid4(), use_caller_session=True
+    )
+    assert alias is None
+
+    # The caller's transaction must still be alive (no InFailedSqlTransaction).
+    ws_name = await session.scalar(
+        select(Workspace.name).where(Workspace.id == workspace.id)
+    )
+    assert ws_name == "alias-savepoint-ws"
