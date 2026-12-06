@@ -30,24 +30,30 @@ export interface CompletionOptions {
 export const PRIORITIES: readonly string[] = $CasePriority.enum
 
 /**
- * Build a lookup from response action IDs to their display titles.
+ * Build a lookup from response action refs and IDs to their display titles.
  */
 export function responseActionTitles(
   actions: readonly ResponseActionRead[]
 ): Map<string, string> {
-  return new Map(actions.map((action) => [action.id, action.title]))
+  return new Map(
+    actions.flatMap((action) => [
+      [action.id, action.title],
+      [action.ref, action.title],
+    ])
+  )
 }
 
 /**
- * Locate a response action UUID on a YAML line when the offset is inside it.
+ * Locate a response action ref or UUID on a YAML line when the offset is inside it.
  */
 export function responseActionIdAt(
   lineText: string,
   offset: number
 ): { id: string; from: number; to: number } | null {
-  const match = /^(\s*(?:-\s+)?response_action:\s*)([0-9a-fA-F-]{36})/.exec(
-    lineText
-  )
+  const match =
+    /^(\s*(?:-\s+)?response_action:\s*)([0-9a-fA-F-]{36}|[a-z][a-z0-9_]{0,63})(?![\w-])/.exec(
+      lineText
+    )
   if (!match) {
     return null
   }
@@ -69,13 +75,13 @@ function singleLineTitle(title: string): string {
 export function responseActionCompletionChange(
   text: string,
   from: number,
-  action: Pick<ResponseActionRead, "id" | "title">
+  action: Pick<ResponseActionRead, "ref" | "title">
 ): { from: number; to: number; insert: string } {
   const lineEnd = text.indexOf("\n", from)
   return {
     from,
     to: lineEnd < 0 ? text.length : lineEnd,
-    insert: `${action.id} # ${singleLineTitle(action.title)}`,
+    insert: `${action.ref} # ${singleLineTitle(action.title)}`,
   }
 }
 
@@ -91,7 +97,7 @@ const RESPONSE_ACTION_HOVER_THEME = EditorView.theme({
 })
 
 /**
- * Show response action titles and descriptions when hovering over YAML UUIDs.
+ * Show response action titles and descriptions when hovering over YAML refs.
  */
 export function responseActionHover(
   getActions: () => ResponseActionRead[]
@@ -106,7 +112,9 @@ export function responseActionHover(
         if (!match) {
           return null
         }
-        const action = getActions().find(({ id }) => id === match.id)
+        const action = getActions().find(
+          ({ id, ref }) => ref === match.id || id === match.id
+        )
         if (!action) {
           return null
         }
@@ -193,7 +201,7 @@ export function completeCaseType(
     case "response_action":
       completions = options.responseActions.map((action) => ({
         label: action.title,
-        detail: action.id.slice(0, 8),
+        detail: action.ref,
         info: action.description || undefined,
         apply: (view, _completion, from) => {
           const change = responseActionCompletionChange(

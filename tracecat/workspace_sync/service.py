@@ -1904,6 +1904,9 @@ class WorkspaceSyncService(SyncMappingService):
                 *correlated_mcp.diagnostics,
                 *correlated_stores.diagnostics,
                 *response_action_diagnostics,
+                *await RESPONSE_ACTION_RESOURCE_ADAPTER.ref_diagnostics(
+                    self, snapshot.spec, paths=paths
+                ),
                 *case_type_diagnostics,
                 *trigger_references.errors,
                 *event_sources.errors,

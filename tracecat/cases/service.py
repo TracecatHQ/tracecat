@@ -870,9 +870,10 @@ class CasesService(BaseWorkspaceService):
             )
         tasks: list[CaseTask] = []
         for position, spec in enumerate(specs):
+            # A stored version names its response actions by ID
             action = (
                 actions.get(spec.response_action)
-                if spec.response_action is not None
+                if isinstance(spec.response_action, uuid.UUID)
                 else None
             )
             tasks.append(
@@ -2512,7 +2513,7 @@ class CaseCommentsService(BaseWorkspaceService):
     async def _get_comment_run_target(
         self,
         *,
-        response_action_id: uuid.UUID | None,
+        response_action_id: uuid.UUID | str | None,
         workflow_id: AnyWorkflowID | None,
     ) -> CommentRunTarget:
         """Resolve the response action a comment command runs; only response actions run."""
@@ -3392,7 +3393,7 @@ class CaseTasksService(BaseWorkspaceService):
     async def _resolve_response_action(
         self,
         *,
-        response_action_id: uuid.UUID | None,
+        response_action_id: uuid.UUID | str | None,
         workflow_id: AnyWorkflowID | None,
     ) -> ResponseAction | None:
         """Return the response action a task asks for; only response actions attach."""

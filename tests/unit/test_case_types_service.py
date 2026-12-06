@@ -44,7 +44,14 @@ from tracecat.cases.schemas import (
     CaseUpdate,
 )
 from tracecat.cases.service import CaseFieldsService, CasesService, CaseTasksService
-from tracecat.db.models import Case, CaseEvent, CaseTask, ResponseAction, Workflow
+from tracecat.db.models import (
+    Case,
+    CaseEvent,
+    CaseTask,
+    CaseTypeVersion,
+    ResponseAction,
+    Workflow,
+)
 from tracecat.exceptions import (
     TracecatConflictError,
     TracecatNotFoundError,
@@ -53,7 +60,10 @@ from tracecat.exceptions import (
 from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
-from tracecat.response_actions.schemas import ResponseActionCreate
+from tracecat.response_actions.schemas import (
+    ResponseActionCreate,
+    ResponseActionUpdate,
+)
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.tables.enums import SqlType
 from tracecat.tables.schemas import (
@@ -520,6 +530,14 @@ async def test_referenced_resources_cannot_be_deleted_or_renamed(
         await tables.delete_table(table)
     with pytest.raises(TracecatConflictError):
         await actions.delete_response_action(response_action.id)
+    with pytest.raises(TracecatConflictError) as exc_info:
+        await actions.update_response_action(
+            response_action.id, ResponseActionUpdate(ref="renamed")
+        )
+    assert exc_info.value.detail == {
+        "code": "referenced_by_case_type",
+        "referenced_by": ["phishing"],
+    }
 
     # Once the latest version stops naming them they are free again.
     await service.update_case_type(
@@ -527,7 +545,57 @@ async def test_referenced_resources_cannot_be_deleted_or_renamed(
     )
     await fields.delete_field("unrelated")
     await fields.delete_field("sender_domain")
+    await actions.update_response_action(
+        response_action.id, ResponseActionUpdate(ref="renamed")
+    )
     await actions.delete_response_action(response_action.id)
+
+
+async def test_tasks_name_response_actions_by_ref_or_id(
+    service: CaseTypesService,
+    session: AsyncSession,
+    workspace_resources: None,
+    response_action: ResponseAction,
+) -> None:
+    def definition(name: uuid.UUID | str) -> CaseTypeDefinition:
+        return CaseTypeDefinition(
+            tasks=[CaseTypeTask(title="Run", response_action=name)]
+        )
+
+    by_ref = await service.create_case_type(
+        CaseTypeCreate(
+            ref="by_ref", name="By ref", definition=definition(response_action.ref)
+        )
+    )
+    by_id = await service.create_case_type(
+        CaseTypeCreate(
+            ref="by_id", name="By ID", definition=definition(response_action.id)
+        )
+    )
+
+    # Either way a version stores the ID and reads back with the ref
+    stored = await session.scalars(select(CaseTypeVersion.definition))
+    assert [row["tasks"][0]["response_action"] for row in stored] == [
+        str(response_action.id)
+    ] * 2
+    for read in (by_ref, by_id):
+        assert read.definition.tasks[0].response_action == response_action.ref
+
+    # Naming the same response action the other way is not a new version
+    same = await service.update_case_type(
+        "by_id", CaseTypeUpdate(definition=definition(response_action.ref))
+    )
+    assert same.version == 1
+
+    with pytest.raises(TracecatValidationError, match="missing_ref"):
+        await service.create_case_type(
+            CaseTypeCreate(ref="bad", name="Bad", definition=definition("missing_ref"))
+        )
+    preview = await service.preview(
+        CaseTypePreviewCreate(definition=definition(response_action.id))
+    )
+    assert preview.tasks[0].response_action == response_action.ref
+    assert preview.tasks[0].response_action_id == response_action.id
 
 
 async def test_preview_with_and_without_a_case(

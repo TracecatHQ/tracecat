@@ -4493,6 +4493,7 @@ class ResponseAction(WorkspaceModel):
     __table_args__ = (
         UniqueConstraint("workspace_id", "workflow_id"),
         UniqueConstraint("workspace_id", "action_name"),
+        UniqueConstraint("workspace_id", "ref"),
         CheckConstraint(
             "(kind = 'workflow' AND workflow_id IS NOT NULL AND action_name IS NULL)"
             " OR (kind = 'action' AND action_name IS NOT NULL AND workflow_id IS NULL)",
@@ -4508,6 +4509,13 @@ class ResponseAction(WorkspaceModel):
         index=True,
     )
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    ref: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        # Names a row written by an app version from before refs
+        server_default=text("('ra_' || replace(gen_random_uuid()::text, '-', ''))"),
+        doc="Slug that case types and callers name it by.",
+    )
     workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="CASCADE"),

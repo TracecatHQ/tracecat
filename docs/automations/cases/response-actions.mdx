@@ -29,6 +29,17 @@ A response action uses the title and description of its workflow or action until
 
 Clear a field to use the workflow's or action's own value again.
 
+## Change the ref
+
+Each response action has a ref, such as `isolate_endpoint`. Case types, Git sync files, the API, and MCP tools name the response action by its ref or its ID.
+Tracecat builds the ref from the workflow alias or the title when you add the response action.
+
+1. Open the row menu and select `Edit details`.
+2. Enter a ref with lowercase letters, digits, and underscores, starting with a letter.
+3. Select `Save`.
+
+You can change the ref only while no case type and no case task uses the response action.
+
 ## Tag D3FEND techniques
 
 Tag a response action with the [MITRE D3FEND](https://d3fend.mitre.org/) techniques it carries out, such as `D3-NI` (Network Isolation) or `D3-PT` (Process Termination).

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from typing import Any
 
 import sqlalchemy as sa
@@ -36,6 +37,7 @@ from tracecat.response_actions.enums import (
     ResponseActionKind,
     ResponseActionSortBy,
 )
+from tracecat.response_actions.refs import derive_ref, parse_identifier
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
     ResponseActionClassification,
@@ -130,6 +132,7 @@ class ResponseActionsService(BaseWorkspaceService):
                     Workflow.title.ilike(pattern, escape="\\"),
                     Workflow.alias.ilike(pattern, escape="\\"),
                     ResponseAction.title.ilike(pattern, escape="\\"),
+                    ResponseAction.ref.ilike(pattern, escape="\\"),
                     ResponseAction.action_name.ilike(pattern, escape="\\"),
                 )
             )
@@ -182,6 +185,7 @@ class ResponseActionsService(BaseWorkspaceService):
         for response_action in response_actions:
             common = {
                 "id": response_action.id,
+                "ref": response_action.ref,
                 "kind": ResponseActionKind(response_action.kind),
                 "args": response_action.args,
                 "icon": response_action.icon,
@@ -241,20 +245,133 @@ class ResponseActionsService(BaseWorkspaceService):
         )
         return {f"{entry.namespace}.{entry.name}": entry for entry, _ in indexed}
 
-    async def get_response_action(
-        self, response_action_id: uuid.UUID
-    ) -> ResponseAction:
+    async def get_response_action(self, identifier: uuid.UUID | str) -> ResponseAction:
+        """Load a response action by its ID or its ref.
+
+        Raises:
+            TracecatNotFoundError: If the workspace has no such response action.
+        """
+        key = parse_identifier(identifier)
+        match = (
+            ResponseAction.id == key
+            if isinstance(key, uuid.UUID)
+            else ResponseAction.ref == key
+        )
         response_action = await self.session.scalar(
             select(ResponseAction).where(
-                ResponseAction.workspace_id == self.workspace_id,
-                ResponseAction.id == response_action_id,
+                ResponseAction.workspace_id == self.workspace_id, match
             )
         )
         if response_action is None:
-            raise TracecatNotFoundError(
-                f"Response action {response_action_id} not found"
-            )
+            raise TracecatNotFoundError(f"Response action {identifier} not found")
         return response_action
+
+    async def _taken_refs(self) -> set[str]:
+        refs = await self.session.scalars(
+            select(ResponseAction.ref).where(
+                ResponseAction.workspace_id == self.workspace_id
+            )
+        )
+        return set(refs)
+
+    async def new_ref(self, source: str, *, reserved: Collection[str] = ()) -> str:
+        """Build a ref from ``source`` that no response action in the workspace has.
+
+        Args:
+            source: Text the ref is built from.
+            reserved: Refs to leave free, as well as the ones in use.
+        """
+        return derive_ref(source, taken={*await self._taken_refs(), *reserved})
+
+    async def change_ref(self, response_action: ResponseAction, ref: str) -> None:
+        """Rename a response action's ref without committing.
+
+        Raises:
+            TracecatConflictError: See ``check_ref_change``.
+        """
+        await self.check_ref_change(response_action, ref)
+        response_action.ref = ref
+
+    async def check_ref_change(self, response_action: ResponseAction, ref: str) -> None:
+        """Refuse a ref rename that would break something naming the old ref.
+
+        Case types, synced files and API callers name a response action by its
+        ref, so the ref of one that is in use does not change.
+
+        Raises:
+            TracecatConflictError: If a case type or case task uses the
+                response action, or another response action has the ref.
+        """
+        if response_action.ref == ref:
+            return
+        await self._ensure_unused(
+            response_action,
+            action=f"Ref '{response_action.ref}' cannot change: the response action",
+        )
+        await self.check_ref_free(ref)
+
+    async def check_ref_free(self, ref: str) -> None:
+        """Refuse a ref that a response action in the workspace already has.
+
+        Raises:
+            TracecatConflictError: If the ref is taken.
+        """
+        taken = await self.session.scalar(
+            select(ResponseAction.id).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.ref == ref,
+            )
+        )
+        if taken is not None:
+            raise TracecatConflictError(
+                f"Response action ref '{ref}' is already taken",
+                detail={"code": ResponseActionErrorCode.REF_TAKEN.value},
+            )
+
+    async def _ensure_unused(
+        self, response_action: ResponseAction, *, action: str
+    ) -> None:
+        """Refuse when a case task or a case type's latest version uses it.
+
+        Raises:
+            TracecatConflictError: With what uses it in ``detail``.
+        """
+        task_ids = (
+            await self.session.scalars(
+                select(CaseTask.id)
+                .where(
+                    CaseTask.workspace_id == self.workspace_id,
+                    # A task written by an app version from before task
+                    # actions links its workflow through workflow_id only
+                    sa.or_(
+                        CaseTask.response_action_id == response_action.id,
+                        sa.and_(
+                            sa.literal(response_action.workflow_id is not None),
+                            CaseTask.workflow_id == response_action.workflow_id,
+                        ),
+                    ),
+                )
+                .limit(20)
+            )
+        ).all()
+        if task_ids:
+            raise TracecatConflictError(
+                f"{action} is used by case tasks",
+                detail={
+                    "code": ResponseActionErrorCode.IN_USE.value,
+                    "referenced_by": [str(task_id) for task_id in task_ids],
+                },
+            )
+        if case_types := await response_action_case_types(
+            self.session, self.workspace_id, response_action.id
+        ):
+            raise TracecatConflictError(
+                f"{action} is used by case types: {', '.join(case_types)}",
+                detail={
+                    "code": CaseTypeErrorCode.REFERENCED.value,
+                    "referenced_by": case_types,
+                },
+            )
 
     async def require_for_workflow(self, workflow_id: AnyWorkflowID) -> ResponseAction:
         """Return the response action for a workflow, or reject the workflow."""
@@ -285,14 +402,17 @@ class ResponseActionsService(BaseWorkspaceService):
         }
         if params.workflow_id is not None:
             workflow_id = WorkflowUUID.new(params.workflow_id)
-            exists = await self.session.scalar(
-                select(Workflow.id).where(
-                    Workflow.workspace_id == self.workspace_id,
-                    Workflow.id == workflow_id,
+            workflow = (
+                await self.session.execute(
+                    select(Workflow.alias, Workflow.title).where(
+                        Workflow.workspace_id == self.workspace_id,
+                        Workflow.id == workflow_id,
+                    )
                 )
-            )
-            if exists is None:
+            ).first()
+            if workflow is None:
                 raise TracecatNotFoundError("Workflow not found")
+            ref_source = workflow.alias or params.title or workflow.title
             values |= {
                 "kind": ResponseActionKind.WORKFLOW.value,
                 "workflow_id": workflow_id,
@@ -306,12 +426,19 @@ class ResponseActionsService(BaseWorkspaceService):
             entry = (await self._index_entries({params.action_name})).get(
                 params.action_name
             )
+            title = params.title or (entry.default_title if entry else None)
             values |= {
                 "kind": ResponseActionKind.ACTION.value,
                 "action_name": params.action_name,
-                "title": params.title or (entry.default_title if entry else None),
+                "title": title,
                 "args": params.args,
             }
+            ref_source = title or params.action_name
+        if params.ref is None:
+            values["ref"] = await self.new_ref(ref_source or "")
+        else:
+            await self.check_ref_free(params.ref)
+            values["ref"] = params.ref
         created_id = await self.session.scalar(
             pg_insert(ResponseAction)
             .values(**values)
@@ -328,7 +455,7 @@ class ResponseActionsService(BaseWorkspaceService):
 
     @require_scope("workflow:update")
     async def update_response_action(
-        self, response_action_id: uuid.UUID, params: ResponseActionUpdate
+        self, response_action_id: uuid.UUID | str, params: ResponseActionUpdate
     ) -> ResponseAction:
         """Update the fields set on ``params``; the others keep their value.
 
@@ -341,6 +468,10 @@ class ResponseActionsService(BaseWorkspaceService):
         # A value equal to the workflow's own is not an override, so the
         # response action keeps following the workflow when it is renamed
         workflow = response_action.workflow
+        if "ref" in fields:
+            if params.ref is None:
+                raise TracecatValidationError("ref cannot be null")
+            await self.change_ref(response_action, params.ref)
         if "title" in fields:
             title = params.title
             if workflow is not None and title == workflow.title:
@@ -379,7 +510,7 @@ class ResponseActionsService(BaseWorkspaceService):
         return entry.default_title if entry else None
 
     @require_scope("workflow:update")
-    async def delete_response_action(self, response_action_id: uuid.UUID) -> None:
+    async def delete_response_action(self, response_action_id: uuid.UUID | str) -> None:
         """Remove a response action that no case task uses."""
         response_action = await self.get_response_action(response_action_id)
         # Wait out any task that is being linked right now, so the usage check
@@ -389,42 +520,7 @@ class ResponseActionsService(BaseWorkspaceService):
             .where(ResponseAction.id == response_action.id)
             .with_for_update()
         )
-        task_ids = (
-            await self.session.scalars(
-                select(CaseTask.id)
-                .where(
-                    CaseTask.workspace_id == self.workspace_id,
-                    # A task written by an app version from before task
-                    # actions links its workflow through workflow_id only
-                    sa.or_(
-                        CaseTask.response_action_id == response_action.id,
-                        sa.and_(
-                            sa.literal(response_action.workflow_id is not None),
-                            CaseTask.workflow_id == response_action.workflow_id,
-                        ),
-                    ),
-                )
-                .limit(20)
-            )
-        ).all()
-        if task_ids:
-            raise TracecatConflictError(
-                "Response action is used by case tasks",
-                detail={
-                    "code": ResponseActionErrorCode.IN_USE.value,
-                    "referenced_by": [str(task_id) for task_id in task_ids],
-                },
-            )
-        if case_types := await response_action_case_types(
-            self.session, self.workspace_id, response_action.id
-        ):
-            raise TracecatConflictError(
-                f"Response action is used by case types: {', '.join(case_types)}",
-                detail={
-                    "code": CaseTypeErrorCode.REFERENCED.value,
-                    "referenced_by": case_types,
-                },
-            )
+        await self._ensure_unused(response_action, action="Response action")
         await self.session.delete(response_action)
         await self.session.commit()
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Self
 
@@ -23,6 +24,7 @@ from tracecat.cases.schemas import (
     CaseTypeIconColor,
 )
 from tracecat.core.schemas import Schema
+from tracecat.response_actions.refs import ResponseActionIdentifier
 
 DEFAULT_CASE_TYPE_REF = DEFAULT_CASE_TYPE.ref
 """Ref reported for a case with no case type. No row is stored for it."""
@@ -65,8 +67,12 @@ class CaseTypeTask(Schema):
         ),
     )
     priority: CasePriority = Field(default=CasePriority.UNKNOWN)
-    response_action: uuid.UUID | None = Field(
-        default=None, description="ID of the response action the task runs."
+    response_action: ResponseActionIdentifier | None = Field(
+        default=None,
+        description=(
+            "Ref or ID of the response action the task runs. A saved "
+            "definition reads back with the ref."
+        ),
     )
     args: dict[str, Any] | None = Field(
         default=None,
@@ -178,12 +184,47 @@ class CaseTypeDefinition(Schema):
                 return index
         return None
 
-    def response_action_ids(self) -> set[uuid.UUID]:
+    def response_actions(self) -> set[uuid.UUID | str]:
+        """Refs and IDs of the response actions the tasks name."""
         return {
             task.response_action
             for task in self.ordered_tasks()
             if task.response_action is not None
         }
+
+    def response_action_ids(self) -> set[uuid.UUID]:
+        """IDs the tasks name. A stored definition names every one by ID."""
+        return {
+            identifier
+            for identifier in self.response_actions()
+            if isinstance(identifier, uuid.UUID)
+        }
+
+    def with_response_actions(
+        self, names: Mapping[uuid.UUID | str, uuid.UUID | str]
+    ) -> CaseTypeDefinition:
+        """Return a copy whose tasks name their response actions by ``names``.
+
+        A response action missing from ``names`` keeps the name it has.
+        """
+
+        def rename(task: CaseTypeTask) -> CaseTypeTask:
+            if task.response_action is None:
+                return task
+            name = names.get(task.response_action, task.response_action)
+            return task.model_copy(update={"response_action": name})
+
+        return self.model_copy(
+            update={
+                "task_groups": [
+                    group.model_copy(
+                        update={"tasks": [rename(task) for task in group.tasks]}
+                    )
+                    for group in self.task_groups
+                ],
+                "tasks": [rename(task) for task in self.tasks],
+            }
+        )
 
 
 class CaseTypeCreate(Schema):
@@ -312,7 +353,14 @@ class CaseTypeTaskPreview(Schema):
     title: PreviewText
     description: PreviewText | None = None
     priority: CasePriority
-    response_action: uuid.UUID | None = None
+    response_action: uuid.UUID | str | None = Field(
+        default=None,
+        description="Ref of the response action the task runs.",
+    )
+    response_action_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID of that response action. Null when it does not exist.",
+    )
 
 
 class CaseTypeTaskGroupPreview(Schema):

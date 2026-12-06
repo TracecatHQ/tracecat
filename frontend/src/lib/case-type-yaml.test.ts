@@ -502,7 +502,18 @@ describe("responseActionIdAt", () => {
     })
   })
 
-  it("ignores values that are not UUID-shaped", () => {
+  it("finds a ref", () => {
+    const line = "  - response_action: isolate_host # Isolate host"
+    const from = "  - response_action: ".length
+
+    expect(responseActionIdAt(line, from + 3)).toEqual({
+      id: "isolate_host",
+      from,
+      to: from + "isolate_host".length,
+    })
+  })
+
+  it("ignores values that are neither a ref nor UUID-shaped", () => {
     expect(responseActionIdAt("response_action: action-id", 20)).toBeNull()
   })
 })
@@ -513,19 +524,17 @@ describe("responseActionCompletionChange", () => {
     const line = `  response_action: ${id} # old\nnext: value`
     const from = line.indexOf(id)
     const change = responseActionCompletionChange(line, from, {
-      id: "11111111-1111-1111-1111-111111111111",
+      ref: "review_incident",
       title: "Review\nincident",
     })
 
     expect(change).toEqual({
       from,
       to: line.indexOf("\n"),
-      insert: "11111111-1111-1111-1111-111111111111 # Review incident",
+      insert: "review_incident # Review incident",
     })
     expect(
       line.slice(0, change.from) + change.insert + line.slice(change.to)
-    ).toBe(
-      "  response_action: 11111111-1111-1111-1111-111111111111 # Review incident\nnext: value"
-    )
+    ).toBe("  response_action: review_incident # Review incident\nnext: value")
   })
 })

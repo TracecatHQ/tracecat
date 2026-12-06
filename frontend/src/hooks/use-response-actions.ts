@@ -165,6 +165,8 @@ export function useResponseActionMutations(workspaceId: string) {
     ApiError,
     {
       responseActionId: string
+      /** Left out when the ref is unchanged: an in-use ref cannot change. */
+      ref?: string
       title: string | null
       description: string | null
       defendTechniques: string[]
@@ -172,6 +174,7 @@ export function useResponseActionMutations(workspaceId: string) {
   >({
     mutationFn: async ({
       responseActionId,
+      ref,
       title,
       description,
       defendTechniques,
@@ -180,6 +183,7 @@ export function useResponseActionMutations(workspaceId: string) {
         workspaceId,
         responseActionId,
         requestBody: {
+          ...(ref === undefined ? {} : { ref }),
           title,
           description,
           classification: { defend: defendTechniques },

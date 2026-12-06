@@ -26,6 +26,7 @@ from tracecat.workspace_sync.schemas import (
     CASE_TYPE_ROOT,
     MANIFEST_FILENAME,
     CaseTypeResourceSpec,
+    ResponseActionResourceSpec,
     WorkspaceManifest,
     WorkspaceSpec,
 )
@@ -45,6 +46,7 @@ async def response_action(session: AsyncSession, svc_role: Role) -> ResponseActi
         workspace_id=svc_role.workspace_id,
         kind="action",
         action_name="core.transform.reshape",
+        ref="reshape",
         title="Reshape",
     )
     session.add(row)
@@ -164,7 +166,8 @@ async def test_projection_writes_the_latest_version(
     assert written["tables"] == ["iocs"]
     task = written["task_groups"][0]["tasks"][0]
     assert task["title"] == "Check ${{ case.fields.sender_domain }}"
-    assert task["response_action"] == str(response_action.id)
+    # Stored by ID, written by ref
+    assert task["response_action"] == "reshape"
     # The written file parses back into the same spec
     assert CaseTypeResourceSpec.model_validate(written).definition().tasks[0].title == (
         "Notify reporter"
@@ -205,6 +208,18 @@ async def test_import_creates_then_versions_only_on_a_changed_definition(
 
     (imported,) = await adapter.import_specs(sync, snapshot.spec)
     assert imported.source_id == CASE_TYPE_SOURCE_ID
+    assert await versions() == [1]
+    stored = await session.scalar(select(CaseTypeVersion.definition))
+    assert stored is not None
+    assert stored["task_groups"][0]["tasks"][0]["response_action"] == str(
+        response_action.id
+    )
+
+    # The same definition naming the response action by ref is not a new version
+    by_ref = CaseTypeResourceSpec.model_validate(_file("reshape"))
+    await adapter.import_specs(
+        sync, WorkspaceSpec(case_types={CASE_TYPE_SOURCE_ID: by_ref})
+    )
     assert await versions() == [1]
 
     # The same definition with a new name is not a new version
@@ -254,6 +269,47 @@ async def test_missing_references_block_the_pull(
     assert diagnostic.error_type == "dependency"
     for name in ("sender_domain", "iocs", missing_action):
         assert name in diagnostic.message
+    by_ref = WorkspaceSpec(
+        case_types={
+            CASE_TYPE_SOURCE_ID: CaseTypeResourceSpec.model_validate(
+                _file("missing_ref")
+            )
+        }
+    )
+    (diagnostic,) = await adapter.reference_diagnostics(sync, by_ref, paths=paths)
+    assert "missing_ref" in diagnostic.message
+    # A ref that arrives in the same commit is not missing
+    by_ref.response_actions["9d1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a45"] = (
+        ResponseActionResourceSpec(
+            id="9d1f6f0e-6d0b-4f0e-9a51-0e9b7f1d2a45",
+            ref="missing_ref",
+            action="core.transform.reshape",
+        )
+    )
+    (diagnostic,) = await adapter.reference_diagnostics(sync, by_ref, paths=paths)
+    assert "missing_ref" not in diagnostic.message
+
+    # A ref the same commit renames away is missing after the pull
+    existing = ResponseAction(
+        workspace_id=svc_role.workspace_id,
+        kind="action",
+        action_name="core.transform.reshape",
+        ref="old_ref",
+    )
+    session.add(existing)
+    await session.flush()
+    renaming = WorkspaceSpec(
+        case_types={
+            CASE_TYPE_SOURCE_ID: CaseTypeResourceSpec.model_validate(_file("old_ref"))
+        },
+        response_actions={
+            str(existing.id): ResponseActionResourceSpec(
+                id=str(existing.id), ref="new_ref", action="core.transform.reshape"
+            )
+        },
+    )
+    (diagnostic,) = await adapter.reference_diagnostics(sync, renaming, paths=paths)
+    assert "old_ref" in diagnostic.message
     with pytest.raises(TracecatValidationError):
         await adapter.import_specs(sync, spec)
 

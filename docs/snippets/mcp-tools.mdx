@@ -554,9 +554,9 @@
 </ResponseField>
 
 <ResponseField name="update_response_action" type="tool">
-  Update a response action's title, description, default arguments, icon or security framework classification.
+  Update a response action's ref, title, description, default arguments, icon or security framework classification.
 
-  Fields left out keep their current value.
+  Fields left out keep their current value. Changing the ref fails while a case type or case task uses the response action.
 </ResponseField>
 
 <ResponseField name="list_defend_techniques" type="tool">

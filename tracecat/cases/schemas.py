@@ -49,6 +49,7 @@ from tracecat.identifiers.workflow import (
 )
 from tracecat.query.aggregations import AggregationSpec
 from tracecat.query.filters import Filter
+from tracecat.response_actions.refs import ResponseActionIdentifier
 from tracecat.tables.common import parse_postgres_default
 from tracecat.tables.enums import SqlType
 
@@ -575,9 +576,12 @@ class CaseCommentCreate(Schema):
         default=None,
         description="Workflow to run. It must be a response action.",
     )
-    response_action_id: uuid.UUID | None = Field(
+    response_action_id: ResponseActionIdentifier | None = Field(
         default=None,
-        description="Response action to run. Takes precedence over workflow_id.",
+        description=(
+            "Ref or ID of the response action to run. Takes precedence over "
+            "workflow_id."
+        ),
     )
 
     @field_validator("content")
@@ -665,9 +669,12 @@ class CaseTaskCreate(Schema):
         default=None,
         description="Workflow to attach. It must be a response action.",
     )
-    response_action_id: uuid.UUID | None = Field(
+    response_action_id: ResponseActionIdentifier | None = Field(
         default=None,
-        description="Response action to attach. Takes precedence over workflow_id.",
+        description=(
+            "Ref or ID of the response action to attach. Takes precedence over "
+            "workflow_id."
+        ),
     )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
@@ -682,9 +689,12 @@ class CaseTaskUpdate(Schema):
         default=None,
         description="Workflow to attach. It must be a response action.",
     )
-    response_action_id: uuid.UUID | None = Field(
+    response_action_id: ResponseActionIdentifier | None = Field(
         default=None,
-        description="Response action to attach. Takes precedence over workflow_id.",
+        description=(
+            "Ref or ID of the response action to attach. Takes precedence over "
+            "workflow_id."
+        ),
     )
     default_trigger_values: dict[str, Any] | None = Field(default=None)
 
