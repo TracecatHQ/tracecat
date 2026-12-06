@@ -1,4 +1,4 @@
-"""Domain types for the builtin bundle manifest."""
+"""Domain types for the content pack manifest."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ class Connection(_Model):
     settings: ConnectionSettings | None = Field(default=None)
 
 
-class BundleSkill(_Model):
+class ContentPackSkill(_Model):
     """A builtin skill from the bundled skill library."""
 
     slug: SkillName
@@ -95,7 +95,7 @@ class AgentSlot(_Model):
     required: bool
 
 
-class BundleAgent(_Model):
+class ContentPackAgent(_Model):
     """A builtin agent preset."""
 
     slug: str
@@ -106,7 +106,7 @@ class BundleAgent(_Model):
     slots: list[AgentSlot] = Field(min_length=1)
 
 
-class BundleWorkflow(_Model):
+class ContentPackWorkflow(_Model):
     """A builtin workflow and the connections it requires (all of them)."""
 
     alias: str
@@ -115,29 +115,29 @@ class BundleWorkflow(_Model):
     writes_tables: list[str] = Field(default_factory=list)
 
 
-class BundleTableColumn(_Model):
+class ContentPackTableColumn(_Model):
     name: str
     type: SqlType
 
 
-class BundleTable(_Model):
+class ContentPackTable(_Model):
     """A builtin table. Tables are static: always present, no dependencies."""
 
     name: str
     description: str
-    columns: list[BundleTableColumn] = Field(min_length=1)
+    columns: list[ContentPackTableColumn] = Field(min_length=1)
 
 
-class BundleManifest(_Model):
-    """The builtin bundle: a dependency graph rooted at connections."""
+class ContentPackManifest(_Model):
+    """The content pack: a dependency graph rooted at connections."""
 
     version: str
     categories: list[Category]
     connections: list[Connection]
-    skills: list[BundleSkill]
-    agents: list[BundleAgent]
-    workflows: list[BundleWorkflow]
-    tables: list[BundleTable]
+    skills: list[ContentPackSkill]
+    agents: list[ContentPackAgent]
+    workflows: list[ContentPackWorkflow]
+    tables: list[ContentPackTable]
 
 
 class ConnectionStatus(StrEnum):

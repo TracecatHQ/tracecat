@@ -188,9 +188,9 @@ jest.mock("@/lib/hooks", () => ({
   }),
 }))
 
-jest.mock("@/hooks/use-builtin-bundle", () => ({
-  useBuiltinBundle: () => ({
-    bundle: {
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: () => ({
+    contentPack: {
       connections: [
         { id: "okta", status: "not_connected" },
         { id: "jira", status: "not_connected" },

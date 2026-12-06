@@ -4,7 +4,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
-import type { BuiltinBundleRead } from "@/client"
+import type { ContentPackRead } from "@/client"
 import { SetupTracecatDialog } from "@/components/onboarding/setup-tracecat-dialog"
 
 const mockRouterReplace = jest.fn()
@@ -20,7 +20,7 @@ let mockSearchParams = new URLSearchParams()
 let mockAppInfo: { ee_multi_tenant: boolean } | undefined = {
   ee_multi_tenant: false,
 }
-let mockBundle: BuiltinBundleRead
+let mockBundle: ContentPackRead
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mockRouterReplace }),
@@ -96,14 +96,14 @@ jest.mock("@/components/ui/select", () => ({
   ),
 }))
 
-jest.mock("@/hooks/use-builtin-bundle", () => ({
+jest.mock("@/hooks/use-content-pack", () => ({
   CONNECT_PARAM: "connect",
   SETUP_PARAM: "setup",
   isSetupStep: (v: string | null) =>
     v === "model" || v === "tools" || v === "done",
-  useBuiltinBundle: () => ({
-    bundle: mockBundle,
-    refetchBundle: mockRefetchBundle,
+  useContentPack: () => ({
+    contentPack: mockBundle,
+    refetchContentPack: mockRefetchBundle,
   }),
   useSaveConnection: () => ({ saveConnection: jest.fn(), savePending: false }),
 }))
@@ -163,7 +163,7 @@ jest.mock("@/lib/hooks", () => ({
   }),
 }))
 
-function baseBundle(modelReady: boolean): BuiltinBundleRead {
+function baseBundle(modelReady: boolean): ContentPackRead {
   return {
     version: "1",
     categories: [{ id: "identity", name: "Identity" }],

@@ -92,7 +92,7 @@ from tracecat.agent.types import (
 )
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
-from tracecat.builtin_bundle.gate import gate_resolved_skills
+from tracecat.content_pack.gate import gate_resolved_skills
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,

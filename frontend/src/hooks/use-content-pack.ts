@@ -2,11 +2,11 @@
 
 import {
   ApiError,
-  type BuiltinBundleRead,
-  builtinBundleGetBuiltinBundle,
-  builtinBundleInstallBuiltinBundle,
   type ConnectionAuthRead,
   type ConnectionRead,
+  type ContentPackRead,
+  contentPackGetContentPack,
+  contentPackInstallContentPack,
   secretsCreateSecret,
   secretsGetSecretByName,
   secretsUpdateSecretById,
@@ -19,40 +19,45 @@ import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 /** The wizard writes connections to the default environment. */
 const ENVIRONMENT = "default"
 
-function bundleQueryKey(workspaceId: string) {
-  return ["workspace", workspaceId, "builtin-bundle"] as const
+function contentPackQueryKey(workspaceId: string) {
+  return ["workspace", workspaceId, "content-pack"] as const
 }
 
-export function useBuiltinBundle(workspaceId: string) {
+export function useContentPack(workspaceId: string) {
   const {
-    data: bundle,
-    isLoading: bundleLoading,
-    error: bundleError,
-    refetch: refetchBundle,
-  } = useQuery<BuiltinBundleRead, ApiError>({
-    queryKey: bundleQueryKey(workspaceId),
-    queryFn: async () => await builtinBundleGetBuiltinBundle({ workspaceId }),
+    data: contentPack,
+    isLoading: contentPackLoading,
+    error: contentPackError,
+    refetch: refetchContentPack,
+  } = useQuery<ContentPackRead, ApiError>({
+    queryKey: contentPackQueryKey(workspaceId),
+    queryFn: async () => await contentPackGetContentPack({ workspaceId }),
     enabled: !!workspaceId,
   })
-  return { bundle, bundleLoading, bundleError, refetchBundle }
+  return {
+    contentPack,
+    contentPackLoading,
+    contentPackError,
+    refetchContentPack,
+  }
 }
 
-export function useInstallBuiltinBundle(workspaceId: string) {
+export function useInstallContentPack(workspaceId: string) {
   const queryClient = useQueryClient()
   const {
-    mutateAsync: installBundle,
+    mutateAsync: installContentPack,
     isPending: installPending,
     error: installError,
-  } = useMutation<BuiltinBundleRead, ApiError>({
+  } = useMutation<ContentPackRead, ApiError>({
     mutationFn: async () =>
-      await builtinBundleInstallBuiltinBundle({ workspaceId }),
-    onSuccess: (bundle) => {
-      queryClient.setQueryData(bundleQueryKey(workspaceId), bundle)
+      await contentPackInstallContentPack({ workspaceId }),
+    onSuccess: (pack) => {
+      queryClient.setQueryData(contentPackQueryKey(workspaceId), pack)
       queryClient.invalidateQueries({ queryKey: ["agent-presets"] })
       queryClient.invalidateQueries({ queryKey: ["tables"] })
     },
   })
-  return { installBundle, installPending, installError }
+  return { installContentPack, installPending, installError }
 }
 
 export type ConnectionInput = {
@@ -153,7 +158,9 @@ export function useSaveConnection(workspaceId: string) {
   } = useMutation<void, ApiError, ConnectionInput>({
     mutationFn: async (input) => await saveConnection(workspaceId, input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: bundleQueryKey(workspaceId) })
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
       queryClient.invalidateQueries({ queryKey: ["workspace-secrets"] })
       queryClient.invalidateQueries({ queryKey: ["workspace-variables"] })
       queryClient.invalidateQueries({

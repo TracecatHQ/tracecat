@@ -1,6 +1,6 @@
 import type {
-  BuiltinBundleRead,
   ConnectionRead,
+  ContentPackRead,
   WorkspaceAgentModelRead,
 } from "@/client"
 import {
@@ -20,7 +20,7 @@ const OKTA: ConnectionRead = {
 function makeBundle(overrides: {
   installed: boolean
   needsModel: boolean
-}): BuiltinBundleRead {
+}): ContentPackRead {
   return {
     version: "1",
     categories: [{ id: "identity", name: "Identity" }],

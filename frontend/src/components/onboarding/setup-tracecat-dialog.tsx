@@ -13,9 +13,9 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useMemo, useState } from "react"
 import {
-  type BuiltinBundleRead,
   type ConnectionAuthRead,
   type ConnectionRead,
+  type ContentPackRead,
   getWorkspaceModels,
   type ModelUnavailableReason,
 } from "@/client"
@@ -31,9 +31,9 @@ import {
 import {
   actionCountLabel,
   authLabel,
-  bundleCounts,
   categoryName,
   connectionById,
+  contentPackCounts,
   pickPreferredDefaultModel,
   type TurnsOnItem,
   turnsOn,
@@ -56,9 +56,9 @@ import {
   isSetupStep,
   SETUP_PARAM,
   type SetupStep,
-  useBuiltinBundle,
+  useContentPack,
   useSaveConnection,
-} from "@/hooks/use-builtin-bundle"
+} from "@/hooks/use-content-pack"
 import { useConnectProvider } from "@/hooks/use-integration-actions"
 import { getApiErrorDetail } from "@/lib/errors"
 import {
@@ -119,7 +119,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const { appInfo, appInfoIsLoading } = useAppInfo()
   const ossSetupEnabled =
     !appInfoIsLoading && appInfo?.ee_multi_tenant === false
-  const { bundle } = useBuiltinBundle(workspaceId)
+  const { contentPack: bundle } = useContentPack(workspaceId)
 
   // Open once for a fresh OSS workspace with no connections yet. Closing it
   // counts as "skip for now"; the sidebar entry reopens it.
@@ -213,9 +213,9 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
 
 /* ── Header and stepper ────────────────────────────────────────────────── */
 
-function stepDone(bundle: BuiltinBundleRead, step: SetupStep): boolean {
+function stepDone(bundle: ContentPackRead, step: SetupStep): boolean {
   if (step === "model") return bundle.model.ready
-  if (step === "tools") return bundleCounts(bundle).connected > 0
+  if (step === "tools") return contentPackCounts(bundle).connected > 0
   return false
 }
 
@@ -227,7 +227,7 @@ function DialogHeaderBar({
 }: {
   step: SetupStep
   crumb: string | undefined
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
   onStep: (step: SetupStep) => void
 }) {
   return (
@@ -292,7 +292,7 @@ function Footer({
 
 /* ── Step 1: model provider ────────────────────────────────────────────── */
 
-function adminModelAsk(model: BuiltinBundleRead["model"]): string {
+function adminModelAsk(model: ContentPackRead["model"]): string {
   const modelLabel =
     model.model_provider && model.model_name
       ? `${model.model_provider} / ${model.model_name}`
@@ -313,10 +313,10 @@ function ModelStep({
   onContinue,
 }: {
   workspaceId: string
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
   onContinue: () => void
 }) {
-  const { refetchBundle } = useBuiltinBundle(workspaceId)
+  const { refetchContentPack: refetchBundle } = useContentPack(workspaceId)
   const { userScopes: orgUserScopes, isLoading: orgScopesLoading } =
     useUserScopes(undefined)
   const canConfigureOrgModel =
@@ -440,12 +440,12 @@ function OrgModelConfigSection({
   onProviderFormChange,
 }: {
   workspaceId: string
-  model: BuiltinBundleRead["model"]
+  model: ContentPackRead["model"]
   showProviderForm: boolean
   onProviderFormChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
-  const { refetchBundle } = useBuiltinBundle(workspaceId)
+  const { refetchContentPack: refetchBundle } = useContentPack(workspaceId)
   const { providerConfigs, providerConfigsLoading } =
     useProviderCredentialConfigs()
   const { providersStatus } = useModelProvidersStatus()
@@ -690,14 +690,14 @@ function ToolsStep({
   onSkip,
   onContinue,
 }: {
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
   onConnect: (connectionId: string) => void
   onSkip: () => void
   onContinue: () => void
 }) {
   const [query, setQuery] = useState("")
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const counts = bundleCounts(bundle)
+  const counts = contentPackCounts(bundle)
   const needle = query.trim().toLowerCase()
   const visible = bundle.connections.filter(
     (c) =>
@@ -858,13 +858,13 @@ function ConnectView({
   onContinue,
 }: {
   workspaceId: string
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
   connection: ConnectionRead
   onBack: () => void
   onContinue: () => void
 }) {
   const { saveConnection, savePending } = useSaveConnection(workspaceId)
-  const { refetchBundle } = useBuiltinBundle(workspaceId)
+  const { refetchContentPack: refetchBundle } = useContentPack(workspaceId)
   const connectProvider = useConnectProvider(workspaceId)
   const [authId, setAuthId] = useState(
     (connection.auth.find((a) => a.satisfied) ?? connection.auth[0]).id
@@ -1309,11 +1309,11 @@ function DoneStep({
   onMoreTools,
 }: {
   workspaceId: string
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
   onConnect: (connectionId: string) => void
   onMoreTools: () => void
 }) {
-  const counts = bundleCounts(bundle)
+  const counts = contentPackCounts(bundle)
   const connected = bundle.connections.filter((c) => c.status === "connected")
   const skillsOn = bundle.skills.filter((s) => s.active)
   const skillsOff = bundle.skills.filter((s) => !s.active)

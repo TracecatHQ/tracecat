@@ -447,10 +447,6 @@ import type {
   AuthVerifyRequestTokenResponse,
   AuthVerifyVerifyData,
   AuthVerifyVerifyResponse,
-  BuiltinBundleGetBuiltinBundleData,
-  BuiltinBundleGetBuiltinBundleResponse,
-  BuiltinBundleInstallBuiltinBundleData,
-  BuiltinBundleInstallBuiltinBundleResponse,
   CaseAttachmentsCreateAttachmentData,
   CaseAttachmentsCreateAttachmentResponse,
   CaseAttachmentsDeleteAttachmentData,
@@ -611,6 +607,10 @@ import type {
   CaseViewsUnpinCaseViewResponse,
   CaseViewsUpdateCaseViewData,
   CaseViewsUpdateCaseViewResponse,
+  ContentPackGetContentPackData,
+  ContentPackGetContentPackResponse,
+  ContentPackInstallContentPackData,
+  ContentPackInstallContentPackResponse,
   CreateCatalogEntryData,
   CreateCatalogEntryResponse,
   CreateCustomProviderData,
@@ -7775,55 +7775,6 @@ export const authGetPublicBranding = (
 }
 
 /**
- * Get Builtin Bundle
- * Return the builtin bundle with every status computed for this workspace.
- *
- * On single-tenant (OSS) deployments, auto-installs the bundle once on an
- * untouched workspace when the caller has create scopes.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns BuiltinBundleRead Successful Response
- * @throws ApiError
- */
-export const builtinBundleGetBuiltinBundle = (
-  data: BuiltinBundleGetBuiltinBundleData
-): CancelablePromise<BuiltinBundleGetBuiltinBundleResponse> => {
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/workspaces/{workspace_id}/builtin-bundle",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
- * Install Builtin Bundle
- * Install the builtin resources that don't exist yet. Idempotent.
- * @param data The data for the request.
- * @param data.workspaceId
- * @returns BuiltinBundleRead Successful Response
- * @throws ApiError
- */
-export const builtinBundleInstallBuiltinBundle = (
-  data: BuiltinBundleInstallBuiltinBundleData
-): CancelablePromise<BuiltinBundleInstallBuiltinBundleResponse> => {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/workspaces/{workspace_id}/builtin-bundle/installation",
-    path: {
-      workspace_id: data.workspaceId,
-    },
-    errors: {
-      422: "Validation Error",
-    },
-  })
-}
-
-/**
  * List Attachments
  * List all attachments for a case.
  * @param data The data for the request.
@@ -10111,6 +10062,55 @@ export const casesSetCaseDropdownValue = (
     },
     body: data.requestBody,
     mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Get Content Pack
+ * Return the content pack with every status computed for this workspace.
+ *
+ * On single-tenant (OSS) deployments, auto-installs the content pack once on
+ * an untouched workspace when the caller has create scopes.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ContentPackRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackGetContentPack = (
+  data: ContentPackGetContentPackData
+): CancelablePromise<ContentPackGetContentPackResponse> => {
+  return __request(OpenAPI, {
+    method: "GET",
+    url: "/workspaces/{workspace_id}/content-pack",
+    path: {
+      workspace_id: data.workspaceId,
+    },
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Install Content Pack
+ * Install the builtin resources that don't exist yet. Idempotent.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @returns ContentPackRead Successful Response
+ * @throws ApiError
+ */
+export const contentPackInstallContentPack = (
+  data: ContentPackInstallContentPackData
+): CancelablePromise<ContentPackInstallContentPackResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/content-pack/installation",
+    path: {
+      workspace_id: data.workspaceId,
+    },
     errors: {
       422: "Validation Error",
     },

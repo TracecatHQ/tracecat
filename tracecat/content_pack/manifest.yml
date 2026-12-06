@@ -1,6 +1,6 @@
-# Builtin bundle manifest (v0).
+# Built-in content pack manifest (v0).
 #
-# The bundle is a dependency graph rooted at connections. A connection is one
+# The content pack is a dependency graph rooted at connections. A connection is one
 # vendor: its auth alternatives (any one is enough) plus its required settings,
 # which are stored as the vendor's workspace variable (``VARS.<variable>.<key>``).
 # Skills depend on one connection; agents fill required and optional slots

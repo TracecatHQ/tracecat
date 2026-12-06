@@ -1,4 +1,4 @@
-"""Routes for the builtin bundle."""
+"""Routes for the content pack."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from fastapi import APIRouter, HTTPException, status
 
 from tracecat.auth.dependencies import WorkspaceActorRouteRole
 from tracecat.authz.controls import require_scope
-from tracecat.builtin_bundle.schemas import BuiltinBundleRead
-from tracecat.builtin_bundle.service import (
-    BuiltinBundleDisabledError,
-    BuiltinBundleService,
+from tracecat.content_pack.schemas import ContentPackRead
+from tracecat.content_pack.service import (
+    ContentPackDisabledError,
+    ContentPackService,
 )
 from tracecat.db.dependencies import AsyncDBSession
 from tracecat.exceptions import (
@@ -19,7 +19,7 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 
-router = APIRouter(prefix="/builtin-bundle", tags=["builtin-bundle"])
+router = APIRouter(prefix="/content-pack", tags=["content-pack"])
 
 
 def _error_detail(
@@ -36,38 +36,38 @@ def _error_detail(
     return detail
 
 
-@router.get("", response_model=BuiltinBundleRead)
+@router.get("", response_model=ContentPackRead)
 @require_scope("agent:read")
-async def get_builtin_bundle(
+async def get_content_pack(
     *,
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-) -> BuiltinBundleRead:
-    """Return the builtin bundle with every status computed for this workspace.
+) -> ContentPackRead:
+    """Return the content pack with every status computed for this workspace.
 
-    On single-tenant (OSS) deployments, auto-installs the bundle once on an
-    untouched workspace when the caller has create scopes.
+    On single-tenant (OSS) deployments, auto-installs the content pack once on
+    an untouched workspace when the caller has create scopes.
     """
-    svc = BuiltinBundleService(session, role=role)
+    svc = ContentPackService(session, role=role)
     await svc.ensure_auto_installed()
     return await svc.get_status()
 
 
 @router.post(
     "/installation",
-    response_model=BuiltinBundleRead,
+    response_model=ContentPackRead,
     status_code=status.HTTP_201_CREATED,
 )
 @require_scope("agent:create")
-async def install_builtin_bundle(
+async def install_content_pack(
     *,
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
-) -> BuiltinBundleRead:
+) -> ContentPackRead:
     """Install the builtin resources that don't exist yet. Idempotent."""
     try:
-        return await BuiltinBundleService(session, role=role).install()
-    except BuiltinBundleDisabledError as exc:
+        return await ContentPackService(session, role=role).install()
+    except ContentPackDisabledError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=_error_detail(exc),

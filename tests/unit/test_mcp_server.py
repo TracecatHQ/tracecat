@@ -13079,10 +13079,10 @@ async def test_lookup_table_rows_requires_table_read_scope(
         )
 
 
-# === Builtin bundle ===
+# === Content pack ===
 
 
-def _builtin_bundle_role(scopes: set[str]) -> Role:
+def _content_pack_role(scopes: set[str]) -> Role:
     return Role(
         type="service",
         service_id="tracecat-mcp",
@@ -13092,13 +13092,13 @@ def _builtin_bundle_role(scopes: set[str]) -> Role:
     )
 
 
-def _builtin_bundle_status() -> Any:
-    from tracecat.builtin_bundle.evaluate import evaluate_bundle
-    from tracecat.builtin_bundle.manifest import load_manifest
-    from tracecat.builtin_bundle.schemas import InstallStatusRead, ModelStatusRead
-    from tracecat.builtin_bundle.types import ConnectionFacts
+def _content_pack_status() -> Any:
+    from tracecat.content_pack.evaluate import evaluate_content_pack
+    from tracecat.content_pack.manifest import load_manifest
+    from tracecat.content_pack.schemas import InstallStatusRead, ModelStatusRead
+    from tracecat.content_pack.types import ConnectionFacts
 
-    return evaluate_bundle(
+    return evaluate_content_pack(
         load_manifest(),
         ConnectionFacts(
             populated_secret_keys={},
@@ -13110,32 +13110,32 @@ def _builtin_bundle_status() -> Any:
     )
 
 
-class _BuiltinBundleService:
+class _ContentPackService:
     def __init__(self) -> None:
         self.installed = False
 
     async def get_status(self) -> Any:
-        return _builtin_bundle_status()
+        return _content_pack_status()
 
     async def install(self) -> Any:
         self.installed = True
-        return _builtin_bundle_status()
+        return _content_pack_status()
 
 
 @pytest.mark.anyio
-async def test_list_connections_returns_bundle_connections(
+async def test_list_connections_returns_content_pack_connections(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    role = _builtin_bundle_role({"agent:read"})
+    role = _content_pack_role({"agent:read"})
 
     async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
         return cast(uuid.UUID, role.workspace_id), role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
-        mcp_server.BuiltinBundleService,
+        mcp_server.ContentPackService,
         "with_session",
-        lambda role: _AsyncContext(_BuiltinBundleService()),
+        lambda role: _AsyncContext(_ContentPackService()),
     )
 
     payload = _payload(
@@ -13147,47 +13147,47 @@ async def test_list_connections_returns_bundle_connections(
 
 
 @pytest.mark.anyio
-async def test_install_builtin_bundle_requires_agent_create(
+async def test_install_content_pack_requires_agent_create(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    role = _builtin_bundle_role({"agent:read"})
-    service = _BuiltinBundleService()
+    role = _content_pack_role({"agent:read"})
+    service = _ContentPackService()
 
     async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
         return cast(uuid.UUID, role.workspace_id), role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
-        mcp_server.BuiltinBundleService,
+        mcp_server.ContentPackService,
         "with_session",
         lambda role: _AsyncContext(service),
     )
 
     with pytest.raises(ToolError, match="agent:create"):
-        await _tool(mcp_server.install_builtin_bundle)(
+        await _tool(mcp_server.install_content_pack)(
             workspace_id=str(role.workspace_id)
         )
     assert not service.installed
 
 
 @pytest.mark.anyio
-async def test_get_builtin_bundle_status_returns_agents(
+async def test_get_content_pack_status_returns_agents(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    role = _builtin_bundle_role({"agent:read"})
+    role = _content_pack_role({"agent:read"})
 
     async def _resolve(_workspace_id: Any) -> tuple[uuid.UUID, Role]:
         return cast(uuid.UUID, role.workspace_id), role
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
-        mcp_server.BuiltinBundleService,
+        mcp_server.ContentPackService,
         "with_session",
-        lambda role: _AsyncContext(_BuiltinBundleService()),
+        lambda role: _AsyncContext(_ContentPackService()),
     )
 
     payload = _payload(
-        await _tool(mcp_server.get_builtin_bundle_status)(
+        await _tool(mcp_server.get_content_pack_status)(
             workspace_id=str(role.workspace_id)
         )
     )
@@ -13200,16 +13200,16 @@ async def test_get_builtin_bundle_status_returns_agents(
 
 
 @pytest.mark.anyio
-async def test_install_builtin_bundle_disabled_in_multi_tenant(
+async def test_install_content_pack_disabled_in_multi_tenant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from tracecat.builtin_bundle.service import BuiltinBundleDisabledError
+    from tracecat.content_pack.service import ContentPackDisabledError
 
-    role = _builtin_bundle_role({"agent:create"})
+    role = _content_pack_role({"agent:create"})
 
-    class _DisabledBuiltinBundleService:
+    class _DisabledContentPackService:
         async def install(self) -> Any:
-            raise BuiltinBundleDisabledError(
+            raise ContentPackDisabledError(
                 "Built-in content pack installation is only available on single-tenant (OSS) deployments."
             )
 
@@ -13218,13 +13218,13 @@ async def test_install_builtin_bundle_disabled_in_multi_tenant(
 
     monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
     monkeypatch.setattr(
-        mcp_server.BuiltinBundleService,
+        mcp_server.ContentPackService,
         "with_session",
-        lambda role: _AsyncContext(_DisabledBuiltinBundleService()),
+        lambda role: _AsyncContext(_DisabledContentPackService()),
     )
 
     with pytest.raises(ToolError, match="single-tenant"):
-        await _tool(mcp_server.install_builtin_bundle)(
+        await _tool(mcp_server.install_content_pack)(
             workspace_id=str(role.workspace_id)
         )
 

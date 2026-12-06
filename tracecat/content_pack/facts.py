@@ -1,11 +1,11 @@
-"""Read the workspace state the builtin bundle's status depends on."""
+"""Read the workspace state the content pack's status depends on."""
 
 from __future__ import annotations
 
 from sqlalchemy import select
 
-from tracecat.builtin_bundle.manifest import load_manifest
-from tracecat.builtin_bundle.types import ConnectionFacts, OAuthAuth, SecretAuth
+from tracecat.content_pack.manifest import load_manifest
+from tracecat.content_pack.types import ConnectionFacts, OAuthAuth, SecretAuth
 from tracecat.db.models import OAuthIntegration, Secret, WorkspaceVariable
 from tracecat.integrations.enums import IntegrationStatus
 from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
@@ -13,15 +13,15 @@ from tracecat.secrets.service import SecretsService, is_external_reference
 from tracecat.service import BaseWorkspaceService
 
 
-class BuiltinBundleFactsService(BaseWorkspaceService):
-    """Read the secrets, OAuth integrations and variables the bundle uses.
+class ContentPackFactsService(BaseWorkspaceService):
+    """Read the secrets, OAuth integrations and variables the content pack uses.
 
     Reads in the ``default`` environment, where the wizard writes. Reads rows
     directly, like the provider credential checks, so computing status never
     needs ``secret:read`` and works for executor roles at run time.
     """
 
-    service_name = "builtin_bundle_facts"
+    service_name = "content_pack_facts"
 
     async def connection_facts(self) -> ConnectionFacts:
         manifest = load_manifest()

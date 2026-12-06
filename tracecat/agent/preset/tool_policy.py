@@ -20,7 +20,7 @@ from tracecat.agent.skill.dependencies import SkillToolDependencyService
 from tracecat.agent.skill.library.catalog import load_library
 from tracecat.agent.skill.types import SkillMcpGrant, SkillToolMetadata
 from tracecat.agent.tools import EXCLUDED_AGENT_ACTIONS
-from tracecat.builtin_bundle.gate import inactive_builtin_skill_connections
+from tracecat.content_pack.gate import inactive_builtin_skill_connections
 from tracecat.db.models import MCPIntegration, SkillVersion
 from tracecat.integrations.schemas import MCPToolSummary
 from tracecat.registry.actions.service import RegistryActionsService

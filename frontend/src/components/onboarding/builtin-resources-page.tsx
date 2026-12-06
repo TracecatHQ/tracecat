@@ -2,7 +2,7 @@
 
 import { ChevronDownIcon, SearchIcon } from "lucide-react"
 import { useState } from "react"
-import type { BuiltinBundleRead } from "@/client"
+import type { ContentPackRead } from "@/client"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import {
@@ -10,7 +10,7 @@ import {
   SkillRow,
 } from "@/components/onboarding/builtin-resource-rows"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
-import { bundleCounts } from "@/components/onboarding/setup-tracecat-model"
+import { contentPackCounts } from "@/components/onboarding/setup-tracecat-model"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -24,10 +24,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import {
-  useBuiltinBundle,
-  useInstallBuiltinBundle,
-} from "@/hooks/use-builtin-bundle"
+import { useContentPack, useInstallContentPack } from "@/hooks/use-content-pack"
 import { useAppInfo } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -35,9 +32,10 @@ type Kind = "skills" | "agents"
 type StatusFilter = "all" | "on" | "off"
 
 export function BuiltinResourcesPage({ workspaceId }: { workspaceId: string }) {
-  const { bundle, bundleLoading, bundleError } = useBuiltinBundle(workspaceId)
-  if (bundleLoading) return <CenteredSpinner />
-  if (bundleError || !bundle) {
+  const { contentPack, contentPackLoading, contentPackError } =
+    useContentPack(workspaceId)
+  if (contentPackLoading) return <CenteredSpinner />
+  if (contentPackError || !contentPack) {
     return (
       <div className="container py-8">
         <AlertNotification
@@ -47,7 +45,7 @@ export function BuiltinResourcesPage({ workspaceId }: { workspaceId: string }) {
       </div>
     )
   }
-  return <ResourcesView workspaceId={workspaceId} bundle={bundle} />
+  return <ResourcesView workspaceId={workspaceId} bundle={contentPack} />
 }
 
 function ResourcesView({
@@ -55,20 +53,20 @@ function ResourcesView({
   bundle,
 }: {
   workspaceId: string
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
 }) {
   const setup = useSetupTracecat()
   const { appInfo, appInfoIsLoading } = useAppInfo()
   const ossSetupEnabled =
     !appInfoIsLoading && appInfo?.ee_multi_tenant === false
-  const { installBundle, installPending, installError } =
-    useInstallBuiltinBundle(workspaceId)
+  const { installContentPack, installPending, installError } =
+    useInstallContentPack(workspaceId)
   const [query, setQuery] = useState("")
   const [kind, setKind] = useState<Kind | null>(null)
   const [status, setStatus] = useState<StatusFilter>("all")
   const [vendor, setVendor] = useState("all")
   const [collapsed, setCollapsed] = useState<Set<Kind>>(new Set())
-  const counts = bundleCounts(bundle)
+  const counts = contentPackCounts(bundle)
 
   const needle = query.trim().toLowerCase()
   const skills = bundle.skills.filter(
@@ -192,7 +190,7 @@ function ResourcesView({
           <Button
             size="sm"
             disabled={installPending}
-            onClick={() => installBundle()}
+            onClick={() => installContentPack()}
           >
             {installPending ? "Adding..." : "Add built-in resources"}
           </Button>

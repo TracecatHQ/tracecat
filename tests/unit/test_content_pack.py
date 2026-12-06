@@ -1,4 +1,4 @@
-"""Builtin bundle: manifest checks, status computation and the run-time gate."""
+"""Content pack: manifest checks, status computation and the run-time gate."""
 
 from __future__ import annotations
 
@@ -16,30 +16,30 @@ from tracecat.agent.preset.tool_policy import resolve_tool_policy
 from tracecat.agent.preset.types import PresetToolInputs
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.auth.types import Role
-from tracecat.builtin_bundle import gate as gate_module
-from tracecat.builtin_bundle import router as bundle_router
-from tracecat.builtin_bundle import service as bundle_service_module
-from tracecat.builtin_bundle.evaluate import evaluate_bundle, evaluate_connection
-from tracecat.builtin_bundle.gate import (
+from tracecat.content_pack import gate as gate_module
+from tracecat.content_pack import router as pack_router
+from tracecat.content_pack import service as pack_service_module
+from tracecat.content_pack.evaluate import evaluate_connection, evaluate_content_pack
+from tracecat.content_pack.gate import (
     BuiltinAgentUnavailableError,
     gate_resolved_skills,
     inactive_builtin_skill_connections,
 )
-from tracecat.builtin_bundle.manifest import (
-    BundleManifestError,
+from tracecat.content_pack.manifest import (
+    ContentPackManifestError,
     load_manifest,
     skill_tools,
     validate_manifest,
 )
-from tracecat.builtin_bundle.schemas import InstallStatusRead, ModelStatusRead
-from tracecat.builtin_bundle.service import (
-    BuiltinBundleDisabledError,
-    BuiltinBundleService,
+from tracecat.content_pack.schemas import InstallStatusRead, ModelStatusRead
+from tracecat.content_pack.service import (
+    ContentPackDisabledError,
+    ContentPackService,
 )
-from tracecat.builtin_bundle.types import (
-    BundleManifest,
+from tracecat.content_pack.types import (
     ConnectionFacts,
     ConnectionStatus,
+    ContentPackManifest,
     ModelUnavailableReason,
     OAuthAuth,
     SecretAuth,
@@ -68,7 +68,7 @@ def _facts(
     )
 
 
-def _connection(manifest: BundleManifest, connection_id: str):
+def _connection(manifest: ContentPackManifest, connection_id: str):
     return next(c for c in manifest.connections if c.id == connection_id)
 
 
@@ -124,7 +124,7 @@ def test_manifest_rejects_bad_references() -> None:
             ]
         }
     )
-    with pytest.raises(BundleManifestError, match="slug needs"):
+    with pytest.raises(ContentPackManifestError, match="slug needs"):
         validate_manifest(broken)
 
 
@@ -200,7 +200,7 @@ def _bundle(
     model: ModelStatusRead = READY_MODEL,
     install: InstallStatusRead | None = None,
 ):
-    return evaluate_bundle(
+    return evaluate_content_pack(
         load_manifest(),
         facts,
         model=model,
@@ -296,7 +296,7 @@ def facts_with(monkeypatch: pytest.MonkeyPatch):
             return facts
 
         monkeypatch.setattr(
-            gate_module.BuiltinBundleFactsService,
+            gate_module.ContentPackFactsService,
             "connection_facts",
             _connection_facts,
         )
@@ -456,13 +456,13 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
         async def create_table(self, params: Any) -> None:
             created_tables.append(params.name)
 
-    svc = BuiltinBundleService(cast(Any, None), role=workspace_role)
+    svc = ContentPackService(cast(Any, None), role=workspace_role)
 
     async def _empty_ids(_names: Any) -> dict[str, uuid.UUID]:
         return {}
 
     async def _fake_status() -> Any:
-        return evaluate_bundle(
+        return evaluate_content_pack(
             load_manifest(),
             _facts(),
             model=ModelStatusRead(
@@ -472,10 +472,10 @@ async def test_install_creates_builtin_agents_inheriting_default_model_without_o
         )
 
     monkeypatch.setattr(
-        bundle_service_module, "SkillLibraryService", _FakeSkillLibraryService
+        pack_service_module, "SkillLibraryService", _FakeSkillLibraryService
     )
-    monkeypatch.setattr(bundle_service_module, "AgentPresetService", _FakePresetService)
-    monkeypatch.setattr(bundle_service_module, "TablesService", _FakeTablesService)
+    monkeypatch.setattr(pack_service_module, "AgentPresetService", _FakePresetService)
+    monkeypatch.setattr(pack_service_module, "TablesService", _FakeTablesService)
     monkeypatch.setattr(svc, "_existing_preset_ids", _empty_ids)
     monkeypatch.setattr(svc, "_existing_table_ids", _empty_ids)
     monkeypatch.setattr(svc, "get_status", _fake_status)
@@ -531,13 +531,13 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
     async def _failing_install(self: Any) -> Any:
         raise exc
 
-    monkeypatch.setattr(bundle_router.BuiltinBundleService, "install", _failing_install)
+    monkeypatch.setattr(pack_router.ContentPackService, "install", _failing_install)
     scoped_role = workspace_role.model_copy(
         update={"scopes": frozenset({"agent:create"})}
     )
 
     with pytest.raises(HTTPException) as http_exc:
-        await bundle_router.install_builtin_bundle(
+        await pack_router.install_content_pack(
             role=scoped_role, session=cast(Any, None)
         )
 
@@ -569,7 +569,7 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
         installed = True
 
     async def _get_status(self: Any) -> Any:
-        return evaluate_bundle(
+        return evaluate_content_pack(
             load_manifest(),
             _facts(),
             model=ModelStatusRead(
@@ -579,17 +579,17 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
         )
 
     monkeypatch.setattr(
-        bundle_service_module.BuiltinBundleService,
-        "_has_installed_bundle_resources",
+        pack_service_module.ContentPackService,
+        "_has_installed_pack_resources",
         _has_resources,
     )
     monkeypatch.setattr(
-        bundle_service_module.BuiltinBundleService,
+        pack_service_module.ContentPackService,
         "_install_all",
         _install_all,
     )
     monkeypatch.setattr(
-        bundle_service_module.BuiltinBundleService,
+        pack_service_module.ContentPackService,
         "get_status",
         _get_status,
     )
@@ -597,10 +597,10 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
         update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
     )
 
-    first = await bundle_router.get_builtin_bundle(
+    first = await pack_router.get_content_pack(
         role=scoped_role, session=cast(Any, None)
     )
-    second = await bundle_router.get_builtin_bundle(
+    second = await pack_router.get_content_pack(
         role=scoped_role, session=cast(Any, None)
     )
 
@@ -625,7 +625,7 @@ async def test_auto_install_skips_when_caller_lacks_create_scopes(
     read_only_role = workspace_role.model_copy(
         update={"scopes": frozenset({"agent:read"})}
     )
-    svc = BuiltinBundleService(cast(Any, None), role=read_only_role)
+    svc = ContentPackService(cast(Any, None), role=read_only_role)
     monkeypatch.setattr(svc, "_install_all", _install_all)
 
     ran = await svc.ensure_auto_installed()
@@ -653,8 +653,8 @@ async def test_auto_install_does_not_resurrect_previously_installed_resources(
     scoped_role = workspace_role.model_copy(
         update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
     )
-    svc = BuiltinBundleService(cast(Any, None), role=scoped_role)
-    monkeypatch.setattr(svc, "_has_installed_bundle_resources", _has_resources)
+    svc = ContentPackService(cast(Any, None), role=scoped_role)
+    monkeypatch.setattr(svc, "_has_installed_pack_resources", _has_resources)
     monkeypatch.setattr(svc, "_install_all", _install_all)
 
     ran = await svc.ensure_auto_installed()
@@ -677,7 +677,7 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
         install_calls += 1
 
     async def _get_status(self: Any) -> Any:
-        return evaluate_bundle(
+        return evaluate_content_pack(
             load_manifest(),
             _facts(secrets=CROWDSTRIKE_SECRETS),
             model=READY_MODEL,
@@ -685,12 +685,12 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
         )
 
     monkeypatch.setattr(
-        bundle_service_module.BuiltinBundleService,
+        pack_service_module.ContentPackService,
         "_install_all",
         _install_all,
     )
     monkeypatch.setattr(
-        bundle_service_module.BuiltinBundleService,
+        pack_service_module.ContentPackService,
         "get_status",
         _get_status,
     )
@@ -698,8 +698,8 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
         update={"scopes": frozenset({"agent:read", "agent:create", "table:create"})}
     )
 
-    # 1. GET /builtin-bundle skips auto-install and never reports uninstalled agents ready.
-    status_read = await bundle_router.get_builtin_bundle(
+    # 1. GET /content-pack skips auto-install and never reports uninstalled agents ready.
+    status_read = await pack_router.get_content_pack(
         role=scoped_role, session=cast(Any, None)
     )
     assert install_calls == 0
@@ -707,20 +707,20 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
     assert all(not agent.installed and not agent.ready for agent in status_read.agents)
 
     # 2. Direct service.install() refuses on multi-tenant.
-    svc = BuiltinBundleService(cast(Any, None), role=scoped_role)
-    with pytest.raises(BuiltinBundleDisabledError):
+    svc = ContentPackService(cast(Any, None), role=scoped_role)
+    with pytest.raises(ContentPackDisabledError):
         await svc.install()
     assert install_calls == 0
 
-    # 3. POST /builtin-bundle/installation returns 403 Forbidden.
+    # 3. POST /content-pack/installation returns 403 Forbidden.
     with pytest.raises(HTTPException) as http_exc:
-        await bundle_router.install_builtin_bundle(
+        await pack_router.install_content_pack(
             role=scoped_role, session=cast(Any, None)
         )
     assert http_exc.value.status_code == 403
     detail: Any = http_exc.value.detail
     assert isinstance(detail, dict)
-    assert detail["code"] == "builtin_bundle_disabled"
+    assert detail["code"] == "content_pack_disabled"
 
     # 4. Run-time gate stays on in multi-tenant mode.
     facts_with(_facts(secrets=JIRA_SECRETS, variables={"jira": {"base_url"}}))

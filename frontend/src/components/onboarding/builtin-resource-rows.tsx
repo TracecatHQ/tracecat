@@ -9,8 +9,8 @@ import {
 import Link from "next/link"
 import type {
   AgentStatusRead,
-  BuiltinBundleRead,
   ConnectionRead,
+  ContentPackRead,
   SkillStatusRead,
 } from "@/client"
 import {
@@ -174,7 +174,7 @@ export function SkillRow({
   onConnect,
 }: {
   workspaceId: string
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
   skill: SkillStatusRead
   onConnect: (connectionId: string) => void
 }) {
@@ -226,7 +226,7 @@ export function AgentRow({
   onConnect,
 }: {
   workspaceId: string
-  bundle: BuiltinBundleRead
+  bundle: ContentPackRead
   agent: AgentStatusRead
   onConnect: (connectionId: string) => void
 }) {
@@ -292,7 +292,7 @@ export function AgentRow({
 }
 
 export function connectionsUsedBy(
-  bundle: BuiltinBundleRead,
+  bundle: ContentPackRead,
   agent: AgentStatusRead
 ): ConnectionRead[] {
   return agent.slots

@@ -1,7 +1,7 @@
 import type {
   AgentStatusRead,
-  BuiltinBundleRead,
   ConnectionRead,
+  ContentPackRead,
   SkillStatusRead,
   WorkspaceAgentModelRead,
 } from "@/client"
@@ -60,29 +60,29 @@ export function actionCountLabel(connection: ConnectionRead): string | null {
 }
 
 export function categoryName(
-  bundle: BuiltinBundleRead,
+  pack: ContentPackRead,
   categoryId: string
 ): string {
-  return bundle.categories.find((c) => c.id === categoryId)?.name ?? categoryId
+  return pack.categories.find((c) => c.id === categoryId)?.name ?? categoryId
 }
 
 export function connectionByName(
-  bundle: BuiltinBundleRead,
+  pack: ContentPackRead,
   name: string
 ): ConnectionRead | undefined {
-  return bundle.connections.find((c) => c.name === name)
+  return pack.connections.find((c) => c.name === name)
 }
 
 export function connectionById(
-  bundle: BuiltinBundleRead,
+  pack: ContentPackRead,
   id: string
 ): ConnectionRead | undefined {
-  return bundle.connections.find((c) => c.id === id)
+  return pack.connections.find((c) => c.id === id)
 }
 
 /** Connections that would fill an agent's empty required slots. */
 export function agentMissingConnections(
-  bundle: BuiltinBundleRead,
+  pack: ContentPackRead,
   agent: AgentStatusRead
 ): ConnectionRead[] {
   const missing = new Set(agent.missing_slots ?? [])
@@ -90,7 +90,7 @@ export function agentMissingConnections(
     .filter((slot) => missing.has(slot.category))
     .flatMap((slot) =>
       slot.connections
-        .map((name) => connectionByName(bundle, name))
+        .map((name) => connectionByName(pack, name))
         .filter((c): c is ConnectionRead => c !== undefined)
     )
 }
@@ -101,13 +101,13 @@ export type TurnsOnItem =
 
 /** What connecting this tool turns on, and what still needs another tool. */
 export function turnsOn(
-  bundle: BuiltinBundleRead,
+  pack: ContentPackRead,
   connection: ConnectionRead
 ): TurnsOnItem[] {
-  const skills: TurnsOnItem[] = bundle.skills
+  const skills: TurnsOnItem[] = pack.skills
     .filter((skill) => skill.connection === connection.id && !skill.active)
     .map((skill) => ({ kind: "skill", skill }))
-  const agents: TurnsOnItem[] = bundle.agents
+  const agents: TurnsOnItem[] = pack.agents
     .filter((agent) => agent.installed && !agent.ready)
     .filter((agent) =>
       agent.slots.some(
@@ -166,17 +166,17 @@ export function pickPreferredDefaultModel(
   return pool[0]
 }
 
-export function bundleCounts(bundle: BuiltinBundleRead) {
-  const skillsOn = bundle.skills.filter((s) => s.active).length
-  const agentsReady = bundle.agents.filter((a) => a.ready).length
-  const connected = bundle.connections.filter(
+export function contentPackCounts(pack: ContentPackRead) {
+  const skillsOn = pack.skills.filter((s) => s.active).length
+  const agentsReady = pack.agents.filter((a) => a.ready).length
+  const connected = pack.connections.filter(
     (c) => c.status === "connected"
   ).length
   return {
     skillsOn,
-    skillsOff: bundle.skills.length - skillsOn,
+    skillsOff: pack.skills.length - skillsOn,
     agentsReady,
-    agentsOff: bundle.agents.length - agentsReady,
+    agentsOff: pack.agents.length - agentsReady,
     connected,
   }
 }

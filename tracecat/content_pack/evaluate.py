@@ -1,4 +1,4 @@
-"""Pure status computation for the builtin bundle.
+"""Pure status computation for the content pack.
 
 Every function here is a function of the manifest and facts read from the
 workspace. Nothing is stored.
@@ -8,27 +8,27 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from tracecat.builtin_bundle.manifest import skill_description, skill_tools
-from tracecat.builtin_bundle.schemas import (
+from tracecat.content_pack.manifest import skill_description, skill_tools
+from tracecat.content_pack.schemas import (
     AgentSlotRead,
     AgentStatusRead,
-    BuiltinBundleRead,
     CategoryRead,
     ConnectionAuthRead,
     ConnectionRead,
     ConnectionSettingRead,
+    ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
     SkillStatusRead,
     TableStatusRead,
     WorkflowStatusRead,
 )
-from tracecat.builtin_bundle.types import (
-    BundleAgent,
-    BundleManifest,
+from tracecat.content_pack.types import (
     Connection,
     ConnectionFacts,
     ConnectionStatus,
+    ContentPackAgent,
+    ContentPackManifest,
     OAuthAuth,
     SecretAuth,
 )
@@ -111,7 +111,9 @@ def evaluate_connection(
     )
 
 
-def connected_ids(manifest: BundleManifest, facts: ConnectionFacts) -> frozenset[str]:
+def connected_ids(
+    manifest: ContentPackManifest, facts: ConnectionFacts
+) -> frozenset[str]:
     """Return the IDs of connections that are connected."""
     return frozenset(
         connection.id
@@ -121,7 +123,7 @@ def connected_ids(manifest: BundleManifest, facts: ConnectionFacts) -> frozenset
 
 
 def active_skill_slugs(
-    manifest: BundleManifest, connected: frozenset[str]
+    manifest: ContentPackManifest, connected: frozenset[str]
 ) -> frozenset[str]:
     """Return builtin skills whose connection is connected."""
     return frozenset(
@@ -130,7 +132,7 @@ def active_skill_slugs(
 
 
 def inactive_skill_connections(
-    manifest: BundleManifest, connected: frozenset[str]
+    manifest: ContentPackManifest, connected: frozenset[str]
 ) -> dict[str, str]:
     """Map each inactive builtin skill slug to its required connection name."""
     connection_names = {c.id: c.name for c in manifest.connections}
@@ -142,15 +144,15 @@ def inactive_skill_connections(
 
 
 def inactive_skill_slugs(
-    manifest: BundleManifest, connected: frozenset[str]
+    manifest: ContentPackManifest, connected: frozenset[str]
 ) -> frozenset[str]:
     """Return builtin skills to hide from every agent."""
     return frozenset(inactive_skill_connections(manifest, connected))
 
 
 def evaluate_agent(
-    manifest: BundleManifest,
-    agent: BundleAgent,
+    manifest: ContentPackManifest,
+    agent: ContentPackAgent,
     active_skills: Iterable[str],
     *,
     model_ready: bool,
@@ -194,14 +196,14 @@ def evaluate_agent(
     )
 
 
-def evaluate_bundle(
-    manifest: BundleManifest,
+def evaluate_content_pack(
+    manifest: ContentPackManifest,
     facts: ConnectionFacts,
     *,
     model: ModelStatusRead,
     install: InstallStatusRead,
-) -> BuiltinBundleRead:
-    """Compute every status in the bundle for one workspace."""
+) -> ContentPackRead:
+    """Compute every status in the content pack for one workspace."""
     connections = [evaluate_connection(c, facts) for c in manifest.connections]
     connected = frozenset(
         c.id for c in connections if c.status == ConnectionStatus.CONNECTED
@@ -221,7 +223,7 @@ def evaluate_bundle(
         for workflow in manifest.workflows
     ]
     active_workflows = {w.alias for w in workflows if w.active}
-    return BuiltinBundleRead(
+    return ContentPackRead(
         version=manifest.version,
         categories=[CategoryRead(id=c.id, name=c.name) for c in manifest.categories],
         connections=connections,
@@ -265,11 +267,11 @@ def evaluate_bundle(
     )
 
 
-def builtin_agent(manifest: BundleManifest, slug: str) -> BundleAgent | None:
+def builtin_agent(manifest: ContentPackManifest, slug: str) -> ContentPackAgent | None:
     return next((agent for agent in manifest.agents if agent.slug == slug), None)
 
 
-def builtin_skill_slugs(manifest: BundleManifest) -> frozenset[str]:
+def builtin_skill_slugs(manifest: ContentPackManifest) -> frozenset[str]:
     return frozenset(skill.slug for skill in manifest.skills)
 
 

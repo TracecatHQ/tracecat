@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.auth.types import Role
-from tracecat.builtin_bundle.evaluate import (
+from tracecat.content_pack.evaluate import (
     builtin_agent,
     builtin_skill_slugs,
     connected_ids,
@@ -18,8 +18,8 @@ from tracecat.builtin_bundle.evaluate import (
     inactive_skill_slugs,
     missing_slot_connections,
 )
-from tracecat.builtin_bundle.facts import BuiltinBundleFactsService
-from tracecat.builtin_bundle.manifest import load_manifest
+from tracecat.content_pack.facts import ContentPackFactsService
+from tracecat.content_pack.manifest import load_manifest
 from tracecat.exceptions import TracecatValidationError
 
 
@@ -29,7 +29,7 @@ class BuiltinAgentUnavailableError(TracecatValidationError):
 
 @dataclass(frozen=True, slots=True)
 class GatedSkills:
-    """Workspace and library skills that remain visible after bundle gating."""
+    """Workspace and library skills that remain visible after content pack gating."""
 
     resolved_skills: list[ResolvedSkillRef]
     library_skills: list[str]
@@ -52,7 +52,7 @@ async def inactive_builtin_skill_connections(
     relevant = {name for name in skill_names if name in builtin_skills}
     if not relevant:
         return {}
-    facts = await BuiltinBundleFactsService(session, role=role).connection_facts()
+    facts = await ContentPackFactsService(session, role=role).connection_facts()
     inactive = inactive_skill_connections(manifest, connected_ids(manifest, facts))
     return {slug: inactive[slug] for slug in relevant if slug in inactive}
 
@@ -65,7 +65,7 @@ async def gate_resolved_skills(
     resolved_skills: list[ResolvedSkillRef],
     library_skills: Sequence[str] = (),
 ) -> GatedSkills:
-    """Filter a preset's workspace and library skills through the builtin bundle.
+    """Filter a preset's workspace and library skills through the content pack.
 
     Applies to every agent: a custom agent that binds a builtin skill (whether
     from the library or forked into workspace skills) also loses it while that
@@ -90,7 +90,7 @@ async def gate_resolved_skills(
             library_skills=list(library_skills),
         )
 
-    facts = await BuiltinBundleFactsService(session, role=role).connection_facts()
+    facts = await ContentPackFactsService(session, role=role).connection_facts()
     hidden = inactive_skill_slugs(manifest, connected_ids(manifest, facts))
     visible_resolved = [ref for ref in resolved_skills if ref.skill_name not in hidden]
     visible_library = [slug for slug in library_skills if slug not in hidden]

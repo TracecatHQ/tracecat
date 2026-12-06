@@ -141,11 +141,6 @@ from tracecat.auth.types import Role
 from tracecat.auth.users import search_users
 from tracecat.authz.controls import check_scopes, has_scope
 from tracecat.build_info import AppVersionRead, get_app_version_info
-from tracecat.builtin_bundle.schemas import BuiltinBundleRead, ConnectionRead
-from tracecat.builtin_bundle.service import (
-    BuiltinBundleDisabledError,
-    BuiltinBundleService,
-)
 from tracecat.cases.dropdowns.schemas import (
     CaseDropdownDefinitionCreate,
     CaseDropdownDefinitionRead,
@@ -205,6 +200,11 @@ from tracecat.cases.service import (
 from tracecat.cases.tags.schemas import CaseTagRead
 from tracecat.cases.tags.service import CaseTagsService
 from tracecat.chat.schemas import BasicChatRequest
+from tracecat.content_pack.schemas import ConnectionRead, ContentPackRead
+from tracecat.content_pack.service import (
+    ContentPackDisabledError,
+    ContentPackService,
+)
 from tracecat.db.engine import get_async_session_context_manager
 from tracecat.db.models import (
     Action,
@@ -11903,25 +11903,26 @@ async def list_variables(
 
 
 @mcp.tool()
-async def get_builtin_bundle_status(workspace_id: uuid.UUID) -> BuiltinBundleRead:
-    """Get the builtin SOC bundle's status for a workspace.
+async def get_content_pack_status(workspace_id: uuid.UUID) -> ContentPackRead:
+    """Get the built-in SOC content pack's status for a workspace.
 
-    Returns every connection, skill, agent, workflow and table in the bundle
-    with its computed status: which connections are connected, which builtin
-    agents are ready and which tools would fill their empty required slots,
-    whether the default model is usable, and whether the bundle is installed.
+    Returns every connection, skill, agent, workflow and table in the content
+    pack with its computed status: which connections are connected, which
+    built-in agents are ready and which tools would fill their empty required
+    slots, whether the default model is usable, and whether the content pack
+    is installed.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
-        async with BuiltinBundleService.with_session(role=role) as svc:
+        async with ContentPackService.with_session(role=role) as svc:
             return await svc.get_status()
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
     except Exception as e:
-        logger.error("Failed to get builtin bundle status", error=str(e))
-        raise ToolError(f"Failed to get builtin bundle status: {e}") from None
+        logger.error("Failed to get content pack status", error=str(e))
+        raise ToolError(f"Failed to get content pack status: {e}") from None
 
 
 @mcp.tool()
@@ -11930,21 +11931,21 @@ async def list_connections(
     limit: int = config.TRACECAT__LIMIT_DEFAULT,
     cursor: str | None = None,
 ) -> MCPPaginatedResponse[ConnectionRead]:
-    """List the builtin bundle's connections and their status.
+    """List the content pack's connections and their status.
 
     A connection is one vendor (for example Jira): its auth alternatives and
     its settings. It is connected when one auth alternative has every key
     populated and every required setting is set. Each entry lists missing
-    secret keys and settings, and the builtin skills it unlocks. Credential
+    secret keys and settings, and the built-in skills it unlocks. Credential
     values are never returned.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:read")
-        async with BuiltinBundleService.with_session(role=role) as svc:
-            bundle = await svc.get_status()
+        async with ContentPackService.with_session(role=role) as svc:
+            pack = await svc.get_status()
         return _paginate_items(
-            bundle.connections,
+            pack.connections,
             tool_name="list_connections",
             limit=_normalize_limit(
                 limit,
@@ -11964,26 +11965,26 @@ async def list_connections(
 
 
 @mcp.tool()
-async def install_builtin_bundle(workspace_id: uuid.UUID) -> BuiltinBundleRead:
-    """Install the builtin SOC bundle's skills, agents and tables.
+async def install_content_pack(workspace_id: uuid.UUID) -> ContentPackRead:
+    """Install the built-in SOC content pack's skills, agents and tables.
 
     Creates only resources whose reserved name doesn't exist yet, so running it
-    again changes nothing. It never overwrites or deletes anything. Builtin
+    again changes nothing. It never overwrites or deletes anything. Built-in
     agents inherit the workspace/organization default model at run time.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
         check_scopes(role, "agent:create")
-        async with BuiltinBundleService.with_session(role=role) as svc:
+        async with ContentPackService.with_session(role=role) as svc:
             return await svc.install()
     except ScopeDeniedError as e:
         required = ", ".join(e.required_scopes)
         raise ToolError(f"Missing required scope: {required}") from e
-    except (BuiltinBundleDisabledError, TracecatValidationError) as e:
+    except (ContentPackDisabledError, TracecatValidationError) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error("Failed to install builtin bundle", error=str(e))
-        raise ToolError(f"Failed to install builtin bundle: {e}") from None
+        logger.error("Failed to install content pack", error=str(e))
+        raise ToolError(f"Failed to install content pack: {e}") from None
 
 
 def _variable_response(

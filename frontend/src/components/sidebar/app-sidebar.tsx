@@ -64,9 +64,9 @@ import {
   SidebarMenuSubItem,
   SidebarRail,
 } from "@/components/ui/sidebar"
-import { useBuiltinBundle } from "@/hooks/use-builtin-bundle"
 import { VIEW_PARAM } from "@/hooks/use-case-view-state"
 import { useCaseViews } from "@/hooks/use-case-views"
+import { useContentPack } from "@/hooks/use-content-pack"
 import { useEntitlements } from "@/hooks/use-entitlements"
 import { useFormsAccess } from "@/hooks/use-forms-access"
 import { usePendingApprovalsCount } from "@/hooks/use-pending-approvals-count"
@@ -652,7 +652,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
 /** The sidebar's "Set up Tracecat" entry: opens the setup dialog. */
 function SetupTracecatEntry({ workspaceId }: { workspaceId: string }) {
-  const { bundle } = useBuiltinBundle(workspaceId)
+  const { contentPack: bundle } = useContentPack(workspaceId)
   const { open } = useSetupTracecat()
   if (!bundle) return null
   const connected = bundle.connections.filter(

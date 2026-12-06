@@ -1,4 +1,4 @@
-"""Load and validate the builtin bundle that ships in the image."""
+"""Load and validate the content pack that ships in the image."""
 
 from __future__ import annotations
 
@@ -9,50 +9,51 @@ import yaml
 
 from tracecat.agent.skill.library.catalog import load_library
 from tracecat.agent.skill.library.types import LibrarySkill
-from tracecat.builtin_bundle.types import (
+from tracecat.content_pack.types import (
     BUILTIN_NAME_PREFIX,
     BUILTIN_SLUG_PREFIX,
-    BundleManifest,
-    BundleSkill,
+    ContentPackManifest,
+    ContentPackSkill,
 )
 
-BUNDLE_DIR = Path(__file__).parent / "bundle"
-MANIFEST_PATH = BUNDLE_DIR / "manifest.yml"
+MANIFEST_PATH = Path(__file__).parent / "manifest.yml"
 
 
-class BundleManifestError(ValueError):
-    """The shipped bundle manifest is inconsistent."""
+class ContentPackManifestError(ValueError):
+    """The shipped content pack manifest is inconsistent."""
 
 
-def library_skill(skill: BundleSkill) -> LibrarySkill:
+def library_skill(skill: ContentPackSkill) -> LibrarySkill:
     """Resolve a builtin skill from the bundled skill library.
 
     Raises:
-        BundleManifestError: When the skill slug is missing from the library.
+        ContentPackManifestError: When the skill slug is missing from the library.
     """
     entry = load_library().get(skill.slug)
     if entry is None:
-        raise BundleManifestError(
+        raise ContentPackManifestError(
             f"skill {skill.slug!r}: not found in bundled skill library"
         )
     return entry
 
 
-def skill_description(skill: BundleSkill) -> str:
+def skill_description(skill: ContentPackSkill) -> str:
     """Return a builtin skill's description from the bundled skill library."""
     return library_skill(skill).description or ""
 
 
-def skill_tools(skill: BundleSkill) -> list[str]:
+def skill_tools(skill: ContentPackSkill) -> list[str]:
     """Return the tool IDs a builtin skill declares in its SKILL.md frontmatter."""
     return list(library_skill(skill).declared_tools)
 
 
-def validate_manifest(manifest: BundleManifest, *, check_library: bool = True) -> None:
+def validate_manifest(
+    manifest: ContentPackManifest, *, check_library: bool = True
+) -> None:
     """Check the graph's references, names and bundled library skills.
 
     Raises:
-        BundleManifestError: When the manifest is inconsistent.
+        ContentPackManifestError: When the manifest is inconsistent.
     """
     problems: list[str] = []
     categories = {category.id for category in manifest.categories}
@@ -122,17 +123,17 @@ def validate_manifest(manifest: BundleManifest, *, check_library: bool = True) -
             problems.append(f"table {table.name!r}: name needs {BUILTIN_NAME_PREFIX!r}")
 
     if problems:
-        raise BundleManifestError("; ".join(problems))
+        raise ContentPackManifestError("; ".join(problems))
 
 
 @functools.cache
-def load_manifest() -> BundleManifest:
+def load_manifest() -> ContentPackManifest:
     """Load the shipped manifest once per process.
 
     Raises:
-        BundleManifestError: When the manifest is inconsistent.
+        ContentPackManifestError: When the manifest is inconsistent.
     """
     raw = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8"))
-    manifest = BundleManifest.model_validate(raw)
+    manifest = ContentPackManifest.model_validate(raw)
     validate_manifest(manifest, check_library=False)
     return manifest

@@ -1,4 +1,4 @@
-"""API models for the builtin bundle status."""
+"""API models for the content pack status."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from tracecat.builtin_bundle.types import ConnectionStatus, ModelUnavailableReason
+from tracecat.content_pack.types import ConnectionStatus, ModelUnavailableReason
 
 
 class CategoryRead(BaseModel):
@@ -119,8 +119,8 @@ class InstallStatusRead(BaseModel):
     table_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
 
 
-class BuiltinBundleRead(BaseModel):
-    """The builtin bundle with every status computed for this workspace."""
+class ContentPackRead(BaseModel):
+    """The content pack with every status computed for this workspace."""
 
     version: str
     categories: list[CategoryRead]

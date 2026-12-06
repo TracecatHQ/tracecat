@@ -1,4 +1,4 @@
-"""Compute the builtin bundle's status and install it."""
+"""Compute the content pack's status and install it."""
 
 from __future__ import annotations
 
@@ -16,15 +16,15 @@ from tracecat.agent.preset.service import AgentPresetService
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.skill.library.service import SkillLibraryService
 from tracecat.authz.controls import has_scope
-from tracecat.builtin_bundle.evaluate import evaluate_bundle
-from tracecat.builtin_bundle.facts import BuiltinBundleFactsService
-from tracecat.builtin_bundle.manifest import load_manifest
-from tracecat.builtin_bundle.schemas import (
-    BuiltinBundleRead,
+from tracecat.content_pack.evaluate import evaluate_content_pack
+from tracecat.content_pack.facts import ContentPackFactsService
+from tracecat.content_pack.manifest import load_manifest
+from tracecat.content_pack.schemas import (
+    ContentPackRead,
     InstallStatusRead,
     ModelStatusRead,
 )
-from tracecat.builtin_bundle.types import BundleManifest, ModelUnavailableReason
+from tracecat.content_pack.types import ContentPackManifest, ModelUnavailableReason
 from tracecat.db.models import AgentPreset, SkillLibraryInstall, Table
 from tracecat.exceptions import (
     TracecatAuthorizationError,
@@ -38,36 +38,36 @@ from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
 
 
-class BuiltinBundleDisabledError(TracecatAuthorizationError):
-    """Installing the builtin bundle is disabled on multi-tenant deployments."""
+class ContentPackDisabledError(TracecatAuthorizationError):
+    """Installing the content pack is disabled on multi-tenant deployments."""
 
 
-class BuiltinBundleService(BaseWorkspaceService):
-    """Compute and install the builtin bundle for one workspace."""
+class ContentPackService(BaseWorkspaceService):
+    """Compute and install the content pack for one workspace."""
 
-    service_name = "builtin_bundle"
+    service_name = "content_pack"
 
     @property
-    def manifest(self) -> BundleManifest:
+    def manifest(self) -> ContentPackManifest:
         return load_manifest()
 
     # === Status ===
 
-    async def get_status(self) -> BuiltinBundleRead:
-        """Compute every status in the bundle for this workspace."""
-        facts = await BuiltinBundleFactsService(
+    async def get_status(self) -> ContentPackRead:
+        """Compute every status in the content pack for this workspace."""
+        facts = await ContentPackFactsService(
             self.session, role=self.role
         ).connection_facts()
-        bundle = evaluate_bundle(
+        pack = evaluate_content_pack(
             self.manifest,
             facts,
             model=await self.model_status(),
             install=await self.install_status(),
         )
-        counts = await self._action_counts([c.namespace for c in bundle.connections])
-        for connection in bundle.connections:
+        counts = await self._action_counts([c.namespace for c in pack.connections])
+        for connection in pack.connections:
             connection.action_count = counts.get(connection.namespace)
-        return bundle
+        return pack
 
     async def _action_counts(self, namespaces: Sequence[str]) -> dict[str, int]:
         """Count the registry actions in each vendor namespace."""
@@ -173,11 +173,13 @@ class BuiltinBundleService(BaseWorkspaceService):
             return False
         return has_scope(scopes, "agent:create") and has_scope(scopes, "table:create")
 
-    async def _has_installed_bundle_resources(self, manifest: BundleManifest) -> bool:
+    async def _has_installed_pack_resources(
+        self, manifest: ContentPackManifest
+    ) -> bool:
         """Return True if this workspace has ever had builtin agents or tables.
 
         Includes soft-deleted builtin presets so intentionally deleted builtin
-        agents are never resurrected on a later ``GET /builtin-bundle``.
+        agents are never resurrected on a later ``GET /content-pack``.
         """
         agent_slugs = [agent.slug for agent in manifest.agents]
         if agent_slugs:
@@ -210,7 +212,7 @@ class BuiltinBundleService(BaseWorkspaceService):
         return False
 
     async def ensure_auto_installed(self) -> bool:
-        """Auto-install the builtin bundle once for an untouched OSS workspace.
+        """Auto-install the content pack once for an untouched OSS workspace.
 
         No-op when running in multi-tenant mode, when the caller cannot create
         agents and tables, or when any builtin agent (including soft-deleted) or
@@ -221,7 +223,7 @@ class BuiltinBundleService(BaseWorkspaceService):
         if not self._can_auto_install():
             return False
         manifest = self.manifest
-        if await self._has_installed_bundle_resources(manifest):
+        if await self._has_installed_pack_resources(manifest):
             return False
         try:
             await self._install_all(manifest)
@@ -232,13 +234,13 @@ class BuiltinBundleService(BaseWorkspaceService):
         ) as exc:
             await self.session.rollback()
             self.logger.warning(
-                "Skipped automatic builtin bundle install",
+                "Skipped automatic content pack install",
                 error=str(exc),
             )
             return False
         return True
 
-    async def install(self) -> BuiltinBundleRead:
+    async def install(self) -> ContentPackRead:
         """Install the builtin library skills, agents and tables that don't exist yet.
 
         Only enabled on single-tenant (OSS) deployments. Builtin skills reuse
@@ -248,26 +250,26 @@ class BuiltinBundleService(BaseWorkspaceService):
         Idempotent: skips existing resources.
         """
         if config.TRACECAT__EE_MULTI_TENANT:
-            raise BuiltinBundleDisabledError(
+            raise ContentPackDisabledError(
                 "Built-in content pack installation is only available on "
                 "single-tenant (OSS) deployments.",
-                detail={"code": "builtin_bundle_disabled"},
+                detail={"code": "content_pack_disabled"},
             )
         await self._install_all(self.manifest)
         return await self.get_status()
 
-    async def _install_all(self, manifest: BundleManifest) -> None:
+    async def _install_all(self, manifest: ContentPackManifest) -> None:
         await self._install_skills(manifest)
         await self._install_agents(manifest)
         await self._install_tables(manifest)
 
-    async def _install_skills(self, manifest: BundleManifest) -> None:
+    async def _install_skills(self, manifest: ContentPackManifest) -> None:
         slugs = [skill.slug for skill in manifest.skills]
         if not slugs:
             return
         await SkillLibraryService(self.session, role=self.role).batch_install(slugs)
 
-    async def _install_agents(self, manifest: BundleManifest) -> None:
+    async def _install_agents(self, manifest: ContentPackManifest) -> None:
         existing = await self._existing_preset_ids([a.slug for a in manifest.agents])
         presets = AgentPresetService(self.session, role=self.role)
         for agent in manifest.agents:
@@ -293,7 +295,7 @@ class BuiltinBundleService(BaseWorkspaceService):
                     continue
                 raise
 
-    async def _install_tables(self, manifest: BundleManifest) -> None:
+    async def _install_tables(self, manifest: ContentPackManifest) -> None:
         existing = await self._existing_table_ids([t.name for t in manifest.tables])
         tables = TablesService(self.session, role=self.role)
         for table in manifest.tables:

@@ -2849,21 +2849,6 @@ export type BrandingSettingsUpdate = {
  */
 export type BuildEdition = "oss" | "ee"
 
-/**
- * The builtin bundle with every status computed for this workspace.
- */
-export type BuiltinBundleRead = {
-  version: string
-  categories: Array<CategoryRead>
-  connections: Array<ConnectionRead>
-  skills: Array<SkillStatusRead>
-  agents: Array<AgentStatusRead>
-  workflows: Array<WorkflowStatusRead>
-  tables: Array<TableStatusRead>
-  model: ModelStatusRead
-  install: InstallStatusRead
-}
-
 export type BuiltinCaseViewId = "assigned_to_me"
 
 /**
@@ -5423,6 +5408,21 @@ export type ConnectionSettingRead = {
  * Computed state of a connection.
  */
 export type ConnectionStatus = "connected" | "incomplete" | "not_connected"
+
+/**
+ * The content pack with every status computed for this workspace.
+ */
+export type ContentPackRead = {
+  version: string
+  categories: Array<CategoryRead>
+  connections: Array<ConnectionRead>
+  skills: Array<SkillStatusRead>
+  agents: Array<AgentStatusRead>
+  workflows: Array<WorkflowStatusRead>
+  tables: Array<TableStatusRead>
+  model: ModelStatusRead
+  install: InstallStatusRead
+}
 
 /**
  * Payload to continue a CE run after collecting approvals.
@@ -19643,18 +19643,6 @@ export type AuthGetPublicBrandingData = {
 
 export type AuthGetPublicBrandingResponse = BrandingRead
 
-export type BuiltinBundleGetBuiltinBundleData = {
-  workspaceId: string
-}
-
-export type BuiltinBundleGetBuiltinBundleResponse = BuiltinBundleRead
-
-export type BuiltinBundleInstallBuiltinBundleData = {
-  workspaceId: string
-}
-
-export type BuiltinBundleInstallBuiltinBundleResponse = BuiltinBundleRead
-
 export type CaseAttachmentsListAttachmentsData = {
   caseId: string
   workspaceId: string
@@ -20586,6 +20574,18 @@ export type CasesSetCaseDropdownValueData = {
 }
 
 export type CasesSetCaseDropdownValueResponse = CaseDropdownValueRead
+
+export type ContentPackGetContentPackData = {
+  workspaceId: string
+}
+
+export type ContentPackGetContentPackResponse = ContentPackRead
+
+export type ContentPackInstallContentPackData = {
+  workspaceId: string
+}
+
+export type ContentPackInstallContentPackResponse = ContentPackRead
 
 export type EditorListFunctionsData = {
   workspaceId: string
@@ -27474,36 +27474,6 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/builtin-bundle": {
-    get: {
-      req: BuiltinBundleGetBuiltinBundleData
-      res: {
-        /**
-         * Successful Response
-         */
-        200: BuiltinBundleRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
-  "/workspaces/{workspace_id}/builtin-bundle/installation": {
-    post: {
-      req: BuiltinBundleInstallBuiltinBundleData
-      res: {
-        /**
-         * Successful Response
-         */
-        201: BuiltinBundleRead
-        /**
-         * Validation Error
-         */
-        422: HTTPValidationError
-      }
-    }
-  }
   "/workspaces/{workspace_id}/cases/{case_id}/attachments": {
     get: {
       req: CaseAttachmentsListAttachmentsData
@@ -28657,6 +28627,36 @@ export type $OpenApiTs = {
          * Successful Response
          */
         200: CaseDropdownValueRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack": {
+    get: {
+      req: ContentPackGetContentPackData
+      res: {
+        /**
+         * Successful Response
+         */
+        200: ContentPackRead
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/content-pack/installation": {
+    post: {
+      req: ContentPackInstallContentPackData
+      res: {
+        /**
+         * Successful Response
+         */
+        201: ContentPackRead
         /**
          * Validation Error
          */

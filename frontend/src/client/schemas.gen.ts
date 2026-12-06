@@ -10032,78 +10032,6 @@ export const $BuildEdition = {
   description: "Edition of the running deployment.",
 } as const
 
-export const $BuiltinBundleRead = {
-  properties: {
-    version: {
-      type: "string",
-      title: "Version",
-    },
-    categories: {
-      items: {
-        $ref: "#/components/schemas/CategoryRead",
-      },
-      type: "array",
-      title: "Categories",
-    },
-    connections: {
-      items: {
-        $ref: "#/components/schemas/ConnectionRead",
-      },
-      type: "array",
-      title: "Connections",
-    },
-    skills: {
-      items: {
-        $ref: "#/components/schemas/SkillStatusRead",
-      },
-      type: "array",
-      title: "Skills",
-    },
-    agents: {
-      items: {
-        $ref: "#/components/schemas/AgentStatusRead",
-      },
-      type: "array",
-      title: "Agents",
-    },
-    workflows: {
-      items: {
-        $ref: "#/components/schemas/WorkflowStatusRead",
-      },
-      type: "array",
-      title: "Workflows",
-    },
-    tables: {
-      items: {
-        $ref: "#/components/schemas/TableStatusRead",
-      },
-      type: "array",
-      title: "Tables",
-    },
-    model: {
-      $ref: "#/components/schemas/ModelStatusRead",
-    },
-    install: {
-      $ref: "#/components/schemas/InstallStatusRead",
-    },
-  },
-  type: "object",
-  required: [
-    "version",
-    "categories",
-    "connections",
-    "skills",
-    "agents",
-    "workflows",
-    "tables",
-    "model",
-    "install",
-  ],
-  title: "BuiltinBundleRead",
-  description:
-    "The builtin bundle with every status computed for this workspace.",
-} as const
-
 export const $BuiltinCaseViewId = {
   type: "string",
   const: "assigned_to_me",
@@ -18641,6 +18569,78 @@ export const $ConnectionStatus = {
   enum: ["connected", "incomplete", "not_connected"],
   title: "ConnectionStatus",
   description: "Computed state of a connection.",
+} as const
+
+export const $ContentPackRead = {
+  properties: {
+    version: {
+      type: "string",
+      title: "Version",
+    },
+    categories: {
+      items: {
+        $ref: "#/components/schemas/CategoryRead",
+      },
+      type: "array",
+      title: "Categories",
+    },
+    connections: {
+      items: {
+        $ref: "#/components/schemas/ConnectionRead",
+      },
+      type: "array",
+      title: "Connections",
+    },
+    skills: {
+      items: {
+        $ref: "#/components/schemas/SkillStatusRead",
+      },
+      type: "array",
+      title: "Skills",
+    },
+    agents: {
+      items: {
+        $ref: "#/components/schemas/AgentStatusRead",
+      },
+      type: "array",
+      title: "Agents",
+    },
+    workflows: {
+      items: {
+        $ref: "#/components/schemas/WorkflowStatusRead",
+      },
+      type: "array",
+      title: "Workflows",
+    },
+    tables: {
+      items: {
+        $ref: "#/components/schemas/TableStatusRead",
+      },
+      type: "array",
+      title: "Tables",
+    },
+    model: {
+      $ref: "#/components/schemas/ModelStatusRead",
+    },
+    install: {
+      $ref: "#/components/schemas/InstallStatusRead",
+    },
+  },
+  type: "object",
+  required: [
+    "version",
+    "categories",
+    "connections",
+    "skills",
+    "agents",
+    "workflows",
+    "tables",
+    "model",
+    "install",
+  ],
+  title: "ContentPackRead",
+  description:
+    "The content pack with every status computed for this workspace.",
 } as const
 
 export const $ContinueRunRequest = {
