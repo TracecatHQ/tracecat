@@ -61,11 +61,14 @@ async def gate_resolved_skills(
     status = evaluate_agent(manifest, agent, active, model_ready=True)
     if status.ready:
         return visible
+    missing = missing_slot_connections(status)
+    # The API error handler returns only the message, so it names the tools.
+    needs = " and ".join(" or ".join(names) for names in missing.values())
     raise BuiltinAgentUnavailableError(
-        f"{agent.name} is unavailable: connect a tool for each required slot",
+        f"{agent.name} is unavailable: connect {needs} to use it",
         detail={
             "code": "builtin_agent_unavailable",
             "agent": agent.slug,
-            "missing_slots": missing_slot_connections(status),
+            "missing_slots": missing,
         },
     )

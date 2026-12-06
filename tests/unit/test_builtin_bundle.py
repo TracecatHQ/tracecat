@@ -295,6 +295,10 @@ async def test_gate_refuses_unavailable_builtin_agent(
             preset_slug="tc-endpoint-triage-agent",
             resolved_skills=[_ref("tc-edr-crowdstrike"), _ref("tc-ticketing-jira")],
         )
+    assert str(exc_info.value) == (
+        "Endpoint triage agent is unavailable: "
+        "connect CrowdStrike Falcon or SentinelOne to use it"
+    )
     detail = exc_info.value.detail
     assert detail is not None
     assert detail["code"] == "builtin_agent_unavailable"
