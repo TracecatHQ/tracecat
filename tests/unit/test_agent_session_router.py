@@ -84,6 +84,7 @@ from tracecat.db.engine import get_async_session
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -972,6 +973,81 @@ async def test_send_message_maps_missing_provider_credentials_to_409(
     assert exc_info.value.status_code == expected_status
     assert exc_info.value.detail == str(exc)
     # Nothing runs: the turn's stream and reservation are rolled back.
+    fake_svc.clear_active_turn.assert_awaited_once()
+    fake_stream.sse.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_send_message_maps_missing_default_model_to_409_with_code() -> None:
+    session_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    agent_session = _agent_session_stub(id=session_id, workspace_id=workspace_id)
+    role = Role(
+        type="service",
+        service_id="tracecat-api",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"agent:execute"}),
+    )
+    request = VercelChatRequest(
+        message=UIMessage(
+            id="msg-1",
+            role="user",
+            parts=[{"type": "text", "text": "hello"}],
+        ),
+        model="gpt-5-mini",
+        model_provider="openai",
+    )
+    exc = PresetDefaultModelUnavailableError(
+        "This agent uses the workspace default model, but your organization "
+        "has no default model set. Choose a default model in organization "
+        "agent settings.",
+        detail={"code": "default_model_not_set"},
+    )
+    fake_svc = SimpleNamespace(
+        session_access=AsyncMock(return_value=OWNER_ACCESS),
+        session=AsyncMock(),
+        is_legacy_session=AsyncMock(return_value=False),
+        validate_turn_request=AsyncMock(return_value=agent_session),
+        get_session=AsyncMock(return_value=agent_session),
+        run_turn=AsyncMock(side_effect=exc),
+        is_first_prompt_for_session=AsyncMock(return_value=False),
+        build_initial_artifact=AsyncMock(return_value=None),
+        clear_active_turn=AsyncMock(return_value=None),
+    )
+    fake_stream = SimpleNamespace(
+        error=AsyncMock(return_value=None),
+        done=AsyncMock(return_value=None),
+        sse=Mock(return_value=_empty_event_stream()),
+    )
+
+    with (
+        patch(
+            "tracecat.agent.session.router.AgentSessionService.with_session",
+            return_value=_AsyncContext(fake_svc),
+        ),
+        patch(
+            "tracecat.agent.session.router.AgentStream.new",
+            AsyncMock(return_value=fake_stream),
+        ),
+    ):
+        raw_send_message = cast(Any, send_message).__wrapped__
+        with pytest.raises(HTTPException) as exc_info:
+            await raw_send_message(
+                session_id=session_id,
+                request=request,
+                role=role,
+                http_request=cast(
+                    Any,
+                    SimpleNamespace(is_disconnected=AsyncMock(return_value=False)),
+                ),
+            )
+
+    assert exc_info.value.status_code == status.HTTP_409_CONFLICT
+    assert exc_info.value.detail == {
+        "code": "default_model_not_set",
+        "message": str(exc),
+    }
     fake_svc.clear_active_turn.assert_awaited_once()
     fake_stream.sse.assert_not_called()
 

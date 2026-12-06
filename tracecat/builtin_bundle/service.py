@@ -15,7 +15,6 @@ from tracecat.agent.preset.schemas import (
     AgentPresetSkillBindingBase,
 )
 from tracecat.agent.preset.service import AgentPresetService
-from tracecat.agent.schemas import DefaultModelSelection
 from tracecat.agent.service import AgentManagementService
 from tracecat.agent.skill.schemas import SkillUpload, SkillUploadFile
 from tracecat.agent.skill.service import SkillService
@@ -29,15 +28,10 @@ from tracecat.builtin_bundle.schemas import (
 )
 from tracecat.builtin_bundle.types import BundleManifest, ModelUnavailableReason
 from tracecat.db.models import AgentPreset, Skill, Table
-from tracecat.exceptions import TracecatValidationError
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.service import BaseWorkspaceService
 from tracecat.tables.schemas import TableColumnCreate, TableCreate
 from tracecat.tables.service import TablesService
-
-
-class BuiltinBundleModelRequiredError(TracecatValidationError):
-    """The bundle can't install until the organization has a default model."""
 
 
 class BuiltinBundleService(BaseWorkspaceService):
@@ -165,24 +159,15 @@ class BuiltinBundleService(BaseWorkspaceService):
     async def install(self) -> BuiltinBundleRead:
         """Create the builtin skills, agents and tables that don't exist yet.
 
-        v0 creates ordinary resources through their services and skips any
+        Builtin agents install with ``inherit_default_model=True`` so install
+        succeeds even before an organization default model is chosen. v0
+        creates ordinary resources through their services and skips any
         resource whose reserved name already exists. It is idempotent, but not
         atomic, and the resources aren't locked yet.
-
-        Raises:
-            BuiltinBundleModelRequiredError: When no default model is set.
         """
-        selection = await AgentManagementService(
-            self.session, role=self.role
-        ).get_default_model_selection()
-        if selection is None:
-            raise BuiltinBundleModelRequiredError(
-                "Choose a default model before installing the builtin bundle",
-                detail={"code": "default_model_required"},
-            )
         manifest = self.manifest
         skill_ids = await self._install_skills(manifest)
-        await self._install_agents(manifest, skill_ids, selection=selection)
+        await self._install_agents(manifest, skill_ids)
         await self._install_tables(manifest)
         return await self.get_status()
 
@@ -213,8 +198,6 @@ class BuiltinBundleService(BaseWorkspaceService):
         self,
         manifest: BundleManifest,
         skill_ids: dict[str, uuid.UUID],
-        *,
-        selection: DefaultModelSelection,
     ) -> None:
         existing = await self._existing_preset_ids([a.slug for a in manifest.agents])
         presets = AgentPresetService(self.session, role=self.role)
@@ -233,9 +216,7 @@ class BuiltinBundleService(BaseWorkspaceService):
                     slug=agent.slug,
                     description=agent.description,
                     instructions=agent.instructions,
-                    model_name=selection.model_name,
-                    model_provider=selection.model_provider,
-                    catalog_id=selection.catalog_id,
+                    inherit_default_model=True,
                     skills=bindings,
                 )
             )

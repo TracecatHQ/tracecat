@@ -223,6 +223,7 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
                 actions=sorted(execution.actions or []),
                 skills=await self._head_skill_bindings(workspace_service, preset.id),
                 subagents=await self._head_subagent_refs(workspace_service, preset.id),
+                inherit_default_model=execution.inherit_default_model,
                 catalog_id=execution.catalog_id,
                 model_name=execution.model_name,
                 model_provider=execution.model_provider,
@@ -1804,12 +1805,22 @@ class AgentPresetAdapter(DirectoryManifestAdapter):
         spec: AgentPresetResourceSpec,
     ) -> dict[str, Any]:
         """Return publishable head attributes from a resource spec."""
+        inherit_default_model = bool(spec.inherit_default_model)
         return {
             "instructions": spec.instructions,
-            "model_name": spec.model_name or DEFAULT_AGENT_MODEL_NAME,
-            "model_provider": spec.model_provider or DEFAULT_AGENT_MODEL_PROVIDER,
-            "catalog_id": spec.catalog_id,
-            "base_url": spec.base_url,
+            "inherit_default_model": inherit_default_model,
+            "model_name": (
+                None
+                if inherit_default_model
+                else (spec.model_name or DEFAULT_AGENT_MODEL_NAME)
+            ),
+            "model_provider": (
+                None
+                if inherit_default_model
+                else (spec.model_provider or DEFAULT_AGENT_MODEL_PROVIDER)
+            ),
+            "catalog_id": None if inherit_default_model else spec.catalog_id,
+            "base_url": None if inherit_default_model else spec.base_url,
             "output_type": spec.output_type,
             "actions": spec.actions or None,
             "namespaces": spec.namespaces or None,

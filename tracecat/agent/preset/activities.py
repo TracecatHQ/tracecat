@@ -11,6 +11,7 @@ from temporalio import activity
 
 from tracecat.agent.catalog.service import AgentCatalogService
 from tracecat.agent.error_policy import (
+    agent_default_model_unavailable,
     agent_preparation_failed,
     agent_provider_credentials_missing,
     invalid_agent_configuration,
@@ -34,6 +35,7 @@ from tracecat.auth.types import Role
 from tracecat.db.models import AgentCatalog
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
     TracecatValidationError,
@@ -132,6 +134,10 @@ async def resolve_agent_config_activity(
         raise_application_error_from_classification(
             agent_provider_credentials_missing(exc)
         )
+    except PresetDefaultModelUnavailableError as exc:
+        raise_application_error_from_classification(
+            agent_default_model_unavailable(exc)
+        )
     except (
         TracecatAuthorizationError,
         TracecatNotFoundError,
@@ -186,6 +192,10 @@ async def resolve_agents_config_activity(
     except ValidationError as exc:
         raise_application_error_from_classification(
             agent_preparation_failed(exc, retryable=False)
+        )
+    except PresetDefaultModelUnavailableError as exc:
+        raise_application_error_from_classification(
+            agent_default_model_unavailable(exc)
         )
     except (
         TracecatAuthorizationError,

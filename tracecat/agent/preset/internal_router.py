@@ -48,6 +48,10 @@ class PresetCreateRequest(BaseModel):
     """Request body for creating an agent preset."""
 
     name: PresetName
+    inherit_default_model: bool = Field(
+        default=False,
+        description="Resolve the workspace/organization default model at run time.",
+    )
     model_name: PresetModelField | None = Field(
         default=None,
         description=(
@@ -89,6 +93,10 @@ class PresetUpdateRequest(BaseModel):
     slug: PresetSlug | None = None
     description: str | None = Field(default=None, max_length=1000)
     instructions: str | None = Field(default=None)
+    inherit_default_model: bool | None = Field(
+        default=None,
+        description="Resolve the workspace/organization default model at run time.",
+    )
     model_name: PresetModelField | None = Field(
         default=None,
         description=(
@@ -131,6 +139,8 @@ async def _create_payload_with_default_model(
     for defaulted_field in ("agents", "retries", "catalog_id"):
         if payload.get(defaulted_field) is None:
             payload.pop(defaulted_field, None)
+    if payload.get("inherit_default_model"):
+        return payload
     has_model_name = bool(payload.get("model_name"))
     has_model_provider = bool(payload.get("model_provider"))
     if has_model_name != has_model_provider:

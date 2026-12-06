@@ -112,7 +112,7 @@ type PendingFirstMessage = {
 
 type PresetConfigLike = Pick<
   AgentPresetRead,
-  "model_name" | "model_provider" | "base_url"
+  "inherit_default_model" | "model_name" | "model_provider" | "base_url"
 >
 
 const NOOP = () => {}
@@ -753,7 +753,10 @@ function ChatBody({
     modelInfo,
   } = useChatReadiness(
     workspaceId,
-    selectedPreset
+    selectedPreset &&
+      !selectedPreset.inherit_default_model &&
+      selectedPreset.model_name &&
+      selectedPreset.model_provider
       ? {
           modelOverride: {
             name: selectedPreset.model_name,

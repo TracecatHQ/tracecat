@@ -43,6 +43,7 @@ from tracecat.auth.types import Role
 from tracecat.dsl._converter import get_data_converter
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatAuthorizationError,
     TracecatNotFoundError,
@@ -182,6 +183,45 @@ async def test_resolve_agent_preset_config_classifies_missing_provider_credentia
     assert classification is not None
     assert classification.owner is RuntimeErrorOwner.USER
     assert classification.kind is RuntimeErrorKind.AGENT_PROVIDER_CREDENTIALS_MISSING
+    assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
+    assert classification.message == message
+    assert exc_info.value.non_retryable is True
+    assert exc_info.value.message == message
+
+
+@pytest.mark.anyio
+async def test_resolve_agent_preset_config_activity_preserves_default_model_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    message = (
+        "This agent uses the workspace default model, but your organization "
+        "has no default model set. Choose a default model in organization "
+        "agent settings."
+    )
+    service = SimpleNamespace(
+        with_preset_config=lambda **_: _FailingAsyncContext(
+            PresetDefaultModelUnavailableError(
+                message, detail={"code": "default_model_not_set"}
+            )
+        )
+    )
+    monkeypatch.setattr(
+        "tracecat.agent.preset.activities.AgentManagementService.with_session",
+        lambda **_: _AsyncContext(service),
+    )
+
+    with pytest.raises(ApplicationError) as exc_info:
+        await resolve_agent_preset_config_activity(
+            ResolveAgentPresetConfigActivityInput(
+                role=_role(),
+                preset_slug="tc-identity-agent",
+            )
+        )
+
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.owner is RuntimeErrorOwner.USER
+    assert classification.kind is RuntimeErrorKind.AGENT_CONFIGURATION_INVALID
     assert classification.retry_disposition is RetryDisposition.NON_RETRYABLE
     assert classification.message == message
     assert exc_info.value.non_retryable is True

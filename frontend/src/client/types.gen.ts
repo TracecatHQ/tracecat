@@ -1009,8 +1009,9 @@ export type AgentPresetChannelToolsRead = {
  */
 export type AgentPresetCreate = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1046,8 +1047,9 @@ export type AgentPresetDirectoryItem = {
   slug: string
   description: string | null
   use_in_chat?: boolean
-  model_provider: string
-  model_name: string
+  inherit_default_model?: boolean
+  model_provider?: string | null
+  model_name?: string | null
   folder_id: string | null
   tags: Array<TagRead>
   tool_summary?: AgentPresetToolSummary
@@ -1067,8 +1069,9 @@ export type AgentPresetMoveToFolder = {
  */
 export type AgentPresetRead = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null
@@ -1115,8 +1118,9 @@ export type AgentPresetReadMinimal = {
   slug: string
   description: string | null
   use_in_chat?: boolean
-  model_provider: string
-  model_name: string
+  inherit_default_model?: boolean
+  model_provider?: string | null
+  model_name?: string | null
   folder_id?: string | null
   tags?: Array<TagRead>
   current_version_id?: string | null
@@ -1292,6 +1296,7 @@ export type AgentPresetUpdate = {
   slug?: string | null
   description?: string | null
   instructions?: string | null
+  inherit_default_model?: boolean | null
   model_name?: string | null
   model_provider?: string | null
   catalog_id?: string | null
@@ -1367,8 +1372,9 @@ export type AgentPresetVersionDiff = {
  */
 export type AgentPresetVersionRead = {
   instructions?: string | null
-  model_name: string
-  model_provider: string
+  inherit_default_model?: boolean
+  model_name?: string | null
+  model_provider?: string | null
   catalog_id?: string | null
   base_url?: string | null
   output_type?: OutputType | null

@@ -390,6 +390,7 @@ describe("buildAgentPresetVirtualFiles normalization", () => {
     expect(config).toBe(
       [
         "model:",
+        "  inherit_default: false",
         "  provider: anthropic",
         "  name: claude-opus-4",
         "  base_url: null",

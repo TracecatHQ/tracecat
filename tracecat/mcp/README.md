@@ -504,7 +504,7 @@ OAuth integrations and variables in the `default` environment.
 
 - `get_builtin_bundle_status(workspace_id)`: every status, which builtin agents are ready, which connections fill their empty required slots, the default-model check and what is installed. Needs `agent:read`.
 - `list_connections(workspace_id, limit=20, cursor=None)`: connections with status, missing secret keys and settings, and the skills each unlocks. Never returns credential values. Needs `agent:read`.
-- `install_builtin_bundle(workspace_id)`: creates the builtin skills, agents and tables that don't exist yet; idempotent, never overwrites or deletes. Needs `agent:create` and an organization default model.
+- `install_builtin_bundle(workspace_id)`: creates the builtin skills, agents and tables that don't exist yet; idempotent, never overwrites or deletes. Builtin agents inherit the workspace/organization default model at run time. Needs `agent:create`.
 
 ## Integration and agent tools
 
@@ -522,8 +522,8 @@ OAuth integrations and variables in the `default` environment.
 - `prepare_skill_upload(workspace_id, files, skill_id=None, name=None, description=None)`
 - `complete_skill_upload(workspace_id, skill_id, base_revision, files)`
 - `publish_skill(workspace_id, skill_id)`
-- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
-- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `create_agent_preset(workspace_id, name, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
+- `update_agent_preset(workspace_id, preset_slug, name=None, slug=None, description=None, instructions=None, inherit_default_model=None, model_name=None, model_provider=None, base_url=None, output_type=None, clear_output_type=False, actions=None, namespaces=None, tool_approvals=None, tool_tunnels=None, mcp_integration_ids=None, retries=None, enable_thinking=None, enable_internet_access=None, skills=None, subagents=None, resource_bindings=None)`
 - `list_agent_presets(workspace_id, limit=20, cursor=None)`
 - `get_agent_preset(workspace_id, preset_slug)`
 - `list_agent_preset_approver_options(workspace_id, search=None, limit=20, cursor=None)`

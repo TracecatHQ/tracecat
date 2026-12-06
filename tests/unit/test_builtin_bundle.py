@@ -8,10 +8,14 @@ from typing import Any, cast
 
 import pytest
 import yaml
+from fastapi import HTTPException
 
+from tracecat.agent.preset.schemas import AgentPresetCreate
 from tracecat.agent.skill.types import ResolvedSkillRef
 from tracecat.auth.types import Role
 from tracecat.builtin_bundle import gate as gate_module
+from tracecat.builtin_bundle import router as bundle_router
+from tracecat.builtin_bundle import service as bundle_service_module
 from tracecat.builtin_bundle.evaluate import evaluate_bundle, evaluate_connection
 from tracecat.builtin_bundle.gate import (
     BuiltinAgentUnavailableError,
@@ -24,6 +28,7 @@ from tracecat.builtin_bundle.manifest import (
     validate_manifest,
 )
 from tracecat.builtin_bundle.schemas import InstallStatusRead, ModelStatusRead
+from tracecat.builtin_bundle.service import BuiltinBundleService
 from tracecat.builtin_bundle.types import (
     BundleManifest,
     ConnectionFacts,
@@ -32,6 +37,7 @@ from tracecat.builtin_bundle.types import (
     OAuthAuth,
     SecretAuth,
 )
+from tracecat.exceptions import TracecatConflictError, TracecatValidationError
 
 TEMPLATES_DIR = (
     Path(__file__).resolve().parents[2]
@@ -303,3 +309,128 @@ async def test_gate_refuses_unavailable_builtin_agent(
     assert detail is not None
     assert detail["code"] == "builtin_agent_unavailable"
     assert detail["missing_slots"] == {"edr": ["CrowdStrike Falcon", "SentinelOne"]}
+
+
+# === Install & router error mapping ===
+
+
+@pytest.mark.anyio
+async def test_install_creates_builtin_agents_inheriting_default_model_without_org_default(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+) -> None:
+    created_presets: list[AgentPresetCreate] = []
+    created_skills: dict[str, uuid.UUID] = {}
+    created_tables: list[str] = []
+
+    class _FakeSkillService:
+        def __init__(self, session: Any, role: Any) -> None:
+            pass
+
+        async def upload_skill(self, upload: Any) -> Any:
+            skill_id = uuid.uuid4()
+            created_skills[upload.name] = skill_id
+            return cast(Any, type("SkillObj", (), {"id": skill_id})())
+
+        async def publish_skill(self, skill_id: uuid.UUID) -> None:
+            assert skill_id in created_skills.values()
+
+    class _FakePresetService:
+        def __init__(self, session: Any, role: Any) -> None:
+            pass
+
+        async def create_preset(self, params: AgentPresetCreate) -> None:
+            created_presets.append(params)
+
+    class _FakeTablesService:
+        def __init__(self, session: Any, role: Any) -> None:
+            pass
+
+        async def create_table(self, params: Any) -> None:
+            created_tables.append(params.name)
+
+    svc = BuiltinBundleService(cast(Any, None), role=workspace_role)
+
+    async def _empty_ids(_names: Any) -> dict[str, uuid.UUID]:
+        return {}
+
+    async def _fake_status() -> Any:
+        return evaluate_bundle(
+            load_manifest(),
+            _facts(),
+            model=ModelStatusRead(
+                ready=False, reason=ModelUnavailableReason.NO_DEFAULT
+            ),
+            install=InstallStatusRead(installed=True),
+        )
+
+    monkeypatch.setattr(bundle_service_module, "SkillService", _FakeSkillService)
+    monkeypatch.setattr(bundle_service_module, "AgentPresetService", _FakePresetService)
+    monkeypatch.setattr(bundle_service_module, "TablesService", _FakeTablesService)
+    monkeypatch.setattr(svc, "_existing_skill_ids", _empty_ids)
+    monkeypatch.setattr(svc, "_existing_preset_ids", _empty_ids)
+    monkeypatch.setattr(svc, "_existing_table_ids", _empty_ids)
+    monkeypatch.setattr(svc, "get_status", _fake_status)
+
+    result = await svc.install()
+
+    assert result.install.installed is True
+    assert result.model.reason == ModelUnavailableReason.NO_DEFAULT
+    assert len(created_presets) == len(load_manifest().agents)
+    for preset in created_presets:
+        assert preset.inherit_default_model is True
+        assert preset.model_name is None
+        assert preset.model_provider is None
+        assert preset.catalog_id is None
+    assert set(created_tables) == {"tc_devices", "tc_users"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("error", "expected_status", "expected_code"),
+    [
+        (
+            "validation",
+            400,
+            "invalid_bundle_state",
+        ),
+        (
+            "conflict",
+            409,
+            "already_exists",
+        ),
+    ],
+)
+async def test_install_route_maps_tracecat_errors_to_4xx(
+    monkeypatch: pytest.MonkeyPatch,
+    workspace_role: Role,
+    error: str,
+    expected_status: int,
+    expected_code: str,
+) -> None:
+    exc: Exception = (
+        TracecatValidationError("Cannot install bundle", detail={"code": expected_code})
+        if error == "validation"
+        else TracecatConflictError(
+            "Bundle resource conflict", detail={"code": expected_code}
+        )
+    )
+
+    async def _failing_install(self: Any) -> Any:
+        raise exc
+
+    monkeypatch.setattr(bundle_router.BuiltinBundleService, "install", _failing_install)
+    scoped_role = workspace_role.model_copy(
+        update={"scopes": frozenset({"agent:create"})}
+    )
+
+    with pytest.raises(HTTPException) as http_exc:
+        await bundle_router.install_builtin_bundle(
+            role=scoped_role, session=cast(Any, None)
+        )
+
+    assert http_exc.value.status_code == expected_status
+    assert http_exc.value.detail == {
+        "code": expected_code,
+        "message": str(exc),
+    }

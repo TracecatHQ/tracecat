@@ -372,6 +372,10 @@ class AgentPresetResourceSpec(BaseModel):
         default_factory=list,
         description="Preset heads invoked as subagents.",
     )
+    inherit_default_model: bool = Field(
+        default=False,
+        description="Whether this preset inherits the workspace/organization default model.",
+    )
     catalog_id: uuid.UUID | None = Field(
         default=None,
         description="Source model catalog entry id, if model is catalog-backed.",

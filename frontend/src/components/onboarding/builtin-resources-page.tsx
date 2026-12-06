@@ -187,7 +187,7 @@ function ResourcesView({
           </p>
           <Button
             size="sm"
-            disabled={installPending || bundle.model.reason === "no_default"}
+            disabled={installPending}
             onClick={() => installBundle()}
           >
             {installPending ? "Adding..." : "Add built-in resources"}

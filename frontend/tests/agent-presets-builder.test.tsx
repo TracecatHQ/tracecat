@@ -71,6 +71,7 @@ const presetPayload = {
 // `tracecat/agent/preset/service.py`. Update both sides together.
 const BACKEND_EXECUTION_FIELDS = [
   "instructions",
+  "inherit_default_model",
   "model_name",
   "model_provider",
   "catalog_id",

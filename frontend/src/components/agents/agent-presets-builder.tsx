@@ -242,10 +242,11 @@ export const agentPresetSchema = z
     slug: z.string().trim().min(1, "Slug is required"),
     description: z.string().max(1000).optional(),
     instructions: z.string().optional(),
+    inheritDefaultModel: z.boolean().default(false),
     source_id: z.string().optional(),
     catalog_id: z.string().optional(),
-    model_provider: z.string().trim().min(1, "Model provider is required"),
-    model_name: z.string().trim().min(1, "Model name is required"),
+    model_provider: z.string().trim(),
+    model_name: z.string().trim(),
     base_url: z.union([z.string().url(), z.literal(""), z.undefined()]),
     outputTypeKind: z.enum(["none", "data-type", "json"]),
     outputTypeDataType: z.string().optional(),
@@ -300,6 +301,22 @@ export const agentPresetSchema = z
     enableInternetAccess: z.boolean().default(false),
   })
   .superRefine((data, ctx) => {
+    if (!data.inheritDefaultModel) {
+      if (!data.model_provider) {
+        ctx.addIssue({
+          path: ["model_provider"],
+          code: z.ZodIssueCode.custom,
+          message: "Model provider is required",
+        })
+      }
+      if (!data.model_name) {
+        ctx.addIssue({
+          path: ["model_name"],
+          code: z.ZodIssueCode.custom,
+          message: "Model name is required",
+        })
+      }
+    }
     if (data.outputTypeKind === "data-type" && !data.outputTypeDataType) {
       ctx.addIssue({
         path: ["outputTypeDataType"],
@@ -427,6 +444,7 @@ const DEFAULT_FORM_VALUES: AgentPresetFormValues = {
   slug: "",
   description: "",
   instructions: "",
+  inheritDefaultModel: false,
   source_id: "",
   catalog_id: "",
   model_provider: "",
@@ -463,7 +481,7 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models } = useWorkspaceAgentModels(workspaceId)
+  const { models, defaultCatalogId } = useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
 
   const { mcpIntegrations, mcpIntegrationsError } =
@@ -521,6 +539,15 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
     () => buildEnabledModelOptions(models),
     [models]
   )
+  const defaultModelOption = useMemo(
+    () =>
+      defaultCatalogId
+        ? (enabledModelOptions.find(
+            (option) => option.catalogId === defaultCatalogId
+          ) ?? null)
+        : null,
+    [defaultCatalogId, enabledModelOptions]
+  )
 
   if (presetsIsLoading) {
     return <CenteredSpinner />
@@ -566,6 +593,7 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
         mcpLoading={mcpIntegrations === undefined}
         toolsLoadError={Boolean(registryActionsError || mcpIntegrationsError)}
         enabledModelOptions={enabledModelOptions}
+        defaultModelOption={defaultModelOption}
         enabledModelsLoaded={enabledModelsLoaded}
         mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
         isSaving={
@@ -612,7 +640,7 @@ export function AgentPresetArtifactView({
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models } = useWorkspaceAgentModels(workspaceId)
+  const { models, defaultCatalogId } = useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
   const { mcpIntegrations, mcpIntegrationsError } =
     useListMcpIntegrations(workspaceId)
@@ -625,6 +653,15 @@ export function AgentPresetArtifactView({
   const enabledModelOptions = useMemo(
     () => buildEnabledModelOptions(models),
     [models]
+  )
+  const defaultModelOption = useMemo(
+    () =>
+      defaultCatalogId
+        ? (enabledModelOptions.find(
+            (option) => option.catalogId === defaultCatalogId
+          ) ?? null)
+        : null,
+    [defaultCatalogId, enabledModelOptions]
   )
 
   return (
@@ -649,6 +686,7 @@ export function AgentPresetArtifactView({
       mcpLoading={mcpIntegrations === undefined}
       toolsLoadError={Boolean(registryActionsError || mcpIntegrationsError)}
       enabledModelOptions={enabledModelOptions}
+      defaultModelOption={defaultModelOption}
       enabledModelsLoaded={enabledModelsLoaded}
       mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
       layout="stacked"
@@ -681,6 +719,7 @@ function AgentPresetChatPane({
   preset,
   workspaceId,
   enabledModelOptions,
+  defaultModelOption,
   enabledModelsLoaded,
   leading,
   trailing,
@@ -688,6 +727,7 @@ function AgentPresetChatPane({
   preset: AgentPresetRead | null
   workspaceId: string
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
   enabledModelsLoaded: boolean
   /** Rendered at the start of the pane bar (the mode switch). */
   leading: ReactNode
@@ -765,20 +805,25 @@ function AgentPresetChatPane({
   const effectiveModelConfig = selectedVersionId
     ? (selectedVersionConfig ?? null)
     : preset
-  const selectedModel = useMemo(
-    () =>
-      effectiveModelConfig
-        ? findEnabledModelOption(enabledModelOptions, {
-            catalogId: effectiveModelConfig.catalog_id,
-            modelProvider: effectiveModelConfig.model_provider,
-            modelName: effectiveModelConfig.model_name,
-            baseUrl: effectiveModelConfig.base_url ?? null,
-          })
-        : null,
-    [effectiveModelConfig, enabledModelOptions]
+  const inheritsDefaultModel = Boolean(
+    effectiveModelConfig?.inherit_default_model
   )
+  const selectedModel = useMemo(() => {
+    if (!effectiveModelConfig) return null
+    if (effectiveModelConfig.inherit_default_model) {
+      return defaultModelOption
+    }
+    return findEnabledModelOption(enabledModelOptions, {
+      catalogId: effectiveModelConfig.catalog_id,
+      modelProvider: effectiveModelConfig.model_provider,
+      modelName: effectiveModelConfig.model_name,
+      baseUrl: effectiveModelConfig.base_url ?? null,
+    })
+  }, [defaultModelOption, effectiveModelConfig, enabledModelOptions])
   const hasLegacyModelConfig = Boolean(
-    effectiveModelConfig?.model_provider && effectiveModelConfig.model_name
+    !inheritsDefaultModel &&
+      effectiveModelConfig?.model_provider &&
+      effectiveModelConfig.model_name
   )
 
   const modelInfo: ModelInfo | null = useMemo(() => {
@@ -788,9 +833,13 @@ function AgentPresetChatPane({
 
     const provider =
       selectedModel?.modelProvider ?? effectiveModelConfig.model_provider
+    const name = selectedModel?.modelName ?? effectiveModelConfig.model_name
+    if (!provider || !name) {
+      return null
+    }
 
     return {
-      name: selectedModel?.modelName ?? effectiveModelConfig.model_name,
+      name,
       provider,
       baseUrl: selectedModel?.baseUrl ?? effectiveModelConfig.base_url ?? null,
       iconId: selectedModel?.iconId ?? getModelProviderIconId(provider),
@@ -895,8 +944,9 @@ function AgentPresetChatPane({
           <div className="flex max-w-xs flex-col items-center gap-2 text-center text-xs text-muted-foreground">
             <AlertCircle className="size-5 text-amber-500" />
             <p className="text-pretty">
-              This preset no longer points at an enabled model. Select a new
-              model in the preset configuration before starting chat.
+              {inheritsDefaultModel
+                ? "This preset uses the workspace default model, which isn't configured or enabled here. Set a default model in organization agent settings before starting chat."
+                : "This preset no longer points at an enabled model. Select a new model in the preset configuration before starting chat."}
             </p>
           </div>
         </div>
@@ -1465,6 +1515,7 @@ const AGENT_PRESET_FORM_FIELD_TO_BACKEND_FIELD: Record<
   slug: "slug",
   description: "description",
   instructions: "instructions",
+  inheritDefaultModel: "inherit_default_model",
   source_id: null,
   catalog_id: "catalog_id",
   model_provider: "model_provider",
@@ -1546,11 +1597,24 @@ function syncFormModelSelection(
   option: EnabledModelOption,
   shouldDirty: boolean
 ) {
+  form.setValue("inheritDefaultModel", false, { shouldDirty })
   form.setValue("source_id", option.sourceId ?? "", { shouldDirty })
   form.setValue("catalog_id", option.catalogId, { shouldDirty })
   form.setValue("model_provider", option.modelProvider, { shouldDirty })
   form.setValue("model_name", option.modelName, { shouldDirty })
   form.setValue("base_url", option.baseUrl ?? "", { shouldDirty })
+}
+
+function selectWorkspaceDefaultModel(
+  form: UseFormReturn<AgentPresetFormValues>,
+  shouldDirty: boolean
+) {
+  form.setValue("inheritDefaultModel", true, { shouldDirty })
+  form.setValue("source_id", "", { shouldDirty })
+  form.setValue("catalog_id", "", { shouldDirty })
+  form.setValue("model_provider", "", { shouldDirty })
+  form.setValue("model_name", "", { shouldDirty })
+  form.setValue("base_url", "", { shouldDirty })
 }
 
 function hasSelectedStdioMcpIntegration(
@@ -1584,6 +1648,7 @@ type AgentPresetFormProps = {
   mcpLoading: boolean
   toolsLoadError: boolean
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
   enabledModelsLoaded: boolean
   mcpIntegrations: MCPIntegrationRead[]
   layout?: "split" | "stacked"
@@ -1609,6 +1674,7 @@ function AgentPresetForm({
   mcpLoading,
   toolsLoadError,
   enabledModelOptions,
+  defaultModelOption,
   enabledModelsLoaded,
   mcpIntegrations,
   layout = "split",
@@ -1709,6 +1775,7 @@ function AgentPresetForm({
   }, [form, hasStdioMcp])
 
   const watchedName = form.watch("name")
+  const inheritDefaultModel = form.watch("inheritDefaultModel")
   const catalogId = form.watch("catalog_id")
   const sourceId = form.watch("source_id")
   const modelProvider = form.watch("model_provider")
@@ -1716,17 +1783,20 @@ function AgentPresetForm({
   const baseUrl = form.watch("base_url")
   const selectedModel = useMemo(
     () =>
-      findEnabledModelOption(enabledModelOptions, {
-        catalogId,
-        sourceId,
-        modelProvider,
-        modelName,
-        baseUrl,
-      }),
+      inheritDefaultModel
+        ? null
+        : findEnabledModelOption(enabledModelOptions, {
+            catalogId,
+            sourceId,
+            modelProvider,
+            modelName,
+            baseUrl,
+          }),
     [
       baseUrl,
       catalogId,
       enabledModelOptions,
+      inheritDefaultModel,
       sourceId,
       modelName,
       modelProvider,
@@ -1744,7 +1814,7 @@ function AgentPresetForm({
   }, [form, mode, watchedName])
 
   useEffect(() => {
-    if (!enabledModelsLoaded) {
+    if (!enabledModelsLoaded || inheritDefaultModel) {
       return
     }
     if (selectedModel) {
@@ -1771,7 +1841,7 @@ function AgentPresetForm({
       form.setValue("model_name", "", { shouldDirty: false })
       form.setValue("base_url", "", { shouldDirty: false })
     }
-  }, [enabledModelsLoaded, form, preset, selectedModel])
+  }, [enabledModelsLoaded, form, inheritDefaultModel, preset, selectedModel])
 
   // Wait for entitlements so a deep link to Channels survives the first render.
   useEffect(() => {
@@ -1833,8 +1903,9 @@ function AgentPresetForm({
     form.formState.isDirty ||
     (mode === "create" &&
       Boolean(form.watch("name")) &&
-      Boolean(form.watch("model_provider")) &&
-      Boolean(form.watch("model_name")))
+      (Boolean(form.watch("inheritDefaultModel")) ||
+        (Boolean(form.watch("model_provider")) &&
+          Boolean(form.watch("model_name")))))
 
   const getDraftPayload = useCallback((): AgentPresetCreate | null => {
     try {
@@ -2017,6 +2088,7 @@ function AgentPresetForm({
         preset={preset}
         workspaceId={workspaceId}
         enabledModelOptions={enabledModelOptions}
+        defaultModelOption={defaultModelOption}
         enabledModelsLoaded={enabledModelsLoaded}
         leading={modeSwitch}
         trailing={
@@ -2085,6 +2157,7 @@ function AgentPresetForm({
       mcpLoading={mcpLoading}
       toolsLoadError={toolsLoadError}
       enabledModelOptions={enabledModelOptions}
+      defaultModelOption={defaultModelOption}
       enabledModelsLoaded={enabledModelsLoaded}
       mcpIntegrations={mcpIntegrations}
       hasStdioMcp={hasStdioMcp}
@@ -2363,6 +2436,7 @@ function AgentPresetRail({
   mcpLoading,
   toolsLoadError,
   enabledModelOptions,
+  defaultModelOption,
   enabledModelsLoaded,
   mcpIntegrations,
   hasStdioMcp,
@@ -2388,6 +2462,7 @@ function AgentPresetRail({
   mcpLoading: boolean
   toolsLoadError: boolean
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
   enabledModelsLoaded: boolean
   mcpIntegrations: MCPIntegrationRead[]
   hasStdioMcp: boolean
@@ -2540,6 +2615,7 @@ function AgentPresetRail({
                       form={form}
                       isSaving={isSaving}
                       enabledModelOptions={enabledModelOptions}
+                      defaultModelOption={defaultModelOption}
                       enabledModelsLoaded={enabledModelsLoaded}
                       hasStdioMcp={hasStdioMcp}
                       onOpenOutput={() => onTabChange("output")}
@@ -2642,6 +2718,7 @@ function AgentPresetSettingsRows({
   form,
   isSaving,
   enabledModelOptions,
+  defaultModelOption,
   enabledModelsLoaded,
   hasStdioMcp,
   onOpenOutput,
@@ -2649,10 +2726,15 @@ function AgentPresetSettingsRows({
   form: UseFormReturn<AgentPresetFormValues>
   isSaving: boolean
   enabledModelOptions: EnabledModelOption[]
+  defaultModelOption: EnabledModelOption | null
   enabledModelsLoaded: boolean
   hasStdioMcp: boolean
   onOpenOutput: () => void
 }) {
+  const inheritDefaultModel = useWatch({
+    control: form.control,
+    name: "inheritDefaultModel",
+  })
   const catalogId = useWatch({ control: form.control, name: "catalog_id" })
   const sourceId = useWatch({ control: form.control, name: "source_id" })
   const modelProvider = useWatch({
@@ -2708,6 +2790,12 @@ function AgentPresetSettingsRows({
         <AgentModelCombobox
           options={enabledModelOptions}
           value={{ catalogId, sourceId, modelProvider, modelName, baseUrl }}
+          allowWorkspaceDefault
+          inheritDefaultModel={inheritDefaultModel}
+          defaultModelOption={defaultModelOption}
+          onSelectWorkspaceDefault={() =>
+            selectWorkspaceDefaultModel(form, true)
+          }
           onChange={(option) => {
             form.setValue("model_name", option.modelName, {
               shouldDirty: true,
@@ -2715,7 +2803,7 @@ function AgentPresetSettingsRows({
             syncFormModelSelection(form, option, true)
           }}
           loaded={enabledModelsLoaded}
-          disabled={isSaving || enabledModelOptions.length === 0}
+          disabled={isSaving}
           placeholder={
             enabledModelOptions.length ? "Select a model" : "No enabled models"
           }
@@ -3138,7 +3226,11 @@ export function AgentPresetSubagentsPanel({
             >
               {presetName}
             </span>
-            {preset?.model_name ? (
+            {preset?.inherit_default_model ? (
+              <span className="shrink-0 text-xs text-muted-foreground">
+                Workspace default
+              </span>
+            ) : preset?.model_name ? (
               <span className="shrink-0 text-xs text-muted-foreground">
                 {preset.model_name}
               </span>
@@ -3295,7 +3387,11 @@ export function AgentPresetSubagentDetail({
           {presetSlug}
         </span>
         <span className="flex-1" />
-        {preset?.model_name ? (
+        {preset?.inherit_default_model ? (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+            Workspace default
+          </span>
+        ) : preset?.model_name && preset?.model_provider ? (
           <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
             <ProviderIcon
               providerId={getModelProviderIconId(preset.model_provider)}
@@ -4094,10 +4190,11 @@ function presetToFormValues(preset: AgentPresetRead): AgentPresetFormValues {
     slug: preset.slug,
     description: preset.description ?? "",
     instructions: preset.instructions ?? "",
+    inheritDefaultModel: Boolean(preset.inherit_default_model),
     source_id: "",
     catalog_id: preset.catalog_id ?? "",
-    model_provider: preset.model_provider,
-    model_name: preset.model_name,
+    model_provider: preset.model_provider ?? "",
+    model_name: preset.model_name ?? "",
     base_url: preset.base_url ?? "",
     outputTypeKind: outputType
       ? typeof outputType === "string"
@@ -4167,10 +4264,19 @@ export function formValuesToPayload(
       values.instructions && values.instructions.trim().length > 0
         ? values.instructions
         : null,
-    model_name: values.model_name.trim(),
-    model_provider: values.model_provider.trim(),
-    catalog_id: values.catalog_id ? values.catalog_id : null,
-    base_url: normalizeOptional(values.base_url),
+    inherit_default_model: values.inheritDefaultModel,
+    model_name: values.inheritDefaultModel ? null : values.model_name.trim(),
+    model_provider: values.inheritDefaultModel
+      ? null
+      : values.model_provider.trim(),
+    catalog_id: values.inheritDefaultModel
+      ? null
+      : values.catalog_id
+        ? values.catalog_id
+        : null,
+    base_url: values.inheritDefaultModel
+      ? null
+      : normalizeOptional(values.base_url),
     output_type: outputType ?? null,
     actions: values.actions.length > 0 ? values.actions : null,
     namespaces: values.namespaces.length > 0 ? values.namespaces : null,

@@ -74,7 +74,10 @@ export function SessionDetail({
     modelInfo,
   } = useChatReadiness(
     workspaceId,
-    presetModel
+    presetModel &&
+      !presetModel.inherit_default_model &&
+      presetModel.model_name &&
+      presetModel.model_provider
       ? {
           modelOverride: {
             name: presetModel.model_name,

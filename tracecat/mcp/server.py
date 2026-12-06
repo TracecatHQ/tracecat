@@ -11965,8 +11965,8 @@ async def install_builtin_bundle(workspace_id: uuid.UUID) -> BuiltinBundleRead:
     """Install the builtin SOC bundle's skills, agents and tables.
 
     Creates only resources whose reserved name doesn't exist yet, so running it
-    again changes nothing. It never overwrites or deletes anything. Needs an
-    organization default model.
+    again changes nothing. It never overwrites or deletes anything. Builtin
+    agents inherit the workspace/organization default model at run time.
     """
     try:
         _, role = await _resolve_workspace_role(workspace_id)
@@ -12458,6 +12458,16 @@ async def create_agent_preset(
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
     instructions: str | None = None,
+    inherit_default_model: Annotated[
+        bool | None,
+        Field(
+            description=(
+                "When true, the preset has no model of its own and resolves the "
+                "workspace/organization default model at run time. Cannot be "
+                "combined with model_name, model_provider, or base_url."
+            )
+        ),
+    ] = None,
     model_name: str | None = None,
     model_provider: str | None = None,
     base_url: str | None = None,
@@ -12505,21 +12515,37 @@ async def create_agent_preset(
 
     try:
         _, role = await _resolve_workspace_role(workspace_id)
-        (
-            resolved_model_name,
-            resolved_model_provider,
-            resolved_catalog_id,
-        ) = await _resolve_agent_preset_model(
-            role,
-            model_name=model_name,
-            model_provider=model_provider,
-        )
-        create_data: dict[str, Any] = {
-            "name": name,
-            "model_name": resolved_model_name,
-            "model_provider": resolved_model_provider,
-            "catalog_id": resolved_catalog_id,
-        }
+        if inherit_default_model is True:
+            if (
+                model_name is not None
+                or model_provider is not None
+                or base_url is not None
+            ):
+                raise ToolError(
+                    "Cannot pass model_name, model_provider, or base_url when "
+                    "inherit_default_model is true"
+                )
+            create_data: dict[str, Any] = {
+                "name": name,
+                "inherit_default_model": True,
+            }
+        else:
+            (
+                resolved_model_name,
+                resolved_model_provider,
+                resolved_catalog_id,
+            ) = await _resolve_agent_preset_model(
+                role,
+                model_name=model_name,
+                model_provider=model_provider,
+            )
+            create_data = {
+                "name": name,
+                "inherit_default_model": False,
+                "model_name": resolved_model_name,
+                "model_provider": resolved_model_provider,
+                "catalog_id": resolved_catalog_id,
+            }
         optional_fields = {
             "slug": slug,
             "description": description,
@@ -12580,6 +12606,17 @@ async def update_agent_preset(
         bool | None, Field(description=_PRESET_USE_IN_CHAT_DESCRIPTION)
     ] = None,
     instructions: str | None = None,
+    inherit_default_model: Annotated[
+        bool | None,
+        Field(
+            description=(
+                "Set true to clear the preset's explicit model and resolve the "
+                "workspace/organization default at run time, or false with "
+                "model_name and model_provider to pin a specific model. Omit to "
+                "leave unchanged."
+            )
+        ),
+    ] = None,
     model_name: str | None = None,
     model_provider: str | None = None,
     base_url: str | None = None,
@@ -12676,7 +12713,18 @@ async def update_agent_preset(
             raise ToolError("Pass either output_type or clear_output_type, not both")
         if clear_output_type:
             update_data["output_type"] = None
-        if model_name is not None or model_provider is not None:
+        if inherit_default_model is True:
+            if (
+                model_name is not None
+                or model_provider is not None
+                or base_url is not None
+            ):
+                raise ToolError(
+                    "Cannot pass model_name, model_provider, or base_url when "
+                    "inherit_default_model is true"
+                )
+            update_data["inherit_default_model"] = True
+        elif model_name is not None or model_provider is not None:
             (
                 resolved_model_name,
                 resolved_model_provider,
@@ -12686,9 +12734,12 @@ async def update_agent_preset(
                 model_name=model_name,
                 model_provider=model_provider,
             )
+            update_data["inherit_default_model"] = False
             update_data["model_name"] = resolved_model_name
             update_data["model_provider"] = resolved_model_provider
             update_data["catalog_id"] = resolved_catalog_id
+        elif inherit_default_model is False:
+            update_data["inherit_default_model"] = False
         params = AgentPresetUpdate.model_validate(update_data)
         async with AgentPresetService.with_session(role=role) as svc:
             preset = await svc.get_preset_by_slug(preset_slug)

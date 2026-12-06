@@ -13197,3 +13197,177 @@ async def test_get_builtin_bundle_status_returns_agents(
         "tc-identity-agent",
     }
     assert not any(agent["ready"] for agent in payload["agents"])
+
+
+@pytest.mark.anyio
+async def test_create_agent_preset_with_inherit_default_model_skips_default_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = SimpleNamespace(workspace_id=workspace_id)
+    created: dict[str, Any] = {}
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, SimpleNamespace]:
+        return workspace_id, role
+
+    async def _fail_if_called(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("_resolve_agent_preset_model should not be called")
+
+    class _PresetService(_PresetReadBuilder):
+        async def create_preset(self, params: Any) -> SimpleNamespace:
+            created["params"] = params
+            now = datetime.now(UTC)
+            return SimpleNamespace(
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                name=params.name,
+                slug=params.slug or "inherited-agent",
+                description=params.description,
+                instructions=params.instructions,
+                inherit_default_model=params.inherit_default_model,
+                model_name=params.model_name,
+                model_provider=params.model_provider,
+                catalog_id=params.catalog_id,
+                base_url=params.base_url,
+                output_type=params.output_type,
+                actions=params.actions,
+                namespaces=params.namespaces,
+                tool_approvals=params.tool_approvals,
+                mcp_integrations=params.mcp_integrations,
+                retries=params.retries,
+                enable_thinking=params.enable_thinking,
+                enable_internet_access=params.enable_internet_access,
+                current_version_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(mcp_server, "_resolve_agent_preset_model", _fail_if_called)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    payload = _payload(
+        await _tool(mcp_server.create_agent_preset)(
+            workspace_id=str(workspace_id),
+            name="Inherited agent",
+            inherit_default_model=True,
+        )
+    )
+
+    assert created["params"].inherit_default_model is True
+    assert created["params"].model_name is None
+    assert created["params"].model_provider is None
+    assert payload["inherit_default_model"] is True
+    assert payload["model_name"] is None
+    assert payload["model_provider"] is None
+
+    with pytest.raises(ToolError, match="inherit_default_model"):
+        await _tool(mcp_server.create_agent_preset)(
+            workspace_id=str(workspace_id),
+            name="Conflict agent",
+            inherit_default_model=True,
+            model_name="gpt-5-mini",
+            model_provider="openai",
+        )
+
+
+@pytest.mark.anyio
+async def test_update_and_get_agent_preset_expose_inherit_default_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace_id = uuid.uuid4()
+    role = Role(
+        type="service",
+        service_id="tracecat-mcp",
+        workspace_id=workspace_id,
+        organization_id=uuid.uuid4(),
+        scopes=frozenset({"agent:read", "agent:update"}),
+    )
+    captured: dict[str, Any] = {}
+    now = datetime.now(UTC)
+    preset = SimpleNamespace(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        name="Security triage",
+        slug="security-triage",
+        description=None,
+        instructions="Original prompt",
+        inherit_default_model=False,
+        model_name="gpt-4o-mini",
+        model_provider="openai",
+        catalog_id=None,
+        base_url=None,
+        output_type=None,
+        actions=None,
+        namespaces=None,
+        tool_approvals=None,
+        mcp_integrations=None,
+        agents={},
+        retries=3,
+        enable_thinking=True,
+        enable_internet_access=False,
+        current_version_id=None,
+        created_at=now,
+        updated_at=now,
+    )
+
+    async def _resolve(_workspace_id: str) -> tuple[uuid.UUID, Role]:
+        return workspace_id, role
+
+    class _PresetService(_PresetReadBuilder):
+        async def get_preset_by_slug(self, preset_slug: str) -> SimpleNamespace:
+            assert preset_slug == "security-triage"
+            return preset
+
+        async def update_preset(
+            self, current_preset: Any, params: Any
+        ) -> SimpleNamespace:
+            captured["params"] = params
+            preset.inherit_default_model = True
+            preset.model_name = None
+            preset.model_provider = None
+            return preset
+
+        async def list_channel_tools(self, preset_id: uuid.UUID) -> Any:
+            return SimpleNamespace(groups=[], failed_plugins=[])
+
+    monkeypatch.setattr(mcp_server, "_resolve_workspace_role", _resolve)
+    monkeypatch.setattr(
+        mcp_server.AgentPresetService,
+        "with_session",
+        lambda role: _AsyncContext(_PresetService()),
+    )
+
+    with pytest.raises(ToolError, match="inherit_default_model"):
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            inherit_default_model=True,
+            model_name="gpt-4o-mini",
+            model_provider="openai",
+        )
+
+    updated = _payload(
+        await _tool(mcp_server.update_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+            inherit_default_model=True,
+        )
+    )
+    assert captured["params"].inherit_default_model is True
+    assert updated["inherit_default_model"] is True
+    assert updated["model_name"] is None
+
+    fetched = _payload(
+        await _tool(mcp_server.get_agent_preset)(
+            workspace_id=str(workspace_id),
+            preset_slug="security-triage",
+        )
+    )
+    assert fetched["inherit_default_model"] is True
+    assert fetched["model_name"] is None
+    assert fetched["model_provider"] is None

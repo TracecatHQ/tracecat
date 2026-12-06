@@ -665,6 +665,7 @@ class AgentFolderService(BaseWorkspaceService):
                 slug=preset.slug,
                 description=preset.description,
                 use_in_chat=preset.use_in_chat,
+                inherit_default_model=preset.inherit_default_model,
                 model_provider=preset.model_provider,
                 model_name=preset.model_name,
                 folder_id=preset.folder_id,

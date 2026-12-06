@@ -51,8 +51,9 @@ class AgentPresetDirectoryItem(BaseModel):
     slug: str
     description: str | None
     use_in_chat: bool = Field(default=False)
-    model_provider: str
-    model_name: str
+    inherit_default_model: bool = Field(default=False)
+    model_provider: str | None = None
+    model_name: str | None = None
     folder_id: uuid.UUID | None
     tags: list[TagRead]
     tool_summary: AgentPresetToolSummary = Field(default_factory=AgentPresetToolSummary)

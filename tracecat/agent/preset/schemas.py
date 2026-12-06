@@ -156,8 +156,9 @@ class AgentPresetExecutionConfig(Schema):
     """Execution fields that define a preset version."""
 
     instructions: str | None = Field(default=None)
-    model_name: PresetModelField
-    model_provider: PresetModelField
+    inherit_default_model: bool = Field(default=False)
+    model_name: PresetModelField | None = Field(default=None)
+    model_provider: PresetModelField | None = Field(default=None)
     catalog_id: uuid.UUID | None = Field(default=None)
     base_url: str | None = Field(default=None, max_length=500)
     output_type: OutputType | None = Field(default=None)
@@ -177,8 +178,9 @@ class AgentPresetExecutionConfigWrite(Schema):
     """Write-time execution validation for mutable preset fields."""
 
     instructions: str | None = Field(default=None)
-    model_name: PresetModelWriteField
-    model_provider: PresetModelWriteField
+    inherit_default_model: bool = Field(default=False)
+    model_name: PresetModelWriteField | None = Field(default=None)
+    model_provider: PresetModelWriteField | None = Field(default=None)
     catalog_id: uuid.UUID | None = Field(default=None)
     base_url: str | None = Field(default=None, max_length=500)
     output_type: OutputType | None = Field(default=None)
@@ -192,6 +194,30 @@ class AgentPresetExecutionConfigWrite(Schema):
     retries: int = Field(default=3, ge=0)
     enable_thinking: bool = Field(default=True)
     enable_internet_access: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def validate_model_inheritance(self) -> AgentPresetExecutionConfigWrite:
+        if self.inherit_default_model:
+            if any(
+                value is not None
+                for value in (
+                    self.model_name,
+                    self.model_provider,
+                    self.catalog_id,
+                    self.base_url,
+                )
+            ):
+                raise ValueError(
+                    "model_name, model_provider, catalog_id, and base_url cannot "
+                    "be set when inherit_default_model is true"
+                )
+            return self
+        if self.model_name is None or self.model_provider is None:
+            raise ValueError(
+                "model_name and model_provider are required when "
+                "inherit_default_model is false"
+            )
+        return self
 
 
 class AgentPresetBase(AgentPresetExecutionConfigWrite):
@@ -226,6 +252,7 @@ class AgentPresetUpdate(BaseModel):
     slug: PresetSlug | None = None
     description: str | None = Field(default=None, max_length=1000)
     instructions: str | None = Field(default=None)
+    inherit_default_model: bool | None = Field(default=None)
     model_name: PresetModelWriteField | None = None
     model_provider: PresetModelWriteField | None = None
     catalog_id: uuid.UUID | None = None
@@ -251,6 +278,7 @@ class AgentPresetUpdate(BaseModel):
     def reject_null_required_fields(self) -> AgentPresetUpdate:
         non_nullable = {
             "use_in_chat": self.use_in_chat,
+            "inherit_default_model": self.inherit_default_model,
             "retries": self.retries,
             "enable_thinking": self.enable_thinking,
             "enable_internet_access": self.enable_internet_access,
@@ -260,6 +288,19 @@ class AgentPresetUpdate(BaseModel):
                 raise ValueError(
                     f"{field_name} cannot be null; omit the field to leave it unchanged"
                 )
+        if self.inherit_default_model is True and any(
+            value is not None
+            for value in (
+                self.model_name,
+                self.model_provider,
+                self.catalog_id,
+                self.base_url,
+            )
+        ):
+            raise ValueError(
+                "model_name, model_provider, catalog_id, and base_url cannot "
+                "be set when inherit_default_model is true"
+            )
         return self
 
 
@@ -306,8 +347,9 @@ class AgentPresetReadMinimal(Schema):
     slug: str
     description: str | None
     use_in_chat: bool = Field(default=False)
-    model_provider: str
-    model_name: str
+    inherit_default_model: bool = Field(default=False)
+    model_provider: str | None = None
+    model_name: str | None = None
     folder_id: uuid.UUID | None = None
     tags: list[TagRead] = Field(default_factory=list)
     current_version_id: uuid.UUID | None = None

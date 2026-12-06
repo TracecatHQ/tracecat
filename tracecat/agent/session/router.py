@@ -95,6 +95,7 @@ from tracecat.db.models import AgentSession
 from tracecat.exceptions import (
     AgentProviderCredentialsNotFoundError,
     EntitlementRequired,
+    PresetDefaultModelUnavailableError,
     ScopeDeniedError,
     TracecatConflictError,
     TracecatNotFoundError,
@@ -1025,6 +1026,14 @@ async def send_message(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(e),
+        ) from e
+    except PresetDefaultModelUnavailableError as e:
+        detail = e.detail if e.detail is not None else str(e)
+        if isinstance(detail, dict) and "message" not in detail:
+            detail = {**detail, "message": str(e)}
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=detail,
         ) from e
     except TracecatNotFoundError as e:
         raise HTTPException(

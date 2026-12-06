@@ -970,7 +970,6 @@ function DoneStep({
   const idle = connected.filter(
     (c) => !bundle.skills.some((s) => s.connection === c.id)
   )
-  const canInstall = bundle.model.reason !== "no_default"
 
   return (
     <>
@@ -987,9 +986,7 @@ function DoneStep({
       {!bundle.install.installed && (
         <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
           <p className="flex-1 text-xs">
-            {canInstall
-              ? "Add the built-in skills, agents and tables to this workspace."
-              : "Choose a default model, then add the built-in skills, agents and tables."}
+            Add the built-in skills, agents and tables to this workspace.
             {installError && (
               <span className="block text-destructive">
                 {installError.message}
@@ -999,7 +996,7 @@ function DoneStep({
           <Button
             size="sm"
             className={BTN}
-            disabled={!canInstall || installPending}
+            disabled={installPending}
             onClick={() => installBundle()}
           >
             {installPending ? "Adding..." : "Add built-in resources"}

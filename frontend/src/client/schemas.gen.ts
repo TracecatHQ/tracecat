@@ -3173,16 +3173,35 @@ export const $AgentPresetCreate = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
-      minLength: 1,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
-      minLength: 1,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+          minLength: 1,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -3392,7 +3411,7 @@ export const $AgentPresetCreate = {
     },
   },
   type: "object",
-  required: ["model_name", "model_provider", "name"],
+  required: ["name"],
   title: "AgentPresetCreate",
   description: "Payload for creating a new agent preset.",
 } as const
@@ -3433,12 +3452,31 @@ export const $AgentPresetDirectoryItem = {
       title: "Use In Chat",
       default: false,
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_provider: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     model_name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     folder_id: {
@@ -3481,8 +3519,6 @@ export const $AgentPresetDirectoryItem = {
     "name",
     "slug",
     "description",
-    "model_provider",
-    "model_name",
     "folder_id",
     "tags",
     "created_at",
@@ -3524,14 +3560,33 @@ export const $AgentPresetRead = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -3767,16 +3822,7 @@ export const $AgentPresetRead = {
     },
   },
   type: "object",
-  required: [
-    "model_name",
-    "model_provider",
-    "id",
-    "workspace_id",
-    "name",
-    "slug",
-    "created_at",
-    "updated_at",
-  ],
+  required: ["id", "workspace_id", "name", "slug", "created_at", "updated_at"],
   title: "AgentPresetRead",
   description: "API model for reading agent presets.",
 } as const
@@ -3817,12 +3863,31 @@ export const $AgentPresetReadMinimal = {
       title: "Use In Chat",
       default: false,
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_provider: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     model_name: {
-      type: "string",
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     folder_id: {
@@ -3896,8 +3961,6 @@ export const $AgentPresetReadMinimal = {
     "name",
     "slug",
     "description",
-    "model_provider",
-    "model_name",
     "created_at",
     "updated_at",
   ],
@@ -4419,6 +4482,17 @@ export const $AgentPresetUpdate = {
         },
       ],
       title: "Instructions",
+    },
+    inherit_default_model: {
+      anyOf: [
+        {
+          type: "boolean",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Inherit Default Model",
     },
     model_name: {
       anyOf: [
@@ -4963,14 +5037,33 @@ export const $AgentPresetVersionRead = {
       ],
       title: "Instructions",
     },
+    inherit_default_model: {
+      type: "boolean",
+      title: "Inherit Default Model",
+      default: false,
+    },
     model_name: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Name",
     },
     model_provider: {
-      type: "string",
-      maxLength: 120,
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 120,
+        },
+        {
+          type: "null",
+        },
+      ],
       title: "Model Provider",
     },
     catalog_id: {
@@ -5184,8 +5277,6 @@ export const $AgentPresetVersionRead = {
   },
   type: "object",
   required: [
-    "model_name",
-    "model_provider",
     "id",
     "preset_id",
     "workspace_id",
