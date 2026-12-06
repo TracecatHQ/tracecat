@@ -110,6 +110,10 @@ check-content-pack-deps:
 update-content-pack-deps:
 	uv run python scripts/extract_content_pack_dependencies.py --write
 
+# Validate the built-in content pack against release rules and baseline
+check-content-pack-release *args:
+	uv run python scripts/check_content_pack_release.py {{args}}
+
 # Report how merged PRs line up with the commit conventions
 # Subcommands: labels, prefixes, backfill, sections, labels-for
 audit-conventions *args:

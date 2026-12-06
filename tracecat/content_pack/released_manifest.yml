@@ -1,0 +1,266 @@
+# Committed baseline of the last released built-in content pack manifest (0.1.0).
+#
+# Release CI compares tracecat/content_pack/manifest.yml against this file to
+# enforce:
+#   - SemVer version bumps when released manifest content changes
+#   - append-only released identities (categories, connections, skills, agents,
+#     workflows, tables)
+#   - additive-only columns on released tables
+#
+# Update this file only when cutting a new content-pack release.
+version: "0.1.0"
+
+categories:
+  - id: siem
+    name: SIEM
+  - id: edr
+    name: EDR
+  - id: identity
+    name: Identity
+  - id: ticketing
+    name: Ticketing
+
+connections:
+  - id: crowdstrike
+    name: CrowdStrike Falcon
+    category: edr
+    namespace: tools.crowdstrike
+    auth:
+      - id: api_client
+        name: API client
+        kind: secret
+        secret: crowdstrike
+        keys: [CROWDSTRIKE_CLIENT_ID, CROWDSTRIKE_CLIENT_SECRET]
+    settings:
+      variable: crowdstrike
+      keys:
+        - key: base_url
+          name: API base URL
+          required: false
+          placeholder: https://api.crowdstrike.com
+
+  - id: sentinel_one
+    name: SentinelOne
+    category: edr
+    namespace: tools.sentinel_one
+    auth:
+      - id: api_token
+        name: API token
+        kind: secret
+        secret: sentinel_one
+        keys: [SENTINEL_ONE_API_TOKEN]
+    settings:
+      variable: sentinel_one
+      keys:
+        - key: base_url
+          name: Management console URL
+          required: true
+          placeholder: https://usea1.sentinelone.net
+
+  - id: splunk
+    name: Splunk
+    category: siem
+    namespace: tools.splunk
+    auth:
+      - id: api_key
+        name: API key
+        kind: secret
+        secret: splunk
+        keys: [SPLUNK_API_KEY]
+    settings:
+      variable: splunk
+      keys:
+        - key: base_url
+          name: REST API URL
+          required: true
+          placeholder: https://splunk.example.com:8089
+
+  - id: elastic_security
+    name: Elastic Security
+    category: siem
+    namespace: tools.elastic_security
+    auth:
+      - id: api_key
+        name: API key
+        kind: secret
+        secret: elastic_security
+        keys: [ELASTIC_API_KEY]
+    settings:
+      variable: elastic_security
+      keys:
+        - key: base_url
+          name: Kibana URL
+          required: true
+          placeholder: https://kibana.example.com
+
+  - id: datadog
+    name: Datadog
+    category: siem
+    namespace: tools.datadog
+    auth:
+      - id: api_and_app_key
+        name: API and application keys
+        kind: secret
+        secret: datadog
+        keys: [DATADOG_API_KEY, DATADOG_APP_KEY]
+    settings:
+      variable: datadog
+      keys:
+        - key: base_url
+          name: API URL
+          required: true
+          placeholder: https://api.datadoghq.com
+
+  - id: okta
+    name: Okta
+    category: identity
+    namespace: tools.okta
+    auth:
+      - id: api_token
+        name: API token
+        kind: secret
+        secret: okta
+        keys: [OKTA_API_TOKEN]
+    settings:
+      variable: okta
+      keys:
+        - key: base_url
+          name: Okta domain URL
+          required: true
+          placeholder: https://example.okta.com
+
+  - id: jira
+    name: Jira
+    category: ticketing
+    namespace: tools.jira
+    auth:
+      - id: api_token
+        name: API token
+        kind: secret
+        secret: jira
+        keys: [JIRA_USEREMAIL, JIRA_API_TOKEN]
+      - id: oauth
+        name: Atlassian OAuth
+        kind: oauth
+        provider_id: atlassian
+    settings:
+      variable: jira
+      keys:
+        - key: base_url
+          name: "Jira URL (API token: https://your-site.atlassian.net; OAuth: https://api.atlassian.com/ex/jira/{cloudId})"
+          required: true
+          placeholder: https://your-site.atlassian.net
+
+skills:
+  - slug: tc-siem-splunk
+    category: siem
+    connection: splunk
+  - slug: tc-siem-elastic-security
+    category: siem
+    connection: elastic_security
+  - slug: tc-siem-datadog
+    category: siem
+    connection: datadog
+  - slug: tc-edr-crowdstrike
+    category: edr
+    connection: crowdstrike
+  - slug: tc-edr-sentinel-one
+    category: edr
+    connection: sentinel_one
+  - slug: tc-identity-okta
+    category: identity
+    connection: okta
+  - slug: tc-ticketing-jira
+    category: ticketing
+    connection: jira
+
+agents:
+  - slug: tc-detection-agent
+    name: Detection agent
+    description: Triages SIEM detections and alerts, enriches them with endpoint context, and opens tickets for real incidents.
+    starter_prompt: Check my connected SIEM for high-severity alerts or security events from the last 24 hours (discover available indexes if needed) and summarize which finding to triage first.
+    instructions: |
+      You are a SOC detection analyst. Investigate the alert or detection you are given.
+      Use your SIEM skills to pull the alert, related events and the surrounding timeline.
+      If an EDR skill is available, enrich affected hosts with endpoint context.
+      Decide whether the activity is a true positive, a benign true positive or a false positive,
+      and say what evidence supports the verdict. If a ticketing skill is available and the
+      activity needs follow-up, open a ticket with the verdict, evidence and next steps.
+      Never pass base_url in tool calls; workspace connections supply the URL automatically.
+    slots:
+      - category: siem
+        required: true
+      - category: edr
+        required: false
+      - category: ticketing
+        required: false
+
+  - slug: tc-endpoint-triage-agent
+    name: Endpoint triage agent
+    description: Investigates endpoint alerts and hosts, and recommends or documents containment.
+    starter_prompt: List endpoint alerts from the last 24 hours in my connected EDR, check affected hosts' details and online state, and highlight which host to investigate first.
+    instructions: |
+      You are a SOC endpoint analyst. Investigate the endpoint alert or host you are given.
+      Use your EDR skills to read the alert, host details and online state.
+      Never contain a host yourself; recommend containment with your reasons instead.
+      If a ticketing skill is available, document findings and recommendations in a ticket.
+      Never pass base_url in tool calls; workspace connections supply the URL automatically.
+    slots:
+      - category: edr
+        required: true
+      - category: ticketing
+        required: false
+
+  - slug: tc-identity-agent
+    name: Identity agent
+    description: Investigates suspicious identity activity such as unusual sign-ins and account changes.
+    starter_prompt: List recently updated or suspended users in Okta, check their status and group memberships, and flag any accounts worth investigating.
+    instructions: |
+      You are a SOC identity analyst. Investigate the user or identity event you are given.
+      Use your identity skills to read the user's profile, groups and recent changes.
+      Do not change accounts yourself; recommend actions such as clearing sessions instead.
+      If a ticketing skill is available, document findings and recommendations in a ticket.
+      Never pass base_url in tool calls; workspace connections supply the URL automatically.
+    slots:
+      - category: identity
+        required: true
+      - category: ticketing
+        required: false
+
+workflows:
+  - alias: tc_inventory_crowdstrike
+    title: CrowdStrike device inventory
+    description: Syncs endpoints from CrowdStrike Falcon into the tc_devices table.
+    requires:
+      - crowdstrike
+    writes_tables:
+      - tc_devices
+  - alias: tc_inventory_sentinelone
+    title: SentinelOne device inventory
+    description: Syncs endpoints from SentinelOne into the tc_devices table.
+    requires:
+      - sentinel_one
+    writes_tables:
+      - tc_devices
+
+tables:
+  - name: tc_devices
+    description: Normalized device inventory, inspired by OCSF Device. Filled by inventory workflows.
+    columns:
+      - {name: hostname, type: TEXT}
+      - {name: ip, type: TEXT}
+      - {name: os, type: TEXT}
+      - {name: owner, type: TEXT}
+      - {name: source, type: TEXT}
+      - {name: source_id, type: TEXT, unique: true}
+      - {name: last_seen_at, type: TIMESTAMPTZ}
+  - name: tc_users
+    description: Normalized user inventory, inspired by OCSF User. Filled by inventory workflows.
+    columns:
+      - {name: email, type: TEXT}
+      - {name: display_name, type: TEXT}
+      - {name: status, type: TEXT}
+      - {name: groups, type: JSONB}
+      - {name: source, type: TEXT}
+      - {name: source_id, type: TEXT, unique: true}
+      - {name: last_seen_at, type: TIMESTAMPTZ}

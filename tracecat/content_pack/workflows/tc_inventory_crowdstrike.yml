@@ -9,8 +9,6 @@ definition:
   description: Syncs endpoints from CrowdStrike Falcon into the tc_devices table.
   entrypoint:
     ref: list_hosts
-  config:
-    environment: default
   actions:
     - ref: list_hosts
       action: tools.crowdstrike.list_hosts

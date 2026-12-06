@@ -9,8 +9,6 @@ definition:
   description: Syncs endpoints from SentinelOne into the tc_devices table.
   entrypoint:
     ref: list_inventory
-  config:
-    environment: default
   actions:
     - ref: list_inventory
       action: tools.sentinel_one.list_inventory
