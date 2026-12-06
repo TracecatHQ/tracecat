@@ -313,6 +313,7 @@ class WorkflowExecutionsService:
         # Loaded on first dispatch; batched dispatches (NDJSON webhooks) reuse it.
         self._workspace_settings: WorkspaceSettings | None = None
         self._workspace_settings_loaded = False
+        self._content_pack_workflows: dict[uuid.UUID, str] | None = None
 
     @staticmethod
     def format_failure_cause(cause: BaseException | None) -> str:
@@ -353,6 +354,8 @@ class WorkflowExecutionsService:
         service = WorkflowExecutionsService(client=client, role=role, session=session)
         if session is not None:
             await service._get_workspace_settings()
+        if not config.TRACECAT__EE_MULTI_TENANT:
+            await service._get_content_pack_workflows()
         return service
 
     def _handle_background_task_exception(self, task: asyncio.Task[Any]) -> None:
@@ -370,6 +373,40 @@ class WorkflowExecutionsService:
         self, wf_exec_id: WorkflowExecutionID
     ) -> WorkflowHandle[DSLWorkflow, StoredObject]:
         return self._client.get_workflow_handle_for(DSLWorkflow.run, wf_exec_id)
+
+    async def _get_content_pack_workflows(self) -> dict[uuid.UUID, str]:
+        """Load the workspace's managed content-pack workflow aliases once."""
+        if self._content_pack_workflows is not None:
+            return self._content_pack_workflows
+        if (
+            config.TRACECAT__EE_MULTI_TENANT
+            or self.role is None
+            or (ws_id := self.role.workspace_id) is None
+        ):
+            self._content_pack_workflows = {}
+            return self._content_pack_workflows
+        from tracecat.content_pack.workflow_gate import (
+            list_content_pack_workflow_aliases,
+        )
+        from tracecat.db.engine import get_async_session_tenant_context_manager
+
+        if self.session is not None:
+            self._content_pack_workflows = await list_content_pack_workflow_aliases(
+                self.session, ws_id
+            )
+        else:
+            async with get_async_session_tenant_context_manager(
+                workspace_id=ws_id
+            ) as session:
+                self._content_pack_workflows = await list_content_pack_workflow_aliases(
+                    session, ws_id
+                )
+        return self._content_pack_workflows
+
+    def _content_pack_alias_for(self, wf_id: uuid.UUID) -> str | None:
+        if self._content_pack_workflows is None:
+            return None
+        return self._content_pack_workflows.get(wf_id)
 
     async def _get_workspace_settings(self) -> WorkspaceSettings | None:
         """Load the role's workspace settings once per service instance."""
@@ -2050,6 +2087,7 @@ class WorkflowExecutionsService:
                     execution_type=execution_type,
                     time_anchor=time_anchor,
                     registry_lock=registry_lock,
+                    content_pack_alias=self._content_pack_alias_for(wf_id),
                 ),
                 id=wf_exec_id,
                 task_queue=config.TEMPORAL__CLUSTER_QUEUE,
@@ -2284,6 +2322,7 @@ class WorkflowExecutionsService:
                         registry_lock=registry_lock,
                         fixed_action_results=fixed_action_results or {},
                         trigger_chain=list(trigger_chain),
+                        content_pack_alias=self._content_pack_alias_for(wf_id),
                     ),
                     id=wf_exec_id,
                     task_queue=config.TEMPORAL__CLUSTER_QUEUE,

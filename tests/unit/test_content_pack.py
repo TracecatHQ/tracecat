@@ -695,7 +695,11 @@ async def test_install_route_maps_tracecat_errors_to_4xx(
 
     monkeypatch.setattr(pack_router.ContentPackService, "install", _failing_install)
     scoped_role = workspace_role.model_copy(
-        update={"scopes": frozenset({"agent:create", "agent:update", "table:create"})}
+        update={
+            "scopes": frozenset(
+                {"agent:create", "agent:update", "table:create", "workflow:create"}
+            )
+        }
     )
 
     with pytest.raises(HTTPException) as http_exc:
@@ -818,7 +822,13 @@ async def test_auto_install_runs_once_on_first_get_for_oss_workspace(
     scoped_role = workspace_role.model_copy(
         update={
             "scopes": frozenset(
-                {"agent:read", "agent:create", "agent:update", "table:create"}
+                {
+                    "agent:read",
+                    "agent:create",
+                    "agent:update",
+                    "table:create",
+                    "workflow:create",
+                }
             )
         }
     )
@@ -902,7 +912,13 @@ async def test_auto_install_skips_preexisting_ineligible_workspace(
     scoped_role = workspace_role.model_copy(
         update={
             "scopes": frozenset(
-                {"agent:read", "agent:create", "agent:update", "table:create"}
+                {
+                    "agent:read",
+                    "agent:create",
+                    "agent:update",
+                    "table:create",
+                    "workflow:create",
+                }
             )
         }
     )
@@ -1106,7 +1122,13 @@ async def test_multi_tenant_disables_auto_install_reconcile_and_install_route_bu
     scoped_role = workspace_role.model_copy(
         update={
             "scopes": frozenset(
-                {"agent:read", "agent:create", "agent:update", "table:create"}
+                {
+                    "agent:read",
+                    "agent:create",
+                    "agent:update",
+                    "table:create",
+                    "workflow:create",
+                }
             )
         }
     )
@@ -1338,7 +1360,13 @@ async def test_ensure_auto_installed_skips_when_install_lock_is_busy(
     scoped_role = workspace_role.model_copy(
         update={
             "scopes": frozenset(
-                {"agent:read", "agent:create", "agent:update", "table:create"}
+                {
+                    "agent:read",
+                    "agent:create",
+                    "agent:update",
+                    "table:create",
+                    "workflow:create",
+                }
             )
         }
     )
@@ -1433,3 +1461,431 @@ async def test_reserved_tc_prefix_rejected_on_customer_writes_and_allowed_under_
         fallback_name="TC Cloud Agent",
     )
     assert cloud_slug == "tc-cloud-agent"
+
+
+# === Item 2: Built-in workflows & dependency extractor CI checks ===
+
+
+def test_shipped_workflows_are_valid_and_lambdas_normalize_rows() -> None:
+    from tracecat_registry._internal.safe_lambda import build_safe_lambda
+
+    from tracecat.content_pack.dependencies import (
+        validate_content_pack_workflow_dependencies,
+    )
+    from tracecat.content_pack.manifest import load_workflow_spec
+
+    manifest = load_manifest()
+    aliases = [wf.alias for wf in manifest.workflows]
+    assert aliases == ["tc_inventory_crowdstrike", "tc_inventory_sentinelone"]
+    validate_content_pack_workflow_dependencies(manifest)
+
+    cs_spec = load_workflow_spec(manifest.workflows[0])
+    assert cs_spec.schedules and all(s.status == "offline" for s in cs_spec.schedules)
+    cs_norm = next(
+        a for a in cs_spec.definition.actions if a.ref == "normalize_devices"
+    )
+    cs_fn = build_safe_lambda(str(cs_norm.args["python_lambda"]))
+    cs_rows = cs_fn(
+        [
+            {
+                "device_id": "aid-1",
+                "hostname": "laptop-1",
+                "local_ip": "10.0.0.5",
+                "os_version": "macOS 15",
+                "last_login_user": "alice",
+                "last_seen": "2026-12-06T00:00:00Z",
+            },
+            {"hostname": "missing-id"},
+        ]
+    )
+    assert cs_rows == [
+        {
+            "hostname": "laptop-1",
+            "ip": "10.0.0.5",
+            "os": "macOS 15",
+            "owner": "alice",
+            "source": "crowdstrike",
+            "source_id": "crowdstrike:aid-1",
+            "last_seen_at": "2026-12-06T00:00:00Z",
+        }
+    ]
+
+    s1_spec = load_workflow_spec(manifest.workflows[1])
+    assert s1_spec.schedules and all(s.status == "offline" for s in s1_spec.schedules)
+    s1_norm = next(
+        a for a in s1_spec.definition.actions if a.ref == "normalize_devices"
+    )
+    s1_fn = build_safe_lambda(str(s1_norm.args["python_lambda"]))
+    s1_rows = s1_fn(
+        [
+            {
+                "id": "s1-42",
+                "name": "srv-01",
+                "internalIp": "10.1.2.3",
+                "osName": "Ubuntu 24.04",
+                "lastLoggedInUserName": "bob",
+                "lastActiveDate": "2026-12-06T01:00:00Z",
+            }
+        ]
+    )
+    assert s1_rows == [
+        {
+            "hostname": "srv-01",
+            "ip": "10.1.2.3",
+            "os": "Ubuntu 24.04",
+            "owner": "bob",
+            "source": "sentinel_one",
+            "source_id": "sentinel_one:s1-42",
+            "last_seen_at": "2026-12-06T01:00:00Z",
+        }
+    ]
+
+
+def test_workflow_dependency_extractor_catches_all_failure_modes() -> None:
+    from tracecat.content_pack.dependencies import (
+        RegistryCatalog,
+        analyze_content_pack_workflows,
+        validate_content_pack_workflow_dependencies,
+    )
+    from tracecat.content_pack.types import (
+        ContentPackWorkflow,
+        WaivedConnectionRequirement,
+    )
+    from tracecat.dsl.common import DSLEntrypoint, DSLInput
+    from tracecat.dsl.schemas import ActionStatement, DSLConfig
+    from tracecat.workspace_sync.schemas import WorkflowResourceSpec
+
+    manifest = load_manifest()
+    catalog = RegistryCatalog(
+        templates={
+            "tools.crowdstrike.list_hosts": {
+                "namespace": "tools.crowdstrike",
+                "name": "list_hosts",
+                "steps": [{"ref": "s1", "action": "tools.falconpy.call_command"}],
+            },
+            "tools.sentinel_one.list_inventory": {
+                "namespace": "tools.sentinel_one",
+                "name": "list_inventory",
+                "secrets": [
+                    {"name": "sentinel_one", "keys": ["SENTINEL_ONE_API_TOKEN"]}
+                ],
+                "steps": [
+                    {
+                        "ref": "s1",
+                        "action": "core.http_request",
+                        "args": {
+                            "token": "${{ SECRETS.sentinel_one.SENTINEL_ONE_API_TOKEN }}"
+                        },
+                    }
+                ],
+            },
+        },
+        action_secrets={"tools.falconpy.call_command": frozenset({"crowdstrike"})},
+    )
+
+    def _wf_spec(
+        alias: str,
+        actions: list[ActionStatement],
+        *,
+        environment: str = "default",
+    ) -> WorkflowResourceSpec:
+        return WorkflowResourceSpec(
+            id=f"content_pack:{alias}",
+            alias=alias,
+            definition=DSLInput(
+                title=alias,
+                description="Test workflow",
+                entrypoint=DSLEntrypoint(ref=actions[0].ref),
+                config=DSLConfig(environment=environment),
+                actions=actions,
+            ),
+        )
+
+    # 1. Derived-but-undeclared fails; waiving with a reason passes.
+    wf_undeclared = ContentPackWorkflow(alias="tc_test_wf", title="Test", requires=[])
+    spec_cs = _wf_spec(
+        "tc_test_wf",
+        [ActionStatement(ref="a", action="tools.crowdstrike.list_hosts")],
+    )
+    m1 = manifest.model_copy(update={"workflows": [wf_undeclared]})
+    with pytest.raises(ValueError, match="undeclared"):
+        validate_content_pack_workflow_dependencies(
+            m1, workflow_specs={"tc_test_wf": spec_cs}, catalog=catalog
+        )
+    wf_waived = wf_undeclared.model_copy(
+        update={
+            "waived_requires": [
+                WaivedConnectionRequirement(
+                    connection="crowdstrike", reason="Intentional test waiver"
+                )
+            ]
+        }
+    )
+    validate_content_pack_workflow_dependencies(
+        manifest.model_copy(update={"workflows": [wf_waived]}),
+        workflow_specs={"tc_test_wf": spec_cs},
+        catalog=catalog,
+    )
+
+    # 2. Declared-but-not-derived fails unless marked in extra_requires.
+    wf_extra = ContentPackWorkflow(alias="tc_test_wf", title="Test", requires=["okta"])
+    spec_noop = _wf_spec(
+        "tc_test_wf",
+        [ActionStatement(ref="a", action="core.transform.reshape", args={"value": 1})],
+    )
+    with pytest.raises(ValueError, match="was not derived"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [wf_extra]}),
+            workflow_specs={"tc_test_wf": spec_noop},
+            catalog=catalog,
+        )
+    validate_content_pack_workflow_dependencies(
+        manifest.model_copy(
+            update={
+                "workflows": [wf_extra.model_copy(update={"extra_requires": ["okta"]})]
+            }
+        ),
+        workflow_specs={"tc_test_wf": spec_noop},
+        catalog=catalog,
+    )
+
+    # 3. Unknown secret ownership fails.
+    spec_unknown_secret = _wf_spec(
+        "tc_test_wf",
+        [
+            ActionStatement(
+                ref="a",
+                action="core.http_request",
+                args={
+                    "headers": {"Authorization": "${{ SECRETS.unknown_vendor.TOKEN }}"}
+                },
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="no owning connection"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [wf_undeclared]}),
+            workflow_specs={"tc_test_wf": spec_unknown_secret},
+            catalog=catalog,
+        )
+
+    # 4. Ambiguous secret ownership (two connections claiming same secret) fails.
+    dup_conn = manifest.connections[0].model_copy(
+        update={"id": "crowdstrike_clone", "namespace": "tools.crowdstrike_clone"}
+    )
+    m_ambig = manifest.model_copy(
+        update={
+            "connections": [*manifest.connections, dup_conn],
+            "workflows": [
+                ContentPackWorkflow(
+                    alias="tc_test_wf", title="Test", requires=["crowdstrike"]
+                )
+            ],
+        }
+    )
+    with pytest.raises(ValueError, match="ambiguous ownership"):
+        validate_content_pack_workflow_dependencies(
+            m_ambig, workflow_specs={"tc_test_wf": spec_cs}, catalog=catalog
+        )
+
+    # 5. Child workflow cycle fails.
+    wf_a = ContentPackWorkflow(alias="tc_a", title="A", requires=[])
+    wf_b = ContentPackWorkflow(alias="tc_b", title="B", requires=[])
+    spec_a = _wf_spec(
+        "tc_a",
+        [
+            ActionStatement(
+                ref="call_b",
+                action="core.workflow.execute",
+                args={"workflow_alias": "tc_b"},
+            )
+        ],
+    )
+    spec_b = _wf_spec(
+        "tc_b",
+        [
+            ActionStatement(
+                ref="call_a",
+                action="core.workflow.execute",
+                args={"workflow_alias": "tc_a"},
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="child workflow cycle"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [wf_a, wf_b]}),
+            workflow_specs={"tc_a": spec_a, "tc_b": spec_b},
+            catalog=catalog,
+        )
+
+    # 6. Dynamic core.workflow.execute target fails unless overridden.
+    spec_dyn = _wf_spec(
+        "tc_test_wf",
+        [
+            ActionStatement(
+                ref="call_dyn",
+                action="core.workflow.execute",
+                args={"workflow_alias": "${{ TRIGGER.target }}"},
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match="dynamic core.workflow.execute"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [wf_undeclared]}),
+            workflow_specs={"tc_test_wf": spec_dyn},
+            catalog=catalog,
+        )
+    validate_content_pack_workflow_dependencies(
+        manifest.model_copy(
+            update={
+                "workflows": [
+                    wf_undeclared.model_copy(
+                        update={"dynamic_child_overrides": ["call_dyn"]}
+                    )
+                ]
+            }
+        ),
+        workflow_specs={"tc_test_wf": spec_dyn},
+        catalog=catalog,
+    )
+
+    # 7. Conditional-only (run_if) connection fails without optional_branch_overrides.
+    spec_cond = _wf_spec(
+        "tc_test_wf",
+        [
+            ActionStatement(
+                ref="start", action="core.transform.reshape", args={"value": 1}
+            ),
+            ActionStatement(
+                ref="maybe_cs",
+                action="tools.crowdstrike.list_hosts",
+                run_if="${{ TRIGGER.enabled }}",
+            ),
+        ],
+    )
+    wf_cs = ContentPackWorkflow(
+        alias="tc_test_wf", title="Test", requires=["crowdstrike"]
+    )
+    with pytest.raises(ValueError, match="optional_branch_overrides"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [wf_cs]}),
+            workflow_specs={"tc_test_wf": spec_cond},
+            catalog=catalog,
+        )
+    validate_content_pack_workflow_dependencies(
+        manifest.model_copy(
+            update={
+                "workflows": [
+                    wf_cs.model_copy(
+                        update={"optional_branch_overrides": ["crowdstrike"]}
+                    )
+                ]
+            }
+        ),
+        workflow_specs={"tc_test_wf": spec_cond},
+        catalog=catalog,
+    )
+
+    # 8. Environment overrides (workflow config or child execute args) fail.
+    spec_env = _wf_spec(
+        "tc_test_wf",
+        [ActionStatement(ref="a", action="tools.crowdstrike.list_hosts")],
+        environment="staging",
+    )
+    with pytest.raises(ValueError, match="environment override"):
+        validate_content_pack_workflow_dependencies(
+            manifest.model_copy(update={"workflows": [wf_cs]}),
+            workflow_specs={"tc_test_wf": spec_env},
+            catalog=catalog,
+        )
+
+    spec_child_env = _wf_spec(
+        "tc_a",
+        [
+            ActionStatement(
+                ref="call_b",
+                action="core.workflow.execute",
+                args={"workflow_alias": "tc_b", "environment": "prod"},
+            )
+        ],
+    )
+    spec_b_ok = _wf_spec(
+        "tc_b",
+        [ActionStatement(ref="a", action="tools.crowdstrike.list_hosts")],
+    )
+    reports = analyze_content_pack_workflows(
+        manifest.model_copy(
+            update={
+                "workflows": [
+                    ContentPackWorkflow(
+                        alias="tc_a", title="A", requires=["crowdstrike"]
+                    ),
+                    ContentPackWorkflow(
+                        alias="tc_b", title="B", requires=["crowdstrike"]
+                    ),
+                ]
+            }
+        ),
+        workflow_specs={"tc_a": spec_child_env, "tc_b": spec_b_ok},
+        catalog=catalog,
+    )
+    assert any("environment override" in err for err in reports["tc_a"].errors)
+    # Literal child traversal also derived crowdstrike on tc_a!
+    assert reports["tc_a"].derived_unconditional == {"crowdstrike"}
+
+
+def test_evaluate_content_pack_workflow_status_and_schedules() -> None:
+    from tracecat.content_pack.schemas import WorkflowScheduleStatusRead
+
+    manifest = load_manifest()
+    cs_wf_id = uuid.uuid4()
+    s1_wf_id = uuid.uuid4()
+    sch_id = uuid.uuid4()
+    install = InstallStatusRead(
+        installed=True,
+        workflow_ids={
+            "tc_inventory_crowdstrike": cs_wf_id,
+            "tc_inventory_sentinelone": s1_wf_id,
+        },
+    )
+    pack = evaluate_content_pack(
+        manifest,
+        _facts(
+            secrets={
+                "crowdstrike": {
+                    "CROWDSTRIKE_CLIENT_ID",
+                    "CROWDSTRIKE_CLIENT_SECRET",
+                }
+            }
+        ),
+        model=READY_MODEL,
+        install=install,
+        workflow_schedules={
+            "tc_inventory_crowdstrike": [
+                WorkflowScheduleStatusRead(
+                    id=sch_id, status="online", every_seconds=3600.0
+                )
+            ],
+            "tc_inventory_sentinelone": [
+                WorkflowScheduleStatusRead(
+                    id=uuid.uuid4(), status="offline", every_seconds=3600.0
+                )
+            ],
+        },
+    )
+    by_alias = {w.alias: w for w in pack.workflows}
+    assert by_alias["tc_inventory_crowdstrike"].installed is True
+    assert by_alias["tc_inventory_crowdstrike"].active is True
+    assert by_alias["tc_inventory_crowdstrike"].ready is True
+    assert by_alias["tc_inventory_crowdstrike"].online is True
+    assert by_alias["tc_inventory_crowdstrike"].missing_connections == []
+    assert by_alias["tc_inventory_sentinelone"].installed is True
+    assert by_alias["tc_inventory_sentinelone"].active is False
+    assert by_alias["tc_inventory_sentinelone"].ready is False
+    assert by_alias["tc_inventory_sentinelone"].online is False
+    assert by_alias["tc_inventory_sentinelone"].missing_connections == ["sentinel_one"]
+    tables = {t.name: t for t in pack.tables}
+    assert tables["tc_devices"].filled_by == ["tc_inventory_crowdstrike"]
+    conns = {c.id: c for c in pack.connections}
+    assert conns["crowdstrike"].unlocks_workflows == ["tc_inventory_crowdstrike"]
+    assert conns["sentinel_one"].unlocks_workflows == ["tc_inventory_sentinelone"]

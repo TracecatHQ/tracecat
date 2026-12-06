@@ -26,6 +26,9 @@ with workflow.unsafe.imports_passed_through():
         CaseAgentSessionBackfillWorkflow,
         case_agent_session_backfill_activity,
     )
+    from tracecat.content_pack.workflow_gate import (
+        check_content_pack_workflow_availability_activity,
+    )
     from tracecat.db.engine import verify_rls_enforceable_login
     from tracecat.dsl.action import DSLActivities, shutdown_run_sync_loop
     from tracecat.dsl.client import get_temporal_client
@@ -105,6 +108,7 @@ def get_activities() -> list[Callable]:
         *CollectionActivities.get_activities(),
         resolve_agent_preset_version_ref_activity,
         get_workflow_definition_activity,
+        check_content_pack_workflow_availability_activity,
         resolve_registry_lock_activity,
         get_workspace_organization_id_activity,
         *WorkflowSchedulesService.get_activities(),

@@ -229,9 +229,21 @@ agents:
       - category: ticketing
         required: false
 
-# Workflow definitions ship in a later bundle version. The schema and status
-# computation already support them.
-workflows: []
+workflows:
+  - alias: tc_inventory_crowdstrike
+    title: CrowdStrike device inventory
+    description: Syncs endpoints from CrowdStrike Falcon into the tc_devices table.
+    requires:
+      - crowdstrike
+    writes_tables:
+      - tc_devices
+  - alias: tc_inventory_sentinelone
+    title: SentinelOne device inventory
+    description: Syncs endpoints from SentinelOne into the tc_devices table.
+    requires:
+      - sentinel_one
+    writes_tables:
+      - tc_devices
 
 tables:
   - name: tc_devices
@@ -242,7 +254,7 @@ tables:
       - {name: os, type: TEXT}
       - {name: owner, type: TEXT}
       - {name: source, type: TEXT}
-      - {name: source_id, type: TEXT}
+      - {name: source_id, type: TEXT, unique: true}
       - {name: last_seen_at, type: TIMESTAMPTZ}
   - name: tc_users
     description: Normalized user inventory, inspired by OCSF User. Filled by inventory workflows.
@@ -252,5 +264,5 @@ tables:
       - {name: status, type: TEXT}
       - {name: groups, type: JSONB}
       - {name: source, type: TEXT}
-      - {name: source_id, type: TEXT}
+      - {name: source_id, type: TEXT, unique: true}
       - {name: last_seen_at, type: TIMESTAMPTZ}

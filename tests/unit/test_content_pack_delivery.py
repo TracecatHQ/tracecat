@@ -102,7 +102,7 @@ def workflow_bucket() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def single_tenant_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+def single_tenant_mode(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Run delivery tests in single-tenant OSS mode without requiring registry index sync."""
     monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
 
@@ -112,6 +112,8 @@ def single_tenant_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         SkillToolDependencyService, "missing_registry_tools", _no_missing_tools
     )
+    with no_registry_lock():
+        yield
 
 
 def _oss_role(workspace: Workspace, scopes: set[str] | None = None) -> Role:
@@ -131,6 +133,15 @@ def _oss_role(workspace: Workspace, scopes: set[str] | None = None) -> Role:
                 "table:read",
                 "table:create",
                 "table:update",
+                "workflow:read",
+                "workflow:create",
+                "workflow:update",
+                "schedule:read",
+                "schedule:update",
+                "secret:create",
+                "secret:update",
+                "variable:create",
+                "variable:update",
             }
         ),
     )
@@ -217,7 +228,12 @@ async def test_fresh_vs_existing_workspace_auto_install_rules(
             select(ManagedResource).where(ManagedResource.workspace_id == fresh_ws.id)
         )
     ).all()
-    expected_count = len(manifest.skills) + len(manifest.agents) + len(manifest.tables)
+    expected_count = (
+        len(manifest.skills)
+        + len(manifest.agents)
+        + len(manifest.workflows)
+        + len(manifest.tables)
+    )
     assert len(rows) == expected_count
     assert all(row.package == ManagedResourcePackage.CONTENT_PACK.value for row in rows)
     assert all(row.source_id.startswith("content_pack:") for row in rows)
@@ -963,3 +979,185 @@ async def test_runtime_gate_reconciles_in_isolated_session_preserving_caller_loc
                 delete(Organization).where(Organization.id == org_id)
             )
             await cleanup_session.commit()
+
+
+async def test_builtin_workflows_install_offline_schedules_survive_upgrade_and_gate_runtime(
+    session: AsyncSession,
+    svc_organization: Organization,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Built-in workflows install as locked managed resources with offline schedules,
+    preserve user-enabled schedules across upgrades, block on alias collisions,
+    and enforce runtime connection availability per run environment.
+    """
+    from pydantic import SecretStr
+    from temporalio.exceptions import ApplicationError
+
+    from tracecat.content_pack.workflow_gate import (
+        check_content_pack_workflow_availability,
+        list_content_pack_workflow_aliases,
+    )
+    from tracecat.db.models import Schedule, Workflow
+    from tracecat.identifiers.workflow import WorkflowUUID
+    from tracecat.runtime.errors import RuntimeErrorKind
+    from tracecat.secrets.enums import SecretType
+    from tracecat.secrets.schemas import SecretCreate, SecretKeyValue
+    from tracecat.secrets.service import SecretsService
+    from tracecat.temporal.errors import extract_error_classification
+    from tracecat.workflow.management.management import WorkflowsManagementService
+    from tracecat.workflow.management.schemas import WorkflowUpdate
+    from tracecat.workflow.schedules.schemas import ScheduleUpdate
+    from tracecat.workflow.schedules.service import WorkflowSchedulesService
+
+    workspace = await _new_workspace(
+        session, svc_organization, name="workflow-delivery-ws", eligible=True
+    )
+    role = _oss_role(workspace)
+
+    # 1. Install pack: both inventory workflows land as content_pack managed rows
+    #    with default offline schedules.
+    svc = ContentPackService(session, role=role)
+    pack = await svc.install()
+    assert pack.install.installed is True
+    assert set(pack.install.workflow_ids) == {
+        "tc_inventory_crowdstrike",
+        "tc_inventory_sentinelone",
+    }
+    cs_wf_id = pack.install.workflow_ids["tc_inventory_crowdstrike"]
+    aliases = await list_content_pack_workflow_aliases(session, workspace.id)
+    assert aliases[cs_wf_id] == "tc_inventory_crowdstrike"
+
+    wf_by_alias = {w.alias: w for w in pack.workflows}
+    assert wf_by_alias["tc_inventory_crowdstrike"].installed is True
+    assert wf_by_alias["tc_inventory_crowdstrike"].ready is False
+    assert wf_by_alias["tc_inventory_crowdstrike"].online is False
+    assert len(wf_by_alias["tc_inventory_crowdstrike"].schedules) == 1
+    cs_schedule_id = wf_by_alias["tc_inventory_crowdstrike"].schedules[0].id
+    assert wf_by_alias["tc_inventory_crowdstrike"].schedules[0].status == "offline"
+
+    # Managed guard locks built-in workflow edits.
+    with pytest.raises(ManagedResourceLockedError):
+        await WorkflowsManagementService(session, role=role).update_workflow(
+            WorkflowUUID.new(cs_wf_id), WorkflowUpdate(title="Tampered title")
+        )
+
+    # 2. User enables the schedule; a subsequent SemVer upgrade must NOT turn it back off.
+    sched_svc = WorkflowSchedulesService(session, role=role)
+    await sched_svc.update_schedule(cs_schedule_id, ScheduleUpdate(status="online"))
+    pack_online = await svc.get_status()
+    assert (
+        next(
+            w for w in pack_online.workflows if w.alias == "tc_inventory_crowdstrike"
+        ).online
+        is True
+    )
+
+    v2_manifest = load_manifest().model_copy(update={"version": "0.2.0"})
+    monkeypatch.setattr(
+        ContentPackService, "manifest", property(lambda _self: v2_manifest)
+    )
+    assert await svc.ensure_auto_installed_or_reconciled() is True
+    refreshed_schedule = await session.scalar(
+        select(Schedule).where(Schedule.id == cs_schedule_id)
+    )
+    assert refreshed_schedule is not None
+    assert refreshed_schedule.status == "online"
+
+    # Restore original manifest for runtime gate checks.
+    monkeypatch.undo()
+    monkeypatch.setattr(config, "TRACECAT__EE_MULTI_TENANT", False)
+
+    # 3. Runtime availability gate blocks when CrowdStrike is disconnected.
+    with pytest.raises(ApplicationError) as exc_info:
+        await check_content_pack_workflow_availability(
+            session,
+            role=role,
+            workflow_id=cs_wf_id,
+            workflow_alias="tc_inventory_crowdstrike",
+            environment="default",
+        )
+    assert exc_info.value.non_retryable is True
+    classification = extract_error_classification(exc_info.value)
+    assert classification is not None
+    assert classification.kind == RuntimeErrorKind.WORKFLOW_CONTENT_PACK_UNAVAILABLE
+    assert "CrowdStrike Falcon" in str(exc_info.value)
+
+    # 4. Connecting CrowdStrike in `default` makes `default` pass, while `staging` still blocks.
+    secrets_svc = SecretsService(session, role=role)
+    await secrets_svc.create_secret(
+        SecretCreate(
+            name="crowdstrike",
+            type=SecretType.CUSTOM,
+            environment="default",
+            keys=[
+                SecretKeyValue(key="CROWDSTRIKE_CLIENT_ID", value=SecretStr("cid")),
+                SecretKeyValue(
+                    key="CROWDSTRIKE_CLIENT_SECRET", value=SecretStr("csec")
+                ),
+            ],
+        )
+    )
+    await check_content_pack_workflow_availability(
+        session,
+        role=role,
+        workflow_id=cs_wf_id,
+        workflow_alias="tc_inventory_crowdstrike",
+        environment="default",
+    )
+    with pytest.raises(ApplicationError, match="staging"):
+        await check_content_pack_workflow_availability(
+            session,
+            role=role,
+            workflow_id=cs_wf_id,
+            workflow_alias="tc_inventory_crowdstrike",
+            environment="staging",
+        )
+
+    # 5. Once detached/unmanaged (no content_pack row), the gate lets it through.
+    await session.execute(
+        delete(ManagedResource).where(
+            ManagedResource.workspace_id == workspace.id,
+            ManagedResource.local_id == cs_wf_id,
+        )
+    )
+    await session.flush()
+    await check_content_pack_workflow_availability(
+        session,
+        role=role,
+        workflow_id=cs_wf_id,
+        workflow_alias="tc_inventory_crowdstrike",
+        environment="staging",
+    )
+
+    # 6. Workflow alias collision blocks install atomically with zero writes.
+    colliding_ws = await _new_workspace(
+        session, svc_organization, name="workflow-collision-ws", eligible=False
+    )
+    colliding_role = _oss_role(colliding_ws)
+    session.add(
+        Workflow(
+            workspace_id=colliding_ws.id,
+            title="Existing custom workflow",
+            alias="tc_inventory_crowdstrike",
+            description="Colliding alias",
+        )
+    )
+    await session.flush()
+    colliding_svc = ContentPackService(session, role=colliding_role)
+    with pytest.raises(TracecatConflictError) as conflict_exc:
+        await colliding_svc.install()
+    detail = conflict_exc.value.detail
+    assert isinstance(detail, dict)
+    assert detail["code"] == "content_pack_name_collision"
+    assert any(
+        c["resource_type"] == "workflow" and c["identity"] == "tc_inventory_crowdstrike"
+        for c in detail["collisions"]
+    )
+    # Zero content-pack managed rows written.
+    count = await session.scalar(
+        select(func.count(ManagedResource.id)).where(
+            ManagedResource.workspace_id == colliding_ws.id,
+            ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
+        )
+    )
+    assert count == 0

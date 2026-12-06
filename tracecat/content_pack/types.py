@@ -207,18 +207,31 @@ class ContentPackAgent(_Model):
     slots: list[AgentSlot] = Field(min_length=1)
 
 
+class WaivedConnectionRequirement(_Model):
+    """A derived workflow connection explicitly waived with a documented reason."""
+
+    connection: str
+    reason: str = Field(min_length=1)
+
+
 class ContentPackWorkflow(_Model):
     """A builtin workflow and the connections it requires (all of them)."""
 
     alias: str
     title: str
+    description: str = ""
     requires: list[str]
     writes_tables: list[str] = Field(default_factory=list)
+    waived_requires: list[WaivedConnectionRequirement] = Field(default_factory=list)
+    extra_requires: list[str] = Field(default_factory=list)
+    optional_branch_overrides: list[str] = Field(default_factory=list)
+    dynamic_child_overrides: list[str] = Field(default_factory=list)
 
 
 class ContentPackTableColumn(_Model):
     name: str
     type: SqlType
+    unique: bool = False
 
 
 class ContentPackTable(_Model):

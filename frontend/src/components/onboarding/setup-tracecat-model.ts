@@ -3,6 +3,8 @@ import type {
   ConnectionRead,
   ContentPackRead,
   SkillStatusRead,
+  WorkflowScheduleStatusRead,
+  WorkflowStatusRead,
   WorkspaceAgentModelRead,
 } from "@/client"
 
@@ -94,10 +96,11 @@ export function agentMissingConnections(
     )
 }
 
-/** Skill or agent preview entry shown when connecting a vendor. */
+/** Skill, agent, or workflow preview entry shown when connecting a vendor. */
 export type TurnsOnItem =
   | { kind: "skill"; skill: SkillStatusRead }
   | { kind: "agent"; agent: AgentStatusRead; alsoNeeds: string[] }
+  | { kind: "workflow"; workflow: WorkflowStatusRead; alsoNeeds: string[] }
 
 /** What connecting this tool activates, and what still needs another tool. */
 export function turnsOn(
@@ -131,7 +134,102 @@ export function turnsOn(
         ],
       }
     })
-  return [...skills, ...agents]
+  const workflows: TurnsOnItem[] = pack.workflows
+    .filter(
+      (workflow) =>
+        (workflow.requires ?? []).includes(connection.id) && !workflow.ready
+    )
+    .map((workflow) => {
+      const stillMissing = (workflow.missing_connections ?? [])
+        .filter((id) => id !== connection.id)
+        .map((id) => connectionById(pack, id)?.name ?? id)
+      return {
+        kind: "workflow",
+        workflow,
+        alsoNeeds: stillMissing,
+      }
+    })
+  return [...skills, ...agents, ...workflows]
+}
+
+/** Built-in workflows whose schedules are online and that depend on ``connectionId``. */
+export function affectedOnlineWorkflows(
+  pack: ContentPackRead | undefined,
+  connectionId: string
+): WorkflowStatusRead[] {
+  if (!pack) return []
+  return pack.workflows.filter(
+    (workflow) =>
+      workflow.online === true &&
+      (workflow.requires ?? []).includes(connectionId)
+  )
+}
+
+/** Online built-in workflows that will become unavailable if ``secretName`` is deleted. */
+export function affectedOnlineWorkflowsForSecret(
+  pack: ContentPackRead | undefined,
+  secretName: string,
+  environment: string
+): WorkflowStatusRead[] {
+  if (!pack || environment !== "default") return []
+  const affected = new Map<string, WorkflowStatusRead>()
+  for (const connection of pack.connections) {
+    const usesSecret = connection.auth.some(
+      (auth) => auth.kind === "secret" && auth.secret === secretName
+    )
+    if (!usesSecret) continue
+    // If another auth alternative (e.g. OAuth) is independently satisfied,
+    // deleting this secret does not disconnect the vendor.
+    const hasOtherSatisfiedAuth = connection.auth.some(
+      (auth) =>
+        auth.satisfied &&
+        !(auth.kind === "secret" && auth.secret === secretName)
+    )
+    if (hasOtherSatisfiedAuth) continue
+    for (const workflow of affectedOnlineWorkflows(pack, connection.id)) {
+      affected.set(workflow.alias, workflow)
+    }
+  }
+  return Array.from(affected.values())
+}
+
+/** Online built-in workflows that will become unavailable if ``providerId`` is disconnected. */
+export function affectedOnlineWorkflowsForOAuthProvider(
+  pack: ContentPackRead | undefined,
+  providerId: string
+): WorkflowStatusRead[] {
+  if (!pack) return []
+  const affected = new Map<string, WorkflowStatusRead>()
+  for (const connection of pack.connections) {
+    const usesProvider = connection.auth.some(
+      (auth) => auth.kind === "oauth" && auth.provider_id === providerId
+    )
+    if (!usesProvider) continue
+    const hasOtherSatisfiedAuth = connection.auth.some(
+      (auth) =>
+        auth.satisfied &&
+        !(auth.kind === "oauth" && auth.provider_id === providerId)
+    )
+    if (hasOtherSatisfiedAuth) continue
+    for (const workflow of affectedOnlineWorkflows(pack, connection.id)) {
+      affected.set(workflow.alias, workflow)
+    }
+  }
+  return Array.from(affected.values())
+}
+
+/** Format a workflow schedule cadence for compact UI badges. */
+export function formatScheduleCadence(
+  schedule: WorkflowScheduleStatusRead
+): string {
+  if (schedule.cron) return schedule.cron
+  const seconds = schedule.every_seconds
+  if (seconds == null) return "Scheduled"
+  if (seconds === 3600) return "Every hour"
+  if (seconds === 86400) return "Every day"
+  if (seconds % 3600 === 0) return `Every ${seconds / 3600}h`
+  if (seconds % 60 === 0) return `Every ${seconds / 60}m`
+  return `Every ${seconds}s`
 }
 
 const PREFERRED_DEFAULT_MODELS: Record<string, string[]> = {
@@ -165,10 +263,11 @@ export function pickPreferredDefaultModel(
   return pool[0]
 }
 
-/** Summarize active/inactive skills, ready/not-ready agents, and connected vendors. */
+/** Summarize active/inactive skills, ready/not-ready agents and workflows, and connected vendors. */
 export function contentPackCounts(pack: ContentPackRead) {
   const skillsActive = pack.skills.filter((s) => s.active).length
   const agentsReady = pack.agents.filter((a) => a.ready).length
+  const workflowsReady = pack.workflows.filter((w) => w.ready === true).length
   const connected = pack.connections.filter(
     (c) => c.status === "connected"
   ).length
@@ -177,6 +276,8 @@ export function contentPackCounts(pack: ContentPackRead) {
     skillsInactive: pack.skills.length - skillsActive,
     agentsReady,
     agentsNotReady: pack.agents.length - agentsReady,
+    workflowsReady,
+    workflowsNotReady: pack.workflows.length - workflowsReady,
     connected,
   }
 }

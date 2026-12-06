@@ -5693,6 +5693,7 @@ export type ConnectionRead = {
   settings_variable?: string | null
   settings?: Array<ConnectionSettingRead>
   unlocks_skills?: Array<string>
+  unlocks_workflows?: Array<string>
 }
 
 /**
@@ -6798,6 +6799,10 @@ export type DSLRunArgs = {
    * The triggers that led to this run, oldest first. Read only for a run without a parent; a child run takes its parent's chain.
    */
   trigger_chain?: TriggerChain
+  /**
+   * Built-in content pack workflow alias when this run targets a managed content-pack workflow; None for ordinary custom workflows.
+   */
+  content_pack_alias?: string | null
 }
 
 /**
@@ -8768,6 +8773,9 @@ export type InstallStatusRead = {
     [key: string]: string
   }
   skill_ids?: {
+    [key: string]: string
+  }
+  workflow_ids?: {
     [key: string]: string
   }
   table_ids?: {
@@ -12315,6 +12323,7 @@ export type RuntimeErrorKind =
   | "workflow.runtime.invariant_violation"
   | "workflow.agent.input_invalid"
   | "workflow.agent.preparation_failed"
+  | "workflow.content_pack.unavailable"
   | "agent.configuration.invalid"
   | "agent.provider.credentials_missing"
   | "agent.preparation.failed"
@@ -17363,11 +17372,28 @@ export type WorkflowSchedule = {
   timeout?: number
 }
 
+/**
+ * One schedule attached to an installed built-in workflow.
+ */
+export type WorkflowScheduleStatusRead = {
+  id: string
+  status: "online" | "offline"
+  cron?: string | null
+  every_seconds?: number | null
+}
+
 export type WorkflowStatusRead = {
   alias: string
   title: string
+  description?: string
+  installed?: boolean
   active: boolean
+  ready?: boolean
+  requires?: Array<string>
   missing_connections?: Array<string>
+  writes_tables?: Array<string>
+  schedules?: Array<WorkflowScheduleStatusRead>
+  online?: boolean
 }
 
 /**

@@ -1750,6 +1750,7 @@ async def _prepare_subflow(input: PrepareSubflowActivityInput) -> PreparedSubflo
         raise UserError("Either workflow_id or workflow_alias must be provided")
 
     # Fetch workflow definition
+    content_pack_alias: str | None = None
     async with WorkflowDefinitionsService.with_session(role=input.role) as service:
         defn = await service.get_definition_by_workflow_id(
             wf_id, version=evaluated_args.get("version")
@@ -1757,6 +1758,16 @@ async def _prepare_subflow(input: PrepareSubflowActivityInput) -> PreparedSubflo
         if not defn:
             raise SubflowDefinitionNotFoundError(
                 f"Workflow definition not found for {wf_id.short()}"
+            )
+        if not config.TRACECAT__EE_MULTI_TENANT and input.role.workspace_id is not None:
+            from tracecat.content_pack.workflow_gate import (
+                lookup_content_pack_workflow_alias,
+            )
+
+            content_pack_alias = await lookup_content_pack_workflow_alias(
+                service.session,
+                input.role.workspace_id,
+                wf_id,
             )
     dsl = DSLInput(**defn.content)
     registry_lock = (
@@ -1780,6 +1791,7 @@ async def _prepare_subflow(input: PrepareSubflowActivityInput) -> PreparedSubflo
             registry_lock=registry_lock,
             trigger_inputs=None,
             runtime_configs=runtime_config,
+            content_pack_alias=content_pack_alias,
         )
 
     # For looped subflows: evaluate all trigger_inputs and runtime_configs
@@ -1801,4 +1813,5 @@ async def _prepare_subflow(input: PrepareSubflowActivityInput) -> PreparedSubflo
         registry_lock=registry_lock,
         trigger_inputs=trigger_inputs_stored,
         runtime_configs=runtime_configs,
+        content_pack_alias=content_pack_alias,
     )

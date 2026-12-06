@@ -16,6 +16,7 @@ from tracecat.agent.access.service import AgentModelAccessService
 from tracecat.agent.default_model import resolve_org_default_model
 from tracecat.agent.preset.types import SkillBindingSpec
 from tracecat.agent.service import AgentManagementService
+from tracecat.auth.types import Role
 from tracecat.authz.controls import has_scope
 from tracecat.content_pack.evaluate import evaluate_content_pack
 from tracecat.content_pack.facts import ContentPackFactsService
@@ -25,6 +26,7 @@ from tracecat.content_pack.schemas import (
     InstallStatusRead,
     ModelStatusRead,
     ResourceCollisionRead,
+    WorkflowScheduleStatusRead,
 )
 from tracecat.content_pack.snapshot import (
     build_content_pack_snapshot,
@@ -55,6 +57,7 @@ from tracecat.db.models import (
     ManagedPresetSkillBinding,
     ManagedResource,
     ManagedTarget,
+    Schedule,
     Skill,
     SkillVersion,
     Table,
@@ -64,11 +67,13 @@ from tracecat.db.models import (
 )
 from tracecat.db.soft_delete import with_deleted
 from tracecat.exceptions import (
+    BuiltinRegistryHasNoSelectionError,
     TracecatAuthorizationError,
     TracecatConflictError,
     TracecatNotFoundError,
     TracecatValidationError,
 )
+from tracecat.identifiers.workflow import WorkflowUUID
 from tracecat.managed_resources.audit import audit_managed_event
 from tracecat.managed_resources.enums import ManagedResourcePackage
 from tracecat.managed_resources.guard import (
@@ -80,6 +85,8 @@ from tracecat.managed_resources.identities import workspace_identities
 from tracecat.managed_resources.presets import preserve_customer_skill_bindings
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.service import BaseWorkspaceService
+from tracecat.workflow.schedules.schemas import ScheduleCreate
+from tracecat.workflow.schedules.service import WorkflowSchedulesService
 from tracecat.workspace_sync.adapters.base import CONTENT_PACK_MAPPING_NAMESPACE
 from tracecat.workspace_sync.enums import SyncResourceType, VcsProvider
 from tracecat.workspace_sync.schemas import WorkspaceRemoteSnapshot
@@ -88,6 +95,7 @@ from tracecat.workspace_sync.service import WorkspaceSyncService
 _PACK_RESOURCE_TYPES: tuple[SyncResourceType, ...] = (
     SyncResourceType.SKILL,
     SyncResourceType.AGENT_PRESET,
+    SyncResourceType.WORKFLOW,
     SyncResourceType.TABLE,
 )
 
@@ -121,12 +129,16 @@ class ContentPackService(BaseWorkspaceService):
         ).connection_facts()
         install = await self.install_status()
         agent_bound_skills = await self._existing_agent_skill_names(install.agent_ids)
+        workflow_schedules = await self._workflow_schedules_by_alias(
+            install.workflow_ids
+        )
         pack = evaluate_content_pack(
             self.manifest,
             facts,
             model=await self.model_status(),
             install=install,
             agent_bound_skills=agent_bound_skills,
+            workflow_schedules=workflow_schedules,
         )
         counts = await self._action_counts([c.namespace for c in pack.connections])
         for connection in pack.connections:
@@ -189,10 +201,12 @@ class ContentPackService(BaseWorkspaceService):
 
         manifest_skills = {skill.slug for skill in manifest.skills}
         manifest_agents = {agent.slug for agent in manifest.agents}
+        manifest_workflows = {workflow.alias for workflow in manifest.workflows}
         manifest_tables = {table.name for table in manifest.tables}
 
         skill_ids: dict[str, uuid.UUID] = {}
         agent_ids: dict[str, uuid.UUID] = {}
+        workflow_ids: dict[str, uuid.UUID] = {}
         table_ids: dict[str, uuid.UUID] = {}
         for row in managed_rows:
             identity = content_pack_identity_from_source_id(row.source_id)
@@ -211,6 +225,11 @@ class ContentPackService(BaseWorkspaceService):
             ):
                 agent_ids[identity] = row.local_id
             elif (
+                row.resource_type == SyncResourceType.WORKFLOW.value
+                and identity in manifest_workflows
+            ):
+                workflow_ids[identity] = row.local_id
+            elif (
                 row.resource_type == SyncResourceType.TABLE.value
                 and identity in manifest_tables
             ):
@@ -219,6 +238,7 @@ class ContentPackService(BaseWorkspaceService):
         installed = (
             len(skill_ids) == len(manifest.skills)
             and len(agent_ids) == len(manifest.agents)
+            and len(workflow_ids) == len(manifest.workflows)
             and len(table_ids) == len(manifest.tables)
         )
         installed_version = _min_deployed_version(managed_rows)
@@ -242,8 +262,48 @@ class ContentPackService(BaseWorkspaceService):
             collisions=collisions,
             agent_ids=agent_ids,
             skill_ids=skill_ids,
+            workflow_ids=workflow_ids,
             table_ids=table_ids,
         )
+
+    async def _workflow_schedules_by_alias(
+        self, workflow_ids: Mapping[str, uuid.UUID]
+    ) -> dict[str, list[WorkflowScheduleStatusRead]]:
+        if not workflow_ids:
+            return {}
+        alias_by_id = {wf_id: alias for alias, wf_id in workflow_ids.items()}
+        rows = (
+            await self.session.scalars(
+                select(Schedule)
+                .where(
+                    Schedule.workspace_id == self.workspace_id,
+                    Schedule.workflow_id.in_(list(alias_by_id)),
+                )
+                .order_by(Schedule.created_at.asc(), Schedule.id.asc())
+            )
+        ).all()
+        grouped: dict[str, list[WorkflowScheduleStatusRead]] = {
+            alias: [] for alias in workflow_ids
+        }
+        for schedule in rows:
+            if (alias := alias_by_id.get(schedule.workflow_id)) is None:
+                continue
+            status: Literal["online", "offline"] = (
+                "online" if schedule.status == "online" else "offline"
+            )
+            grouped[alias].append(
+                WorkflowScheduleStatusRead(
+                    id=schedule.id,
+                    status=status,
+                    cron=schedule.cron,
+                    every_seconds=(
+                        schedule.every.total_seconds()
+                        if schedule.every is not None
+                        else None
+                    ),
+                )
+            )
+        return grouped
 
     async def _existing_agent_skill_names(
         self, agent_ids: Mapping[str, uuid.UUID]
@@ -279,6 +339,7 @@ class ContentPackService(BaseWorkspaceService):
             has_scope(scopes, "agent:create")
             and has_scope(scopes, "agent:update")
             and has_scope(scopes, "table:create")
+            and has_scope(scopes, "workflow:create")
         )
 
     @contextlib.asynccontextmanager
@@ -567,10 +628,10 @@ class ContentPackService(BaseWorkspaceService):
                 raise_on_collision=False,
                 nonblocking_ownership_lock=nonblocking_ownership_lock,
             )
-        except AdvisoryLockLostError as exc:
+        except (AdvisoryLockLostError, BuiltinRegistryHasNoSelectionError) as exc:
             await self.session.rollback()
             self.logger.warning(
-                "Skipped automatic content pack apply after losing advisory lock",
+                "Skipped automatic content pack apply due to transient condition",
                 trigger=trigger,
                 version=manifest.version,
                 error=str(exc),
@@ -681,10 +742,19 @@ class ContentPackService(BaseWorkspaceService):
                 for source_id in snapshot.spec.agent_presets
             }
             | {
+                (SyncResourceType.WORKFLOW.value, source_id)
+                for source_id in snapshot.spec.workflows
+            }
+            | {
                 (SyncResourceType.TABLE.value, source_id)
                 for source_id in snapshot.spec.tables
             }
         )
+        existing_workflow_source_ids = {
+            row.source_id
+            for row in managed_rows
+            if row.resource_type == SyncResourceType.WORKFLOW.value
+        }
 
         await self._sync_content_pack_mappings(workspace.id, managed_rows)
         customer_bindings = await self._customer_skill_bindings(
@@ -718,6 +788,8 @@ class ContentPackService(BaseWorkspaceService):
                     or result.message
                     or "Content pack import failed"
                 )
+                if "Builtin registry sync is still in progress" in message:
+                    raise BuiltinRegistryHasNoSelectionError(message)
                 raise TracecatValidationError(message)
 
             await self._record_managed(
@@ -725,6 +797,12 @@ class ContentPackService(BaseWorkspaceService):
                 manifest.version,
                 content_sha,
                 incoming_keys,
+            )
+            await self._seed_initial_workflow_schedules(
+                workspace.id,
+                prepared.snapshot,
+                writer_role,
+                existing_workflow_source_ids=existing_workflow_source_ids,
             )
             await self._sync_preset_descriptions(workspace.id, manifest)
             await self._record_package_skills(workspace.id, prepared.snapshot)
@@ -929,6 +1007,72 @@ class ContentPackService(BaseWorkspaceService):
                 )
         await self.session.flush()
 
+    async def _seed_initial_workflow_schedules(
+        self,
+        workspace_id: uuid.UUID,
+        snapshot: WorkspaceRemoteSnapshot,
+        writer_role: Role,
+        *,
+        existing_workflow_source_ids: set[str],
+    ) -> None:
+        """Create default offline schedules once for newly installed workflows.
+
+        Existing workflows are never touched on upgrade so a customer's
+        enabled (``online``) schedule or schedule customizations survive pack
+        upgrades untouched.
+        """
+        new_workflows = {
+            source_id: spec
+            for source_id, spec in snapshot.spec.workflows.items()
+            if spec.schedules and source_id not in existing_workflow_source_ids
+        }
+        if not new_workflows:
+            return
+        rows = (
+            (
+                await self.session.execute(
+                    select(ManagedResource.source_id, ManagedResource.local_id).where(
+                        ManagedResource.workspace_id == workspace_id,
+                        ManagedResource.package
+                        == ManagedResourcePackage.CONTENT_PACK.value,
+                        ManagedResource.resource_type
+                        == SyncResourceType.WORKFLOW.value,
+                        ManagedResource.source_id.in_(list(new_workflows)),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        schedule_service = WorkflowSchedulesService(self.session, role=writer_role)
+        for source_id, workflow_id in rows:
+            existing = await self.session.scalar(
+                select(Schedule.id)
+                .where(
+                    Schedule.workspace_id == workspace_id,
+                    Schedule.workflow_id == workflow_id,
+                )
+                .limit(1)
+            )
+            if existing is not None:
+                continue
+            spec = new_workflows[source_id]
+            for schedule_spec in spec.schedules or ():
+                await schedule_service.create_schedule(
+                    ScheduleCreate(
+                        workflow_id=WorkflowUUID.new(workflow_id),
+                        cron=schedule_spec.cron,
+                        every=schedule_spec.every,
+                        offset=schedule_spec.offset,
+                        start_at=schedule_spec.start_at,
+                        end_at=schedule_spec.end_at,
+                        timeout=schedule_spec.timeout or 0,
+                        status="offline",
+                    ),
+                    commit=False,
+                )
+        await self.session.flush()
+
     async def _sync_preset_descriptions(
         self, workspace_id: uuid.UUID, manifest: ContentPackManifest
     ) -> None:
@@ -1078,6 +1222,10 @@ def _is_complete_and_current_or_newer(
             for a in manifest.agents
         }
         | {
+            (SyncResourceType.WORKFLOW.value, content_pack_source_id(w.alias))
+            for w in manifest.workflows
+        }
+        | {
             (SyncResourceType.TABLE.value, content_pack_source_id(t.name))
             for t in manifest.tables
         }
@@ -1104,6 +1252,7 @@ def _find_collisions(
     checks: list[tuple[SyncResourceType, str, str]] = [
         *((SyncResourceType.SKILL, s.slug, s.slug) for s in manifest.skills),
         *((SyncResourceType.AGENT_PRESET, a.slug, a.name) for a in manifest.agents),
+        *((SyncResourceType.WORKFLOW, w.alias, w.title) for w in manifest.workflows),
         *((SyncResourceType.TABLE, t.name, t.name) for t in manifest.tables),
     ]
     for resource_type, identity, display_name in checks:

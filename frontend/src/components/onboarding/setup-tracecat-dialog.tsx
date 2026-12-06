@@ -4,6 +4,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
+  ClockIcon,
   FlagIcon,
   KeyRoundIcon,
   MessageSquareIcon,
@@ -28,13 +29,16 @@ import {
   SectionHeader,
   SkillRow,
   VendorAvatar,
+  WorkflowRow,
 } from "@/components/onboarding/builtin-resource-rows"
 import {
   actionCountLabel,
+  affectedOnlineWorkflows,
   authLabel,
   categoryName,
   connectionById,
   contentPackCounts,
+  formatScheduleCadence,
   pickPreferredDefaultModel,
   pluralize,
   type TurnsOnItem,
@@ -42,6 +46,16 @@ import {
 } from "@/components/onboarding/setup-tracecat-model"
 import { AgentCredentialsForm } from "@/components/organization/org-agent-credentials-dialog"
 import { getProviderIconId } from "@/components/organization/org-settings-agent-utils"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -66,8 +80,10 @@ import {
   SETUP_PARAM,
   type SetupStep,
   useContentPack,
+  useDisconnectConnection,
   useInstallContentPack,
   useSaveConnection,
+  useSetWorkflowScheduleStatus,
 } from "@/hooks/use-content-pack"
 import { useConnectProvider } from "@/hooks/use-integration-actions"
 import { getApiErrorDetail } from "@/lib/errors"
@@ -144,7 +160,15 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
     !workspaceScopesLoading &&
     hasGrantedScope("agent:create", grantedWorkspaceScopes) &&
     hasGrantedScope("agent:update", grantedWorkspaceScopes) &&
-    hasGrantedScope("table:create", grantedWorkspaceScopes)
+    hasGrantedScope("table:create", grantedWorkspaceScopes) &&
+    hasGrantedScope("workflow:create", grantedWorkspaceScopes)
+  const canUpdateSchedules =
+    !workspaceScopesLoading &&
+    hasGrantedScope("schedule:update", grantedWorkspaceScopes)
+  const canDisconnectConnections =
+    !workspaceScopesLoading &&
+    (hasGrantedScope("secret:delete", grantedWorkspaceScopes) ||
+      hasGrantedScope("integration:update", grantedWorkspaceScopes))
   const canAutoOpenSetup =
     !workspaceScopesLoading &&
     (hasGrantedScope("agent:update", grantedWorkspaceScopes) ||
@@ -256,6 +280,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
                 workspaceId={workspaceId}
                 bundle={bundle}
                 connection={connecting}
+                canDisconnect={canDisconnectConnections}
                 onBack={() => open("tools")}
                 onContinue={() => open("done")}
               />
@@ -270,6 +295,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
                   collisions.length === 0 &&
                   canInstallResources
                 }
+                canUpdateSchedules={canUpdateSchedules}
                 installPending={installPending}
                 installError={installError}
                 onInstall={() => void installContentPack()}
@@ -970,18 +996,23 @@ function ConnectView({
   workspaceId,
   bundle,
   connection,
+  canDisconnect,
   onBack,
   onContinue,
 }: {
   workspaceId: string
   bundle: ContentPackRead
   connection: ConnectionRead
+  canDisconnect: boolean
   onBack: () => void
   onContinue: () => void
 }) {
   const { saveConnection, savePending } = useSaveConnection(workspaceId)
+  const { disconnectConnection, disconnectPending } =
+    useDisconnectConnection(workspaceId)
   const { refetchContentPack: refetchBundle } = useContentPack(workspaceId)
   const connectProvider = useConnectProvider(workspaceId)
+  const [disconnectOpen, setDisconnectOpen] = useState(false)
   const [authId, setAuthId] = useState(
     (connection.auth.find((a) => a.satisfied) ?? connection.auth[0]).id
   )
@@ -992,6 +1023,10 @@ function ConnectView({
   const preview = useMemo(
     () => turnsOn(bundle, connection),
     [bundle, connection]
+  )
+  const impactedWorkflows = useMemo(
+    () => affectedOnlineWorkflows(bundle, connection.id),
+    [bundle, connection.id]
   )
   const [result, setResult] = useState<TurnsOnItem[] | null>(null)
 
@@ -1022,11 +1057,19 @@ function ConnectView({
         ? connectionById(refreshed, connection.id)
         : undefined
       if (now?.status === "connected") {
-        const turnedOn = preview.filter((item) =>
-          item.kind === "skill"
-            ? refreshed?.skills.find((s) => s.slug === item.skill.slug)?.active
-            : refreshed?.agents.find((a) => a.slug === item.agent.slug)?.ready
-        )
+        const turnedOn = preview.filter((item) => {
+          if (item.kind === "skill") {
+            return refreshed?.skills.find((s) => s.slug === item.skill.slug)
+              ?.active
+          }
+          if (item.kind === "workflow") {
+            return refreshed?.workflows.find(
+              (w) => w.alias === item.workflow.alias
+            )?.ready
+          }
+          return refreshed?.agents.find((a) => a.slug === item.agent.slug)
+            ?.ready
+        })
         setResult(turnedOn)
       } else {
         toast({
@@ -1043,9 +1086,32 @@ function ConnectView({
     }
   }
 
+  async function onConfirmDisconnect() {
+    try {
+      await disconnectConnection(connection)
+      await refetchBundle()
+      setDisconnectOpen(false)
+      toast({
+        title: `Disconnected ${connection.name}`,
+        description:
+          impactedWorkflows.length > 0
+            ? `${pluralize(impactedWorkflows.length, "online built-in workflow")} will stop before running actions until reconnected.`
+            : "Credentials removed from the default environment.",
+      })
+      onBack()
+    } catch (error) {
+      toast({
+        title: `Could not disconnect ${connection.name}`,
+        description: error instanceof Error ? error.message : String(error),
+        variant: "destructive",
+      })
+    }
+  }
+
   if (result) {
     const skills = result.filter((i) => i.kind === "skill")
     const agents = result.filter((i) => i.kind === "agent")
+    const workflows = result.filter((i) => i.kind === "workflow")
     return (
       <>
         <DialogBody className="gap-0 p-0 text-[13px]">
@@ -1074,12 +1140,17 @@ function ConnectView({
                 </span>
               </p>
             )}
-            {agents.length > 0 && (
+            {(agents.length > 0 || workflows.length > 0) && (
               <p className="rounded-md border border-emerald-900 bg-emerald-950/60 px-2.5 py-2 text-xs text-emerald-300">
                 Now ready:{" "}
-                {agents
-                  .map((i) => (i.kind === "agent" ? i.agent.name : ""))
-                  .join(", ")}
+                {[
+                  ...agents.map((i) =>
+                    i.kind === "agent" ? i.agent.name : ""
+                  ),
+                  ...workflows.map((i) =>
+                    i.kind === "workflow" ? i.workflow.title : ""
+                  ),
+                ].join(", ")}
               </p>
             )}
           </div>
@@ -1201,6 +1272,17 @@ function ConnectView({
       </DialogBody>
       {auth.kind === "secret" ? (
         <Footer note="Stored like any credential: you can edit it later in Credentials.">
+          {connection.status === "connected" && canDisconnect && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={cn(BTN, "text-destructive hover:text-destructive")}
+              disabled={disconnectPending}
+              onClick={() => setDisconnectOpen(true)}
+            >
+              Disconnect
+            </Button>
+          )}
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Back
           </Button>
@@ -1216,6 +1298,17 @@ function ConnectView({
         </Footer>
       ) : (
         <Footer note={`Saved as the integration ${auth.provider_id}.`}>
+          {connection.status === "connected" && canDisconnect && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={cn(BTN, "text-destructive hover:text-destructive")}
+              disabled={disconnectPending}
+              onClick={() => setDisconnectOpen(true)}
+            >
+              Disconnect
+            </Button>
+          )}
           <Button size="sm" variant="outline" className={BTN} onClick={onBack}>
             Back
           </Button>
@@ -1240,6 +1333,53 @@ function ConnectView({
           </Button>
         </Footer>
       )}
+      <AlertDialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect {connection.name}?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-xs text-muted-foreground">
+                <p>
+                  This removes {connection.name} credentials from the default
+                  environment. Built-in skills and agents that depend on{" "}
+                  {connection.name} will become inactive until you reconnect.
+                </p>
+                {impactedWorkflows.length > 0 && (
+                  <div className="rounded-md border border-amber-700/50 bg-amber-950/30 p-2.5 text-foreground">
+                    <p className="font-medium">
+                      Online built-in workflows that will become unavailable:
+                    </p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
+                      {impactedWorkflows.map((wf) => (
+                        <li key={wf.alias}>
+                          {wf.title}{" "}
+                          <span className="font-mono text-muted-foreground">
+                            ({wf.alias})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      Their schedules will stay enabled, and scheduled runs will
+                      end before executing any actions until you reconnect.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={disconnectPending}
+              onClick={() => void onConfirmDisconnect()}
+            >
+              {disconnectPending ? "Disconnecting..." : "Disconnect"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }
@@ -1358,6 +1498,18 @@ function AuthChoice({
   )
 }
 
+function turnsOnItemKey(item: TurnsOnItem): string {
+  if (item.kind === "skill") return `skill:${item.skill.slug}`
+  if (item.kind === "workflow") return `workflow:${item.workflow.alias}`
+  return `agent:${item.agent.slug}`
+}
+
+function turnsOnItemLabel(item: TurnsOnItem): string {
+  if (item.kind === "skill") return item.skill.slug
+  if (item.kind === "workflow") return item.workflow.title
+  return item.agent.name
+}
+
 function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
   if (items.length === 0) return null
   return (
@@ -1366,8 +1518,8 @@ function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
         Activates
       </p>
       {items.map((item) => {
-        const key = item.kind === "skill" ? item.skill.slug : item.agent.slug
-        const needs = item.kind === "agent" ? item.alsoNeeds : []
+        const key = turnsOnItemKey(item)
+        const needs = item.kind === "skill" ? [] : item.alsoNeeds
         return (
           <div
             key={key}
@@ -1380,11 +1532,11 @@ function TurnsOnBox({ items }: { items: TurnsOnItem[] }) {
                   : "text-xs font-medium"
               )}
             >
-              {item.kind === "skill" ? item.skill.slug : item.agent.name}
+              {turnsOnItemLabel(item)}
             </span>
             {needs.length === 0 ? (
               <span className="rounded border border-emerald-700/60 bg-emerald-950/60 px-1.5 py-px text-[11px] text-emerald-400">
-                {item.kind === "agent" ? "ready" : "activates"}
+                {item.kind === "skill" ? "activates" : "ready"}
               </span>
             ) : (
               <span className="rounded border px-1.5 py-px text-[11px] text-muted-foreground">
@@ -1416,6 +1568,7 @@ function DoneStep({
   workspaceId,
   bundle,
   canInstall,
+  canUpdateSchedules,
   installPending,
   installError,
   onInstall,
@@ -1425,6 +1578,7 @@ function DoneStep({
   workspaceId: string
   bundle: ContentPackRead
   canInstall: boolean
+  canUpdateSchedules: boolean
   installPending: boolean
   installError: unknown
   onInstall: () => void
@@ -1432,6 +1586,8 @@ function DoneStep({
   onMoreTools: () => void
 }) {
   const counts = contentPackCounts(bundle)
+  const { setWorkflowScheduleStatus, schedulePending } =
+    useSetWorkflowScheduleStatus(workspaceId)
   const installErrorDetail = installError
     ? getApiErrorDetail(installError)
     : null
@@ -1440,22 +1596,51 @@ function DoneStep({
   const skillsInactive = bundle.skills.filter((s) => !s.active)
   const agentsReady = bundle.agents.filter((a) => a.ready)
   const agentsNotReady = bundle.agents.filter((a) => !a.ready)
+  const workflowsReady = bundle.workflows.filter((w) => w.ready === true)
+  const workflowsNotReady = bundle.workflows.filter((w) => w.ready !== true)
+  const readyOfflineSchedules = workflowsReady.flatMap((workflow) => {
+    const offline = (workflow.schedules ?? []).find(
+      (s) => s.status === "offline"
+    )
+    return offline ? [{ workflow, schedule: offline }] : []
+  })
   const readyTryableAgents = agentsReady.flatMap((agent) => {
     const agentId = bundle.install.agent_ids?.[agent.slug]
     return agentId ? [{ agent, agentId }] : []
   })
   const idle = connected.filter(
-    (c) => !bundle.skills.some((s) => s.connection === c.id)
+    (c) =>
+      !bundle.skills.some((s) => s.connection === c.id) &&
+      !bundle.workflows.some((w) => (w.requires ?? []).includes(c.id))
   )
-  const inactiveTotal = skillsInactive.length + agentsNotReady.length
+  const activeTotal =
+    skillsActive.length + agentsReady.length + workflowsReady.length
+  const inactiveTotal =
+    skillsInactive.length + agentsNotReady.length + workflowsNotReady.length
+
+  const summaryParts = [
+    `${pluralize(counts.skillsActive, "skill")} active`,
+    `${pluralize(counts.agentsReady, "agent")} ready`,
+    ...(bundle.workflows.length > 0
+      ? [`${pluralize(counts.workflowsReady, "workflow")} ready`]
+      : []),
+  ]
+  const activeDetailParts = [
+    pluralize(skillsActive.length, "skill"),
+    pluralize(agentsReady.length, "agent"),
+    ...(workflowsReady.length > 0
+      ? [pluralize(workflowsReady.length, "workflow")]
+      : []),
+  ]
+  const onToggleSchedule = canUpdateSchedules
+    ? (scheduleId: string, nextStatus: "online" | "offline") =>
+        void setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
+    : undefined
 
   return (
     <>
       <div className="border-b px-4 py-3">
-        <h2 className="text-sm font-semibold">
-          {pluralize(counts.skillsActive, "skill")} active ·{" "}
-          {pluralize(counts.agentsReady, "agent")} ready
-        </h2>
+        <h2 className="text-sm font-semibold">{summaryParts.join(" · ")}</h2>
         <p className="text-xs text-muted-foreground">
           {connected.length > 0
             ? `Connected: ${connected.map((c) => c.name).join(", ")}. Agents can use these skills now.`
@@ -1477,6 +1662,37 @@ function DoneStep({
                 </Link>
               </Button>
             ))}
+          </div>
+        )}
+        {readyOfflineSchedules.length > 0 && canUpdateSchedules && (
+          <div className="mt-2.5 space-y-1.5 rounded-md border bg-muted/20 px-3 py-2 text-xs">
+            <div className="flex items-center gap-1.5 font-medium text-foreground">
+              <ClockIcon className="size-3.5 text-muted-foreground" />
+              <span>Enable inventory schedules</span>
+            </div>
+            <p className="text-muted-foreground">
+              Built-in inventory schedules ship paused. Turn them on to keep
+              workspace tables fresh automatically.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              {readyOfflineSchedules.map(({ workflow, schedule }) => (
+                <Button
+                  key={schedule.id}
+                  size="sm"
+                  variant="outline"
+                  className={BTN}
+                  disabled={schedulePending}
+                  onClick={() =>
+                    void setWorkflowScheduleStatus({
+                      scheduleId: schedule.id,
+                      status: "online",
+                    })
+                  }
+                >
+                  Enable {workflow.title} ({formatScheduleCadence(schedule)})
+                </Button>
+              ))}
+            </div>
           </div>
         )}
         {!bundle.install.installed && canInstall && (
@@ -1501,11 +1717,11 @@ function DoneStep({
         )}
       </div>
       <DialogBody className="gap-0 p-0 text-[13px]">
-        {(skillsActive.length > 0 || agentsReady.length > 0) && (
+        {activeTotal > 0 && (
           <>
             <SectionHeader
               title="Active"
-              detail={`${pluralize(skillsActive.length, "skill")} · ${pluralize(agentsReady.length, "agent")}`}
+              detail={activeDetailParts.join(" · ")}
             />
             {agentsReady.map((agent) => (
               <AgentRow
@@ -1514,6 +1730,17 @@ function DoneStep({
                 bundle={bundle}
                 agent={agent}
                 onConnect={onConnect}
+              />
+            ))}
+            {workflowsReady.map((workflow) => (
+              <WorkflowRow
+                key={workflow.alias}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                workflow={workflow}
+                onConnect={onConnect}
+                onToggleSchedule={onToggleSchedule}
+                schedulePending={schedulePending}
               />
             ))}
             {skillsActive.map((skill) => (
@@ -1527,7 +1754,7 @@ function DoneStep({
             ))}
           </>
         )}
-        {(skillsInactive.length > 0 || agentsNotReady.length > 0) && (
+        {inactiveTotal > 0 && (
           <>
             <SectionHeader
               title="Not active yet"
@@ -1539,6 +1766,15 @@ function DoneStep({
                 workspaceId={workspaceId}
                 bundle={bundle}
                 agent={agent}
+                onConnect={onConnect}
+              />
+            ))}
+            {workflowsNotReady.map((workflow) => (
+              <WorkflowRow
+                key={workflow.alias}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                workflow={workflow}
                 onConnect={onConnect}
               />
             ))}

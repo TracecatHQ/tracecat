@@ -6,7 +6,7 @@ workspace. Nothing is stored.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 
 from tracecat.content_pack.manifest import skill_description, skill_tools
 from tracecat.content_pack.schemas import (
@@ -21,6 +21,7 @@ from tracecat.content_pack.schemas import (
     ModelStatusRead,
     SkillStatusRead,
     TableStatusRead,
+    WorkflowScheduleStatusRead,
     WorkflowStatusRead,
 )
 from tracecat.content_pack.types import (
@@ -29,6 +30,7 @@ from tracecat.content_pack.types import (
     ConnectionStatus,
     ContentPackAgent,
     ContentPackManifest,
+    ContentPackWorkflow,
     OAuthAuth,
     SecretAuth,
 )
@@ -203,6 +205,8 @@ def evaluate_content_pack(
     model: ModelStatusRead,
     install: InstallStatusRead,
     agent_bound_skills: Mapping[str, frozenset[str]] | None = None,
+    workflow_schedules: Mapping[str, Sequence[WorkflowScheduleStatusRead]]
+    | None = None,
 ) -> ContentPackRead:
     """Compute every status in the content pack for one workspace."""
     connections = [evaluate_connection(c, facts) for c in manifest.connections]
@@ -212,6 +216,9 @@ def evaluate_content_pack(
     for connection in connections:
         connection.unlocks_skills = [
             s.slug for s in manifest.skills if s.connection == connection.id
+        ]
+        connection.unlocks_workflows = [
+            w.alias for w in manifest.workflows if connection.id in w.requires
         ]
     active = active_skill_slugs(manifest, connected)
     installed_skills = set(install.skill_ids)
@@ -223,15 +230,29 @@ def evaluate_content_pack(
             return active & agent_bound_skills.get(agent_slug, frozenset())
         return active & installed_skills
 
-    workflows = [
-        WorkflowStatusRead(
-            alias=workflow.alias,
-            title=workflow.title,
-            active=all(c in connected for c in workflow.requires),
-            missing_connections=[c for c in workflow.requires if c not in connected],
+    schedules_by_alias = workflow_schedules or {}
+    workflows: list[WorkflowStatusRead] = []
+    for workflow in manifest.workflows:
+        wf_installed = workflow.alias in install.workflow_ids
+        wf_active = all(c in connected for c in workflow.requires)
+        wf_schedules = list(schedules_by_alias.get(workflow.alias, ()))
+        workflows.append(
+            WorkflowStatusRead(
+                alias=workflow.alias,
+                title=workflow.title,
+                description=workflow.description,
+                installed=wf_installed,
+                active=wf_active,
+                ready=wf_installed and wf_active,
+                requires=list(workflow.requires),
+                missing_connections=[
+                    c for c in workflow.requires if c not in connected
+                ],
+                writes_tables=list(workflow.writes_tables),
+                schedules=wf_schedules,
+                online=any(s.status == "online" for s in wf_schedules),
+            )
         )
-        for workflow in manifest.workflows
-    ]
     active_workflows = {w.alias for w in workflows if w.active}
     return ContentPackRead(
         version=manifest.version,
@@ -279,6 +300,14 @@ def evaluate_content_pack(
 
 def builtin_agent(manifest: ContentPackManifest, slug: str) -> ContentPackAgent | None:
     return next((agent for agent in manifest.agents if agent.slug == slug), None)
+
+
+def builtin_workflow(
+    manifest: ContentPackManifest, alias: str
+) -> ContentPackWorkflow | None:
+    return next(
+        (workflow for workflow in manifest.workflows if workflow.alias == alias), None
+    )
 
 
 def builtin_skill_slugs(manifest: ContentPackManifest) -> frozenset[str]:

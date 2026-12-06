@@ -975,6 +975,13 @@ class DSLRunArgs(BaseModel):
             "run without a parent; a child run takes its parent's chain."
         ),
     )
+    content_pack_alias: str | None = Field(
+        default=None,
+        description=(
+            "Built-in content pack workflow alias when this run targets a "
+            "managed content-pack workflow; None for ordinary custom workflows."
+        ),
+    )
 
     @field_validator("wf_id", mode="before")
     @classmethod
@@ -1106,6 +1113,9 @@ class PreparedSubflowResult(BaseModel):
 
     runtime_configs: DSLConfig | list[DSLConfig] | None = None
     """For loops: T|list[T] optimized configs. None for single subflow."""
+
+    content_pack_alias: str | None = None
+    """Built-in content pack alias when the target subflow is a managed pack workflow."""
 
     @property
     def count(self) -> int:

@@ -19389,6 +19389,13 @@ export const $ConnectionRead = {
       type: "array",
       title: "Unlocks Skills",
     },
+    unlocks_workflows: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Unlocks Workflows",
+    },
   },
   type: "object",
   required: ["id", "name", "category", "namespace", "status", "auth"],
@@ -22289,6 +22296,19 @@ export const $DSLRunArgs = {
       $ref: "#/components/schemas/TriggerChain",
       description:
         "The triggers that led to this run, oldest first. Read only for a run without a parent; a child run takes its parent's chain.",
+    },
+    content_pack_alias: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Content Pack Alias",
+      description:
+        "Built-in content pack workflow alias when this run targets a managed content-pack workflow; None for ordinary custom workflows.",
     },
   },
   type: "object",
@@ -27906,6 +27926,14 @@ export const $InstallStatusRead = {
       },
       type: "object",
       title: "Skill Ids",
+    },
+    workflow_ids: {
+      additionalProperties: {
+        type: "string",
+        format: "uuid",
+      },
+      type: "object",
+      title: "Workflow Ids",
     },
     table_ids: {
       additionalProperties: {
@@ -39208,6 +39236,7 @@ export const $RuntimeErrorKind = {
     "workflow.runtime.invariant_violation",
     "workflow.agent.input_invalid",
     "workflow.agent.preparation_failed",
+    "workflow.content_pack.unavailable",
     "agent.configuration.invalid",
     "agent.provider.credentials_missing",
     "agent.preparation.failed",
@@ -56339,6 +56368,47 @@ export const $WorkflowSchedule = {
   title: "WorkflowSchedule",
 } as const
 
+export const $WorkflowScheduleStatusRead = {
+  properties: {
+    id: {
+      type: "string",
+      format: "uuid",
+      title: "Id",
+    },
+    status: {
+      type: "string",
+      enum: ["online", "offline"],
+      title: "Status",
+    },
+    cron: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Cron",
+    },
+    every_seconds: {
+      anyOf: [
+        {
+          type: "number",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Every Seconds",
+    },
+  },
+  type: "object",
+  required: ["id", "status"],
+  title: "WorkflowScheduleStatusRead",
+  description: "One schedule attached to an installed built-in workflow.",
+} as const
+
 export const $WorkflowStatusRead = {
   properties: {
     alias: {
@@ -56349,9 +56419,31 @@ export const $WorkflowStatusRead = {
       type: "string",
       title: "Title",
     },
+    description: {
+      type: "string",
+      title: "Description",
+      default: "",
+    },
+    installed: {
+      type: "boolean",
+      title: "Installed",
+      default: false,
+    },
     active: {
       type: "boolean",
       title: "Active",
+    },
+    ready: {
+      type: "boolean",
+      title: "Ready",
+      default: false,
+    },
+    requires: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Requires",
     },
     missing_connections: {
       items: {
@@ -56359,6 +56451,25 @@ export const $WorkflowStatusRead = {
       },
       type: "array",
       title: "Missing Connections",
+    },
+    writes_tables: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Writes Tables",
+    },
+    schedules: {
+      items: {
+        $ref: "#/components/schemas/WorkflowScheduleStatusRead",
+      },
+      type: "array",
+      title: "Schedules",
+    },
+    online: {
+      type: "boolean",
+      title: "Online",
+      default: false,
     },
   },
   type: "object",

@@ -53,6 +53,7 @@ class ConnectionRead(BaseModel):
     settings_variable: str | None = Field(default=None)
     settings: list[ConnectionSettingRead] = Field(default_factory=list)
     unlocks_skills: list[str] = Field(default_factory=list)
+    unlocks_workflows: list[str] = Field(default_factory=list)
 
 
 class SkillStatusRead(BaseModel):
@@ -86,11 +87,27 @@ class AgentStatusRead(BaseModel):
     needs_model: bool = Field(default=False)
 
 
+class WorkflowScheduleStatusRead(BaseModel):
+    """One schedule attached to an installed built-in workflow."""
+
+    id: uuid.UUID
+    status: Literal["online", "offline"]
+    cron: str | None = Field(default=None)
+    every_seconds: float | None = Field(default=None)
+
+
 class WorkflowStatusRead(BaseModel):
     alias: str
     title: str
+    description: str = Field(default="")
+    installed: bool = Field(default=False)
     active: bool
+    ready: bool = Field(default=False)
+    requires: list[str] = Field(default_factory=list)
     missing_connections: list[str] = Field(default_factory=list)
+    writes_tables: list[str] = Field(default_factory=list)
+    schedules: list[WorkflowScheduleStatusRead] = Field(default_factory=list)
+    online: bool = Field(default=False)
 
 
 class TableStatusRead(BaseModel):
@@ -136,6 +153,7 @@ class InstallStatusRead(BaseModel):
     """Non-pack resources whose names block installing or upgrading the pack."""
     agent_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     skill_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
+    workflow_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
     table_ids: dict[str, uuid.UUID] = Field(default_factory=dict)
 
 

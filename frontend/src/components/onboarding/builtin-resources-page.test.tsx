@@ -3,6 +3,7 @@ import type { ContentPackRead, DetachedCopyRead } from "@/client"
 import { BuiltinResourcesPage } from "@/components/onboarding/builtin-resources-page"
 
 const mockInstallContentPack = jest.fn()
+const mockSetWorkflowScheduleStatus = jest.fn()
 const mockUseContentPack = jest.fn()
 const mockUseManagedResources = jest.fn()
 const mockUseAppInfo = jest.fn()
@@ -20,6 +21,11 @@ jest.mock("@/hooks/use-content-pack", () => ({
     installContentPack: mockInstallContentPack,
     installPending: false,
     installError: null,
+  }),
+  useSetWorkflowScheduleStatus: () => ({
+    setWorkflowScheduleStatus: mockSetWorkflowScheduleStatus,
+    schedulePending: false,
+    scheduleError: null,
   }),
   SETUP_PARAM: "setup",
   CONNECT_PARAM: "connect",
@@ -269,5 +275,67 @@ describe("BuiltinResourcesPage", () => {
     expect(
       within(dialog).getByText(/No detached copies yet/i)
     ).toBeInTheDocument()
+  })
+
+  it("renders built-in workflows section with ready/not-ready states and schedule toggle", () => {
+    const bundle: ContentPackRead = {
+      ...baseBundle(),
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          description: "Syncs CrowdStrike hosts.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          missing_connections: [],
+          writes_tables: ["tc_devices"],
+          schedules: [{ id: "sch-1", status: "offline", every_seconds: 3600 }],
+          online: false,
+        },
+        {
+          alias: "tc_inventory_sentinelone",
+          title: "SentinelOne device inventory",
+          description: "Syncs SentinelOne endpoints.",
+          installed: true,
+          active: false,
+          ready: false,
+          requires: ["crowdstrike"],
+          missing_connections: ["crowdstrike"],
+          writes_tables: ["tc_devices"],
+          schedules: [],
+          online: false,
+        },
+      ],
+      install: {
+        ...baseBundle().install,
+        workflow_ids: {
+          tc_inventory_crowdstrike: "wf-1",
+          tc_inventory_sentinelone: "wf-2",
+        },
+      },
+    }
+    mockUseContentPack.mockReturnValue({
+      contentPack: bundle,
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(screen.getByText("CrowdStrike device inventory")).toBeInTheDocument()
+    expect(screen.getByText("SentinelOne device inventory")).toBeInTheDocument()
+    expect(screen.getByText("Schedule offline")).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Enable schedule for CrowdStrike device inventory",
+      })
+    )
+    expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
+      scheduleId: "sch-1",
+      status: "online",
+    })
   })
 })

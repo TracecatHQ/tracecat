@@ -222,11 +222,25 @@ class WorkflowDefinitionsService(BaseWorkspaceService):
 async def get_workflow_definition_activity(
     input: GetWorkflowDefinitionActivityInputs,
 ) -> WorkflowDefinitionActivityResult:
+    from tracecat import config
+    from tracecat.content_pack.workflow_gate import lookup_content_pack_workflow_alias
+
+    content_pack_alias: str | None = None
     with activity_error_boundary(_workflow_definition_lookup_error_classification):
         async with WorkflowDefinitionsService.with_session(role=input.role) as service:
             defn = await service.get_definition_by_workflow_id(
                 input.workflow_id, version=input.version, load_relationships=False
             )
+            if (
+                defn is not None
+                and not config.TRACECAT__EE_MULTI_TENANT
+                and input.role.workspace_id is not None
+            ):
+                content_pack_alias = await lookup_content_pack_workflow_alias(
+                    service.session,
+                    input.role.workspace_id,
+                    input.workflow_id,
+                )
     if not defn:
         logger.error(
             "Workflow definition not found",
@@ -247,7 +261,11 @@ async def get_workflow_definition_activity(
             if defn.registry_lock is not None
             else None
         )
-    return WorkflowDefinitionActivityResult(dsl=dsl, registry_lock=registry_lock)
+    return WorkflowDefinitionActivityResult(
+        dsl=dsl,
+        registry_lock=registry_lock,
+        content_pack_alias=content_pack_alias,
+    )
 
 
 def _workflow_definition_lookup_error_classification(

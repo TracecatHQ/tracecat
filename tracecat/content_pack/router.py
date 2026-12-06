@@ -59,7 +59,7 @@ async def get_content_pack(
     response_model=ContentPackRead,
     status_code=status.HTTP_201_CREATED,
 )
-@require_scope("agent:create", "agent:update", "table:create")
+@require_scope("agent:create", "agent:update", "table:create", "workflow:create")
 async def install_content_pack(
     *,
     role: WorkspaceActorRouteRole,

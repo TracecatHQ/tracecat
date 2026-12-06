@@ -2,10 +2,12 @@
 
 import {
   AlertTriangleIcon,
+  ClockIcon,
   DiamondIcon,
   LockIcon,
   MoreHorizontalIcon,
   MousePointerClickIcon,
+  WorkflowIcon,
 } from "lucide-react"
 import Link from "next/link"
 import type {
@@ -15,12 +17,14 @@ import type {
   ResourceCollisionRead,
   SkillStatusRead,
   SyncResourceType,
+  WorkflowStatusRead,
 } from "@/client"
 import { getIcon, getIconSource } from "@/components/icons"
 import {
   agentMissingConnections,
   connectionById,
   connectionByName,
+  formatScheduleCadence,
   vendorInitials,
 } from "@/components/onboarding/setup-tracecat-model"
 import { Button } from "@/components/ui/button"
@@ -387,6 +391,152 @@ export function AgentRow({
             agentId ? `/workspaces/${workspaceId}/agents/${agentId}` : undefined
           }
           label="Open agent"
+          onDetach={handleDetach}
+        />
+      }
+    />
+  )
+}
+
+function workflowNotReadyReason(
+  bundle: ContentPackRead,
+  workflow: WorkflowStatusRead
+): string | null {
+  if (workflow.ready) return null
+  if (workflow.installed === false) return "Not installed"
+  const missingNames = (workflow.missing_connections ?? []).map(
+    (id) => connectionById(bundle, id)?.name ?? id
+  )
+  if (missingNames.length > 0) {
+    return `Connect ${missingNames.join(" and ")}`
+  }
+  return null
+}
+
+/** Render a single built-in workflow row with readiness, schedule toggle, and detach menu. */
+export function WorkflowRow({
+  workspaceId,
+  bundle,
+  workflow,
+  onConnect,
+  onDetach,
+  onToggleSchedule,
+  schedulePending = false,
+}: {
+  workspaceId: string
+  bundle: ContentPackRead
+  workflow: WorkflowStatusRead
+  onConnect?: (connectionId: string) => void
+  onDetach?: (target: DetachTarget) => void
+  onToggleSchedule?: (
+    scheduleId: string,
+    nextStatus: "online" | "offline"
+  ) => void
+  schedulePending?: boolean
+}) {
+  const workflowId = bundle.install.workflow_ids?.[workflow.alias]
+  const handleDetach =
+    workflowId && onDetach
+      ? () =>
+          onDetach({
+            resourceType: "workflow",
+            localId: workflowId,
+            currentName: workflow.alias,
+          })
+      : undefined
+  const requiredConnections = (workflow.requires ?? [])
+    .map((id) => connectionById(bundle, id))
+    .filter((c): c is ConnectionRead => c !== undefined)
+  const missingConnections = (workflow.missing_connections ?? [])
+    .map((id) => connectionById(bundle, id))
+    .filter((c): c is ConnectionRead => c !== undefined)
+  const isReady = workflow.ready === true
+  const reason = workflowNotReadyReason(bundle, workflow)
+  const primarySchedule = workflow.schedules?.[0]
+  const isOnline = workflow.online === true
+  const writesTables = workflow.writes_tables ?? []
+  const descriptionParts = [
+    workflow.description,
+    writesTables.length > 0 ? `Writes ${writesTables.join(", ")}` : null,
+  ].filter(Boolean)
+
+  return (
+    <RowShell
+      icon={<WorkflowIcon className="size-3" />}
+      on={isReady}
+      name={workflow.title}
+      mono={false}
+      description={descriptionParts.join(" · ")}
+      right={
+        <>
+          {requiredConnections.map((connection) => (
+            <VendorChip
+              key={connection.id}
+              connection={connection}
+              muted={!isReady}
+            />
+          ))}
+          <StatePill on={isReady} label={isReady ? "Ready" : "Not ready"} />
+          {isReady && primarySchedule && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded border px-1.5 text-[11px] leading-[18px]",
+                isOnline
+                  ? "border-emerald-700/60 bg-emerald-950/60 text-emerald-400"
+                  : "text-muted-foreground"
+              )}
+            >
+              <ClockIcon className="size-2.5" />
+              {isOnline
+                ? formatScheduleCadence(primarySchedule)
+                : "Schedule offline"}
+            </span>
+          )}
+          {!isReady && reason && (
+            <span className="text-[11px] text-muted-foreground">{reason}</span>
+          )}
+          {!isReady && missingConnections.length > 0 && onConnect && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              aria-label={`Connect ${missingConnections[0].name}`}
+              onClick={() => onConnect(missingConnections[0].id)}
+            >
+              Connect
+            </Button>
+          )}
+          {isReady && primarySchedule && onToggleSchedule && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              disabled={schedulePending}
+              aria-label={
+                isOnline
+                  ? `Pause schedule for ${workflow.title}`
+                  : `Enable schedule for ${workflow.title}`
+              }
+              onClick={() =>
+                onToggleSchedule(
+                  primarySchedule.id,
+                  isOnline ? "offline" : "online"
+                )
+              }
+            >
+              {isOnline ? "Pause schedule" : "Enable schedule"}
+            </Button>
+          )}
+        </>
+      }
+      menu={
+        <RowMenu
+          href={
+            workflowId
+              ? `/workspaces/${workspaceId}/workflows/${workflowId}`
+              : undefined
+          }
+          label="Open workflow"
           onDetach={handleDetach}
         />
       }

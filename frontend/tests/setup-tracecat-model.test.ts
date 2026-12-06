@@ -4,6 +4,11 @@ import type {
   WorkspaceAgentModelRead,
 } from "@/client"
 import {
+  affectedOnlineWorkflows,
+  affectedOnlineWorkflowsForOAuthProvider,
+  affectedOnlineWorkflowsForSecret,
+  contentPackCounts,
+  formatScheduleCadence,
   pickPreferredDefaultModel,
   pluralize,
   turnsOn,
@@ -97,6 +102,129 @@ describe("turnsOn", () => {
       expect.objectContaining({ kind: "skill" }),
       expect.objectContaining({ kind: "agent", alsoNeeds: ["a model"] }),
     ])
+  })
+
+  it("includes built-in workflows that require the connection", () => {
+    const bundle: ContentPackRead = {
+      ...makeBundle({ installed: true, needsModel: false }),
+      workflows: [
+        {
+          alias: "tc_inventory_okta",
+          title: "Okta inventory",
+          installed: true,
+          active: false,
+          ready: false,
+          requires: ["okta"],
+          missing_connections: ["okta"],
+        },
+      ],
+    }
+    const items = turnsOn(bundle, OKTA)
+    expect(items.map((item) => item.kind)).toEqual([
+      "skill",
+      "agent",
+      "workflow",
+    ])
+  })
+})
+
+describe("workflow impact and schedule helpers", () => {
+  it("lists online built-in workflows affected by disconnecting a vendor, secret, or OAuth provider", () => {
+    const bundle: ContentPackRead = {
+      ...makeBundle({ installed: true, needsModel: false }),
+      connections: [
+        {
+          id: "crowdstrike",
+          name: "CrowdStrike Falcon",
+          category: "edr",
+          namespace: "tools.crowdstrike",
+          status: "connected",
+          auth: [
+            {
+              id: "api_client",
+              name: "API client",
+              kind: "secret",
+              secret: "crowdstrike",
+              keys: ["CROWDSTRIKE_CLIENT_ID", "CROWDSTRIKE_CLIENT_SECRET"],
+              satisfied: true,
+            },
+          ],
+        },
+        {
+          id: "jira",
+          name: "Jira",
+          category: "ticketing",
+          namespace: "tools.jira",
+          status: "connected",
+          auth: [
+            {
+              id: "oauth",
+              name: "Atlassian OAuth",
+              kind: "oauth",
+              provider_id: "atlassian",
+              satisfied: true,
+            },
+          ],
+        },
+      ],
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          online: true,
+        },
+        {
+          alias: "tc_inventory_crowdstrike_offline",
+          title: "CrowdStrike offline",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          online: false,
+        },
+        {
+          alias: "tc_jira_sync",
+          title: "Jira sync",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["jira"],
+          online: true,
+        },
+      ],
+    }
+
+    expect(
+      affectedOnlineWorkflows(bundle, "crowdstrike").map((w) => w.alias)
+    ).toEqual(["tc_inventory_crowdstrike"])
+    expect(
+      affectedOnlineWorkflowsForSecret(bundle, "crowdstrike", "default").map(
+        (w) => w.alias
+      )
+    ).toEqual(["tc_inventory_crowdstrike"])
+    expect(
+      affectedOnlineWorkflowsForSecret(bundle, "crowdstrike", "staging")
+    ).toEqual([])
+    expect(
+      affectedOnlineWorkflowsForOAuthProvider(bundle, "atlassian").map(
+        (w) => w.alias
+      )
+    ).toEqual(["tc_jira_sync"])
+    expect(contentPackCounts(bundle).workflowsReady).toBe(3)
+    expect(
+      formatScheduleCadence({
+        id: "s1",
+        status: "offline",
+        every_seconds: 3600,
+      })
+    ).toBe("Every hour")
+    expect(
+      formatScheduleCadence({ id: "s2", status: "online", cron: "0 * * * *" })
+    ).toBe("0 * * * *")
   })
 })
 

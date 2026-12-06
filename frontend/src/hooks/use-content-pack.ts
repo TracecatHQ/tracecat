@@ -7,7 +7,10 @@ import {
   type ContentPackRead,
   contentPackGetContentPack,
   contentPackInstallContentPack,
+  integrationsDisconnectIntegration,
+  schedulesUpdateSchedule,
   secretsCreateSecret,
+  secretsDeleteSecretById,
   secretsListSecrets,
   secretsUpdateSecretById,
   variablesCreateVariable,
@@ -25,7 +28,10 @@ function contentPackQueryKey(workspaceId: string) {
 }
 
 /** Fetch the workspace's built-in content pack status and connections. */
-export function useContentPack(workspaceId: string) {
+export function useContentPack(
+  workspaceId: string,
+  options?: { enabled?: boolean }
+) {
   const {
     data: contentPack,
     isLoading: contentPackLoading,
@@ -34,7 +40,7 @@ export function useContentPack(workspaceId: string) {
   } = useQuery<ContentPackRead, ApiError>({
     queryKey: contentPackQueryKey(workspaceId),
     queryFn: async () => await contentPackGetContentPack({ workspaceId }),
-    enabled: !!workspaceId,
+    enabled: !!workspaceId && (options?.enabled ?? true),
   })
   return {
     contentPack,
@@ -66,10 +72,105 @@ export function useInstallContentPack(workspaceId: string) {
       queryClient.invalidateQueries({ queryKey: ["agent-directory-items"] })
       queryClient.invalidateQueries({ queryKey: ["skills"] })
       queryClient.invalidateQueries({ queryKey: ["skill-directory-items"] })
+      queryClient.invalidateQueries({ queryKey: ["workflows"] })
       queryClient.invalidateQueries({ queryKey: ["tables"] })
     },
   })
   return { installContentPack, installPending, installError }
+}
+
+/** Mutation input for toggling a built-in workflow's schedule online/offline. */
+export type WorkflowScheduleToggleInput = {
+  scheduleId: string
+  status: "online" | "offline"
+}
+
+/** Mutation hook to enable or pause a built-in workflow schedule. */
+export function useSetWorkflowScheduleStatus(workspaceId: string) {
+  const queryClient = useQueryClient()
+  const {
+    mutateAsync: setWorkflowScheduleStatus,
+    isPending: schedulePending,
+    error: scheduleError,
+  } = useMutation<void, ApiError, WorkflowScheduleToggleInput>({
+    mutationFn: async ({ scheduleId, status }) => {
+      await schedulesUpdateSchedule({
+        workspaceId,
+        scheduleId,
+        requestBody: { status },
+      })
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
+      queryClient.invalidateQueries({ queryKey: ["workflows"] })
+      queryClient.invalidateQueries({ queryKey: ["schedules"] })
+    },
+  })
+  return { setWorkflowScheduleStatus, schedulePending, scheduleError }
+}
+
+/** Disconnect a content-pack vendor by deleting its default-env secret(s) and revoking OAuth. */
+async function disconnectConnection(
+  workspaceId: string,
+  connection: ConnectionRead
+): Promise<void> {
+  const secretNames = new Set(
+    connection.auth
+      .filter((a) => a.kind === "secret" && a.secret)
+      .map((a) => a.secret as string)
+  )
+  if (secretNames.size > 0) {
+    const existingSecrets = await secretsListSecrets({ workspaceId })
+    for (const secret of existingSecrets) {
+      if (secret.environment === ENVIRONMENT && secretNames.has(secret.name)) {
+        await secretsDeleteSecretById({ workspaceId, secretId: secret.id })
+      }
+    }
+  }
+  for (const auth of connection.auth) {
+    if (auth.kind === "oauth" && auth.provider_id && auth.satisfied) {
+      await integrationsDisconnectIntegration({
+        workspaceId,
+        providerId: auth.provider_id,
+      })
+    }
+  }
+}
+
+/** Mutation hook to disconnect a vendor connection in the workspace. */
+export function useDisconnectConnection(workspaceId: string) {
+  const queryClient = useQueryClient()
+  const {
+    mutateAsync: disconnectConnectionAsync,
+    isPending: disconnectPending,
+    error: disconnectError,
+  } = useMutation<void, ApiError, ConnectionRead>({
+    mutationFn: async (connection) =>
+      await disconnectConnection(workspaceId, connection),
+    onSettled: () => {
+      queryClient.invalidateQueries({
+        queryKey: contentPackQueryKey(workspaceId),
+      })
+      queryClient.invalidateQueries({ queryKey: ["workspace-secrets"] })
+      queryClient.invalidateQueries({ queryKey: ["integrations"] })
+      queryClient.invalidateQueries({
+        queryKey: ["agent-preset", workspaceId],
+      })
+      queryClient.invalidateQueries({
+        queryKey: ["agent-presets", workspaceId],
+      })
+      queryClient.invalidateQueries({
+        queryKey: ["agent-preset-tool-policy-preview", workspaceId],
+      })
+    },
+  })
+  return {
+    disconnectConnection: disconnectConnectionAsync,
+    disconnectPending,
+    disconnectError,
+  }
 }
 
 /** Payload for saving one vendor connection's secret keys and settings. */

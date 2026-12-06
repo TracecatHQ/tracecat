@@ -25,6 +25,7 @@ class WorkflowPatch(StrEnum):
     ADMISSION_WAKE_ON_RELEASE = "dsl-admission-wake-on-release-v1"
     ADMISSION_QUEUED_FALLBACK = "dsl-admission-queued-fallback-v1"
     PRESET_AGENT_CHANNEL_REPLY = "dsl-preset-agent-channel-reply-v1"
+    CONTENT_PACK_AVAILABILITY_GATE = "dsl-content-pack-availability-gate-v1"
 
 
 @unique

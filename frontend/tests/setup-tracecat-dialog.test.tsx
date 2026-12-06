@@ -14,6 +14,8 @@ const mockGetWorkspaceModels = jest.fn()
 const mockUpdateDefaultModel = jest.fn()
 const mockRefetchBundle = jest.fn()
 const mockInstallContentPack = jest.fn()
+const mockSetWorkflowScheduleStatus = jest.fn()
+const mockDisconnectConnection = jest.fn()
 const mockInvalidateQueries = jest.fn()
 const mockSetQueryData = jest.fn()
 
@@ -121,6 +123,16 @@ jest.mock("@/hooks/use-content-pack", () => ({
     installContentPack: mockInstallContentPack,
     installPending: false,
     installError: null,
+  }),
+  useSetWorkflowScheduleStatus: () => ({
+    setWorkflowScheduleStatus: mockSetWorkflowScheduleStatus,
+    schedulePending: false,
+    scheduleError: null,
+  }),
+  useDisconnectConnection: () => ({
+    disconnectConnection: mockDisconnectConnection,
+    disconnectPending: false,
+    disconnectError: null,
   }),
   useSaveConnection: () => ({ saveConnection: jest.fn(), savePending: false }),
 }))
@@ -246,6 +258,8 @@ describe("SetupTracecatDialog", () => {
     mockBundle = baseBundle(false)
     mockRefetchBundle.mockReset().mockResolvedValue({ data: baseBundle(true) })
     mockInstallContentPack.mockReset().mockResolvedValue(undefined)
+    mockSetWorkflowScheduleStatus.mockReset().mockResolvedValue(undefined)
+    mockDisconnectConnection.mockReset().mockResolvedValue(undefined)
   })
 
   it("saves provider credentials inline, sets the default model, and continues without putting credentials in the URL", async () => {
@@ -559,7 +573,12 @@ describe("SetupTracecatDialog", () => {
   })
 
   it("renders collision banner inside onboarding and retries install on click", () => {
-    mockOrgScopes = ["agent:create", "agent:update", "table:create"]
+    mockOrgScopes = [
+      "agent:create",
+      "agent:update",
+      "table:create",
+      "workflow:create",
+    ]
     mockSearchParams = new URLSearchParams("setup=done")
     mockBundle = {
       ...baseBundle(true),
@@ -590,5 +609,143 @@ describe("SetupTracecatDialog", () => {
     expect(screen.getByText("tc_devices")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Retry install" }))
     expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers to enable offline built-in workflow schedules in the done step", () => {
+    mockOrgScopes = ["agent:update", "schedule:update"]
+    mockSearchParams = new URLSearchParams("setup=done")
+    mockBundle = {
+      ...baseBundle(true),
+      connections: [
+        {
+          id: "crowdstrike",
+          name: "CrowdStrike Falcon",
+          category: "edr",
+          namespace: "tools.crowdstrike",
+          status: "connected",
+          auth: [],
+        },
+        {
+          id: "sentinel_one",
+          name: "SentinelOne",
+          category: "edr",
+          namespace: "tools.sentinel_one",
+          status: "not_connected",
+          auth: [],
+        },
+      ],
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          description: "Syncs endpoints into tc_devices.",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          missing_connections: [],
+          writes_tables: ["tc_devices"],
+          schedules: [
+            { id: "sch-cs-1", status: "offline", every_seconds: 3600 },
+          ],
+          online: false,
+        },
+        {
+          alias: "tc_inventory_sentinelone",
+          title: "SentinelOne device inventory",
+          description: "Syncs endpoints into tc_devices.",
+          installed: true,
+          active: false,
+          ready: false,
+          requires: ["sentinel_one"],
+          missing_connections: ["sentinel_one"],
+          writes_tables: ["tc_devices"],
+          schedules: [],
+          online: false,
+        },
+      ],
+      install: {
+        installed: true,
+        agent_ids: {},
+        skill_ids: {},
+        workflow_ids: {
+          tc_inventory_crowdstrike: "wf-cs-1",
+          tc_inventory_sentinelone: "wf-s1-1",
+        },
+        table_ids: {},
+      },
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(screen.getByText("CrowdStrike device inventory")).toBeInTheDocument()
+    expect(screen.getByText("SentinelOne device inventory")).toBeInTheDocument()
+    expect(screen.getByText("Connect SentinelOne")).toBeInTheDocument()
+    expect(screen.getByText("Enable inventory schedules")).toBeInTheDocument()
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Enable CrowdStrike device inventory (Every hour)",
+      })
+    )
+    expect(mockSetWorkflowScheduleStatus).toHaveBeenCalledWith({
+      scheduleId: "sch-cs-1",
+      status: "online",
+    })
+  })
+
+  it("lists affected online built-in workflows before disconnecting a connected vendor", async () => {
+    mockOrgScopes = ["agent:update", "secret:delete"]
+    mockSearchParams = new URLSearchParams("setup=tools&connect=crowdstrike")
+    mockBundle = {
+      ...baseBundle(true),
+      connections: [
+        {
+          id: "crowdstrike",
+          name: "CrowdStrike Falcon",
+          category: "edr",
+          namespace: "tools.crowdstrike",
+          status: "connected",
+          auth: [
+            {
+              id: "api_client",
+              name: "API client",
+              kind: "secret",
+              secret: "crowdstrike",
+              keys: ["CROWDSTRIKE_CLIENT_ID", "CROWDSTRIKE_CLIENT_SECRET"],
+              satisfied: true,
+            },
+          ],
+        },
+      ],
+      workflows: [
+        {
+          alias: "tc_inventory_crowdstrike",
+          title: "CrowdStrike device inventory",
+          installed: true,
+          active: true,
+          ready: true,
+          requires: ["crowdstrike"],
+          online: true,
+          schedules: [{ id: "sch-1", status: "online", every_seconds: 3600 }],
+        },
+      ],
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }))
+    expect(
+      screen.getByText(
+        "Online built-in workflows that will become unavailable:"
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByText("CrowdStrike device inventory")).toBeInTheDocument()
+
+    const confirmButtons = screen.getAllByRole("button", { name: "Disconnect" })
+    fireEvent.click(confirmButtons[confirmButtons.length - 1])
+    await waitFor(() => {
+      expect(mockDisconnectConnection).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -264,6 +264,7 @@ class WorkflowDefinitionActivityResult(BaseModel):
 
     dsl: DSLInput
     registry_lock: RegistryLock | None = None
+    content_pack_alias: str | None = None
 
 
 class ResolveRegistryLockActivityInputs(BaseModel):

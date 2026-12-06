@@ -15,12 +15,17 @@ from tracecat.content_pack.types import (
     Connection,
     ContentPackManifest,
     ContentPackSkill,
+    ContentPackWorkflow,
+    content_pack_source_id,
     parse_pack_version,
 )
+from tracecat.secrets.constants import DEFAULT_SECRETS_ENVIRONMENT
+from tracecat.workspace_sync.schemas import WorkflowResourceSpec
 
 PACK_DIR = Path(__file__).parent
 MANIFEST_PATH = PACK_DIR / "manifest.yml"
 SKILLS_DIR = PACK_DIR / "skills"
+WORKFLOWS_DIR = PACK_DIR / "workflows"
 SKILL_FILENAME = "SKILL.md"
 
 
@@ -67,8 +72,40 @@ def skill_tools(skill: ContentPackSkill) -> list[str]:
     return [str(tool) for tool in skill_frontmatter(skill).metadata.tools]
 
 
+def workflow_yaml_path(workflow: ContentPackWorkflow) -> Path:
+    """Return the package-data YAML path for a builtin workflow."""
+    return WORKFLOWS_DIR / f"{workflow.alias}.yml"
+
+
+def read_workflow_yaml(workflow: ContentPackWorkflow) -> str:
+    """Read a builtin workflow's packaged YAML file."""
+    path = workflow_yaml_path(workflow)
+    if not path.is_file():
+        raise ContentPackManifestError(
+            f"workflow {workflow.alias!r}: missing {path.name}"
+        )
+    return path.read_text(encoding="utf-8")
+
+
+def load_workflow_spec(workflow: ContentPackWorkflow) -> WorkflowResourceSpec:
+    """Parse a builtin workflow's packaged YAML into a ``WorkflowResourceSpec``."""
+    raw = yaml.safe_load(read_workflow_yaml(workflow))
+    if not isinstance(raw, dict):
+        raise ContentPackManifestError(
+            f"workflow {workflow.alias!r}: YAML root must be a mapping"
+        )
+    payload = {
+        **raw,
+        "id": raw.get("id") or content_pack_source_id(workflow.alias),
+    }
+    return WorkflowResourceSpec.model_validate(payload)
+
+
 def validate_manifest(
-    manifest: ContentPackManifest, *, check_skills: bool = True
+    manifest: ContentPackManifest,
+    *,
+    check_skills: bool = True,
+    check_workflows: bool = True,
 ) -> None:
     """Check the graph's references, names and packaged skill files.
 
@@ -185,9 +222,57 @@ def validate_manifest(
                 problems.append(
                     f"workflow {workflow.alias!r}: unknown connection {connection_id!r}"
                 )
+        for connection_id in workflow.extra_requires:
+            if connection_id not in connections:
+                problems.append(
+                    f"workflow {workflow.alias!r}: unknown extra connection {connection_id!r}"
+                )
+        for connection_id in workflow.optional_branch_overrides:
+            if connection_id not in connections:
+                problems.append(
+                    f"workflow {workflow.alias!r}: unknown optional-branch override "
+                    f"{connection_id!r}"
+                )
+        for waiver in workflow.waived_requires:
+            if waiver.connection not in connections:
+                problems.append(
+                    f"workflow {workflow.alias!r}: unknown waived connection "
+                    f"{waiver.connection!r}"
+                )
         for table in workflow.writes_tables:
             if table not in tables:
                 problems.append(f"workflow {workflow.alias!r}: unknown table {table!r}")
+        if not check_workflows:
+            continue
+        if not workflow_yaml_path(workflow).is_file():
+            problems.append(
+                f"workflow {workflow.alias!r}: missing {workflow.alias}.yml"
+            )
+            continue
+        try:
+            spec = load_workflow_spec(workflow)
+        except (ContentPackManifestError, yaml.YAMLError, ValidationError) as exc:
+            problems.append(f"workflow {workflow.alias!r}: invalid YAML: {exc}")
+            continue
+        if spec.alias != workflow.alias:
+            problems.append(
+                f"workflow {workflow.alias!r}: YAML alias is {spec.alias!r}"
+            )
+        if spec.definition.title != workflow.title:
+            problems.append(
+                f"workflow {workflow.alias!r}: YAML title is "
+                f"{spec.definition.title!r}, expected {workflow.title!r}"
+            )
+        if spec.definition.config.environment != DEFAULT_SECRETS_ENVIRONMENT:
+            problems.append(
+                f"workflow {workflow.alias!r}: environment override "
+                f"{spec.definition.config.environment!r} is forbidden in builtin workflows"
+            )
+        for schedule in spec.schedules or ():
+            if schedule.status != "offline":
+                problems.append(
+                    f"workflow {workflow.alias!r}: packaged schedules must ship offline"
+                )
 
     for table in manifest.tables:
         if not table.name.startswith(BUILTIN_NAME_PREFIX):
@@ -206,5 +291,5 @@ def load_manifest() -> ContentPackManifest:
     """
     raw = yaml.safe_load(MANIFEST_PATH.read_text(encoding="utf-8"))
     manifest = ContentPackManifest.model_validate(raw)
-    validate_manifest(manifest, check_skills=True)
+    validate_manifest(manifest, check_skills=True, check_workflows=True)
     return manifest

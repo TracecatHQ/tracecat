@@ -74,6 +74,15 @@ jest.mock("@/components/ui/scroll-area", () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
 
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: () => ({
+    contentPack: undefined,
+    contentPackLoading: false,
+    contentPackError: null,
+    refetchContentPack: jest.fn(),
+  }),
+}))
+
 jest.mock("@/hooks/use-integration-actions", () => ({
   useConnectProvider: jest.fn(),
   useDeleteProvider: jest.fn(),

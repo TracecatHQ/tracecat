@@ -13360,7 +13360,9 @@ async def test_install_content_pack_disabled_in_multi_tenant(
 ) -> None:
     from tracecat.content_pack.service import ContentPackDisabledError
 
-    role = _content_pack_role({"agent:create", "agent:update", "table:create"})
+    role = _content_pack_role(
+        {"agent:create", "agent:update", "table:create", "workflow:create"}
+    )
 
     class _DisabledContentPackService:
         async def install(self) -> Any:
@@ -13390,7 +13392,9 @@ async def test_install_content_pack_refuses_managed_rollout_workspace(
 ) -> None:
     from tracecat.exceptions import TracecatConflictError
 
-    role = _content_pack_role({"agent:create", "agent:update", "table:create"})
+    role = _content_pack_role(
+        {"agent:create", "agent:update", "table:create", "workflow:create"}
+    )
 
     class _ManagedConflictService:
         async def install(self) -> Any:

@@ -102,6 +102,14 @@ gen-functions-docs:
 check-pr-title $title:
 	PR_TITLE="$title" uv run python scripts/check_pr_title.py
 
+# Verify built-in content pack workflow dependency requires match static derivation
+check-content-pack-deps:
+	uv run python scripts/extract_content_pack_dependencies.py --check
+
+# Update built-in content pack manifest workflow requires from static derivation
+update-content-pack-deps:
+	uv run python scripts/extract_content_pack_dependencies.py --write
+
 # Report how merged PRs line up with the commit conventions
 # Subcommands: labels, prefixes, backfill, sections, labels-for
 audit-conventions *args:

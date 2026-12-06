@@ -26,6 +26,7 @@ import {
   ContentPackCollisionBanner,
   type DetachTarget,
   SkillRow,
+  WorkflowRow,
 } from "@/components/onboarding/builtin-resource-rows"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
 import {
@@ -48,13 +49,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { useContentPack, useInstallContentPack } from "@/hooks/use-content-pack"
+import {
+  useContentPack,
+  useInstallContentPack,
+  useSetWorkflowScheduleStatus,
+} from "@/hooks/use-content-pack"
 import { useManagedResources } from "@/hooks/use-managed-resources"
 import { getApiErrorDetail } from "@/lib/errors"
 import { useAppInfo } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
-type Kind = "skills" | "agents"
+type Kind = "skills" | "agents" | "workflows"
 type StatusFilter = "all" | "active" | "inactive"
 
 /** Full-page catalog of built-in content-pack agents and skills for a workspace. */
@@ -89,6 +94,8 @@ function ResourcesView({
   const canCreateAgents = useScopeCheck("agent:create")
   const canUpdateAgents = useScopeCheck("agent:update")
   const canCreateTables = useScopeCheck("table:create")
+  const canCreateWorkflows = useScopeCheck("workflow:create")
+  const canUpdateSchedules = useScopeCheck("schedule:update") === true
   const canCreateSecrets = useScopeCheck("secret:create")
   const canUpdateSecrets = useScopeCheck("secret:update")
   const canCreateVariables = useScopeCheck("variable:create")
@@ -97,7 +104,8 @@ function ResourcesView({
   const canInstallResources =
     canCreateAgents === true &&
     canUpdateAgents === true &&
-    canCreateTables === true
+    canCreateTables === true &&
+    canCreateWorkflows === true
   const canConnectTools =
     ossSetupEnabled &&
     canCreateSecrets === true &&
@@ -106,6 +114,8 @@ function ResourcesView({
     canUpdateVariables === true
   const { installContentPack, installPending, installError } =
     useInstallContentPack(workspaceId)
+  const { setWorkflowScheduleStatus, schedulePending } =
+    useSetWorkflowScheduleStatus(workspaceId)
   const { detachedCopies } = useManagedResources(workspaceId)
   const [query, setQuery] = useState("")
   const [kind, setKind] = useState<Kind | null>(null)
@@ -141,9 +151,22 @@ function ResourcesView({
       (vendor === "all" || (vendorName && vendors.includes(vendorName)))
     )
   })
-  const showSkills = kind !== "agents"
-  const showAgents = kind !== "skills"
-  const total = bundle.skills.length + bundle.agents.length
+  const workflows = bundle.workflows.filter(
+    (workflow) =>
+      (!needle ||
+        workflow.title.toLowerCase().includes(needle) ||
+        workflow.alias.toLowerCase().includes(needle) ||
+        (workflow.description ?? "").toLowerCase().includes(needle)) &&
+      (status === "all" ||
+        (status === "active") === (workflow.ready === true)) &&
+      (vendor === "all" || (workflow.requires ?? []).includes(vendor))
+  )
+  const showSkills = kind === null || kind === "skills"
+  const showAgents = kind === null || kind === "agents"
+  const showWorkflows =
+    bundle.workflows.length > 0 && (kind === null || kind === "workflows")
+  const total =
+    bundle.skills.length + bundle.agents.length + bundle.workflows.length
 
   function toggleSection(section: Kind) {
     setCollapsed((current) => {
@@ -159,6 +182,10 @@ function ResourcesView({
     : undefined
   const onDetach = canDetach
     ? (target: DetachTarget) => setDetachTarget(target)
+    : undefined
+  const onToggleSchedule = canUpdateSchedules
+    ? (scheduleId: string, nextStatus: "online" | "offline") =>
+        void setWorkflowScheduleStatus({ scheduleId, status: nextStatus })
     : undefined
 
   return (
@@ -215,6 +242,14 @@ function ResourcesView({
             detail={`${counts.agentsReady}/${bundle.agents.length} ready`}
             onClick={() => setKind(kind === "agents" ? null : "agents")}
           />
+          {bundle.workflows.length > 0 && (
+            <KindTab
+              active={kind === "workflows"}
+              label="Workflows"
+              detail={`${counts.workflowsReady}/${bundle.workflows.length} ready`}
+              onClick={() => setKind(kind === "workflows" ? null : "workflows")}
+            />
+          )}
         </div>
         <Select
           value={status}
@@ -292,6 +327,27 @@ function ResourcesView({
                 agent={agent}
                 onConnect={onConnect}
                 onDetach={onDetach}
+              />
+            ))}
+          </Section>
+        )}
+        {showWorkflows && (
+          <Section
+            title="Workflows"
+            detail={`${counts.workflowsReady}/${bundle.workflows.length} ready`}
+            collapsed={collapsed.has("workflows")}
+            onToggle={() => toggleSection("workflows")}
+          >
+            {workflows.map((workflow) => (
+              <WorkflowRow
+                key={workflow.alias}
+                workspaceId={workspaceId}
+                bundle={bundle}
+                workflow={workflow}
+                onConnect={onConnect}
+                onDetach={onDetach}
+                onToggleSchedule={onToggleSchedule}
+                schedulePending={schedulePending}
               />
             ))}
           </Section>
