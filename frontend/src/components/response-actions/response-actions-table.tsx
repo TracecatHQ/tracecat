@@ -82,6 +82,7 @@ export interface ResponseActionsTableProps {
   onSortChange: (value: ListSortValue<ResponseActionSortBy>) => void
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
+  onEditRevertInputs: (responseAction: ResponseActionRead) => void
   onEditIcon: (responseAction: ResponseActionRead) => void
   onEditDetails: (responseAction: ResponseActionRead) => void
   hasNextPage?: boolean
@@ -102,6 +103,7 @@ export function ResponseActionsTable({
   onSortChange,
   onDelete,
   onEditInputs,
+  onEditRevertInputs,
   onEditIcon,
   onEditDetails,
   hasNextPage = false,
@@ -165,6 +167,7 @@ export function ResponseActionsTable({
               canManage={canManage}
               onDelete={onDelete}
               onEditInputs={onEditInputs}
+              onEditRevertInputs={onEditRevertInputs}
               onEditIcon={onEditIcon}
               onEditDetails={onEditDetails}
             />
@@ -243,6 +246,7 @@ function ResponseActionTableRow({
   canManage,
   onDelete,
   onEditInputs,
+  onEditRevertInputs,
   onEditIcon,
   onEditDetails,
 }: {
@@ -251,6 +255,7 @@ function ResponseActionTableRow({
   canManage: boolean
   onDelete: (responseAction: ResponseActionRead) => void
   onEditInputs: (responseAction: ResponseActionRead) => void
+  onEditRevertInputs: (responseAction: ResponseActionRead) => void
   onEditIcon: (responseAction: ResponseActionRead) => void
   onEditDetails: (responseAction: ResponseActionRead) => void
 }) {
@@ -374,6 +379,13 @@ function ResponseActionTableRow({
             {canManage ? (
               <DropdownMenuItem onSelect={() => onEditInputs(responseAction)}>
                 Edit inputs
+              </DropdownMenuItem>
+            ) : null}
+            {canManage && responseAction.revertible ? (
+              <DropdownMenuItem
+                onSelect={() => onEditRevertInputs(responseAction)}
+              >
+                Edit revert inputs
               </DropdownMenuItem>
             ) : null}
             {canManage ? (

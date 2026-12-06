@@ -23670,6 +23670,7 @@ export const $ExprType = {
     "iterator",
     "ternary",
     "trigger",
+    "run",
     "template_action_step",
     "template_action_input",
     "variable",
@@ -37215,6 +37216,20 @@ export const $ResponseActionCreate = {
       description:
         "Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`.",
     },
+    revert_args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revert Args",
+      description:
+        "Inputs a revert run starts with, in place of the reverted run's inputs. Values may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. Needs a revert action.",
+    },
   },
   type: "object",
   title: "ResponseActionCreate",
@@ -37390,6 +37405,20 @@ export const $ResponseActionRead = {
       description:
         "Ref of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null when it has no inverse.",
     },
+    revert_args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revert Args",
+      description:
+        "Inputs a revert run starts with, in place of the reverted run's inputs. Values may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. Needs a revert action.",
+    },
     revertible: {
       type: "boolean",
       title: "Revertible",
@@ -37418,6 +37447,20 @@ export const $ResponseActionRead = {
   title: "ResponseActionRead",
   description:
     "A workflow or registry action that case tasks and comment commands may run.",
+} as const
+
+export const $ResponseActionRevertRunCreate = {
+  properties: {
+    wf_exec_id: {
+      type: "string",
+      title: "Wf Exec Id",
+      description:
+        "Completed run to revert. It must be a run of a response action that has a revert action.",
+    },
+  },
+  type: "object",
+  required: ["wf_exec_id"],
+  title: "ResponseActionRevertRunCreate",
 } as const
 
 export const $ResponseActionRunCreate = {
@@ -37569,7 +37612,21 @@ export const $ResponseActionUpdate = {
       ],
       title: "Revert Action",
       description:
-        "Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null removes it.",
+        "Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null removes it, along with the revert args.",
+    },
+    revert_args: {
+      anyOf: [
+        {
+          additionalProperties: true,
+          type: "object",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Revert Args",
+      description:
+        "Inputs a revert run starts with, in place of the reverted run's inputs. Values may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. Needs a revert action. Null clears them.",
     },
   },
   type: "object",
@@ -55341,6 +55398,37 @@ export const $WorkflowRunReadMinimal = {
       title: "Case Task Description",
       description:
         "Description of the case type task as it read when this run started.",
+    },
+    revertible: {
+      type: "boolean",
+      title: "Revertible",
+      description:
+        "Whether the run can be reverted: it completed, its response action has a revert action, and it has no running or successful revert.",
+      default: false,
+    },
+    reverted_by_wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reverted By Wf Exec Id",
+      description: "The run that reverts this run.",
+    },
+    reverts_wf_exec_id: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Reverts Wf Exec Id",
+      description: "The run this run reverts.",
     },
   },
   type: "object",

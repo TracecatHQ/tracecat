@@ -4562,8 +4562,40 @@ class ResponseAction(WorkspaceModel):
         index=True,
         doc="The response action that undoes this one.",
     )
+    revert_args: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        doc="Inputs of a revert run, as expressions over the run it reverts.",
+    )
 
     workflow: Mapped[Workflow | None] = relationship("Workflow", lazy="selectin")
+
+
+class ResponseActionRevert(WorkspaceModel):
+    """The run that reverts a run of a response action.
+
+    Unique on the reverted run, so a run is reverted at most once at a time.
+    """
+
+    __tablename__ = "response_action_revert"
+    __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID,
+        default=uuid.uuid4,
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    wf_exec_id: Mapped[str] = mapped_column(
+        String, nullable=False, doc="The run that is reverted."
+    )
+    revert_wf_exec_id: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+        index=True,
+        doc="The run that reverts it. Null until that run has started.",
+    )
 
 
 class CaseTask(WorkspaceModel):

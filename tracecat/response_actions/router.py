@@ -27,19 +27,25 @@ from tracecat.response_actions.enums import (
     ResponseActionSortBy,
 )
 from tracecat.response_actions.refs import ResponseActionIdentifier
+from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     DEFEND_TECHNIQUE_ID_MAX_LENGTH,
     DEFEND_TECHNIQUE_ID_PATTERN,
     DefendCatalogRead,
     ResponseActionCreate,
     ResponseActionRead,
+    ResponseActionRevertRunCreate,
     ResponseActionRunCreate,
     ResponseActionUpdate,
 )
 from tracecat.response_actions.service import ResponseActionsService
-from tracecat.workflow.executions.correlation import build_case_task_correlation_id
+from tracecat.workflow.executions.correlation import (
+    build_case_task_correlation_id,
+)
 from tracecat.workflow.executions.schemas import WorkflowExecutionCreateResponse
-from tracecat.workflow.executions.service import WorkflowExecutionsService
+from tracecat.workflow.executions.service import (
+    WorkflowExecutionsService,
+)
 
 ResponseActionPathIdentifier = Annotated[
     ResponseActionIdentifier, Path(description="The response action's ref or ID.")
@@ -239,6 +245,43 @@ async def create_response_action_run(
         return response
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except TracecatValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "type": "TracecatValidationError",
+                "message": str(e),
+                "detail": e.detail,
+            },
+        ) from e
+
+
+@router.post("/revert-runs", status_code=status.HTTP_202_ACCEPTED)
+@require_scope("workflow:execute")
+async def create_response_action_revert_run(
+    role: WorkspaceActorRouteRole,
+    session: AsyncDBSession,
+    params: ResponseActionRevertRunCreate,
+) -> WorkflowExecutionCreateResponse:
+    """Revert a completed run of a response action by running its revert action.
+
+    The revert starts with the response action's revert args, evaluated against
+    the run: `RUN.inputs` is what it was started with and `RUN.result` is what
+    it returned. Without revert args it starts with the run's inputs. A run
+    started from a case task is reverted on that task. Returns 409 when the
+    run is already reverted or being reverted.
+    """
+    service = ResponseActionsService(session, role=role)
+    try:
+        executions = await WorkflowExecutionsService.connect(role=role)
+        return await start_revert_run(service, executions, params.wf_exec_id)
+    except TracecatNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except TracecatConflictError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(e), **(e.detail or {})},
+        ) from e
     except TracecatValidationError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

@@ -16,6 +16,7 @@ from tracecat.response_actions.enums import (
     ResponseActionErrorCode,
     ResponseActionKind,
 )
+from tracecat.response_actions.revert import validate_revert_args
 from tracecat.response_actions.schemas import ResponseActionClassification
 from tracecat.response_actions.service import ResponseActionsService
 from tracecat.sync import PullDiagnostic
@@ -151,6 +152,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 )
             if response_action.revert_action_id is not None:
                 spec.revert_action = refs_by_id.get(response_action.revert_action_id)
+                spec.revert_args = response_action.revert_args or None
             specs[source_id] = spec
             resources.append(self.projected_resource(source_id, response_action.id))
         return ResourceProjection(specs=specs, resources=resources)
@@ -415,7 +417,16 @@ class ResponseActionAdapter(FlatManifestAdapter):
             response_action = rows[source_id]
             if spec.revert_action is None:
                 response_action.revert_action_id = None
+                response_action.revert_args = None
                 continue
+            if spec.revert_args:
+                try:
+                    validate_revert_args(spec.revert_args)
+                except TracecatValidationError as e:
+                    raise TracecatValidationError(
+                        f"Response action {self.display_name(spec)!r}: {e}"
+                    ) from e
+            response_action.revert_args = spec.revert_args or None
             try:
                 response_action.revert_action_id = await refs.resolve_revert_action(
                     spec.revert_action, of=response_action.id

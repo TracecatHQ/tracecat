@@ -925,6 +925,8 @@ import type {
   RegistryRepositoriesUpdateRegistryRepositoryResponse,
   ResponseActionsCreateResponseActionData,
   ResponseActionsCreateResponseActionResponse,
+  ResponseActionsCreateResponseActionRevertRunData,
+  ResponseActionsCreateResponseActionRevertRunResponse,
   ResponseActionsCreateResponseActionRunData,
   ResponseActionsCreateResponseActionRunResponse,
   ResponseActionsDeleteResponseActionData,
@@ -14177,6 +14179,38 @@ export const responseActionsCreateResponseActionRun = (
     url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/runs",
     path: {
       response_action_id: data.responseActionId,
+      workspace_id: data.workspaceId,
+    },
+    body: data.requestBody,
+    mediaType: "application/json",
+    errors: {
+      422: "Validation Error",
+    },
+  })
+}
+
+/**
+ * Create Response Action Revert Run
+ * Revert a completed run of a response action by running its revert action.
+ *
+ * The revert starts with the response action's revert args, evaluated against
+ * the run: `RUN.inputs` is what it was started with and `RUN.result` is what
+ * it returned. Without revert args it starts with the run's inputs. A run
+ * started from a case task is reverted on that task. Returns 409 when the
+ * run is already reverted or being reverted.
+ * @param data The data for the request.
+ * @param data.workspaceId
+ * @param data.requestBody
+ * @returns WorkflowExecutionCreateResponse Successful Response
+ * @throws ApiError
+ */
+export const responseActionsCreateResponseActionRevertRun = (
+  data: ResponseActionsCreateResponseActionRevertRunData
+): CancelablePromise<ResponseActionsCreateResponseActionRevertRunResponse> => {
+  return __request(OpenAPI, {
+    method: "POST",
+    url: "/workspaces/{workspace_id}/response-actions/revert-runs",
+    path: {
       workspace_id: data.workspaceId,
     },
     body: data.requestBody,

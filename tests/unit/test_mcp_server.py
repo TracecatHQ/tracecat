@@ -5391,6 +5391,58 @@ async def test_response_action_tools_call_service(monkeypatch):
     assert calls["update"][1].model_fields_set == {"revert_action"}
     assert calls["update"][1].revert_action is None
 
+    # Revert args: set with the revert action, clear with an empty object
+    revert_args = {"host_id": "${{ RUN.result.host_id }}"}
+    await _tool(mcp_server.create_response_action)(
+        workspace_id=workspace_id,
+        action_name="core.transform.reshape",
+        revert_action="undo_reshape",
+        revert_args=revert_args,
+    )
+    assert calls["create"].revert_args == revert_args
+    await _tool(mcp_server.update_response_action)(
+        workspace_id=workspace_id, response_action_id="reshape", revert_args={}
+    )
+    assert calls["update"][1].model_fields_set == {"revert_args"}
+    assert calls["update"][1].revert_args is None
+
+    # Reverting a run goes through the same service path as the API
+    started: dict[str, Any] = {}
+
+    async def _start_revert_run(svc, executions, wf_exec_id):
+        started["wf_exec_id"] = wf_exec_id
+        if wf_exec_id == "reverted":
+            raise mcp_server.TracecatConflictError("already reverted")
+        return {
+            "message": "started",
+            "wf_id": uuid.uuid4(),
+            "wf_exec_id": "wf_1/exec_2",
+        }
+
+    async def _connect(role):
+        return SimpleNamespace()
+
+    required_scopes: list[str] = []
+    monkeypatch.setattr(
+        mcp_server, "check_scopes", lambda _role, scope: required_scopes.append(scope)
+    )
+    monkeypatch.setattr(mcp_server, "start_revert_run", _start_revert_run)
+    monkeypatch.setattr(
+        mcp_server, "WorkflowExecutionsService", SimpleNamespace(connect=_connect)
+    )
+    reverted = _payload(
+        await _tool(mcp_server.revert_response_action_run)(
+            workspace_id=workspace_id, execution_id="wf_1/exec_1"
+        )
+    )
+    assert started["wf_exec_id"] == "wf_1/exec_1"
+    assert required_scopes == ["workflow:execute"]
+    assert reverted["execution_id"] == "wf_1/exec_2"
+    with pytest.raises(ToolError, match="already reverted"):
+        await _tool(mcp_server.revert_response_action_run)(
+            workspace_id=workspace_id, execution_id="reverted"
+        )
+
     await _tool(mcp_server.create_response_action)(
         workspace_id=workspace_id,
         action_name="core.transform.reshape",

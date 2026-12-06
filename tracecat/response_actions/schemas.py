@@ -81,6 +81,12 @@ _REVERT_ACTION_DESCRIPTION = (
     "The response action that undoes this one, for example `unisolate_host` "
     "for `isolate_host`."
 )
+_REVERT_ARGS_DESCRIPTION = (
+    "Inputs a revert run starts with, in place of the reverted run's inputs. "
+    "Values may be expressions over the run being reverted: `RUN.inputs` is "
+    "what it was started with and `RUN.result` is what it returned, for "
+    "example `${{ RUN.result.snapshot_id }}`. Needs a revert action."
+)
 
 
 def _check_ref(value: str | None) -> str | None:
@@ -188,6 +194,9 @@ class ResponseActionRead(Schema):
         + _REVERT_ACTION_DESCRIPTION[1:]
         + " Null when it has no inverse.",
     )
+    revert_args: dict[str, Any] | None = Field(
+        default=None, description=_REVERT_ARGS_DESCRIPTION
+    )
     revertible: bool = Field(
         default=False, description="Whether it has a revert action."
     )
@@ -248,6 +257,9 @@ class ResponseActionCreate(Schema):
         + _REVERT_ACTION_DESCRIPTION[0].lower()
         + _REVERT_ACTION_DESCRIPTION[1:],
     )
+    revert_args: dict[str, Any] | None = Field(
+        default=None, description=_REVERT_ARGS_DESCRIPTION
+    )
 
     @field_validator("ref")
     @classmethod
@@ -301,13 +313,26 @@ class ResponseActionUpdate(Schema):
         description="Ref or ID of "
         + _REVERT_ACTION_DESCRIPTION[0].lower()
         + _REVERT_ACTION_DESCRIPTION[1:]
-        + " Null removes it.",
+        + " Null removes it, along with the revert args.",
+    )
+    revert_args: dict[str, Any] | None = Field(
+        default=None, description=_REVERT_ARGS_DESCRIPTION + " Null clears them."
     )
 
     @field_validator("ref")
     @classmethod
     def ref_is_not_an_id(cls, value: str | None) -> str | None:
         return _check_ref(value)
+
+
+class ResponseActionRevertRunCreate(Schema):
+    wf_exec_id: str = Field(
+        ...,
+        description=(
+            "Completed run to revert. It must be a run of a response action "
+            "that has a revert action."
+        ),
+    )
 
 
 class ResponseActionRunCreate(Schema):

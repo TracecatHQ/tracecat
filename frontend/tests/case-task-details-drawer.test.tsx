@@ -2,13 +2,18 @@
  * @jest-environment jsdom
  */
 
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import type { CaseTaskRead, WorkflowRunReadMinimal } from "@/client"
 import { CaseTaskDetailsDrawer } from "@/components/cases/case-task-details-drawer"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
 
 jest.mock("@/hooks/use-workflow-runs", () => ({
   useCaseTaskWorkflowRuns: jest.fn(),
+}))
+
+const mockRevert = jest.fn()
+jest.mock("@/hooks/use-response-actions", () => ({
+  useRevertResponseActionRun: () => ({ mutate: mockRevert, isPending: false }),
 }))
 
 jest.mock("@/components/cases/case-value-drawer", () => ({
@@ -100,5 +105,27 @@ describe("CaseTaskDetailsDrawer", () => {
     expect(screen.getByText("Reshape")).toBeInTheDocument()
     expect(screen.queryByText("Untitled workflow")).not.toBeInTheDocument()
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
+  it("reverts a revertible run", () => {
+    renderDrawer([makeRun({ revertible: true })])
+
+    fireEvent.click(screen.getByRole("button", { name: "Revert" }))
+
+    expect(mockRevert).toHaveBeenCalledWith(
+      "wf_abc/exec_123",
+      expect.anything()
+    )
+  })
+
+  it("marks a reverted run and offers no second revert", () => {
+    renderDrawer([
+      makeRun({ revertible: false, reverted_by_wf_exec_id: "wf_def/exec_4" }),
+      makeRun({ id: "wf_def/exec_4", reverts_wf_exec_id: "wf_abc/exec_123" }),
+    ])
+
+    expect(screen.getByText("Reverted")).toBeInTheDocument()
+    expect(screen.getByText("Revert")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Revert" })).toBeNull()
   })
 })

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from temporalio.client import WorkflowExecution
+from temporalio.client import WorkflowExecution, WorkflowExecutionStatus
 
 import tracecat.agent.adapter.vercel
 from tracecat import config
@@ -49,6 +49,8 @@ from tracecat.observability.otel import (
 )
 from tracecat.pagination import CursorPaginatedResponse, CursorPaginationParams
 from tracecat.registry.lock.types import RegistryLock
+from tracecat.response_actions.revert_runs import revert_run_failed
+from tracecat.response_actions.service import ResponseActionsService
 from tracecat.settings.service import get_setting
 from tracecat.storage import blob
 from tracecat.storage.object import (
@@ -570,6 +572,24 @@ async def search_workflow_executions(
         _to_workflow_run_read_minimal(execution, workflow_metadata, action_metadata)
         for execution in page.items
     ]
+    if role.workspace_id is not None:
+        revert_states = await ResponseActionsService(session, role=role).revert_states(
+            [item.id for item in items]
+        )
+        for item in items:
+            state = revert_states[item.id]
+            item.reverts_wf_exec_id = state.reverts
+            item.reverted_by_wf_exec_id = state.reverted_by
+            if (
+                not state.has_revert_action
+                or item.status != WorkflowExecutionStatus.COMPLETED
+            ):
+                continue
+            if state.reverted_by is not None:
+                # A revert that failed can be tried again
+                item.revertible = await revert_run_failed(service, state.reverted_by)
+            else:
+                item.revertible = not state.claimed
     if (
         case_task_id is not None
         and role.workspace_id is not None

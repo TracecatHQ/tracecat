@@ -21,6 +21,20 @@ class ResponseActionRunTarget:
     alias: str | None
 
 
+@dataclass(slots=True)
+class RunRevertState:
+    """How a run relates to reverts."""
+
+    has_revert_action: bool = False
+    """Whether its response action has a revert action."""
+    claimed: bool = False
+    """Whether a revert of it was started, even if that run is not known yet."""
+    reverted_by: str | None = None
+    """The run that reverts it."""
+    reverts: str | None = None
+    """The run it reverts."""
+
+
 @dataclass(frozen=True, slots=True)
 class CommentRunTarget:
     """The run a comment command starts, as the comment records it.

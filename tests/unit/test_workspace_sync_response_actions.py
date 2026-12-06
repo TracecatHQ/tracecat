@@ -509,6 +509,7 @@ async def test_revert_action_round_trips_by_ref(
                 title="Isolate host",
                 action=ACTION_NAME,
                 revert_action="unisolate_host",
+                revert_args={"host_id": "${{ RUN.result.host_id }}"},
             ),
             unisolate_id: ResponseActionResourceSpec(
                 id=unisolate_id,
@@ -531,6 +532,9 @@ async def test_revert_action_round_trips_by_ref(
         for item in projected.values()
     }
     assert by_ref["isolate_host"].revert_action == "unisolate_host"
+    assert by_ref["isolate_host"].revert_args == {
+        "host_id": "${{ RUN.result.host_id }}"
+    }
     assert by_ref["unisolate_host"].revert_action is None
 
     # A ref no response action has blocks the pull
@@ -542,6 +546,15 @@ async def test_revert_action_round_trips_by_ref(
             sync, spec.model_copy(update={"response_actions": {isolate_id: broken}})
         )
 
+    # Revert args that read more than the run block the pull
+    leaking = spec.response_actions[isolate_id].model_copy(
+        update={"revert_args": {"token": "${{ SECRETS.edr.TOKEN }}"}}
+    )
+    with pytest.raises(TracecatValidationError, match="RUN and FN"):
+        await adapter.import_specs(
+            sync, spec.model_copy(update={"response_actions": {isolate_id: leaking}})
+        )
+
     # A file without it removes it
     cleared = spec.response_actions[isolate_id].model_copy(
         update={"revert_action": None}
@@ -550,3 +563,4 @@ async def test_revert_action_round_trips_by_ref(
         sync, spec.model_copy(update={"response_actions": {isolate_id: cleared}})
     )
     assert rows["isolate_host"].revert_action_id is None
+    assert rows["isolate_host"].revert_args is None

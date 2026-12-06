@@ -346,6 +346,7 @@ from tracecat.response_actions.enums import (
     ResponseActionKind,
     ResponseActionSortBy,
 )
+from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     DefendCatalogRead,
     ResponseActionClassification,
@@ -10179,6 +10180,7 @@ async def create_response_action(
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
     revert_action: str | None = None,
+    revert_args: dict[str, Any] | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -10213,6 +10215,11 @@ async def create_response_action(
         revert_action: Optional ref or ID of the response action that undoes
             this one, such as ``unisolate_host`` for ``isolate_host``. It must
             already be a response action.
+        revert_args: Optional inputs a revert run starts with, in place of
+            the reverted run's inputs. Values may be expressions over the run
+            being reverted: ``${{ RUN.inputs.<field> }}`` reads what it was
+            started with and ``${{ RUN.result.<field> }}`` what it returned.
+            Needs ``revert_action``.
 
     Returns JSON with the created response action.
     """
@@ -10230,6 +10237,7 @@ async def create_response_action(
             classification=classification,
             ref=ref,
             revert_action=revert_action,
+            revert_args=revert_args,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -10260,6 +10268,7 @@ async def update_response_action(
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
     revert_action: str | None = None,
+    revert_args: dict[str, Any] | None = None,
 ) -> ResponseActionRead:
     """Update a response action's ref, title, description, default arguments,
     icon, security framework classification or revert action.
@@ -10291,6 +10300,10 @@ async def update_response_action(
             response action by. Omit to keep the current ref.
         revert_action: Ref or ID of the response action that undoes this one.
             Pass an empty string to remove it. Omit to keep the current one.
+        revert_args: Inputs a revert run starts with, as expressions over the
+            run being reverted (``${{ RUN.inputs.<field> }}`` and
+            ``${{ RUN.result.<field> }}``). Pass an empty object to clear
+            them. Omit to keep the current ones.
 
     Returns JSON with the updated response action.
     """
@@ -10315,6 +10328,8 @@ async def update_response_action(
                 update["ref"] = ref
             if revert_action is not None:
                 update["revert_action"] = revert_action.strip() or None
+            if revert_args is not None:
+                update["revert_args"] = revert_args or None
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
@@ -10331,6 +10346,56 @@ async def update_response_action(
     except Exception as e:
         logger.error("Failed to update response action", error_type=type(e).__name__)
         raise ToolError(f"Failed to update response action: {e}") from None
+
+
+@mcp.tool()
+async def revert_response_action_run(
+    workspace_id: uuid.UUID,
+    execution_id: str,
+) -> WorkflowRunStartedResponse:
+    """Revert a completed run of a response action by running its revert action.
+
+    The revert run starts with the response action's ``revert_args``,
+    evaluated against the run: ``RUN.inputs`` is what the run was started with
+    and ``RUN.result`` is what it returned. Without ``revert_args`` it starts
+    with the run's inputs. A run started from a case task is reverted on that
+    task. A run can be reverted once; a revert that failed can be retried.
+
+    Args:
+        workspace_id: The workspace ID.
+        execution_id: Execution ID of the run to revert, from
+            ``list_workflow_executions`` or ``run_case_task``. Its response
+            action must have a revert action (``revertible`` in
+            ``list_response_actions``).
+
+    Returns JSON with the workflow ID and execution ID of the revert run.
+    """
+
+    try:
+        _, role = await _resolve_workspace_role(workspace_id)
+        check_scopes(role, "workflow:execute")
+        async with ResponseActionsService.with_session(role=role) as svc:
+            executions = await WorkflowExecutionsService.connect(role=role)
+            response = await start_revert_run(svc, executions, execution_id)
+            return WorkflowRunStartedResponse(
+                workflow_id=WorkflowUUID.new(response["wf_id"]),
+                execution_id=response["wf_exec_id"],
+                message=response["message"],
+            )
+    except ToolError:
+        raise
+    except (
+        ValueError,
+        TracecatValidationError,
+        TracecatNotFoundError,
+        TracecatConflictError,
+    ) as e:
+        raise ToolError(str(e)) from e
+    except Exception as e:
+        logger.error(
+            "Failed to revert response action run", error_type=type(e).__name__
+        )
+        raise ToolError(f"Failed to revert response action run: {e}") from None
 
 
 @mcp.tool()

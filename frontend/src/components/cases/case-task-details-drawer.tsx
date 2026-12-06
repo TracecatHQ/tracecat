@@ -1,7 +1,7 @@
 "use client"
 
 import { formatDistanceToNow } from "date-fns"
-import { Play, Workflow } from "lucide-react"
+import { Play, Undo2, Workflow } from "lucide-react"
 import Link from "next/link"
 import type { ReactNode } from "react"
 import type {
@@ -26,7 +26,9 @@ import { ResponseActionTypeBadge } from "@/components/response-actions/response-
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { toast } from "@/components/ui/use-toast"
 import UserAvatar from "@/components/user-avatar"
+import { useRevertResponseActionRun } from "@/hooks/use-response-actions"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
 import { parseExecutionId } from "@/lib/event-history"
 import { cn, undoSlugify } from "@/lib/utils"
@@ -429,14 +431,72 @@ function WorkflowRunLink({
       </div>
     </>
   )
-  const className = "flex items-center gap-3 px-3 py-2"
+  const className = "flex min-w-0 flex-1 items-center gap-3 px-3 py-2"
+  const revertRun = useRevertResponseActionRun(workspaceId)
 
-  if (!href) {
-    return <div className={className}>{content}</div>
+  function handleRevert() {
+    revertRun.mutate(run.id, {
+      onSuccess: () => toast({ title: "Revert started", description: title }),
+      onError: (error) => {
+        const detail = (error.body as { detail?: unknown } | undefined)?.detail
+        let description = error.message
+        if (typeof detail === "string") {
+          description = detail
+        } else if (
+          detail &&
+          typeof detail === "object" &&
+          "message" in detail &&
+          typeof detail.message === "string"
+        ) {
+          description = detail.message
+        }
+        toast({
+          title: "Failed to revert run",
+          description,
+          variant: "destructive",
+        })
+      },
+    })
   }
+
+  let revertState: ReactNode = null
+  if (run.reverts_wf_exec_id) {
+    revertState = (
+      <Badge variant="secondary" className="mr-3 shrink-0 text-[11px]">
+        Revert
+      </Badge>
+    )
+  } else if (run.revertible) {
+    revertState = (
+      <Button
+        variant="outline"
+        size="sm"
+        className="mr-3 h-7 shrink-0 gap-1.5 px-2 text-xs"
+        disabled={revertRun.isPending}
+        onClick={handleRevert}
+      >
+        <Undo2 className="size-3.5" />
+        {run.reverted_by_wf_exec_id ? "Retry revert" : "Revert"}
+      </Button>
+    )
+  } else if (run.reverted_by_wf_exec_id) {
+    revertState = (
+      <Badge variant="secondary" className="mr-3 shrink-0 text-[11px]">
+        Reverted
+      </Badge>
+    )
+  }
+
   return (
-    <Link href={href} className={`${className} hover:bg-muted/50`}>
-      {content}
-    </Link>
+    <div className="flex items-center">
+      {href ? (
+        <Link href={href} className={`${className} hover:bg-muted/50`}>
+          {content}
+        </Link>
+      ) : (
+        <div className={className}>{content}</div>
+      )}
+      {revertState}
+    </div>
   )
 }

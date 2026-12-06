@@ -559,6 +559,12 @@
   Fields left out keep their current value. Changing the ref fails while a case type or case task uses the response action.
 </ResponseField>
 
+<ResponseField name="revert_response_action_run" type="tool">
+  Revert a completed run of a response action by running its revert action.
+
+  The revert run starts with the response action's ``revert_args``, evaluated against the run: ``RUN.inputs`` is what the run was started with and ``RUN.result`` is what it returned. Without ``revert_args`` it starts with the run's inputs. A run started from a case task is reverted on that task. A run can be reverted once; a revert that failed can be retried.
+</ResponseField>
+
 <ResponseField name="list_defend_techniques" type="tool">
   List MITRE D3FEND techniques for tagging response actions.
 

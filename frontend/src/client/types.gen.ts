@@ -7398,6 +7398,7 @@ export type ExprType =
   | "iterator"
   | "ternary"
   | "trigger"
+  | "run"
   | "template_action_step"
   | "template_action_input"
   | "variable"
@@ -11681,6 +11682,12 @@ export type ResponseActionCreate = {
    * Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`.
    */
   revert_action?: string | null
+  /**
+   * Inputs a revert run starts with, in place of the reverted run's inputs. Values may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. Needs a revert action.
+   */
+  revert_args?: {
+    [key: string]: unknown
+  } | null
 }
 
 /**
@@ -11736,6 +11743,12 @@ export type ResponseActionRead = {
    */
   revert_action?: string | null
   /**
+   * Inputs a revert run starts with, in place of the reverted run's inputs. Values may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. Needs a revert action.
+   */
+  revert_args?: {
+    [key: string]: unknown
+  } | null
+  /**
    * Whether it has a revert action.
    */
   revertible?: boolean
@@ -11745,6 +11758,13 @@ export type ResponseActionRead = {
   task_count?: number
   created_at: string
   updated_at: string
+}
+
+export type ResponseActionRevertRunCreate = {
+  /**
+   * Completed run to revert. It must be a run of a response action that has a revert action.
+   */
+  wf_exec_id: string
 }
 
 export type ResponseActionRunCreate = {
@@ -11789,9 +11809,15 @@ export type ResponseActionUpdate = {
    */
   classification?: ResponseActionClassification | null
   /**
-   * Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null removes it.
+   * Ref or ID of the response action that undoes this one, for example `unisolate_host` for `isolate_host`. Null removes it, along with the revert args.
    */
   revert_action?: string | null
+  /**
+   * Inputs a revert run starts with, in place of the reverted run's inputs. Values may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. Needs a revert action. Null clears them.
+   */
+  revert_args?: {
+    [key: string]: unknown
+  } | null
 }
 
 export type ResultMessage = {
@@ -17147,6 +17173,18 @@ export type WorkflowRunReadMinimal = {
    * Description of the case type task as it read when this run started.
    */
   case_task_description?: string | null
+  /**
+   * Whether the run can be reverted: it completed, its response action has a revert action, and it has no running or successful revert.
+   */
+  revertible?: boolean
+  /**
+   * The run that reverts this run.
+   */
+  reverted_by_wf_exec_id?: string | null
+  /**
+   * The run this run reverts.
+   */
+  reverts_wf_exec_id?: string | null
 }
 
 export type WorkflowRunViewOrder = "start_time" | "close_time"
@@ -21895,6 +21933,14 @@ export type ResponseActionsCreateResponseActionRunData = {
 }
 
 export type ResponseActionsCreateResponseActionRunResponse =
+  WorkflowExecutionCreateResponse
+
+export type ResponseActionsCreateResponseActionRevertRunData = {
+  requestBody: ResponseActionRevertRunCreate
+  workspaceId: string
+}
+
+export type ResponseActionsCreateResponseActionRevertRunResponse =
   WorkflowExecutionCreateResponse
 
 export type ResponseActionsListDefendCatalogTechniquesData = {
@@ -31079,6 +31125,21 @@ export type $OpenApiTs = {
   "/workspaces/{workspace_id}/response-actions/{response_action_id}/runs": {
     post: {
       req: ResponseActionsCreateResponseActionRunData
+      res: {
+        /**
+         * Successful Response
+         */
+        202: WorkflowExecutionCreateResponse
+        /**
+         * Validation Error
+         */
+        422: HTTPValidationError
+      }
+    }
+  }
+  "/workspaces/{workspace_id}/response-actions/revert-runs": {
+    post: {
+      req: ResponseActionsCreateResponseActionRevertRunData
       res: {
         /**
          * Successful Response

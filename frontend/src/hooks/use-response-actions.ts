@@ -10,6 +10,7 @@ import {
   type ResponseActionSortBy,
   type ResponseActionsListResponseActionsResponse,
   responseActionsCreateResponseAction,
+  responseActionsCreateResponseActionRevertRun,
   responseActionsCreateResponseActionRun,
   responseActionsDeleteResponseAction,
   responseActionsListDefendCatalogTechniques,
@@ -165,6 +166,19 @@ export function useResponseActionMutations(workspaceId: string) {
       }),
     onSuccess: invalidate,
   })
+  const updateResponseActionRevertArgs = useMutation<
+    ResponseActionRead,
+    ApiError,
+    { responseActionId: string; revertArgs: Record<string, unknown> | null }
+  >({
+    mutationFn: async ({ responseActionId, revertArgs }) =>
+      await responseActionsUpdateResponseAction({
+        workspaceId,
+        responseActionId,
+        requestBody: { revert_args: revertArgs },
+      }),
+    onSuccess: invalidate,
+  })
   const updateResponseActionDetails = useMutation<
     ResponseActionRead,
     ApiError,
@@ -224,6 +238,7 @@ export function useResponseActionMutations(workspaceId: string) {
   return {
     createResponseAction,
     updateResponseActionArgs,
+    updateResponseActionRevertArgs,
     updateResponseActionDetails,
     updateResponseActionIcon,
     deleteResponseAction,
@@ -243,6 +258,20 @@ export function useRunResponseAction(workspaceId: string) {
         workspaceId,
         responseActionId,
         requestBody: { case_task_id: caseTaskId },
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),
+  })
+}
+
+/** Revert a completed run of a response action by running its revert action. */
+export function useRevertResponseActionRun(workspaceId: string) {
+  const queryClient = useQueryClient()
+  return useMutation<WorkflowExecutionCreateResponse, ApiError, string>({
+    mutationFn: async (wfExecId) =>
+      await responseActionsCreateResponseActionRevertRun({
+        workspaceId,
+        requestBody: { wf_exec_id: wfExecId },
       }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["case-task-workflow-runs"] }),

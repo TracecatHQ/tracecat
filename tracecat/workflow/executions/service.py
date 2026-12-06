@@ -23,6 +23,7 @@ from temporalio.client import (
     Client,
     WorkflowExecution,
     WorkflowExecutionDescription,
+    WorkflowExecutionStatus,
     WorkflowFailureError,
     WorkflowHandle,
     WorkflowHistoryEventFilterType,
@@ -1036,6 +1037,39 @@ class WorkflowExecutionsService:
             event.set_mask_output(fixed.mask_output)
             events.append(event)
         return events
+
+    async def get_run_inputs_and_result(
+        self, wf_exec_id: WorkflowExecutionID
+    ) -> tuple[Any, Any]:
+        """The trigger inputs a completed run started with and what it returned.
+
+        Raises:
+            WorkflowExecutionNotFoundError: If the run is not in this workspace.
+            ValueError: If the run has not completed, or its history can no
+                longer be read.
+        """
+        execution = await self.require_execution(wf_exec_id)
+        if execution.status is not WorkflowExecutionStatus.COMPLETED:
+            raise ValueError("Only a completed run has inputs and a result to read.")
+        handle = self.handle(wf_exec_id)
+        inputs: Any = None
+        async for event in handle.fetch_history_events():
+            if event.event_type is EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
+                attrs = event.workflow_execution_started_event_attributes
+                run_args_data = await extract_first(attrs.input)
+                if is_unreadable_temporal_payload(run_args_data):
+                    raise ValueError("The run's inputs cannot be read.")
+                inputs = await _resolve_trigger_context(
+                    DSLRunArgs(**run_args_data).trigger_inputs
+                )
+            break
+        result: Any = None
+        async for event in handle.fetch_history_events(
+            event_filter_type=WorkflowHistoryEventFilterType.CLOSE_EVENT
+        ):
+            if event.event_type is EventType.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED:
+                result = await get_result(event)
+        return inputs, result
 
     async def get_rerun_source(self, wf_exec_id: WorkflowExecutionID) -> RerunSource:
         """Collect the trigger inputs and reusable action results of a past run.

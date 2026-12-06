@@ -39,6 +39,7 @@ import {
 import { ResponseActionDetailsDialog } from "@/components/response-actions/response-action-details-dialog"
 import { ResponseActionIconDialog } from "@/components/response-actions/response-action-icon-dialog"
 import { ResponseActionInputsDialog } from "@/components/response-actions/response-action-inputs-dialog"
+import { ResponseActionRevertInputsDialog } from "@/components/response-actions/response-action-revert-inputs-dialog"
 import { ResponseActionsTable } from "@/components/response-actions/response-actions-table"
 import {
   AlertDialog,
@@ -98,6 +99,8 @@ export function ResponseActionsDashboard() {
     null
   )
   const [editingDetails, setEditingDetails] =
+    useState<ResponseActionRead | null>(null)
+  const [editingRevertInputs, setEditingRevertInputs] =
     useState<ResponseActionRead | null>(null)
   const [editingInputs, setEditingInputs] = useState<ResponseActionRead | null>(
     null
@@ -262,6 +265,7 @@ export function ResponseActionsDashboard() {
             onSortChange={setSort}
             onDelete={setPendingDelete}
             onEditInputs={setEditingInputs}
+            onEditRevertInputs={setEditingRevertInputs}
             onEditIcon={setEditingIcon}
             onEditDetails={setEditingDetails}
             hasNextPage={hasNextPage}
@@ -283,6 +287,13 @@ export function ResponseActionsDashboard() {
           key={editingDetails.id}
           responseAction={editingDetails}
           onClose={() => setEditingDetails(null)}
+        />
+      ) : null}
+      {editingRevertInputs ? (
+        <ResponseActionRevertInputsDialog
+          key={editingRevertInputs.id}
+          responseAction={editingRevertInputs}
+          onClose={() => setEditingRevertInputs(null)}
         />
       ) : null}
       {editingInputs ? (

@@ -8,10 +8,16 @@ import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 
 from tracecat.authz.controls import has_scope, require_scope
 from tracecat.case_types.references import CaseTypeErrorCode, response_action_case_types
-from tracecat.db.models import CaseTask, ResponseAction, Workflow
+from tracecat.db.models import (
+    CaseTask,
+    ResponseAction,
+    ResponseActionRevert,
+    Workflow,
+)
 from tracecat.dsl.common import DSLEntrypoint, DSLInput
 from tracecat.dsl.schemas import ActionStatement
 from tracecat.exceptions import (
@@ -20,7 +26,11 @@ from tracecat.exceptions import (
     TracecatNotFoundError,
     TracecatValidationError,
 )
-from tracecat.identifiers.workflow import AnyWorkflowID, WorkflowUUID
+from tracecat.identifiers.workflow import (
+    AnyWorkflowID,
+    WorkflowUUID,
+    exec_id_to_parts,
+)
 from tracecat.pagination import Page, PageParams, paginate
 from tracecat.registry.actions.service import RegistryActionsService
 from tracecat.registry.actions.types import IndexEntry
@@ -38,6 +48,7 @@ from tracecat.response_actions.enums import (
     ResponseActionSortBy,
 )
 from tracecat.response_actions.refs import derive_ref, parse_identifier
+from tracecat.response_actions.revert import validate_revert_args
 from tracecat.response_actions.schemas import (
     LUCIDE_ICON_PREFIX,
     ResponseActionClassification,
@@ -45,7 +56,7 @@ from tracecat.response_actions.schemas import (
     ResponseActionRead,
     ResponseActionUpdate,
 )
-from tracecat.response_actions.types import ResponseActionRunTarget
+from tracecat.response_actions.types import ResponseActionRunTarget, RunRevertState
 from tracecat.service import BaseWorkspaceService
 from tracecat.workflow.management.definitions import WorkflowDefinitionsService
 
@@ -217,6 +228,7 @@ class ResponseActionsService(BaseWorkspaceService):
                 "revert_action": (
                     revert_ref := revert_refs.get(response_action.revert_action_id)
                 ),
+                "revert_args": response_action.revert_args,
                 "revertible": revert_ref is not None,
                 "task_count": counts.get(response_action.id, 0),
                 "created_at": response_action.created_at,
@@ -495,6 +507,11 @@ class ResponseActionsService(BaseWorkspaceService):
             values["revert_action_id"] = await self.resolve_revert_action(
                 params.revert_action
             )
+        if params.revert_args is not None:
+            if params.revert_action is None:
+                raise TracecatValidationError("Revert args need a revert action")
+            validate_revert_args(params.revert_args)
+            values["revert_args"] = params.revert_args
         if params.ref is None:
             values["ref"] = await self.new_ref(ref_source or "")
         else:
@@ -557,6 +574,14 @@ class ResponseActionsService(BaseWorkspaceService):
                     params.revert_action, of=response_action.id
                 )
             )
+        if "revert_args" in fields:
+            if params.revert_args is not None:
+                validate_revert_args(params.revert_args)
+            response_action.revert_args = params.revert_args
+        if response_action.revert_action_id is None:
+            if response_action.revert_args and "revert_args" in fields:
+                raise TracecatValidationError("Revert args need a revert action")
+            response_action.revert_args = None
         if "icon" in fields:
             if is_action and params.icon is not None:
                 raise TracecatValidationError("A custom icon applies to workflows only")
@@ -622,6 +647,119 @@ class ResponseActionsService(BaseWorkspaceService):
             )
         await self.session.delete(response_action)
         await self.session.commit()
+
+    async def response_action_of_run(self, wf_exec_id: str) -> ResponseAction:
+        """The response action a run belongs to.
+
+        A workflow has at most one response action, and an action runs as a
+        workflow whose ID is its response action's ID.
+
+        Raises:
+            TracecatNotFoundError: If the run is not of a response action.
+        """
+        try:
+            wf_id, _ = exec_id_to_parts(wf_exec_id)
+        except ValueError as e:
+            raise TracecatNotFoundError("Run not found") from e
+        response_action = await self.session.scalar(
+            select(ResponseAction).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                sa.or_(ResponseAction.id == wf_id, ResponseAction.workflow_id == wf_id),
+            )
+        )
+        if response_action is None:
+            raise TracecatNotFoundError("The run is not of a response action")
+        return response_action
+
+    async def claim_revert(
+        self, wf_exec_id: str, *, replace: ResponseActionRevert | None = None
+    ) -> ResponseActionRevert:
+        """Reserve the revert of a run, so that only one revert of it starts.
+
+        Args:
+            wf_exec_id: The run to revert.
+            replace: An earlier revert of the run that did not succeed.
+
+        Raises:
+            TracecatConflictError: If the run already has a revert.
+        """
+        if replace is not None:
+            await self.session.delete(replace)
+            await self.session.flush()
+        revert = ResponseActionRevert(
+            workspace_id=self.workspace_id, wf_exec_id=wf_exec_id
+        )
+        self.session.add(revert)
+        try:
+            await self.session.commit()
+        except IntegrityError as e:
+            await self.session.rollback()
+            raise TracecatConflictError(
+                "The run is already reverted or being reverted",
+                detail={"code": ResponseActionErrorCode.ALREADY_REVERTED.value},
+            ) from e
+        return revert
+
+    async def get_revert(self, wf_exec_id: str) -> ResponseActionRevert | None:
+        """The revert of a run, if one was started."""
+        return await self.session.scalar(
+            select(ResponseActionRevert).where(
+                ResponseActionRevert.workspace_id == self.workspace_id,
+                ResponseActionRevert.wf_exec_id == wf_exec_id,
+            )
+        )
+
+    async def revert_states(
+        self, wf_exec_ids: Collection[str]
+    ) -> dict[str, RunRevertState]:
+        """What the given runs revert, are reverted by, and whether they can be.
+
+        A run can be reverted when its response action has a revert action and
+        it has no revert yet. The caller still checks that it completed.
+        """
+        states = {wf_exec_id: RunRevertState() for wf_exec_id in wf_exec_ids}
+        if not states:
+            return states
+        reverts = await self.session.execute(
+            select(
+                ResponseActionRevert.wf_exec_id,
+                ResponseActionRevert.revert_wf_exec_id,
+            ).where(
+                ResponseActionRevert.workspace_id == self.workspace_id,
+                sa.or_(
+                    ResponseActionRevert.wf_exec_id.in_(states),
+                    ResponseActionRevert.revert_wf_exec_id.in_(states),
+                ),
+            )
+        )
+        for reverted, revert in reverts.tuples().all():
+            if reverted in states:
+                states[reverted].claimed = True
+                states[reverted].reverted_by = revert
+            if revert in states:
+                states[revert].reverts = reverted
+        workflow_ids: dict[str, uuid.UUID] = {}
+        for wf_exec_id in states:
+            try:
+                workflow_ids[wf_exec_id] = exec_id_to_parts(wf_exec_id)[0]
+            except ValueError:
+                continue
+        revertible = await self.session.execute(
+            select(ResponseAction.id, ResponseAction.workflow_id).where(
+                ResponseAction.workspace_id == self.workspace_id,
+                ResponseAction.revert_action_id.is_not(None),
+                sa.or_(
+                    ResponseAction.id.in_(workflow_ids.values()),
+                    ResponseAction.workflow_id.in_(workflow_ids.values()),
+                ),
+            )
+        )
+        revertible_ids = {
+            wf_id for row in revertible.tuples().all() for wf_id in row if wf_id
+        }
+        for wf_exec_id, wf_id in workflow_ids.items():
+            states[wf_exec_id].has_revert_action = wf_id in revertible_ids
+        return states
 
     async def workflow_trigger_defaults(self, workflow_id: uuid.UUID) -> dict[str, Any]:
         """Saved ``args`` of a workflow's response action: the base of its trigger payload."""

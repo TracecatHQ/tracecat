@@ -81,6 +81,42 @@ Git sync writes the revert action's ref to the response action's YAML file:
 revert_action: unisolate_endpoint
 ```
 
+## Revert a run
+
+Revert a completed run of a response action that has a revert action. Tracecat starts the revert action.
+
+1. Open the case task the run started from.
+2. Under `Runs`, select `Revert` on the run.
+
+The revert run appears in the same list with a `Revert` badge, and the original run shows `Reverted`.
+You can revert a run once. If the revert run fails, select `Retry revert`.
+Revert a run while Tracecat still holds its history, 30 days by default.
+
+### Set revert inputs
+
+A revert run starts with the inputs of the run it reverts. Set revert inputs when the revert action needs different inputs, such as a value the run returned.
+
+1. Open the row menu of the response action to undo and select `Edit revert inputs`.
+2. Enter the inputs as YAML.
+3. Select `Save`.
+
+Revert inputs read the run with `RUN` expressions. They accept `RUN` and `FN` expressions only.
+
+| Expression | Value |
+| --- | --- |
+| `${{ RUN.inputs.<field> }}` | A field of the trigger payload the run started with |
+| `${{ RUN.result.<field> }}` | A field of what the run returned: the workflow's output schema, or the action's result |
+
+```yaml
+revert_action: restore_database
+revert_args:
+  db_instance_id: ${{ RUN.inputs.db_instance_id }}
+  snapshot_id: ${{ RUN.result.final_snapshot_id }}
+```
+
+A revert run that reads a field the run lacks does not start.
+The revert action receives the revert inputs the way it receives any run's inputs: a workflow as its trigger payload, an action through `TRIGGER` expressions in its saved inputs.
+
 ## Set inputs
 
 A response action runs with the inputs you save on it.

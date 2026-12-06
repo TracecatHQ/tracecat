@@ -733,6 +733,13 @@ class ResponseActionResourceSpec(BaseModel):
             "`unisolate_host` for `isolate_host`."
         ),
     )
+    revert_args: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Inputs a revert run starts with, as expressions over the run it "
+            "reverts, such as `${{ RUN.result.snapshot_id }}`."
+        ),
+    )
 
     @field_validator("classification")
     @classmethod
