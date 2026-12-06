@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tracecat.auth.types import Role
@@ -429,6 +430,20 @@ class TestCaseFieldsService:
         assert field_schema["round_trip_field"]["display_name"] == "Round trip"
         columns = await case_fields_service.editor.get_columns()
         assert any(c["name"] == "round_trip_field" for c in columns)
+
+    async def test_update_field_rejects_case_only_rename(
+        self, case_fields_service: CaseFieldsService
+    ) -> None:
+        """A case-only rename must fail instead of moving metadata off the column."""
+        await case_fields_service.create_field(
+            CaseFieldCreate(name="case_only_field", type=SqlType.TEXT)
+        )
+
+        with pytest.raises(DBAPIError):
+            await case_fields_service.update_field(
+                "case_only_field",
+                CaseFieldUpdate(name="Case_Only_Field", display_name="Renamed"),
+            )
 
     async def test_field_defaults_round_trip_quotes_and_backslashes(
         self, case_fields_service: CaseFieldsService, test_case: Case
