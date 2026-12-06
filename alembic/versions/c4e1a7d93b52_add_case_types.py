@@ -20,7 +20,7 @@ from tracecat.db.tenant_rls import (
 )
 
 revision: str = "c4e1a7d93b52"
-down_revision: str | None = "3d7f2c1b9e40"
+down_revision: str | None = "7b1e4c9a2d58"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
