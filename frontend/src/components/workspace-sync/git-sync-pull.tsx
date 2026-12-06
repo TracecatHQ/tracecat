@@ -668,7 +668,6 @@ function PullPreview({
         candidate.store_id === storeMappings[requirement.source_store]
     )
   ).length
-  const librarySkillInstalls = result.library_skill_installs ?? []
   const resourceDiffs = result.resource_diffs ?? []
   const resources = getPreviewResources(result)
   const matchedNames = [
@@ -757,19 +756,6 @@ function PullPreview({
           >
             Choose stores
           </button>
-        </div>
-      )}
-      {librarySkillInstalls.length > 0 && (
-        <div
-          role="status"
-          className="flex items-center gap-2 border-b px-5 py-2.5 text-xs text-muted-foreground"
-        >
-          <InfoIcon className="size-3.5 shrink-0" />
-          <span>
-            Pulling installs {librarySkillInstalls.length}{" "}
-            {librarySkillInstalls.length === 1 ? "skill" : "skills"} from the
-            skills library: {librarySkillInstalls.join(", ")}.
-          </span>
         </div>
       )}
       {/* Validation may fail after comparison; keep computed changes visible. */}
@@ -1067,15 +1053,6 @@ function PullResultSummary({
             ` · ${pulledAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
         </span>
       </div>
-      {(result.library_skill_installs ?? []).length > 0 && (
-        <div className="flex items-center gap-2 border-b px-5 py-2.5 text-xs text-muted-foreground">
-          <InfoIcon className="size-3.5 shrink-0" />
-          <span>
-            Installed from the skills library:{" "}
-            {(result.library_skill_installs ?? []).join(", ")}.
-          </span>
-        </div>
-      )}
       {result.diagnostics.length > 0 && (
         <PullDiagnostics diagnostics={result.diagnostics} />
       )}

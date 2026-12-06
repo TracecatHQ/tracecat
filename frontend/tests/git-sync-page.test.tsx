@@ -1033,7 +1033,6 @@ describe("GitSyncView connected", () => {
         },
       ],
       secret_store_mapping_requirements: [unmatchedStore],
-      library_skill_installs: ["triage-notes"],
     }
     mockPullWorkflows
       .mockResolvedValueOnce(preview)
@@ -1057,11 +1056,6 @@ describe("GitSyncView connected", () => {
     expect(
       await screen.findByText(
         "Secret stores: 0 of 1 linked. Unlinked secrets import without a store and can be linked later in Credentials."
-      )
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(
-        "Pulling installs 1 skill from the skills library: triage-notes."
       )
     ).toBeInTheDocument()
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
@@ -1114,11 +1108,6 @@ describe("GitSyncView connected", () => {
         expect.objectContaining({ secret_store_mappings: mapping })
       )
     )
-    expect(
-      await screen.findByText(
-        "Installed from the skills library: triage-notes."
-      )
-    ).toBeInTheDocument()
   })
 
   it("keeps a linked store listed while another stays unresolved", async () => {
