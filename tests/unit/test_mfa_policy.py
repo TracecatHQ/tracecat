@@ -127,7 +127,7 @@ async def test_org_policy_requires_mfa_uses_single_query_for_multi_org_user() ->
 async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Covers no-membership users, non-bool values, env overrides, and superuser bypass."""
+    """Covers no-membership users, non-bool values, injected override values, and superuser bypass."""
     member_user_id = uuid.uuid4()
     orphan_user_id = uuid.uuid4()
     org_id = uuid.uuid4()
@@ -212,7 +212,9 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
                 is SessionMfaState.NOT_REQUIRED
             )
 
-        # 4. Env override = "true": True for user with memberships, False for user with none.
+        # 4. Injected get_setting_override = "true" (mfa_required is not allow-listed
+        # as an env var, so this exercises the override short-circuit helper branch):
+        # True for user with memberships, False for user with none.
         monkeypatch.setattr(
             settings_service,
             "get_setting_override",
@@ -229,7 +231,7 @@ async def test_org_policy_requires_mfa_handles_edge_cases_and_overrides(
                 is SessionMfaState.ENROLLMENT_REQUIRED
             )
 
-        # 5. Env override = "false": overrides a DB row set to True.
+        # 5. Injected get_setting_override = "false" overrides a DB row set to True.
         async with get_async_session_bypass_rls_context_manager() as db:
             await db.execute(
                 delete(OrganizationSetting).where(

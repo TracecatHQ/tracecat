@@ -366,6 +366,15 @@ async def test_get_org_ip_allowlist_reads_both_settings_in_one_query(
         assert allowlist.enforced
         assert allowlist.match(ipaddress.ip_address("203.0.113.7")) is not None
         assert fake_session.execute.await_count == 1
+        assert fake_session.execute.await_args is not None
+        compiled_params = fake_session.execute.await_args.args[0].compile().params
+        assert org_id in compiled_params.values()
+        in_key_sets = [
+            set(val)
+            for val in compiled_params.values()
+            if isinstance(val, (list, tuple, set))
+        ]
+        assert {IP_ALLOWLIST_ENABLED_KEY, IP_ALLOWLISTS_KEY} in in_key_sets
     finally:
         ip_allowlist_enforcement.clear_ip_allowlist_cache()
 
@@ -429,5 +438,14 @@ async def test_get_org_ip_allowlist_applies_default_when_one_setting_row_missing
             0 if present_row_kind == "enabled_only" else 1
         )
         assert fake_session.execute.await_count == 1
+        assert fake_session.execute.await_args is not None
+        compiled_params = fake_session.execute.await_args.args[0].compile().params
+        assert org_id in compiled_params.values()
+        in_key_sets = [
+            set(val)
+            for val in compiled_params.values()
+            if isinstance(val, (list, tuple, set))
+        ]
+        assert {IP_ALLOWLIST_ENABLED_KEY, IP_ALLOWLISTS_KEY} in in_key_sets
     finally:
         ip_allowlist_enforcement.clear_ip_allowlist_cache()
