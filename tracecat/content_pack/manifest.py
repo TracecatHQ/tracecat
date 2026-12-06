@@ -6,11 +6,13 @@ import functools
 from pathlib import Path
 
 import yaml
+from pydantic import ValidationError
 
 from tracecat.agent.skill.frontmatter import SkillFrontmatter, parse_skill_markdown
 from tracecat.content_pack.types import (
     BUILTIN_NAME_PREFIX,
     BUILTIN_SLUG_PREFIX,
+    Connection,
     ContentPackManifest,
     ContentPackSkill,
 )
@@ -73,9 +75,23 @@ def validate_manifest(
         ContentPackManifestError: When the manifest is inconsistent.
     """
     problems: list[str] = []
-    categories = {category.id for category in manifest.categories}
-    connections = {connection.id: connection for connection in manifest.connections}
-    tables = {table.name for table in manifest.tables}
+    categories: set[str] = set()
+    for category in manifest.categories:
+        if category.id in categories:
+            problems.append(f"category {category.id!r}: duplicate id")
+        categories.add(category.id)
+
+    connections: dict[str, Connection] = {}
+    for connection in manifest.connections:
+        if connection.id in connections:
+            problems.append(f"connection {connection.id!r}: duplicate id")
+        connections[connection.id] = connection
+
+    tables: set[str] = set()
+    for table in manifest.tables:
+        if table.name in tables:
+            problems.append(f"table {table.name!r}: duplicate name")
+        tables.add(table.name)
 
     for connection in manifest.connections:
         if connection.category not in categories:
@@ -83,7 +99,13 @@ def validate_manifest(
                 f"connection {connection.id!r}: unknown category {connection.category!r}"
             )
 
+    seen_skills: set[str] = set()
+    skill_categories: set[str] = set()
     for skill in manifest.skills:
+        if skill.slug in seen_skills:
+            problems.append(f"skill {skill.slug!r}: duplicate slug")
+        seen_skills.add(skill.slug)
+        skill_categories.add(skill.category)
         if not skill.slug.startswith(BUILTIN_SLUG_PREFIX):
             problems.append(f"skill {skill.slug!r}: slug needs {BUILTIN_SLUG_PREFIX!r}")
         if skill.category not in categories:
@@ -99,7 +121,11 @@ def validate_manifest(
         if not skill_markdown_path(skill).is_file():
             problems.append(f"skill {skill.slug!r}: missing {SKILL_FILENAME}")
             continue
-        frontmatter = skill_frontmatter(skill)
+        try:
+            frontmatter = skill_frontmatter(skill)
+        except (ContentPackManifestError, yaml.YAMLError, ValidationError) as exc:
+            problems.append(f"skill {skill.slug!r}: invalid {SKILL_FILENAME}: {exc}")
+            continue
         if frontmatter.name != skill.slug:
             problems.append(
                 f"skill {skill.slug!r}: {SKILL_FILENAME} name is {frontmatter.name!r}"
@@ -120,7 +146,11 @@ def validate_manifest(
                     f"{connection.namespace!r}"
                 )
 
+    seen_agents: set[str] = set()
     for agent in manifest.agents:
+        if agent.slug in seen_agents:
+            problems.append(f"agent {agent.slug!r}: duplicate slug")
+        seen_agents.add(agent.slug)
         if not agent.slug.startswith(BUILTIN_SLUG_PREFIX):
             problems.append(f"agent {agent.slug!r}: slug needs {BUILTIN_SLUG_PREFIX!r}")
         if not any(slot.required for slot in agent.slots):
@@ -130,8 +160,17 @@ def validate_manifest(
                 problems.append(
                     f"agent {agent.slug!r}: unknown slot category {slot.category!r}"
                 )
+            elif slot.required and slot.category not in skill_categories:
+                problems.append(
+                    f"agent {agent.slug!r}: required slot category "
+                    f"{slot.category!r} has no skills"
+                )
 
+    seen_workflows: set[str] = set()
     for workflow in manifest.workflows:
+        if workflow.alias in seen_workflows:
+            problems.append(f"workflow {workflow.alias!r}: duplicate alias")
+        seen_workflows.add(workflow.alias)
         if not workflow.alias.startswith(BUILTIN_NAME_PREFIX):
             problems.append(
                 f"workflow {workflow.alias!r}: alias needs {BUILTIN_NAME_PREFIX!r}"

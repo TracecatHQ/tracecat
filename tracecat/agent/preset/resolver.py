@@ -155,6 +155,8 @@ async def resolve_agents_config(
         supports_subagent_approvals: Whether the caller supports approval-gated
             subagents. Runtime callers must hold their requests for a decision
             in the parent turn; authoring callers use available backend support.
+        environment: Secrets environment used when resolving subagent runtime
+            configs and gating built-in skills.
     """
 
     config = AgentSubagentsConfig.model_validate({} if agents is None else agents)

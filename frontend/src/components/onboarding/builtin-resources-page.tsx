@@ -3,6 +3,7 @@
 import { ChevronDownIcon, SearchIcon } from "lucide-react"
 import { useState } from "react"
 import type { ContentPackRead } from "@/client"
+import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
 import { AlertNotification } from "@/components/notifications"
 import {
@@ -59,6 +60,23 @@ function ResourcesView({
   const { appInfo, appInfoIsLoading } = useAppInfo()
   const ossSetupEnabled =
     !appInfoIsLoading && appInfo?.ee_multi_tenant === false
+  const canCreateAgents = useScopeCheck("agent:create")
+  const canUpdateAgents = useScopeCheck("agent:update")
+  const canCreateTables = useScopeCheck("table:create")
+  const canCreateSecrets = useScopeCheck("secret:create")
+  const canUpdateSecrets = useScopeCheck("secret:update")
+  const canCreateVariables = useScopeCheck("variable:create")
+  const canUpdateVariables = useScopeCheck("variable:update")
+  const canInstallResources =
+    canCreateAgents === true &&
+    canUpdateAgents === true &&
+    canCreateTables === true
+  const canConnectTools =
+    ossSetupEnabled &&
+    canCreateSecrets === true &&
+    canUpdateSecrets === true &&
+    canCreateVariables === true &&
+    canUpdateVariables === true
   const { installContentPack, installPending, installError } =
     useInstallContentPack(workspaceId)
   const [query, setQuery] = useState("")
@@ -101,15 +119,23 @@ function ResourcesView({
     })
   }
 
-  const onConnect = (connectionId: string) => setup.open("tools", connectionId)
+  const onConnect = canConnectTools
+    ? (connectionId: string) => setup.open("tools", connectionId)
+    : undefined
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <h1 className="flex-1 text-sm font-semibold">Resources</h1>
-        <Button size="sm" variant="outline" onClick={() => setup.open("tools")}>
-          Connect tools
-        </Button>
+        {canConnectTools && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setup.open("tools")}
+          >
+            Connect tools
+          </Button>
+        )}
         <Tooltip>
           <TooltipTrigger asChild>
             <span>
@@ -126,6 +152,7 @@ function ResourcesView({
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <SearchIcon className="size-3.5 text-muted-foreground" />
         <input
+          aria-label="Search resources"
           className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           placeholder="Search resources..."
           value={query}
@@ -177,7 +204,7 @@ function ResourcesView({
           </SelectContent>
         </Select>
       </div>
-      {!bundle.install.installed && ossSetupEnabled && (
+      {!bundle.install.installed && ossSetupEnabled && canInstallResources && (
         <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
           <p className="flex-1 text-xs">
             These built-in resources aren&apos;t in this workspace yet.

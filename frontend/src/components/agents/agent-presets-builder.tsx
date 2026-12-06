@@ -475,7 +475,8 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models, defaultCatalogId } = useWorkspaceAgentModels(workspaceId)
+  const { models, defaultCatalogId, modelsError } =
+    useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
 
   const { mcpIntegrations, mcpIntegrationsError } =
@@ -589,6 +590,7 @@ export function AgentPresetsBuilder({ presetId }: { presetId?: string }) {
         enabledModelOptions={enabledModelOptions}
         defaultModelOption={defaultModelOption}
         enabledModelsLoaded={enabledModelsLoaded}
+        enabledModelsError={modelsError}
         mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
         isSaving={
           selectedPreset
@@ -634,7 +636,8 @@ export function AgentPresetArtifactView({
   const { registryActions, registryActionsError } = useRegistryActions({
     staleTime: 5 * 60 * 1000,
   })
-  const { models, defaultCatalogId } = useWorkspaceAgentModels(workspaceId)
+  const { models, defaultCatalogId, modelsError } =
+    useWorkspaceAgentModels(workspaceId)
   const enabledModelsLoaded = models !== undefined
   const { mcpIntegrations, mcpIntegrationsError } =
     useListMcpIntegrations(workspaceId)
@@ -682,6 +685,7 @@ export function AgentPresetArtifactView({
       enabledModelOptions={enabledModelOptions}
       defaultModelOption={defaultModelOption}
       enabledModelsLoaded={enabledModelsLoaded}
+      enabledModelsError={modelsError}
       mcpIntegrations={mcpIntegrations ?? EMPTY_MCP_INTEGRATIONS}
       layout="stacked"
       initialTab={parseAgentPresetSideTab(initialTab) ?? "configuration"}
@@ -715,6 +719,7 @@ function AgentPresetChatPane({
   enabledModelOptions,
   defaultModelOption,
   enabledModelsLoaded,
+  enabledModelsError,
   leading,
   trailing,
 }: {
@@ -723,6 +728,7 @@ function AgentPresetChatPane({
   enabledModelOptions: EnabledModelOption[]
   defaultModelOption: EnabledModelOption | null
   enabledModelsLoaded: boolean
+  enabledModelsError?: Error | null
   /** Rendered at the start of the pane bar (the mode switch). */
   leading: ReactNode
   /** Rendered at the end of the pane bar (the setup toggle). */
@@ -943,6 +949,21 @@ function AgentPresetChatPane({
                 : "This preset no longer points at an enabled model. Select a new model in the preset configuration before starting chat."}
             </p>
           </div>
+        </div>
+      )
+    }
+
+    if (enabledModelsError && !modelInfo && !chat?.is_readonly) {
+      return (
+        <div className="flex h-full items-center justify-center px-4">
+          <Alert variant="destructive" className="w-full text-xs">
+            <AlertTitle>Unable to load workspace models</AlertTitle>
+            <AlertDescription>
+              {typeof enabledModelsError.message === "string"
+                ? enabledModelsError.message
+                : "Something went wrong while fetching enabled models."}
+            </AlertDescription>
+          </Alert>
         </div>
       )
     }
@@ -1643,6 +1664,7 @@ type AgentPresetFormProps = {
   enabledModelOptions: EnabledModelOption[]
   defaultModelOption: EnabledModelOption | null
   enabledModelsLoaded: boolean
+  enabledModelsError?: Error | null
   mcpIntegrations: MCPIntegrationRead[]
   layout?: "split" | "stacked"
   initialTab?: AgentPresetSideTab
@@ -1669,6 +1691,7 @@ function AgentPresetForm({
   enabledModelOptions,
   defaultModelOption,
   enabledModelsLoaded,
+  enabledModelsError,
   mcpIntegrations,
   layout = "split",
   initialTab = "configuration",
@@ -2083,6 +2106,7 @@ function AgentPresetForm({
         enabledModelOptions={enabledModelOptions}
         defaultModelOption={defaultModelOption}
         enabledModelsLoaded={enabledModelsLoaded}
+        enabledModelsError={enabledModelsError}
         leading={modeSwitch}
         trailing={
           <>

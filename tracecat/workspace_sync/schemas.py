@@ -449,6 +449,24 @@ class AgentPresetResourceSpec(BaseModel):
         return data
 
     @model_validator(mode="after")
+    def validate_model_inheritance(self) -> AgentPresetResourceSpec:
+        """Reject explicit model fields when inheriting the workspace default."""
+        if self.inherit_default_model and any(
+            value is not None
+            for value in (
+                self.catalog_id,
+                self.model_name,
+                self.model_provider,
+                self.base_url,
+            )
+        ):
+            raise ValueError(
+                "Agent preset spec with inherit_default_model=true cannot set "
+                "catalog_id, model_name, model_provider, or base_url."
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_mcp_integration_hints(self) -> AgentPresetResourceSpec:
         """Reject hints that do not describe an integration in this head."""
         integration_ids: set[uuid.UUID] = set()

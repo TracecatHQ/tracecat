@@ -6,7 +6,7 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from tracecat.agent.preset.schemas import (
     AgentPresetCreate,
@@ -203,7 +203,7 @@ async def create_preset(
         )
         preset = await service.create_preset(AgentPresetCreate(**payload))
         return await service.build_preset_read(preset)
-    except TracecatValidationError as exc:
+    except (TracecatValidationError, ValidationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
@@ -256,7 +256,7 @@ async def update_preset_by_slug(
             preset, AgentPresetUpdate(**params.model_dump(exclude_unset=True))
         )
         return await service.build_preset_read(updated_preset)
-    except TracecatValidationError as exc:
+    except (TracecatValidationError, ValidationError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),

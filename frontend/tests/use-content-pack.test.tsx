@@ -97,10 +97,70 @@ describe("useSaveConnection", () => {
       requestBody: { keys: [{ key: "OKTA_API_TOKEN", value: "new-token" }] },
     })
     expect(mockSecretsCreateSecret).not.toHaveBeenCalled()
+    expect(mockVariablesGetVariableByName).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      variableName: "okta",
+      environment: "default",
+    })
     expect(mockVariablesUpdateVariableById).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       variableId: "var-default",
       requestBody: { values: { base_url: "https://new.okta.com" } },
+    })
+  })
+
+  it("preserves existing keys left blank when rotating one key of a multi-key secret", async () => {
+    mockSecretsListSecrets.mockResolvedValue([
+      { id: "sec-jira", name: "jira", environment: "default" },
+    ])
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    )
+
+    const { result } = renderHook(() => useSaveConnection("ws-1"), { wrapper })
+
+    await act(async () => {
+      await result.current.saveConnection({
+        connection: {
+          id: "jira",
+          name: "Jira",
+          category: "ticketing",
+          namespace: "tools.jira",
+          status: "connected",
+          auth: [],
+          settings_variable: "jira",
+          settings: [],
+        },
+        auth: {
+          id: "api_token",
+          name: "API token",
+          kind: "secret",
+          secret: "jira",
+          keys: ["JIRA_USEREMAIL", "JIRA_API_TOKEN"],
+          satisfied: true,
+          missing_keys: [],
+        },
+        secretValues: { JIRA_USEREMAIL: "", JIRA_API_TOKEN: "rotated-token" },
+        settingValues: {},
+      })
+    })
+
+    expect(mockSecretsUpdateSecretById).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      secretId: "sec-jira",
+      requestBody: {
+        keys: [
+          { key: "JIRA_USEREMAIL", value: "" },
+          { key: "JIRA_API_TOKEN", value: "rotated-token" },
+        ],
+      },
     })
   })
 })

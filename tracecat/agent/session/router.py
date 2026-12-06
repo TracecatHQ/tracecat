@@ -1028,12 +1028,9 @@ async def send_message(
             detail=str(e),
         ) from e
     except PresetDefaultModelUnavailableError as e:
-        detail = e.detail if e.detail is not None else str(e)
-        if isinstance(detail, dict) and "message" not in detail:
-            detail = {**detail, "message": str(e)}
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=detail,
+            detail=str(e),
         ) from e
     except TracecatNotFoundError as e:
         raise HTTPException(

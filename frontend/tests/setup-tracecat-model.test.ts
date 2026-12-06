@@ -141,4 +141,12 @@ describe("pickPreferredDefaultModel", () => {
     )
     expect(picked?.id).toBe("m2")
   })
+
+  it("returns undefined when no enabled model matches the configured provider", () => {
+    const picked = pickPreferredDefaultModel(
+      [makeModel("m1", "openai", "gpt-5.4")],
+      "anthropic"
+    )
+    expect(picked).toBeUndefined()
+  })
 })

@@ -173,6 +173,7 @@ function toDuplicateSourcePreset(
     actions: preset.actions ?? null,
     namespaces: preset.namespaces ?? null,
     tool_approvals: preset.tool_approvals ?? null,
+    tool_tunnels: preset.tool_tunnels ?? null,
     mcp_integrations: preset.mcp_integrations ?? null,
     agents: preset.agents,
     retries: preset.retries,

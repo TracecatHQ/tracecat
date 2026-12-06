@@ -121,6 +121,17 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const ossSetupEnabled =
     !appInfoIsLoading && appInfo?.ee_multi_tenant === false
   const { contentPack: bundle } = useContentPack(workspaceId)
+  const { userScopes: workspaceUserScopes, isLoading: workspaceScopesLoading } =
+    useUserScopes(workspaceId)
+  const grantedWorkspaceScopes = useMemo(
+    () => new Set(workspaceUserScopes?.scopes ?? []),
+    [workspaceUserScopes?.scopes]
+  )
+  const canAutoOpenSetup =
+    !workspaceScopesLoading &&
+    (hasGrantedScope("agent:update", grantedWorkspaceScopes) ||
+      (hasGrantedScope("secret:create", grantedWorkspaceScopes) &&
+        hasGrantedScope("variable:create", grantedWorkspaceScopes)))
   const isWorkspaceIndexRoute =
     pathname === `/workspaces/${workspaceId}` ||
     pathname === `/workspaces/${workspaceId}/`
@@ -135,7 +146,15 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   // Open once for a fresh OSS workspace with no connections yet, after the
   // workspace index route has finished redirecting to its landing page.
   useEffect(() => {
-    if (!ossSetupEnabled || !bundle || step || isWorkspaceIndexRoute) return
+    if (
+      !ossSetupEnabled ||
+      !canAutoOpenSetup ||
+      !bundle ||
+      step ||
+      isWorkspaceIndexRoute
+    ) {
+      return
+    }
     const key = `tracecat:setup-seen:${workspaceId}`
     if (window.localStorage.getItem(key)) return
     const untouched = bundle.connections.every(
@@ -144,7 +163,15 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
     if (untouched) {
       open(bundle.model.ready ? "tools" : "model")
     }
-  }, [ossSetupEnabled, bundle, step, isWorkspaceIndexRoute, workspaceId, open])
+  }, [
+    ossSetupEnabled,
+    canAutoOpenSetup,
+    bundle,
+    step,
+    isWorkspaceIndexRoute,
+    workspaceId,
+    open,
+  ])
 
   if (!bundle) return null
   const connecting = connectId ? connectionById(bundle, connectId) : undefined

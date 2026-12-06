@@ -226,8 +226,10 @@ export function AgentPresetRailTools({
   const approvalCount =
     groupApprovalCount -
     supersededApprovals +
-    grantedKeys.filter((key) =>
-      getToolApproval(value.toolApprovals, key, index)
+    grantedKeys.filter(
+      (key) =>
+        !(inactiveSkillActions && key in inactiveSkillActions) &&
+        getToolApproval(value.toolApprovals, key, index)
     ).length
   const blocked = getBlockedActions(value.actions, value.namespaces)
 

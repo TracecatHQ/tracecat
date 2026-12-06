@@ -248,6 +248,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const formsVisible = formsAccess !== "loading"
   const canViewTunnels = useScopeCheck("tunnel:read")
   const canViewTriggers = useScopeCheck("trigger:read")
+  const canConfigureSetup = useScopeCheck(undefined, [
+    "agent:update",
+    "secret:create",
+    "variable:create",
+  ])
   // Sync users push/pull; Git sync managers read or configure the connection.
   const canOpenGitSync = useScopeCheck(undefined, [
     "workspace_sync:push",
@@ -587,9 +592,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         )}
       </SidebarContent>
       <SidebarFooter>
-        {canViewAgents === true && ossSetupEnabled && (
-          <SetupTracecatEntry workspaceId={workspaceId} />
-        )}
+        {canViewAgents === true &&
+          canConfigureSetup === true &&
+          ossSetupEnabled && <SetupTracecatEntry workspaceId={workspaceId} />}
         <SidebarUserNav
           showManageLabel={false}
           manageItems={[

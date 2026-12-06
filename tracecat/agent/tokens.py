@@ -224,6 +224,8 @@ def mint_mcp_token(
         allowed_internal_tools: Set of allowed internal tool names
         internal_tool_context: Context for internal tools (preset_id, entity_type)
         tool_tunnels: Workspace tunnel name by registry action
+        stripped_tool_args: Argument names stripped server-side before tool
+            execution, keyed by canonical tool name
         resource_grants: Generated resource tools by canonical name. These
             names must not also be allowed actions or internal tools.
         ttl_seconds: Token TTL in seconds (defaults to the agent sandbox timeout

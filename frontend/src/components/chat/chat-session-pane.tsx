@@ -369,10 +369,11 @@ export function ChatSessionPane({
   const [input, setInput] = useState<string>(() => initialInput ?? "")
   const lastAppliedInitialInputRef = useRef<string | undefined>(initialInput)
   useEffect(() => {
-    if (
-      initialInput !== undefined &&
-      initialInput !== lastAppliedInitialInputRef.current
-    ) {
+    if (initialInput === undefined) {
+      lastAppliedInitialInputRef.current = undefined
+      return
+    }
+    if (initialInput !== lastAppliedInitialInputRef.current) {
       lastAppliedInitialInputRef.current = initialInput
       setInput(initialInput)
     }

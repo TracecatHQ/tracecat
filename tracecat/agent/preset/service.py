@@ -3089,7 +3089,11 @@ class AgentPresetService(BaseWorkspaceService):
             resolved_skills=resolved_skills,
             metadata=metadata,
         )
-        policy = await self.tool_policy.resolve(inputs, metadata)
+        policy = await self.tool_policy.resolve(
+            inputs,
+            metadata,
+            include_inactive_builtin_vendors=False,
+        )
         resource_bindings = await self.resources.effective(
             await self.resources.for_version(version.id),
             inputs.skill_version_ids,

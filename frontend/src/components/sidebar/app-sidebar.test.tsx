@@ -33,7 +33,7 @@ jest.mock("@/hooks/use-case-views", () => ({
   useCaseViews: () => ({ pinned: [] }),
 }))
 jest.mock("@/hooks/use-content-pack", () => ({
-  useContentPack: () => ({ data: undefined }),
+  useContentPack: () => ({ contentPack: undefined }),
 }))
 jest.mock("@/lib/hooks", () => ({
   useAppInfo: () => ({
@@ -44,8 +44,10 @@ jest.mock("@/lib/hooks", () => ({
 jest.mock("@/components/onboarding/setup-tracecat-dialog", () => ({
   SetupTracecatDialog: () => null,
   useSetupTracecat: () => ({
-    open: false,
-    setOpen: jest.fn(),
+    step: null,
+    connectId: null,
+    open: jest.fn(),
+    close: jest.fn(),
   }),
 }))
 let pinnedSessionViews: { id: string; name: string }[] = []

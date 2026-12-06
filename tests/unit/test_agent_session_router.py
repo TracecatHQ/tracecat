@@ -1044,10 +1044,7 @@ async def test_send_message_maps_missing_default_model_to_409_with_code() -> Non
             )
 
     assert exc_info.value.status_code == status.HTTP_409_CONFLICT
-    assert exc_info.value.detail == {
-        "code": "default_model_not_set",
-        "message": str(exc),
-    }
+    assert exc_info.value.detail == str(exc)
     fake_svc.clear_active_turn.assert_awaited_once()
     fake_stream.sse.assert_not_called()
 

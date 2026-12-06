@@ -39,6 +39,7 @@ jest.mock("@/client", () => ({
 
 jest.mock("@/components/icons", () => ({
   ProviderIcon: () => <span data-testid="provider-icon" />,
+  getModelProviderIconId: (provider: string) => provider,
 }))
 
 jest.mock("@/components/service-account-json-uploader", () => ({
@@ -362,6 +363,7 @@ describe("SetupTracecatDialog", () => {
     }
     render(<SetupTracecatDialog workspaceId="ws-1" />)
 
+    expect(screen.getByText("What turned on")).toBeInTheDocument()
     expect(screen.queryByText("Add built-in resources")).not.toBeInTheDocument()
   })
 

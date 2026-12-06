@@ -327,7 +327,10 @@ export const AgentModelCombobox = forwardRef<
     : findEnabledModelOption(options, value, { matchAnySource })
   let label: ReactNode = placeholder
   if (inheritDefaultModel) {
-    const defaultLabel = formatWorkspaceDefaultModelLabel(defaultModelOption)
+    const defaultLabel =
+      !loaded && !defaultModelOption
+        ? "Workspace default"
+        : formatWorkspaceDefaultModelLabel(defaultModelOption)
     if (defaultModelOption) {
       label = (
         <ModelLabel

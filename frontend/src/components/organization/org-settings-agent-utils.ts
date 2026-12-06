@@ -1,4 +1,5 @@
 import type { AgentCatalogRead, AgentCustomProviderRead } from "@/client"
+import { getModelProviderIconId } from "@/components/icons"
 
 /**
  * Return a stable key for a catalog row.
@@ -32,30 +33,5 @@ export function getAgentCatalogSourceName(
  * Map a backend model provider identifier to a ProviderIcon identifier.
  */
 export function getProviderIconId(provider?: string | null): string {
-  switch (provider) {
-    case "anthropic":
-      return "anthropic"
-    case "azure_ai":
-    case "azure_openai":
-      return "microsoft"
-    case "bedrock":
-      return "amazon-bedrock"
-    case "gemini":
-    case "vertex_ai":
-      return "google"
-    case "mistral":
-      return "mistral"
-    case "openai":
-      return "openai"
-    case "ollama":
-      return "ollama"
-    case "vllm":
-      return "vllm"
-    case "litellm":
-      return "litellm"
-    case "openrouter":
-      return "openrouter"
-    default:
-      return "custom"
-  }
+  return provider ? getModelProviderIconId(provider) : "custom"
 }

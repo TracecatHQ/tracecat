@@ -153,8 +153,7 @@ export function pickPreferredDefaultModel(
   models: WorkspaceAgentModelRead[],
   provider: string
 ): WorkspaceAgentModelRead | undefined {
-  const providerModels = models.filter((m) => m.model_provider === provider)
-  const candidates = providerModels.length > 0 ? providerModels : models
+  const candidates = models.filter((m) => m.model_provider === provider)
   if (candidates.length === 0) return undefined
 
   const current = candidates.filter((m) => m.lifecycle === null)

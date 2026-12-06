@@ -54,6 +54,9 @@ export function useInstallContentPack(workspaceId: string) {
     onSuccess: (pack) => {
       queryClient.setQueryData(contentPackQueryKey(workspaceId), pack)
       queryClient.invalidateQueries({ queryKey: ["agent-presets"] })
+      queryClient.invalidateQueries({ queryKey: ["agent-directory-items"] })
+      queryClient.invalidateQueries({ queryKey: ["skills"] })
+      queryClient.invalidateQueries({ queryKey: ["skill-directory-items"] })
       queryClient.invalidateQueries({ queryKey: ["tables"] })
     },
   })
@@ -82,10 +85,10 @@ async function saveConnection(
   { connection, auth, secretValues, settingValues }: ConnectionInput
 ): Promise<void> {
   if (auth.kind === "secret" && auth.secret) {
-    const keys = Object.entries(secretValues)
+    const enteredKeys = Object.entries(secretValues)
       .filter(([, value]) => value.trim() !== "")
       .map(([key, value]) => ({ key, value: value.trim() }))
-    if (keys.length > 0) {
+    if (enteredKeys.length > 0) {
       const existingSecrets = await secretsListSecrets({ workspaceId })
       const existing = existingSecrets.find(
         (secret) =>
@@ -93,10 +96,17 @@ async function saveConnection(
       )
       const secretId = existing?.id ?? null
       if (secretId) {
+        const missing = new Set(auth.missing_keys ?? [])
+        const enteredByKey = new Map(
+          enteredKeys.map(({ key, value }) => [key, value])
+        )
+        const preservedKeys = (auth.keys ?? [])
+          .filter((key) => !missing.has(key) && !enteredByKey.has(key))
+          .map((key) => ({ key, value: "" }))
         await secretsUpdateSecretById({
           workspaceId,
           secretId,
-          requestBody: { keys },
+          requestBody: { keys: [...preservedKeys, ...enteredKeys] },
         })
       } else {
         await secretsCreateSecret({
@@ -104,7 +114,7 @@ async function saveConnection(
           requestBody: {
             name: auth.secret,
             type: "custom",
-            keys,
+            keys: enteredKeys,
             environment: ENVIRONMENT,
           },
         })
@@ -153,7 +163,7 @@ export function useSaveConnection(workspaceId: string) {
     error: saveError,
   } = useMutation<void, ApiError, ConnectionInput>({
     mutationFn: async (input) => await saveConnection(workspaceId, input),
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({
         queryKey: contentPackQueryKey(workspaceId),
       })

@@ -70,17 +70,23 @@ class PresetToolPolicyService(BaseWorkspaceService):
         }
 
     async def resolve(
-        self, inputs: PresetToolInputs, metadata: SkillToolMetadata
+        self,
+        inputs: PresetToolInputs,
+        metadata: SkillToolMetadata,
+        *,
+        include_inactive_builtin_vendors: bool = True,
     ) -> EffectivePresetTools:
         """Resolve one preset's policy from already loaded metadata."""
-        skill_names = {
-            metadata.versions[vid].name
-            for vid in inputs.skill_version_ids
-            if vid in metadata.versions
-        }
-        inactive_vendors = await inactive_builtin_skill_connections(
-            self.session, self.role, skill_names=skill_names
-        )
+        inactive_vendors: dict[str, str] = {}
+        if include_inactive_builtin_vendors:
+            skill_names = {
+                metadata.versions[vid].name
+                for vid in inputs.skill_version_ids
+                if vid in metadata.versions
+            }
+            inactive_vendors = await inactive_builtin_skill_connections(
+                self.session, self.role, skill_names=skill_names
+            )
         policy = resolve_tool_policy(
             inputs,
             metadata.versions,

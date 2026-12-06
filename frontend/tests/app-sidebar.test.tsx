@@ -448,8 +448,8 @@ describe("AppSidebar", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("shows Set up Tracecat, Resources, and the setup dialog on OSS deployments", () => {
-    mockScopes = { "agent:read": true }
+  it("shows Set up Tracecat, Resources, and the setup dialog on OSS deployments for users with write scopes", () => {
+    mockScopes = { "agent:read": true, "secret:create": true }
     mockAppInfo = { ee_multi_tenant: false }
     mockAppInfoIsLoading = false
 
@@ -458,6 +458,17 @@ describe("AppSidebar", () => {
     expect(screen.getByText("Set up Tracecat")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
     expect(screen.getByTestId("setup-tracecat-dialog")).toBeInTheDocument()
+  })
+
+  it("hides the Set up Tracecat button for read-only viewers while keeping Resources visible", () => {
+    mockScopes = { "agent:read": true }
+    mockAppInfo = { ee_multi_tenant: false }
+    mockAppInfoIsLoading = false
+
+    render(<AppSidebar />)
+
+    expect(screen.queryByText("Set up Tracecat")).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Resources/i })).toBeInTheDocument()
   })
 
   it("hides Set up Tracecat, Resources, and the setup dialog on multi-tenant deployments", () => {

@@ -107,6 +107,23 @@ def test_shipped_manifest_is_valid() -> None:
     }
 
 
+def test_validate_manifest_rejects_duplicates_and_empty_required_slots() -> None:
+    manifest = load_manifest()
+    dup_categories = manifest.model_copy(
+        update={"categories": [*manifest.categories, manifest.categories[0]]}
+    )
+    with pytest.raises(ContentPackManifestError, match="duplicate id"):
+        validate_manifest(dup_categories, check_skills=False)
+
+    empty_siem_skills = manifest.model_copy(
+        update={"skills": [s for s in manifest.skills if s.category != "siem"]}
+    )
+    with pytest.raises(
+        ContentPackManifestError, match="required slot category 'siem' has no skills"
+    ):
+        validate_manifest(empty_siem_skills, check_skills=False)
+
+
 def test_skill_tools_exist_and_use_only_their_connection() -> None:
     """Each builtin skill's tools exist and need only its own connection."""
     manifest = load_manifest()

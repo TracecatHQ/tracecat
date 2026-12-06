@@ -149,9 +149,9 @@ connections:
       variable: jira
       keys:
         - key: base_url
-          name: Jira URL (for OAuth use https://api.atlassian.com/ex/jira/{cloudId})
+          name: "Jira URL (API token: https://your-site.atlassian.net; OAuth: https://api.atlassian.com/ex/jira/{cloudId})"
           required: true
-          placeholder: https://example.atlassian.net
+          placeholder: https://your-site.atlassian.net
 
 skills:
   - slug: tc-siem-splunk

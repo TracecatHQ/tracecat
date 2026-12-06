@@ -109,6 +109,19 @@ export function useChatPresetManager({
     selectedChatId,
   ])
 
+  useEffect(() => {
+    if (selectedChatId || !initialPresetId || presetsIsLoading || !presets) {
+      return
+    }
+    if (!presets.some((preset) => preset.id === initialPresetId)) {
+      setDraftPresetId((current) =>
+        current?.ownerId === null && current.value === initialPresetId
+          ? null
+          : current
+      )
+    }
+  }, [selectedChatId, initialPresetId, presetsIsLoading, presets])
+
   const { preset: selectedPreset, presetIsLoading: selectedPresetLoading } =
     useAgentPreset(workspaceId, effectivePresetId, {
       enabled: enabled && Boolean(effectivePresetId),

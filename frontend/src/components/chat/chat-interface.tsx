@@ -252,8 +252,11 @@ export function ChatInterface({
     }
     const base = `/workspaces/${workspaceId}/chat`
     const nextPath = selectedChatId ? `${base}/${selectedChatId}` : base
-    if (window.location.pathname !== nextPath) {
-      const url = new URL(window.location.href)
+    const url = new URL(window.location.href)
+    const shouldStripLaunchParams =
+      Boolean(selectedChatId) &&
+      (url.searchParams.has("preset") || url.searchParams.has("prompt"))
+    if (window.location.pathname !== nextPath || shouldStripLaunchParams) {
       url.pathname = nextPath
       if (selectedChatId) {
         url.searchParams.delete("preset")

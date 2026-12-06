@@ -176,7 +176,7 @@ export function SkillRow({
   workspaceId: string
   bundle: ContentPackRead
   skill: SkillStatusRead
-  onConnect: (connectionId: string) => void
+  onConnect?: (connectionId: string) => void
 }) {
   const connection = connectionById(bundle, skill.connection)
   const skillId = bundle.install.skill_ids?.[skill.slug]
@@ -193,7 +193,7 @@ export function SkillRow({
             <VendorChip connection={connection} muted={!skill.active} />
           )}
           <StatePill on={skill.active} label={skill.active ? "On" : "Off"} />
-          {!skill.active && connection && (
+          {!skill.active && connection && onConnect && (
             <Button
               size="sm"
               variant="outline"
@@ -226,7 +226,7 @@ export function AgentRow({
   workspaceId: string
   bundle: ContentPackRead
   agent: AgentStatusRead
-  onConnect: (connectionId: string) => void
+  onConnect?: (connectionId: string) => void
 }) {
   const agentId = bundle.install.agent_ids?.[agent.slug]
   const activeConnections = agent.slots
@@ -262,7 +262,7 @@ export function AgentRow({
             />
           ))}
           <StatePill on={agent.ready} label={agent.ready ? "Ready" : "Off"} />
-          {!agent.ready && missing.length > 0 && (
+          {!agent.ready && missing.length > 0 && onConnect && (
             <Button
               size="sm"
               variant="outline"
