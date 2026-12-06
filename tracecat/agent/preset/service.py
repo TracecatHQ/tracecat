@@ -88,11 +88,15 @@ from tracecat.agent.subagents import (
 from tracecat.agent.types import (
     AgentConfig,
     OutputType,
+    granted_stripped_tool_args,
     granted_tool_tunnels,
 )
 from tracecat.audit.logger import audit_log
 from tracecat.authz.controls import require_scope
-from tracecat.content_pack.gate import gate_resolved_skills
+from tracecat.content_pack.gate import (
+    content_pack_stripped_tool_args,
+    gate_resolved_skills,
+)
 from tracecat.db.errors import is_unique_violation
 from tracecat.db.models import (
     AgentCatalog,
@@ -3148,6 +3152,10 @@ class AgentPresetService(BaseWorkspaceService):
             agents = AgentSubagentsConfig(
                 subagents=list(binding.subagents),
             )
+        raw_stripped_tool_args = content_pack_stripped_tool_args(
+            resolved_skills=resolved_skills,
+            library_skills=library_skills,
+        )
         return AgentConfig(
             model_name=model_name,
             model_provider=model_provider,
@@ -3166,6 +3174,14 @@ class AgentPresetService(BaseWorkspaceService):
                 granted_tool_tunnels(version.tool_tunnels, granted=policy.actions)
                 if prune_tool_tunnels
                 else version.tool_tunnels or None
+            ),
+            stripped_tool_args=(
+                granted_stripped_tool_args(
+                    raw_stripped_tool_args,
+                    granted=effective_actions or None,
+                )
+                if prune_tool_tunnels
+                else raw_stripped_tool_args or None
             ),
             mcp_servers=mcp_servers,
             agents=agents,

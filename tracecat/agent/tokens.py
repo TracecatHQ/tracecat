@@ -141,6 +141,9 @@ class MCPTokenClaims(BaseModel):
     tool_tunnels: dict[str, str] = Field(default_factory=dict)
     """Workspace tunnel name by registry action. Calls to these actions run
     through the tunnel and fail if it cannot be used."""
+    stripped_tool_args: dict[str, list[str]] = Field(default_factory=dict)
+    """Argument names stripped from tool schemas and dropped at execution time,
+    keyed by canonical registry action name."""
     registry_lock: RegistryLock | None = None
     """Registry lock resolved for this token's registry actions.
 
@@ -162,6 +165,20 @@ class MCPTokenClaims(BaseModel):
         # in any other spelling would never match and the deny would not hold.
         return list(dict.fromkeys(canonical_mcp_tool_name(name) for name in names))
 
+    @field_validator("stripped_tool_args")
+    @classmethod
+    def _canonicalize_stripped_tool_args(
+        cls, value: dict[str, list[str]]
+    ) -> dict[str, list[str]]:
+        canonical: dict[str, list[str]] = {}
+        for name, arg_names in value.items():
+            key = canonical_mcp_tool_name(name)
+            existing = canonical.setdefault(key, [])
+            for arg in arg_names:
+                if arg not in existing:
+                    existing.append(arg)
+        return canonical
+
 
 def mint_mcp_token(
     *,
@@ -179,6 +196,7 @@ def mint_mcp_token(
     allowed_internal_tools: list[str] | None = None,
     internal_tool_context: InternalToolContext | None = None,
     tool_tunnels: dict[str, str] | None = None,
+    stripped_tool_args: dict[str, list[str]] | None = None,
     resource_grants: dict[str, ResourceToolGrant] | None = None,
     ttl_seconds: int | None = None,
 ) -> str:
@@ -264,6 +282,7 @@ def mint_mcp_token(
             allowed_internal_tools=allowed_internal_tools or [],
             internal_tool_context=internal_tool_context,
             tool_tunnels=tool_tunnels or {},
+            stripped_tool_args=stripped_tool_args or {},
             registry_lock=registry_lock,
             resource_grants=resource_grants,
         ).model_dump(mode="json", exclude_none=True)

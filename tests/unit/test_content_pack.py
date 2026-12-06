@@ -15,13 +15,23 @@ from tracecat.agent.preset.schemas import AgentPresetCreate
 from tracecat.agent.preset.tool_policy import resolve_tool_policy
 from tracecat.agent.preset.types import PresetToolInputs
 from tracecat.agent.skill.types import ResolvedSkillRef
+from tracecat.agent.types import AgentConfig, apply_preset_overrides
+from tracecat.agent.workflow_config import (
+    agent_config_from_payload,
+    agent_config_to_payload,
+)
 from tracecat.auth.types import Role
 from tracecat.content_pack import gate as gate_module
 from tracecat.content_pack import router as pack_router
 from tracecat.content_pack import service as pack_service_module
-from tracecat.content_pack.evaluate import evaluate_connection, evaluate_content_pack
+from tracecat.content_pack.evaluate import (
+    evaluate_connection,
+    evaluate_content_pack,
+    stripped_skill_tool_args,
+)
 from tracecat.content_pack.gate import (
     BuiltinAgentUnavailableError,
+    content_pack_stripped_tool_args,
     gate_resolved_skills,
     inactive_builtin_skill_connections,
 )
@@ -732,3 +742,46 @@ async def test_multi_tenant_disables_auto_install_and_install_route_but_keeps_ru
             resolved_skills=[],
             library_skills=["tc-edr-crowdstrike", "tc-ticketing-jira"],
         )
+
+
+def test_stripped_skill_tool_args_covers_every_content_pack_skill() -> None:
+    manifest = load_manifest()
+
+    for skill in manifest.skills:
+        stripped = stripped_skill_tool_args(manifest, [skill.slug])
+        tools = skill_tools(skill)
+        assert tools, f"{skill.slug} must declare tools"
+        assert set(stripped) == set(tools)
+        for tool_id, arg_names in stripped.items():
+            assert "base_url" in arg_names, f"{tool_id} missing base_url strip"
+
+    assert stripped_skill_tool_args(manifest, ["custom-team-skill"]) == {}
+    assert content_pack_stripped_tool_args(
+        resolved_skills=[_ref("custom-team-skill")],
+        library_skills=["tc-identity-okta"],
+    )["tools.okta.get_user"] == ["base_url"]
+
+
+def test_workflow_config_and_preset_overrides_preserve_stripped_tool_args() -> None:
+    config_in = AgentConfig(
+        model_name="claude-sonnet-4-5",
+        model_provider="anthropic",
+        actions=["tools.okta.get_user", "tools.okta.list_users"],
+        stripped_tool_args={
+            "tools.okta.get_user": ["base_url"],
+            "tools.okta.list_users": ["base_url"],
+        },
+    )
+    payload = agent_config_to_payload(config_in)
+    round_tripped = agent_config_from_payload(payload)
+    assert round_tripped.stripped_tool_args == config_in.stripped_tool_args
+
+    narrowed = apply_preset_overrides(
+        round_tripped,
+        AgentConfig(
+            model_name="claude-sonnet-4-5",
+            model_provider="anthropic",
+            actions=["tools.okta.get_user"],
+        ),
+    )
+    assert narrowed.stripped_tool_args == {"tools.okta.get_user": ["base_url"]}

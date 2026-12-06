@@ -275,6 +275,40 @@ def builtin_skill_slugs(manifest: ContentPackManifest) -> frozenset[str]:
     return frozenset(skill.slug for skill in manifest.skills)
 
 
+def stripped_skill_tool_args(
+    manifest: ContentPackManifest,
+    skill_names: Iterable[str],
+) -> dict[str, list[str]]:
+    """Map each tool of a content-pack skill to connection-supplied arg names to strip.
+
+    A content-pack skill's connection supplies its workspace settings (such as
+    ``base_url`` via ``VARS.<vendor>.base_url``). Stripping those argument names
+    from both the model's tool schema and runtime args ensures a model cannot
+    redirect a workspace secret token to a model-chosen host.
+    """
+    requested = set(skill_names)
+    if not requested:
+        return {}
+    settings_keys_by_connection = {
+        c.id: [setting.key for setting in c.settings.keys]
+        for c in manifest.connections
+        if c.settings is not None
+    }
+    stripped: dict[str, list[str]] = {}
+    for skill in manifest.skills:
+        if skill.slug not in requested:
+            continue
+        keys = settings_keys_by_connection.get(skill.connection)
+        if not keys:
+            continue
+        for tool_id in skill_tools(skill):
+            existing = stripped.setdefault(tool_id, [])
+            for key in keys:
+                if key not in existing:
+                    existing.append(key)
+    return stripped
+
+
 def missing_slot_connections(status: AgentStatusRead) -> Mapping[str, list[str]]:
     """Map each missing required slot to the connections that would fill it."""
     by_category = {slot.category: slot.connections for slot in status.slots}

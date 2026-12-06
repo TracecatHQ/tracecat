@@ -17,6 +17,7 @@ from tracecat.content_pack.evaluate import (
     inactive_skill_connections,
     inactive_skill_slugs,
     missing_slot_connections,
+    stripped_skill_tool_args,
 )
 from tracecat.content_pack.facts import ContentPackFactsService
 from tracecat.content_pack.manifest import load_manifest
@@ -33,6 +34,21 @@ class GatedSkills:
 
     resolved_skills: list[ResolvedSkillRef]
     library_skills: list[str]
+
+
+def content_pack_stripped_tool_args(
+    *,
+    resolved_skills: Sequence[ResolvedSkillRef],
+    library_skills: Sequence[str] = (),
+) -> dict[str, list[str]]:
+    """Return ``{action_name: [arg_names...]}`` to strip for bound content-pack skills."""
+    names = {
+        *(ref.skill_name for ref in resolved_skills),
+        *library_skills,
+    }
+    if not names:
+        return {}
+    return stripped_skill_tool_args(load_manifest(), names)
 
 
 async def inactive_builtin_skill_connections(

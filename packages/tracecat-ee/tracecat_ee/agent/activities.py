@@ -37,6 +37,7 @@ from tracecat.agent.mcp.internal_tools import (
     BUILDER_INTERNAL_TOOL_NAMES,
     get_builder_internal_tool_definitions,
 )
+from tracecat.agent.mcp.metadata import strip_tool_schema_args
 from tracecat.agent.mcp.plugin_tools import (
     SessionPluginGrant,
     is_superseded,
@@ -92,6 +93,7 @@ class BuildToolDefsArgs(BaseModel):
     tool_filters: ToolFilters
     tool_approvals: dict[str, bool] | None = None
     tool_tunnels: dict[str, str] | None = None
+    stripped_tool_args: dict[str, list[str]] | None = None
     mcp_servers: list[MCPServerConfig] | None = None
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
@@ -118,6 +120,7 @@ class BuildAgentScopeToolDefsArgs(BaseModel):
     tool_filters: ToolFilters
     tool_approvals: dict[str, bool] | None = None
     tool_tunnels: dict[str, str] | None = None
+    stripped_tool_args: dict[str, list[str]] | None = None
     mcp_servers: list[MCPServerConfig] | None = None
     """User-defined MCP server configurations to discover tools from."""
     internal_tool_context: InternalToolContext | None = None
@@ -150,6 +153,8 @@ class BuildToolDefsResult(BaseModel):
     """Effective tool approval policy for the compiled scope."""
     tool_tunnels: dict[str, str] | None = None
     """Tunnel name by registry action for the compiled scope's tools."""
+    stripped_tool_args: dict[str, list[str]] | None = None
+    """Platform-stripped argument names by registry action for the compiled scope."""
     resource_grants: dict[str, ResourceToolGrant] | None = None
     """Grants for the generated resource tools in ``tool_definitions``.
 
@@ -510,6 +515,11 @@ class AgentActivities:
                     actions_to_build.append(action)
 
         tool_tunnels = dict(args.tool_tunnels or {})
+        stripped_tool_args = {
+            tool: list(arg_names)
+            for tool, arg_names in (args.stripped_tool_args or {}).items()
+            if arg_names
+        }
         if superseded := plugin_grant.superseded_namespaces:
             # A plugin connection replaces these; the preset keeps its selection.
             actions_to_build = [
@@ -520,6 +530,11 @@ class AgentActivities:
             tool_tunnels = {
                 tool: tunnel
                 for tool, tunnel in tool_tunnels.items()
+                if not is_superseded(tool, superseded)
+            }
+            stripped_tool_args = {
+                tool: arg_names
+                for tool, arg_names in stripped_tool_args.items()
                 if not is_superseded(tool, superseded)
             }
 
@@ -546,7 +561,10 @@ class AgentActivities:
             defs[tool.name] = MCPToolDefinition(
                 name=tool.name,
                 description=tool.description,
-                parameters_json_schema=tool.parameters_json_schema,
+                parameters_json_schema=strip_tool_schema_args(
+                    tool.parameters_json_schema,
+                    stripped_tool_args.get(tool.name, ()),
+                ),
             )
             # MCP definitions drop the tool's approval flag. Record the registry
             # default here; an explicit rule already overrode it during build.
@@ -930,6 +948,11 @@ class AgentActivities:
                 {"code": "unknown_tool_tunnels", "tools": unknown_tunnel_tools},
             )
 
+        effective_stripped_tool_args = {
+            tool: arg_names
+            for tool, arg_names in stripped_tool_args.items()
+            if tool in registry_tool_names
+        }
         return BuildToolDefsResult(
             tool_definitions=defs,
             registry_lock=registry_lock,
@@ -937,6 +960,7 @@ class AgentActivities:
             allowed_internal_tools=allowed_internal_tools,
             tool_approvals=effective_tool_approvals or None,
             tool_tunnels=tool_tunnels or None,
+            stripped_tool_args=effective_stripped_tool_args or None,
             resource_grants=resource_grants or None,
         )
 
@@ -961,6 +985,7 @@ class AgentActivities:
                 tool_filters=args.tool_filters,
                 tool_approvals=args.tool_approvals,
                 tool_tunnels=args.tool_tunnels,
+                stripped_tool_args=args.stripped_tool_args,
                 mcp_servers=args.mcp_servers,
                 internal_tool_context=args.internal_tool_context,
                 resource_bindings=args.resource_bindings,
