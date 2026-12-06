@@ -923,9 +923,9 @@ import type {
   RegistryRepositoriesSyncRegistryRepositoryResponse,
   RegistryRepositoriesUpdateRegistryRepositoryData,
   RegistryRepositoriesUpdateRegistryRepositoryResponse,
+  ResponseActionsCreateResponseActionCheckRunData,
+  ResponseActionsCreateResponseActionCheckRunResponse,
   ResponseActionsCreateResponseActionData,
-  ResponseActionsCreateResponseActionPreviewRunData,
-  ResponseActionsCreateResponseActionPreviewRunResponse,
   ResponseActionsCreateResponseActionResponse,
   ResponseActionsCreateResponseActionRevertRunData,
   ResponseActionsCreateResponseActionRevertRunResponse,
@@ -14192,15 +14192,15 @@ export const responseActionsCreateResponseActionRun = (
 }
 
 /**
- * Create Response Action Preview Run
- * Start the preview of a run of a response action.
+ * Create Response Action Check Run
+ * Start the check of a run of a response action.
  *
- * The preview is the workflow or action the response action names as its
- * preview, such as a check that the target exists. It gets the inputs the
- * run would start with: a preview action reads them from `TRIGGER` in its
- * arguments, and a preview workflow starts with its arguments evaluated
+ * The check is the workflow or action the response action names as its
+ * check, such as a check that the target exists. It gets the inputs the
+ * run would start with: a check action reads them from `TRIGGER` in its
+ * arguments, and a check workflow starts with its arguments evaluated
  * against them, or with the inputs themselves when it has none. The run
- * itself is not started. With `case_task_id`, the preview is listed under
+ * itself is not started. With `case_task_id`, the check is listed under
  * that case task.
  * @param data The data for the request.
  * @param data.responseActionId The response action's ref or ID.
@@ -14209,12 +14209,12 @@ export const responseActionsCreateResponseActionRun = (
  * @returns WorkflowExecutionCreateResponse Successful Response
  * @throws ApiError
  */
-export const responseActionsCreateResponseActionPreviewRun = (
-  data: ResponseActionsCreateResponseActionPreviewRunData
-): CancelablePromise<ResponseActionsCreateResponseActionPreviewRunResponse> => {
+export const responseActionsCreateResponseActionCheckRun = (
+  data: ResponseActionsCreateResponseActionCheckRunData
+): CancelablePromise<ResponseActionsCreateResponseActionCheckRunResponse> => {
   return __request(OpenAPI, {
     method: "POST",
-    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/preview-runs",
+    url: "/workspaces/{workspace_id}/response-actions/{response_action_id}/check-runs",
     path: {
       response_action_id: data.responseActionId,
       workspace_id: data.workspaceId,

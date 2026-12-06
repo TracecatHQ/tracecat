@@ -4504,8 +4504,8 @@ class ResponseAction(WorkspaceModel):
             name="revert_target",
         ),
         CheckConstraint(
-            "preview_workflow_id IS NULL OR preview_action_name IS NULL",
-            name="preview_target",
+            "check_workflow_id IS NULL OR check_action_name IS NULL",
+            name="check_target",
         ),
     )
 
@@ -4576,19 +4576,19 @@ class ResponseAction(WorkspaceModel):
     revert_args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, doc="Arguments that workflow or action is called with."
     )
-    preview_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
+    check_workflow_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID,
         ForeignKey("workflow.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
         doc="The workflow that checks a run of this one before it starts, when it is a workflow.",
     )
-    preview_action_name: Mapped[str | None] = mapped_column(
+    check_action_name: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
         doc="The registry action that checks a run of this one before it starts, when it is an action.",
     )
-    preview_args: Mapped[dict[str, Any] | None] = mapped_column(
+    check_args: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB, nullable=True, doc="Arguments that workflow or action is called with."
     )
 
@@ -4629,10 +4629,10 @@ class ResponseActionRevert(WorkspaceModel):
     )
 
 
-class ResponseActionPreview(WorkspaceModel):
-    """A run that previews a run of a response action."""
+class ResponseActionCheck(WorkspaceModel):
+    """A run that checks a run of a response action."""
 
-    __tablename__ = "response_action_preview"
+    __tablename__ = "response_action_check"
     __table_args__ = (UniqueConstraint("workspace_id", "wf_exec_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -4643,7 +4643,7 @@ class ResponseActionPreview(WorkspaceModel):
         index=True,
     )
     wf_exec_id: Mapped[str] = mapped_column(
-        String, nullable=False, doc="The preview run."
+        String, nullable=False, doc="The check run."
     )
 
 

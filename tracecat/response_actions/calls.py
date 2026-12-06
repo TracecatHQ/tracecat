@@ -1,4 +1,4 @@
-"""Arguments of the revert and preview calls of a response action."""
+"""Arguments of the revert and check calls of a response action."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ _ACTION_CONTEXTS = frozenset(
 )
 _CALL_CONTEXT = {
     ResponseActionCallKind.REVERT: ExprContext.RUN.value,
-    ResponseActionCallKind.PREVIEW: ExprContext.TRIGGER.value,
+    ResponseActionCallKind.CHECK: ExprContext.TRIGGER.value,
 }
 # A quoted string, or RUN where it starts a path
 _RUN_TOKEN = re.compile(
@@ -95,9 +95,9 @@ def validate_call_args(
     call: ResponseActionCallKind,
     is_action: bool,
 ) -> None:
-    """Check the contexts that the arguments of a revert or preview read.
+    """Check the contexts that the arguments of a revert or check read.
 
-    Revert args read the reverted run from ``RUN``, and preview args read the
+    Revert args read the reverted run from ``RUN``, and check args read the
     inputs of the run to come from ``TRIGGER``. An action's arguments may also
     read ``SECRETS``, ``VARS`` and ``ENV``, as they do in a workflow.
 
@@ -219,19 +219,19 @@ def _map_expressions(value: Any, rewrite: Any) -> Any:
             return value
 
 
-def build_preview_inputs(preview_args: Mapping[str, Any] | None, *, inputs: Any) -> Any:
-    """Inputs of the workflow run that previews a run with these inputs.
+def build_check_inputs(check_args: Mapping[str, Any] | None, *, inputs: Any) -> Any:
+    """Inputs of the workflow run that checks a run with these inputs.
 
-    Without preview args, the preview runs with the inputs themselves.
+    Without check args, the check runs with the inputs themselves.
 
     Raises:
-        TracecatValidationError: If the preview args cannot be evaluated.
+        TracecatValidationError: If the check args cannot be evaluated.
     """
-    if not preview_args:
+    if not check_args:
         return inputs
     try:
         return eval_templated_object(
-            dict(preview_args), operand={ExprContext.TRIGGER: inputs}
+            dict(check_args), operand={ExprContext.TRIGGER: inputs}
         )
     except TracecatExpressionError as e:
-        raise TracecatValidationError(f"Could not evaluate preview args: {e}") from e
+        raise TracecatValidationError(f"Could not evaluate check args: {e}") from e

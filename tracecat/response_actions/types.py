@@ -28,8 +28,8 @@ class RunRevertState:
 
     has_revert: bool = False
     """Whether its response action has a revert that applies to it."""
-    is_preview: bool = False
-    """Whether it previews a run."""
+    is_check: bool = False
+    """Whether it checks a run."""
     revert_started_at: datetime.datetime | None = None
     """When a revert of it was started, even if that run is not known yet."""
     reverted_by: str | None = None

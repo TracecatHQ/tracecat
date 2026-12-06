@@ -11,7 +11,7 @@ import {
   type ResponseActionSortBy,
   type ResponseActionsListResponseActionsResponse,
   responseActionsCreateResponseAction,
-  responseActionsCreateResponseActionPreviewRun,
+  responseActionsCreateResponseActionCheckRun,
   responseActionsCreateResponseActionRevertRun,
   responseActionsCreateResponseActionRun,
   responseActionsDeleteResponseAction,
@@ -173,7 +173,7 @@ export function useResponseActionMutations(workspaceId: string) {
     ApiError,
     {
       responseActionId: string
-      kind: "revert" | "preview"
+      kind: "revert" | "check"
       /** Null removes it. */
       call: ResponseActionCall | null
     }
@@ -182,7 +182,7 @@ export function useResponseActionMutations(workspaceId: string) {
       await responseActionsUpdateResponseAction({
         workspaceId,
         responseActionId,
-        requestBody: kind === "revert" ? { revert: call } : { preview: call },
+        requestBody: kind === "revert" ? { revert: call } : { check: call },
       }),
     onSuccess: invalidate,
   })
@@ -267,8 +267,8 @@ export function useRunResponseAction(workspaceId: string) {
   })
 }
 
-/** Start the preview of a run of a response action on behalf of a case task. */
-export function usePreviewResponseActionRun(workspaceId: string) {
+/** Start the check of a run of a response action on behalf of a case task. */
+export function useCheckResponseActionRun(workspaceId: string) {
   const queryClient = useQueryClient()
   return useMutation<
     WorkflowExecutionCreateResponse,
@@ -276,7 +276,7 @@ export function usePreviewResponseActionRun(workspaceId: string) {
     { responseActionId: string; caseTaskId: string }
   >({
     mutationFn: async ({ responseActionId, caseTaskId }) =>
-      await responseActionsCreateResponseActionPreviewRun({
+      await responseActionsCreateResponseActionCheckRun({
         workspaceId,
         responseActionId,
         requestBody: { case_task_id: caseTaskId },

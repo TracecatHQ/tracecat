@@ -466,7 +466,7 @@ async def test_preview_allows_a_new_response_action_on_a_vacated_target(
     }
 
 
-async def test_revert_and_preview_round_trip(
+async def test_revert_and_check_round_trip(
     session: AsyncSession, svc_role: Role
 ) -> None:
     sync = _SyncService(session=session, role=svc_role)
@@ -478,7 +478,7 @@ async def test_revert_and_preview_round_trip(
         ref="delete_database",
         title="Delete database",
         action=ACTION_NAME,
-        preview=ResponseActionCallSpec(
+        check=ResponseActionCallSpec(
             action="core.http_request",
             args={"url": "https://example.com/${{ TRIGGER.db_instance_id }}"},
         ),
@@ -492,17 +492,17 @@ async def test_revert_and_preview_round_trip(
     await adapter.import_specs(sync, spec)
     (row,) = await _response_actions(session, svc_role)
     assert (row.revert_workflow_id, row.revert_action_name) == (restore.id, None)
-    assert (row.preview_workflow_id, row.preview_action_name) == (
+    assert (row.check_workflow_id, row.check_action_name) == (
         None,
         "core.http_request",
     )
-    # The workflows that revert and preview travel with the response action
+    # The workflows that revert and check travel with the response action
     assert await adapter.referenced_workflow_ids(sync, {row.id}) == {restore.id}
 
     (projected,) = (await adapter.project(sync)).specs.values()
     projected = cast(ResponseActionResourceSpec, projected)
     assert projected.revert == response_action.revert
-    assert projected.preview == response_action.preview
+    assert projected.check == response_action.check
 
     def with_call(**update: ResponseActionCallSpec | None) -> WorkspaceSpec:
         return WorkspaceSpec(
@@ -522,7 +522,7 @@ async def test_revert_and_preview_round_trip(
         await adapter.import_specs(
             sync,
             with_call(
-                preview=ResponseActionCallSpec(
+                check=ResponseActionCallSpec(
                     action="core.http_request", args={"url": "${{ RUN.inputs.url }}"}
                 )
             ),
@@ -531,6 +531,6 @@ async def test_revert_and_preview_round_trip(
         ResponseActionCallSpec(args={})
 
     # A file without them removes them
-    await adapter.import_specs(sync, with_call(revert=None, preview=None))
+    await adapter.import_specs(sync, with_call(revert=None, check=None))
     assert (row.revert_workflow_id, row.revert_args) == (None, None)
-    assert (row.preview_action_name, row.preview_args) == (None, None)
+    assert (row.check_action_name, row.check_args) == (None, None)

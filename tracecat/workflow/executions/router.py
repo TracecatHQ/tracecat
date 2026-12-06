@@ -352,7 +352,7 @@ class _ActionRunMetadata:
     title: str
     action_name: str | None
     revert_action_name: str | None
-    preview_action_name: str | None
+    check_action_name: str | None
 
 
 async def _load_action_run_metadata_map(
@@ -363,7 +363,7 @@ async def _load_action_run_metadata_map(
 ) -> dict[WorkflowIDShort, _ActionRunMetadata]:
     """Names of the response actions behind action runs.
 
-    A registry action that a response action runs, reverts with or previews
+    A registry action that a response action runs, reverts with or checks
     with runs as a one-step workflow whose workflow ID is the response
     action's ID.
     """
@@ -375,14 +375,14 @@ async def _load_action_run_metadata_map(
         ResponseAction.title,
         ResponseAction.action_name,
         ResponseAction.revert_action_name,
-        ResponseAction.preview_action_name,
+        ResponseAction.check_action_name,
     ).where(
         ResponseAction.workspace_id == role.workspace_id,
         ResponseAction.id.in_(workflow_ids),
         sa.or_(
             ResponseAction.action_name.is_not(None),
             ResponseAction.revert_action_name.is_not(None),
-            ResponseAction.preview_action_name.is_not(None),
+            ResponseAction.check_action_name.is_not(None),
         ),
     )
     rows = (await session.execute(statement)).tuples().all()
@@ -391,9 +391,9 @@ async def _load_action_run_metadata_map(
             title=title or action_name or "",
             action_name=action_name,
             revert_action_name=revert_action_name,
-            preview_action_name=preview_action_name,
+            check_action_name=check_action_name,
         )
-        for action_id, title, action_name, revert_action_name, preview_action_name in rows
+        for action_id, title, action_name, revert_action_name, check_action_name in rows
     }
 
 
@@ -401,15 +401,15 @@ def _call_action_title(
     item: WorkflowRunReadMinimal,
     action_metadata: dict[WorkflowIDShort, _ActionRunMetadata],
 ) -> str | None:
-    """Name of the action a revert or preview run ran, if it ran one."""
+    """Name of the action a revert or check run ran, if it ran one."""
     try:
         wf_id, _ = exec_id_to_parts(item.id)
     except ValueError:
         return None
     if (metadata := action_metadata.get(wf_id.short())) is None:
         return None
-    if item.preview:
-        return metadata.preview_action_name
+    if item.check:
+        return metadata.check_action_name
     if item.reverts_wf_exec_id is not None:
         return metadata.revert_action_name
     return None
@@ -625,7 +625,7 @@ async def search_workflow_executions(
             state = revert_states[item.id, item.run_id]
             item.reverts_wf_exec_id = state.reverts
             item.reverted_by_wf_exec_id = state.reverted_by
-            item.preview = state.is_preview
+            item.check = state.is_check
             if call_title := _call_action_title(item, action_metadata):
                 item.workflow_title = item.workflow_alias = call_title
             if not state.has_revert or item.status != WorkflowExecutionStatus.COMPLETED:

@@ -11715,7 +11715,7 @@ export type ResponseActionCreate = {
   /**
    * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs.
    */
-  preview?: ResponseActionCall | null
+  check?: ResponseActionCall | null
 }
 
 /**
@@ -11773,7 +11773,7 @@ export type ResponseActionRead = {
   /**
    * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Null when it has none.
    */
-  preview?: ResponseActionCallRead | null
+  check?: ResponseActionCallRead | null
   /**
    * Whether it has a revert workflow or action.
    */
@@ -11841,7 +11841,7 @@ export type ResponseActionUpdate = {
   /**
    * The workflow or registry action that checks a run of this response action before it starts, and the arguments it is called with. The arguments may read the inputs the run would start with from `TRIGGER`. A workflow with no arguments starts with those inputs. Replaces the current one as a whole. Null removes it.
    */
-  preview?: ResponseActionCall | null
+  check?: ResponseActionCall | null
 }
 
 export type ResultMessage = {
@@ -17198,7 +17198,7 @@ export type WorkflowRunReadMinimal = {
    */
   case_task_description?: string | null
   /**
-   * Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a preview.
+   * Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a check.
    */
   revertible?: boolean
   /**
@@ -17210,9 +17210,9 @@ export type WorkflowRunReadMinimal = {
    */
   reverts_wf_exec_id?: string | null
   /**
-   * Whether the run previews a run of a response action.
+   * Whether the run checks a run of a response action.
    */
-  preview?: boolean
+  check?: boolean
 }
 
 export type WorkflowRunViewOrder = "start_time" | "close_time"
@@ -21963,7 +21963,7 @@ export type ResponseActionsCreateResponseActionRunData = {
 export type ResponseActionsCreateResponseActionRunResponse =
   WorkflowExecutionCreateResponse
 
-export type ResponseActionsCreateResponseActionPreviewRunData = {
+export type ResponseActionsCreateResponseActionCheckRunData = {
   requestBody: ResponseActionRunCreate
   /**
    * The response action's ref or ID.
@@ -21972,7 +21972,7 @@ export type ResponseActionsCreateResponseActionPreviewRunData = {
   workspaceId: string
 }
 
-export type ResponseActionsCreateResponseActionPreviewRunResponse =
+export type ResponseActionsCreateResponseActionCheckRunResponse =
   WorkflowExecutionCreateResponse
 
 export type ResponseActionsCreateResponseActionRevertRunData = {
@@ -31177,9 +31177,9 @@ export type $OpenApiTs = {
       }
     }
   }
-  "/workspaces/{workspace_id}/response-actions/{response_action_id}/preview-runs": {
+  "/workspaces/{workspace_id}/response-actions/{response_action_id}/check-runs": {
     post: {
-      req: ResponseActionsCreateResponseActionPreviewRunData
+      req: ResponseActionsCreateResponseActionCheckRunData
       res: {
         /**
          * Successful Response

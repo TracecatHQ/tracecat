@@ -16,11 +16,11 @@ jest.mock("@/hooks/use-workflow-runs", () => ({
 }))
 
 const mockRevert = jest.fn()
-const mockPreview = jest.fn()
+const mockCheck = jest.fn()
 jest.mock("@/hooks/use-response-actions", () => ({
   useRevertResponseActionRun: () => ({ mutate: mockRevert, isPending: false }),
-  usePreviewResponseActionRun: () => ({
-    mutate: mockPreview,
+  useCheckResponseActionRun: () => ({
+    mutate: mockCheck,
     isPending: false,
   }),
 }))
@@ -137,23 +137,46 @@ describe("CaseTaskDetailsDrawer", () => {
     ])
 
     expect(screen.getByText("Reverted")).toBeInTheDocument()
-    expect(screen.getByText("Revert")).toBeInTheDocument()
+    // The revert is listed under the run it reverts, named by its kind.
+    const rows = screen.getAllByRole("listitem")
+    expect(rows).toHaveLength(2)
+    expect(rows[1]).toHaveTextContent(/^.*Revert · /)
     expect(screen.queryByRole("button", { name: "Revert" })).toBeNull()
   })
 
-  it("previews a run of a response action that has a preview", () => {
-    renderDrawer([makeRun({ preview: true })], {
+  it("lists the revert target of a reversible response action", () => {
+    renderDrawer([], {
+      id: "ra-1",
+      title: "Isolate endpoint",
+      kind: "workflow",
+      workflow_alias: "isolate_endpoint",
+      revertible: true,
+      revert: { workflow_title: "Release endpoint" },
+    } as ResponseActionRead)
+
+    expect(screen.getByText("Reversible")).toBeInTheDocument()
+    expect(screen.getByText("Release endpoint")).toBeInTheDocument()
+    expect(screen.queryByText("Check target")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Check" })).toBeNull()
+  })
+
+  it("checks a run of a response action that has a check", () => {
+    renderDrawer([makeRun({ check: true })], {
       id: "ra-1",
       title: "Isolate endpoint",
       kind: "action",
       action_name: "core.transform.reshape",
-      preview: { action_name: "core.transform.reshape" },
+      check: { action_name: "core.transform.reshape" },
     } as ResponseActionRead)
 
-    expect(screen.getByText("Preview", { selector: "div" })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }))
+    expect(screen.getByText("Check target")).toBeInTheDocument()
+    expect(screen.getByText("Non-reversible")).toBeInTheDocument()
+    expect(screen.getByRole("listitem")).toHaveTextContent(/Check · /)
+    const run = screen.getByRole("button", { name: "Run" })
+    expect(run.querySelector("svg")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Check" }))
 
-    expect(mockPreview).toHaveBeenCalledWith(
+    expect(mockCheck).toHaveBeenCalledWith(
       { responseActionId: "ra-1", caseTaskId: "task-1" },
       expect.anything()
     )

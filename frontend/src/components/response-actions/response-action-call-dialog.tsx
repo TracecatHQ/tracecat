@@ -35,7 +35,7 @@ import { useWorkflowManager } from "@/lib/hooks"
 import { useWorkspaceId } from "@/providers/workspace-id"
 
 /** A call a response action makes besides its own run. */
-export type ResponseActionCallKind = "revert" | "preview"
+export type ResponseActionCallKind = "revert" | "check"
 
 type TargetKind = "none" | "workflow" | "action"
 
@@ -50,12 +50,12 @@ const COPY: Record<
     placeholder: "host_id: ${{ RUN.result.host_id }}",
     saved: "Revert saved",
   },
-  preview: {
-    title: "Edit preview",
+  check: {
+    title: "Edit check",
     description:
       "The workflow or action that checks a run before it starts, such as looking the target up. Its inputs read the inputs of the run with TRIGGER expressions. A workflow with no inputs gets them unchanged.",
     placeholder: "host_id: ${{ TRIGGER.host_id }}",
-    saved: "Preview saved",
+    saved: "Check saved",
   },
 }
 
@@ -74,7 +74,7 @@ export interface ResponseActionCallDialogProps {
   onClose: () => void
 }
 
-/** Edit the workflow or action that reverts or previews a response action's run. */
+/** Edit the workflow or action that reverts or checks a response action's run. */
 export function ResponseActionCallDialog({
   responseAction,
   kind,

@@ -18,15 +18,15 @@ from tracecat.exceptions import (
     TracecatValidationError,
 )
 from tracecat.pagination import Page, PageParams, PaginationError
+from tracecat.response_actions.check_runs import (
+    build_run_inputs,
+    start_check_run,
+)
 from tracecat.response_actions.defend import list_defend_techniques
 from tracecat.response_actions.enums import (
     DefendTactic,
     ResponseActionKind,
     ResponseActionSortBy,
-)
-from tracecat.response_actions.preview_runs import (
-    build_run_inputs,
-    start_preview_run,
 )
 from tracecat.response_actions.refs import ResponseActionIdentifier
 from tracecat.response_actions.revert_runs import start_revert_run
@@ -228,28 +228,28 @@ async def create_response_action_run(
         ) from e
 
 
-@router.post("/{response_action_id}/preview-runs", status_code=status.HTTP_202_ACCEPTED)
+@router.post("/{response_action_id}/check-runs", status_code=status.HTTP_202_ACCEPTED)
 @require_scope("workflow:execute")
-async def create_response_action_preview_run(
+async def create_response_action_check_run(
     role: WorkspaceActorRouteRole,
     session: AsyncDBSession,
     response_action_id: ResponseActionPathIdentifier,
     params: ResponseActionRunCreate,
 ) -> WorkflowExecutionCreateResponse:
-    """Start the preview of a run of a response action.
+    """Start the check of a run of a response action.
 
-    The preview is the workflow or action the response action names as its
-    preview, such as a check that the target exists. It gets the inputs the
-    run would start with: a preview action reads them from `TRIGGER` in its
-    arguments, and a preview workflow starts with its arguments evaluated
+    The check is the workflow or action the response action names as its
+    check, such as a check that the target exists. It gets the inputs the
+    run would start with: a check action reads them from `TRIGGER` in its
+    arguments, and a check workflow starts with its arguments evaluated
     against them, or with the inputs themselves when it has none. The run
-    itself is not started. With `case_task_id`, the preview is listed under
+    itself is not started. With `case_task_id`, the check is listed under
     that case task.
     """
     service = ResponseActionsService(session, role=role)
     try:
         executions = await WorkflowExecutionsService.connect(role=role)
-        return await start_preview_run(service, executions, response_action_id, params)
+        return await start_check_run(service, executions, response_action_id, params)
     except TracecatNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
     except TracecatValidationError as e:

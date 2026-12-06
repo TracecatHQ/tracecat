@@ -104,7 +104,7 @@ async def start_revert_run(
         TracecatNotFoundError: If the run is not a visible run of a response
             action.
         TracecatValidationError: If the response action has no revert, the run
-            did not complete or is itself a revert or a preview, or it lacks
+            did not complete or is itself a revert or a check, or it lacks
             what the revert args read.
         TracecatConflictError: If the run is already reverted or being reverted.
     """
@@ -119,8 +119,8 @@ async def start_revert_run(
     state = (await service.revert_states({(wf_exec_id, execution.run_id)}))[
         wf_exec_id, execution.run_id
     ]
-    if state.reverts is not None or state.is_preview:
-        raise TracecatValidationError("A revert or a preview cannot be reverted")
+    if state.reverts is not None or state.is_check:
+        raise TracecatValidationError("A revert or a check cannot be reverted")
     revert_args = response_action.revert_args
     try:
         inputs, result = await executions.get_run_inputs_and_result(

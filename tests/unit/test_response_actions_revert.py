@@ -18,14 +18,14 @@ from tracecat.identifiers.workflow import WorkflowUUID, generate_exec_id
 from tracecat.pagination import PageParams
 from tracecat.registry.lock.types import RegistryLock
 from tracecat.response_actions.calls import (
-    build_preview_inputs,
+    build_check_inputs,
     build_revert_action_call,
     build_revert_inputs,
     reads_run_result,
     validate_call_args,
 )
+from tracecat.response_actions.check_runs import start_check_run
 from tracecat.response_actions.enums import ResponseActionCallKind
-from tracecat.response_actions.preview_runs import start_preview_run
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     ResponseActionCall,
@@ -109,27 +109,27 @@ def test_revert_workflow_args_read_only_the_run(expression: str, message: str) -
         )
 
 
-def test_action_args_also_read_secrets_and_preview_args_read_the_trigger() -> None:
+def test_action_args_also_read_secrets_and_check_args_read_the_trigger() -> None:
     secret = {"token": "${{ SECRETS.aws.KEY }}", "region": "${{ VARS.aws.region }}"}
     validate_call_args(
         {**REVERT_ARGS, **secret}, call=ResponseActionCallKind.REVERT, is_action=True
     )
     trigger = {"db_instance_id": "${{ TRIGGER.db_instance_id }}"}
     validate_call_args(
-        {**trigger, **secret}, call=ResponseActionCallKind.PREVIEW, is_action=True
+        {**trigger, **secret}, call=ResponseActionCallKind.CHECK, is_action=True
     )
-    validate_call_args(trigger, call=ResponseActionCallKind.PREVIEW, is_action=False)
-    # No run exists when a preview starts, and a revert has no trigger of its own
+    validate_call_args(trigger, call=ResponseActionCallKind.CHECK, is_action=False)
+    # No run exists when a check starts, and a revert has no trigger of its own
     with pytest.raises(TracecatValidationError, match="RUN"):
         validate_call_args(
-            REVERT_ARGS, call=ResponseActionCallKind.PREVIEW, is_action=True
+            REVERT_ARGS, call=ResponseActionCallKind.CHECK, is_action=True
         )
     with pytest.raises(TracecatValidationError, match="TRIGGER"):
         validate_call_args(trigger, call=ResponseActionCallKind.REVERT, is_action=True)
     with pytest.raises(TracecatValidationError, match="ACTIONS"):
         validate_call_args(
             {"a": "${{ ACTIONS.step.result }}"},
-            call=ResponseActionCallKind.PREVIEW,
+            call=ResponseActionCallKind.CHECK,
             is_action=True,
         )
 
@@ -170,10 +170,10 @@ def test_a_revert_action_reads_the_run_when_it_runs() -> None:
         )
 
 
-def test_preview_workflow_inputs_come_from_the_inputs_of_the_run() -> None:
+def test_check_workflow_inputs_come_from_the_inputs_of_the_run() -> None:
     inputs = {"db_instance_id": "db-1", "region": "us-east-1"}
-    assert build_preview_inputs(None, inputs=inputs) == inputs
-    assert build_preview_inputs(
+    assert build_check_inputs(None, inputs=inputs) == inputs
+    assert build_check_inputs(
         {"id": "${{ TRIGGER.db_instance_id }}", "dry_run": True}, inputs=inputs
     ) == {"id": "db-1", "dry_run": True}
 
@@ -222,7 +222,7 @@ async def _workflow(service: ResponseActionsService, title: str) -> Workflow:
 async def _delete_database(
     service: ResponseActionsService, revert_args: dict[str, Any] | None = REVERT_ARGS
 ) -> tuple[ResponseAction, Workflow]:
-    """A response action that a workflow reverts and an action previews."""
+    """A response action that a workflow reverts and an action checks."""
     restore = await _workflow(service, "Restore database")
     delete = await service.create_response_action(
         ResponseActionCreate(
@@ -231,7 +231,7 @@ async def _delete_database(
             revert=ResponseActionCall(
                 workflow_id=WorkflowUUID.new(restore.id), args=revert_args
             ),
-            preview=ResponseActionCall(
+            check=ResponseActionCall(
                 action_name="core.http_request",
                 args={"url": "https://example.com/${{ TRIGGER.db_instance_id }}"},
             ),
@@ -240,19 +240,19 @@ async def _delete_database(
     return delete, restore
 
 
-async def test_revert_and_preview_are_saved_validated_and_removed(
+async def test_revert_and_check_are_saved_validated_and_removed(
     service: ResponseActionsService,
 ) -> None:
     delete, restore = await _delete_database(service)
     read = (await service.to_read([delete]))[0]
     assert read.revertible
-    assert read.revert is not None and read.preview is not None
+    assert read.revert is not None and read.check is not None
     assert read.revert.workflow_id == WorkflowUUID.new(restore.id).short()
     assert (read.revert.workflow_title, read.revert.args) == (
         "Restore database",
         REVERT_ARGS,
     )
-    assert read.preview.action_name == "core.http_request"
+    assert read.check.action_name == "core.http_request"
 
     page = PageParams(limit=10)
     plain = await service.create_response_action(
@@ -298,10 +298,10 @@ async def test_revert_and_preview_are_saved_validated_and_removed(
     )
     assert delete.revert_args is None
     await service.update_response_action(
-        delete.id, ResponseActionUpdate(revert=None, preview=None)
+        delete.id, ResponseActionUpdate(revert=None, check=None)
     )
     read = (await service.to_read([delete]))[0]
-    assert (read.revert, read.preview, read.revertible) == (None, None, False)
+    assert (read.revert, read.check, read.revertible) == (None, None, False)
 
 
 @dataclass
@@ -523,14 +523,14 @@ async def test_a_revert_action_runs_under_the_response_action_and_is_not_reverti
         await _revert(service, executions, revert_exec_id)
 
 
-async def test_preview_runs_the_preview_without_the_run(
+async def test_check_runs_the_check_without_the_run(
     service: ResponseActionsService,
 ) -> None:
     delete, restore = await _delete_database(service)
     executions = _Executions()
     params = ResponseActionRunCreate(inputs={"db_instance_id": "db-1"})
 
-    response = await start_preview_run(
+    response = await start_check_run(
         service, cast(WorkflowExecutionsService, executions), delete.ref, params
     )
 
@@ -539,33 +539,33 @@ async def test_preview_runs_the_preview_without_the_run(
     (statement,) = started["dsl"].actions
     assert statement.action == "core.http_request"
     assert started["payload"] == {"db_instance_id": "db-1"}
-    # A preview lists as one and cannot be reverted
-    preview_exec_id = response["wf_exec_id"]
-    executions.runs[preview_exec_id].status = WorkflowExecutionStatus.COMPLETED
-    preview_run = (preview_exec_id, "run-1")
-    state = (await service.revert_states([preview_run]))[preview_run]
-    assert (state.is_preview, state.has_revert) == (True, False)
+    # A check lists as one and cannot be reverted
+    check_exec_id = response["wf_exec_id"]
+    executions.runs[check_exec_id].status = WorkflowExecutionStatus.COMPLETED
+    check_run = (check_exec_id, "run-1")
+    state = (await service.revert_states([check_run]))[check_run]
+    assert (state.is_check, state.has_revert) == (True, False)
     with pytest.raises(TracecatValidationError, match="cannot be reverted"):
-        await _revert(service, executions, preview_exec_id)
+        await _revert(service, executions, check_exec_id)
 
-    # A preview workflow starts with its args evaluated against the inputs
+    # A check workflow starts with its args evaluated against the inputs
     await service.update_response_action(
         delete.id,
         ResponseActionUpdate(
-            preview=ResponseActionCall(
+            check=ResponseActionCall(
                 workflow_id=WorkflowUUID.new(restore.id),
                 args={"id": "${{ TRIGGER.db_instance_id }}"},
             )
         ),
     )
-    await start_preview_run(
+    await start_check_run(
         service, cast(WorkflowExecutionsService, executions), delete.id, params
     )
     assert executions.started[-1]["wf_id"] == restore.id
     assert executions.started[-1]["payload"] == {"id": "db-1"}
 
-    await service.update_response_action(delete.id, ResponseActionUpdate(preview=None))
-    with pytest.raises(TracecatValidationError, match="no preview"):
-        await start_preview_run(
+    await service.update_response_action(delete.id, ResponseActionUpdate(check=None))
+    with pytest.raises(TracecatValidationError, match="no check"):
+        await start_check_run(
             service, cast(WorkflowExecutionsService, executions), delete.id, params
         )

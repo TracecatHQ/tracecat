@@ -30,7 +30,7 @@ class ResponseActionCallKind(StrEnum):
     """A call a response action makes besides its own run."""
 
     REVERT = "revert"
-    PREVIEW = "preview"
+    CHECK = "check"
 
 
 class ResponseActionErrorCode(StrEnum):

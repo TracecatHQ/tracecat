@@ -112,7 +112,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             for response_action, _ in rows
             for workflow_id in (
                 response_action.revert_workflow_id,
-                response_action.preview_workflow_id,
+                response_action.check_workflow_id,
             )
             if workflow_id is not None
         }
@@ -167,10 +167,10 @@ class ResponseActionAdapter(FlatManifestAdapter):
                         response_action.classification
                     ),
                 )
-            spec.preview = _call_spec(
-                response_action.preview_workflow_id,
-                response_action.preview_action_name,
-                response_action.preview_args,
+            spec.check = _call_spec(
+                response_action.check_workflow_id,
+                response_action.check_action_name,
+                response_action.check_args,
                 aliases=aliases,
                 source_ids=workflow_source_ids,
             )
@@ -190,12 +190,12 @@ class ResponseActionAdapter(FlatManifestAdapter):
     ) -> set[uuid.UUID]:
         """Return the workflows the selected response actions run.
 
-        Includes the workflows that preview and revert them. An empty
+        Includes the workflows that check and revert them. An empty
         ``local_ids`` selects every response action.
         """
         stmt = select(
             ResponseAction.workflow_id,
-            ResponseAction.preview_workflow_id,
+            ResponseAction.check_workflow_id,
             ResponseAction.revert_workflow_id,
         ).where(ResponseAction.workspace_id == workspace_service.workspace_id)
         if local_ids:
@@ -229,7 +229,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
             for source_id, response_action in sorted(spec.response_actions.items())
             for target in (
                 response_action,
-                response_action.preview,
+                response_action.check,
                 response_action.revert,
             )
             if target is not None
@@ -429,11 +429,11 @@ class ResponseActionAdapter(FlatManifestAdapter):
                 else {}
             )
             (
-                response_action.preview_workflow_id,
-                response_action.preview_action_name,
-                response_action.preview_args,
+                response_action.check_workflow_id,
+                response_action.check_action_name,
+                response_action.check_args,
             ) = await self._import_call(
-                workspace_service, spec, ResponseActionCallKind.PREVIEW, spec.preview
+                workspace_service, spec, ResponseActionCallKind.CHECK, spec.check
             )
             (
                 response_action.revert_workflow_id,
@@ -458,7 +458,7 @@ class ResponseActionAdapter(FlatManifestAdapter):
         kind: ResponseActionCallKind,
         call: ResponseActionCallSpec | None,
     ) -> tuple[uuid.UUID | None, str | None, dict[str, Any] | None]:
-        """Workflow ID, action name and arguments to save for a revert or preview.
+        """Workflow ID, action name and arguments to save for a revert or check.
 
         Raises:
             TracecatValidationError: If its workflow is not in the workspace,
@@ -530,7 +530,7 @@ def _call_spec(
     aliases: dict[uuid.UUID, str | None],
     source_ids: dict[uuid.UUID, str],
 ) -> ResponseActionCallSpec | None:
-    """Project a revert or a preview, naming its workflow as the target is named."""
+    """Project a revert or a check, naming its workflow as the target is named."""
     if action_name is not None:
         return ResponseActionCallSpec(action=action_name, args=args or None)
     if workflow_id is None:

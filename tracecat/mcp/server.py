@@ -340,13 +340,13 @@ from tracecat.registry.lock.types import RegistryLock
 from tracecat.registry.repositories.schemas import RegistryRepositorySync
 from tracecat.registry.repositories.service import RegistryReposService
 from tracecat.registry.repository import Repository
+from tracecat.response_actions.check_runs import start_check_run
 from tracecat.response_actions.defend import list_defend_techniques as list_defend
 from tracecat.response_actions.enums import (
     DefendTactic,
     ResponseActionKind,
     ResponseActionSortBy,
 )
-from tracecat.response_actions.preview_runs import start_preview_run
 from tracecat.response_actions.revert_runs import start_revert_run
 from tracecat.response_actions.schemas import (
     DefendCatalogRead,
@@ -10135,7 +10135,7 @@ async def list_response_actions(
     Returns a page of response actions with ``id``, ``ref``, ``kind``, ``title``,
     ``workflow_id`` or ``action_name``, default ``args``, ``classification``
     (``defend`` techniques, each with ``id``, ``name``, ``tactic`` and ``url``),
-    ``revert`` and ``preview`` (each the ``workflow_id`` or ``action_name`` it
+    ``revert`` and ``check`` (each the ``workflow_id`` or ``action_name`` it
     calls with its ``args``, or null), ``revertible`` and ``task_count``.
     """
 
@@ -10183,7 +10183,7 @@ async def create_response_action(
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
     revert: ResponseActionCall | None = None,
-    preview: ResponseActionCall | None = None,
+    check: ResponseActionCall | None = None,
 ) -> ResponseActionRead:
     """Add a workflow or registry action to the workspace's response actions.
 
@@ -10222,7 +10222,7 @@ async def create_response_action(
             ``${{ RUN.result.<field> }}`` what it returned. For an action
             they are its arguments; for a workflow its trigger inputs, which
             default to the reverted run's inputs.
-        preview: Optional workflow or registry action that checks a run of
+        check: Optional workflow or registry action that checks a run of
             this one before it starts, such as one that looks the target up:
             exactly one of ``workflow_id`` or ``action_name``, plus ``args``.
             The args may read the inputs the run would start with from
@@ -10244,7 +10244,7 @@ async def create_response_action(
             classification=classification,
             ref=ref,
             revert=revert,
-            preview=preview,
+            check=check,
         )
         async with ResponseActionsService.with_session(role=role) as svc:
             response_action = await svc.create_response_action(params)
@@ -10275,12 +10275,12 @@ async def update_response_action(
     classification: ResponseActionClassification | None = None,
     ref: str | None = None,
     revert: ResponseActionCall | None = None,
-    preview: ResponseActionCall | None = None,
+    check: ResponseActionCall | None = None,
     remove_revert: bool = False,
-    remove_preview: bool = False,
+    remove_check: bool = False,
 ) -> ResponseActionRead:
     """Update a response action's ref, title, description, default arguments,
-    icon, security framework classification, revert or preview.
+    icon, security framework classification, revert or check.
 
     Fields left out keep their current value. Changing the ref fails while a
     case type or case task uses the response action.
@@ -10312,23 +10312,23 @@ async def update_response_action(
             that may read ``${{ RUN.inputs.<field> }}`` and
             ``${{ RUN.result.<field> }}``. Replaces the current one as a
             whole. Omit to keep the current one.
-        preview: Workflow or registry action that checks a run of this one
+        check: Workflow or registry action that checks a run of this one
             before it starts: exactly one of ``workflow_id`` or
             ``action_name``, plus ``args`` that may read
             ``${{ TRIGGER.<field> }}``. Replaces the current one as a whole.
             Omit to keep the current one.
         remove_revert: True removes the revert. Not allowed with ``revert``.
-        remove_preview: True removes the preview. Not allowed with
-            ``preview``.
+        remove_check: True removes the check. Not allowed with
+            ``check``.
 
     Returns JSON with the updated response action.
     """
 
     try:
         if (remove_revert and revert is not None) or (
-            remove_preview and preview is not None
+            remove_check and check is not None
         ):
-            raise ToolError("Set a revert or preview, or remove it, not both")
+            raise ToolError("Set a revert or check, or remove it, not both")
         _, role = await _resolve_workspace_role(workspace_id)
         async with ResponseActionsService.with_session(role=role) as svc:
             update: dict[str, Any] = {}
@@ -10348,8 +10348,8 @@ async def update_response_action(
                 update["ref"] = ref
             if revert is not None or remove_revert:
                 update["revert"] = revert
-            if preview is not None or remove_preview:
-                update["preview"] = preview
+            if check is not None or remove_check:
+                update["check"] = check
             response_action = await svc.update_response_action(
                 response_action_id, ResponseActionUpdate(**update)
             )
@@ -10369,29 +10369,29 @@ async def update_response_action(
 
 
 @mcp.tool()
-async def preview_response_action_run(
+async def check_response_action_run(
     workspace_id: uuid.UUID,
     response_action_id: uuid.UUID | str,
     inputs: dict[str, Any] | None = None,
     case_task_id: uuid.UUID | None = None,
 ) -> WorkflowRunStartedResponse:
-    """Preview a run of a response action by running its preview.
+    """Check a run of a response action by running its check.
 
-    The preview is the workflow or action the response action names as its
-    ``preview``, such as a check that the target exists. It gets the inputs
+    The check is the workflow or action the response action names as its
+    ``check``, such as a check that the target exists. It gets the inputs
     the run would start with and the run itself is not started. Read what
-    the preview found from its execution. A preview is advisory: a later run
+    the check found from its execution. A check is advisory: a later run
     is not bound to what it saw.
 
     Args:
         workspace_id: The workspace ID.
         response_action_id: Ref or ID of the response action, from
-            ``list_response_actions``. It must have a ``preview``.
+            ``list_response_actions``. It must have a ``check``.
         inputs: Inputs the run would start with.
         case_task_id: Optional case task the run would be for. Its saved
-            inputs apply and the preview is listed under it.
+            inputs apply and the check is listed under it.
 
-    Returns JSON with the workflow ID and execution ID of the preview run.
+    Returns JSON with the workflow ID and execution ID of the check run.
     """
 
     try:
@@ -10399,7 +10399,7 @@ async def preview_response_action_run(
         check_scopes(role, "workflow:execute")
         async with ResponseActionsService.with_session(role=role) as svc:
             executions = await WorkflowExecutionsService.connect(role=role)
-            response = await start_preview_run(
+            response = await start_check_run(
                 svc,
                 executions,
                 response_action_id,
@@ -10420,10 +10420,8 @@ async def preview_response_action_run(
     ) as e:
         raise ToolError(str(e)) from e
     except Exception as e:
-        logger.error(
-            "Failed to preview response action run", error_type=type(e).__name__
-        )
-        raise ToolError(f"Failed to preview response action run: {e}") from None
+        logger.error("Failed to check response action run", error_type=type(e).__name__)
+        raise ToolError(f"Failed to check response action run: {e}") from None
 
 
 @mcp.tool()
@@ -10445,7 +10443,7 @@ async def revert_response_action_run(
             ``list_workflow_executions`` or ``run_case_task``. Its response
             action must have a revert (``revertible`` in
             ``list_response_actions``), and the run must not itself be a
-            revert or a preview.
+            revert or a check.
 
     Returns JSON with the workflow ID and execution ID of the revert run.
     """

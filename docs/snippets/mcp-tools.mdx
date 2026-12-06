@@ -554,15 +554,15 @@
 </ResponseField>
 
 <ResponseField name="update_response_action" type="tool">
-  Update a response action's ref, title, description, default arguments, icon, security framework classification, revert or preview.
+  Update a response action's ref, title, description, default arguments, icon, security framework classification, revert or check.
 
   Fields left out keep their current value. Changing the ref fails while a case type or case task uses the response action.
 </ResponseField>
 
-<ResponseField name="preview_response_action_run" type="tool">
-  Preview a run of a response action by running its preview.
+<ResponseField name="check_response_action_run" type="tool">
+  Check a run of a response action by running its check.
 
-  The preview is the workflow or action the response action names as its ``preview``, such as a check that the target exists. It gets the inputs the run would start with and the run itself is not started. Read what the preview found from its execution. A preview is advisory: a later run is not bound to what it saw.
+  The check is the workflow or action the response action names as its ``check``, such as a check that the target exists. It gets the inputs the run would start with and the run itself is not started. Read what the check found from its execution. A check is advisory: a later run is not bound to what it saw.
 </ResponseField>
 
 <ResponseField name="revert_response_action_run" type="tool">

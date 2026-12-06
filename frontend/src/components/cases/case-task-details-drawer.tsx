@@ -1,13 +1,14 @@
 "use client"
 
 import { formatDistanceToNow } from "date-fns"
-import { Eye, Play, Undo2, Workflow } from "lucide-react"
+import { CircleAlert, Undo2, Workflow } from "lucide-react"
 import Link from "next/link"
 import type { ReactNode } from "react"
 import type {
   CasePriority,
   CaseTaskRead,
   CaseTaskStatus,
+  ResponseActionCallRead,
   ResponseActionRead,
   WorkflowRunReadMinimal,
 } from "@/client"
@@ -21,15 +22,15 @@ import {
 } from "@/components/cases/case-task-status"
 import { CaseValueDrawer } from "@/components/cases/case-value-drawer"
 import { WorkflowExecutionStatusIcon } from "@/components/executions/nav"
+import { getIcon } from "@/components/icons"
 import { ResponseActionIcon } from "@/components/response-actions/response-action-icon"
-import { ResponseActionTypeBadge } from "@/components/response-actions/response-action-type-badge"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toast } from "@/components/ui/use-toast"
 import UserAvatar from "@/components/user-avatar"
 import {
-  usePreviewResponseActionRun,
+  useCheckResponseActionRun,
   useRevertResponseActionRun,
 } from "@/hooks/use-response-actions"
 import { useCaseTaskWorkflowRuns } from "@/hooks/use-workflow-runs"
@@ -218,21 +219,21 @@ function ResponseActionSection({
   CaseTaskDetailsDrawerProps,
   "responseAction" | "onRun" | "runPending" | "workspaceId"
 > & { taskId: string }) {
-  const previewRun = usePreviewResponseActionRun(workspaceId)
+  const checkRun = useCheckResponseActionRun(workspaceId)
 
-  function handlePreview() {
+  function handleCheck() {
     if (!responseAction) return
-    previewRun.mutate(
+    checkRun.mutate(
       { responseActionId: responseAction.id, caseTaskId: taskId },
       {
         onSuccess: () =>
           toast({
-            title: "Preview started",
+            title: "Check started",
             description: responseAction.title,
           }),
         onError: (error) =>
           toast({
-            title: "Could not start preview",
+            title: "Could not start check",
             description: error.message,
             variant: "destructive",
           }),
@@ -250,67 +251,139 @@ function ResponseActionSection({
     )
   }
   const isWorkflow = responseAction.kind === "workflow"
-  const subtitle = isWorkflow
+  const target = isWorkflow
     ? responseAction.workflow_alias
     : responseAction.action_name
+  const kind = isWorkflow ? "Workflow" : "Action"
+  const slots = [responseAction.check, responseAction.revert].filter(
+    (slot) => slot != null
+  ).length
   return (
-    <DetailCard title="Response action" count={1}>
+    <DetailCard title="Response action" count={1 + slots}>
       <div className="flex items-center gap-3 px-3 py-2.5">
-        <ResponseActionIcon
-          responseAction={responseAction}
-          className="size-6 rounded border"
-          iconClassName="size-3.5"
-          fallback={
-            <span className="flex size-6 shrink-0 items-center justify-center rounded border">
-              <Workflow className="size-3.5 text-muted-foreground" />
-            </span>
-          }
-        />
+        <IconTile>
+          <ResponseActionIcon
+            responseAction={responseAction}
+            className="size-4 rounded-sm"
+            iconClassName="size-4"
+            fallback={<Workflow className="size-4 text-muted-foreground" />}
+          />
+        </IconTile>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-xs font-medium">
             {responseAction.title}
           </span>
-          {subtitle ? (
-            <span
-              className={cn(
-                "truncate text-[11px] text-muted-foreground",
-                !isWorkflow && "font-mono"
-              )}
-            >
-              {subtitle}
+          <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span className="truncate">
+              {kind}
+              {target ? " · " : null}
+              {target ? (
+                <span className={cn(!isWorkflow && "font-mono")}>{target}</span>
+              ) : null}
             </span>
-          ) : null}
+            <span className="flex shrink-0 items-center gap-1">
+              {responseAction.revertible ? (
+                <Undo2 className="size-3" />
+              ) : (
+                <CircleAlert className="size-3" />
+              )}
+              {responseAction.revertible ? "Reversible" : "Non-reversible"}
+            </span>
+          </span>
         </div>
-        <ResponseActionTypeBadge responseAction={responseAction} />
-        {responseAction.preview ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 shrink-0 gap-1.5 px-2 text-xs"
-            disabled={previewRun.isPending}
-            onClick={handlePreview}
-          >
-            <Eye className="size-3.5" />
-            Preview
-          </Button>
-        ) : null}
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 shrink-0 gap-1.5 px-2 text-xs"
-          disabled={runPending}
-          onClick={onRun}
-        >
-          <Play className="size-3.5" />
+        <SlotButton disabled={runPending} onClick={onRun}>
           Run
-        </Button>
+        </SlotButton>
       </div>
+      {responseAction.check ? (
+        <CallRow label="Check target" call={responseAction.check}>
+          <SlotButton disabled={checkRun.isPending} onClick={handleCheck}>
+            Check
+          </SlotButton>
+        </CallRow>
+      ) : null}
+      {responseAction.revert ? (
+        <CallRow label="Revert" call={responseAction.revert}>
+          <span className="shrink-0 text-[11px] text-muted-foreground">
+            From a completed run
+          </span>
+        </CallRow>
+      ) : null}
       {responseAction.description ? (
         <p className="border-t px-3 py-2.5 text-xs text-muted-foreground">
           {responseAction.description}
         </p>
       ) : null}
     </DetailCard>
+  )
+}
+
+/** The bordered square a workflow or action icon sits in. */
+function IconTile({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex size-7 shrink-0 items-center justify-center rounded-md border">
+      {children}
+    </span>
+  )
+}
+
+/** The one button a response action row starts a run with. */
+function SlotButton({
+  disabled,
+  onClick,
+  children,
+}: {
+  disabled: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-6 shrink-0 px-2.5 text-xs"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  )
+}
+
+/** A row naming the workflow or action a response action checks or reverts with. */
+function CallRow({
+  label,
+  call,
+  children,
+}: {
+  label: string
+  call: ResponseActionCallRead
+  children: ReactNode
+}) {
+  const isAction = call.action_name != null
+  const name = isAction
+    ? call.action_name
+    : (call.workflow_title ?? call.workflow_alias ?? "Workflow")
+  return (
+    <div className="flex items-center gap-3 border-t px-3 py-2">
+      <IconTile>
+        {isAction ? (
+          getIcon(call.action_name ?? "", {
+            className: "size-4 shrink-0 rounded-sm",
+            inline: true,
+          })
+        ) : (
+          <Workflow className="size-4 text-muted-foreground" />
+        )}
+      </IconTile>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="text-[11px] text-muted-foreground">{label}</span>
+        <span className={cn("truncate text-xs", isAction && "font-mono")}>
+          {name}
+        </span>
+      </div>
+      {children}
+    </div>
   )
 }
 
@@ -389,9 +462,13 @@ function CaseTaskWorkflowRunsList({
     body = (
       <>
         <ul className="flex flex-col divide-y">
-          {runs.map((run) => (
+          {groupReverts(runs).map(({ run, nested }) => (
             <li key={`${run.id}:${run.run_id}`}>
-              <WorkflowRunLink run={run} workspaceId={workspaceId} />
+              <WorkflowRunLink
+                run={run}
+                nested={nested}
+                workspaceId={workspaceId}
+              />
             </li>
           ))}
         </ul>
@@ -422,6 +499,34 @@ function CaseTaskWorkflowRunsList({
   )
 }
 
+/**
+ * Runs in list order, with each revert moved under the run it reverts. A
+ * revert whose run is not on the page stays where it is.
+ */
+function groupReverts(
+  runs: readonly WorkflowRunReadMinimal[]
+): { run: WorkflowRunReadMinimal; nested: boolean }[] {
+  const ids = new Set(runs.map((run) => run.id))
+  const reverts = new Map<string, WorkflowRunReadMinimal[]>()
+  for (const run of runs) {
+    const reverted = run.reverts_wf_exec_id
+    if (reverted && ids.has(reverted)) {
+      reverts.set(reverted, [...(reverts.get(reverted) ?? []), run])
+    }
+  }
+  const grouped: { run: WorkflowRunReadMinimal; nested: boolean }[] = []
+  for (const run of runs) {
+    if (run.reverts_wf_exec_id && ids.has(run.reverts_wf_exec_id)) {
+      continue
+    }
+    grouped.push({ run, nested: false })
+    for (const revert of reverts.get(run.id) ?? []) {
+      grouped.push({ run: revert, nested: true })
+    }
+  }
+  return grouped
+}
+
 function executionHref(
   workspaceId: string,
   run: WorkflowRunReadMinimal
@@ -447,9 +552,12 @@ function relativeLabel(timestamp: string): string {
 
 function WorkflowRunLink({
   run,
+  nested = false,
   workspaceId,
 }: {
   run: WorkflowRunReadMinimal
+  /** Indents a revert listed under the run it reverts. */
+  nested?: boolean
   workspaceId: string
 }) {
   // The API names an action run after the action and gives it no workflow
@@ -457,6 +565,12 @@ function WorkflowRunLink({
   const href =
     run.workflow_title != null ? executionHref(workspaceId, run) : null
   const title = run.workflow_title ?? "Untitled workflow"
+  let runKind: string | null = null
+  if (run.check) {
+    runKind = "Check"
+  } else if (run.reverts_wf_exec_id) {
+    runKind = "Revert"
+  }
   const content = (
     <>
       <WorkflowExecutionStatusIcon
@@ -466,13 +580,17 @@ function WorkflowRunLink({
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-xs font-medium">{title}</span>
         <span className="truncate text-[11px] text-muted-foreground">
+          {runKind ? `${runKind} · ` : null}
           {undoSlugify(run.status.toLowerCase())} ·{" "}
           {relativeLabel(run.start_time)}
         </span>
       </div>
     </>
   )
-  const className = "flex min-w-0 flex-1 items-center gap-3 px-3 py-2"
+  const className = cn(
+    "flex min-w-0 flex-1 items-center gap-3 py-2 pr-3",
+    nested ? "pl-10" : "pl-3"
+  )
   const revertRun = useRevertResponseActionRun(workspaceId)
 
   function handleRevert() {
@@ -501,36 +619,26 @@ function WorkflowRunLink({
   }
 
   let revertState: ReactNode = null
-  if (run.preview) {
-    revertState = (
-      <Badge variant="secondary" className="mr-3 shrink-0 text-[11px]">
-        Preview
-      </Badge>
-    )
-  } else if (run.reverts_wf_exec_id) {
-    revertState = (
-      <Badge variant="secondary" className="mr-3 shrink-0 text-[11px]">
-        Revert
-      </Badge>
-    )
+  if (run.check || run.reverts_wf_exec_id) {
+    revertState = null
   } else if (run.revertible) {
     revertState = (
       <Button
         variant="outline"
         size="sm"
-        className="mr-3 h-7 shrink-0 gap-1.5 px-2 text-xs"
+        className="mr-3 h-6 shrink-0 px-2.5 text-xs"
         disabled={revertRun.isPending}
         onClick={handleRevert}
       >
-        <Undo2 className="size-3.5" />
         {run.reverted_by_wf_exec_id ? "Retry revert" : "Revert"}
       </Button>
     )
   } else if (run.reverted_by_wf_exec_id) {
     revertState = (
-      <Badge variant="secondary" className="mr-3 shrink-0 text-[11px]">
+      <span className="mr-3 flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+        <Undo2 className="size-3" />
         Reverted
-      </Badge>
+      </span>
     )
   }
 

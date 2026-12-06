@@ -386,9 +386,9 @@ function ResponseActionTableRow({
             ) : null}
             {canManage ? (
               <DropdownMenuItem
-                onSelect={() => onEditCall(responseAction, "preview")}
+                onSelect={() => onEditCall(responseAction, "check")}
               >
-                Edit preview
+                Edit check
               </DropdownMenuItem>
             ) : null}
             {canManage ? (

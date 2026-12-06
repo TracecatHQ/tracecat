@@ -84,7 +84,7 @@ _REVERT_DESCRIPTION = (
     "`${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts "
     "with the reverted run's inputs."
 )
-_PREVIEW_DESCRIPTION = (
+_CHECK_DESCRIPTION = (
     "The workflow or registry action that checks a run of this response "
     "action before it starts, and the arguments it is called with. The "
     "arguments may read the inputs the run would start with from `TRIGGER`. "
@@ -232,8 +232,8 @@ class ResponseActionRead(Schema):
     revert: ResponseActionCallRead | None = Field(
         default=None, description=_REVERT_DESCRIPTION + " Null when it has none."
     )
-    preview: ResponseActionCallRead | None = Field(
-        default=None, description=_PREVIEW_DESCRIPTION + " Null when it has none."
+    check: ResponseActionCallRead | None = Field(
+        default=None, description=_CHECK_DESCRIPTION + " Null when it has none."
     )
     revertible: bool = Field(
         default=False, description="Whether it has a revert workflow or action."
@@ -292,8 +292,8 @@ class ResponseActionCreate(Schema):
     revert: ResponseActionCall | None = Field(
         default=None, description=_REVERT_DESCRIPTION
     )
-    preview: ResponseActionCall | None = Field(
-        default=None, description=_PREVIEW_DESCRIPTION
+    check: ResponseActionCall | None = Field(
+        default=None, description=_CHECK_DESCRIPTION
     )
 
     @field_validator("ref")
@@ -348,9 +348,9 @@ class ResponseActionUpdate(Schema):
         description=_REVERT_DESCRIPTION
         + " Replaces the current one as a whole. Null removes it.",
     )
-    preview: ResponseActionCall | None = Field(
+    check: ResponseActionCall | None = Field(
         default=None,
-        description=_PREVIEW_DESCRIPTION
+        description=_CHECK_DESCRIPTION
         + " Replaces the current one as a whole. Null removes it.",
     )
 

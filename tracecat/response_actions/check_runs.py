@@ -1,4 +1,4 @@
-"""Runs of a response action, and the previews of them."""
+"""Runs of a response action, and the checks of them."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from tracecat.db.models import CaseTask, ResponseAction
 from tracecat.exceptions import TracecatNotFoundError
-from tracecat.response_actions.calls import build_preview_inputs
+from tracecat.response_actions.calls import build_check_inputs
 from tracecat.response_actions.enums import (
     ResponseActionCallKind,
     ResponseActionKind,
@@ -67,32 +67,32 @@ async def build_run_inputs(
     return payload, task
 
 
-async def start_preview_run(
+async def start_check_run(
     service: ResponseActionsService,
     executions: WorkflowExecutionsService,
     response_action_id: ResponseActionIdentifier,
     params: ResponseActionRunCreate,
 ) -> WorkflowExecutionCreateResponse:
-    """Start the preview of a run of a response action, without starting the run.
+    """Start the check of a run of a response action, without starting the run.
 
-    The preview gets the inputs the run would start with. A preview action
-    reads them from ``TRIGGER`` in its arguments. A preview workflow starts
-    with the preview args evaluated against them, or with the inputs
+    The check gets the inputs the run would start with. A check action
+    reads them from ``TRIGGER`` in its arguments. A check workflow starts
+    with the check args evaluated against them, or with the inputs
     themselves when there are none.
 
     Raises:
         TracecatNotFoundError: If the response action or the case task does
             not exist.
-        TracecatValidationError: If the response action has no preview, or its
+        TracecatValidationError: If the response action has no check, or its
             arguments cannot be evaluated.
     """
     response_action = await service.get_response_action(response_action_id)
     payload, task = await build_run_inputs(service, response_action, params)
     target = await service.build_call_target(
-        response_action, ResponseActionCallKind.PREVIEW
+        response_action, ResponseActionCallKind.CHECK
     )
-    if response_action.preview_workflow_id is not None:
-        payload = build_preview_inputs(response_action.preview_args, inputs=payload)
+    if response_action.check_workflow_id is not None:
+        payload = build_check_inputs(response_action.check_args, inputs=payload)
     response = executions.create_workflow_execution_nowait(
         dsl=target.dsl,
         wf_id=target.wf_id,
@@ -102,5 +102,5 @@ async def start_preview_run(
             build_case_task_correlation_id(task.id) if task is not None else None
         ),
     )
-    await service.record_preview(response["wf_exec_id"])
+    await service.record_check(response["wf_exec_id"])
     return response

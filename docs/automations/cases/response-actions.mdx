@@ -109,20 +109,20 @@ You can revert a run once. If the revert run fails, select `Retry revert`.
 Revert a run while Tracecat still holds its history, 30 days by default.
 A revert run that reads a field the run lacks does not start.
 
-## Set a preview
+## Set a check
 
-A preview is the workflow or action that checks a run before you start it, such as a lookup that confirms the target exists.
+A check is the workflow or action that checks a run before you start it, such as a lookup that confirms the target exists.
 
-1. Open the row menu of the response action and select `Edit preview`.
+1. Open the row menu of the response action and select `Edit check`.
 2. Under `Runs`, select `Workflow` or `Action`, then pick the workflow or enter the action name.
 3. Enter the inputs as YAML.
 4. Select `Save`.
 
-Preview inputs read the inputs the run would start with through `TRIGGER` expressions. A workflow's inputs accept `TRIGGER` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
-A preview workflow with empty inputs starts with the inputs of the run.
+Check inputs read the inputs the run would start with through `TRIGGER` expressions. A workflow's inputs accept `TRIGGER` and `FN` expressions. An action's inputs also accept `SECRETS`, `VARS`, and `ENV`.
+A check workflow with empty inputs starts with the inputs of the run.
 
 ```yaml
-preview:
+check:
   action: tools.aws_boto3.call_api
   args:
     service_name: rds
@@ -132,13 +132,13 @@ preview:
       DBInstanceIdentifier: ${{ TRIGGER.db_instance_id }}
 ```
 
-## Preview a run
+## Check a run
 
 1. Open the case task.
-2. Under `Response action`, select `Preview`.
+2. Under `Response action`, select `Check`.
 
-The preview run appears under `Runs` with a `Preview` badge. Open a preview workflow's run to read its result.
-A preview does not start the run, and the run does not depend on it.
+The check run appears under `Runs` with a `Check` badge. Open a check workflow's run to read its result.
+A check does not start the run, and the run does not depend on it.
 
 ## Set inputs
 

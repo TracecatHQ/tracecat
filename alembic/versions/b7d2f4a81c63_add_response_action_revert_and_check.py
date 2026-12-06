@@ -1,4 +1,4 @@
-"""Add response action revert and preview.
+"""Add response action revert and check.
 
 Revision ID: b7d2f4a81c63
 Revises: a9c3e5f17b24
@@ -26,8 +26,8 @@ depends_on: str | Sequence[str] | None = None
 
 _ACTION = "response_action"
 _REVERT = "response_action_revert"
-_PREVIEW = "response_action_preview"
-_CALLS = ("revert", "preview")
+_CHECK = "response_action_check"
+_CALLS = ("revert", "check")
 
 
 def _run_table(name: str, *columns: sa.Column, unique: tuple[str, ...]) -> None:
@@ -111,14 +111,14 @@ def upgrade() -> None:
         ["revert_wf_exec_id"],
     )
     _run_table(
-        _PREVIEW,
+        _CHECK,
         sa.Column("wf_exec_id", sa.String(), nullable=False),
         unique=("workspace_id", "wf_exec_id"),
     )
 
 
 def downgrade() -> None:
-    for name in (_PREVIEW, _REVERT):
+    for name in (_CHECK, _REVERT):
         op.execute(disable_workspace_table_rls(name))
         op.drop_table(name)
     for call in reversed(_CALLS):

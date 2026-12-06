@@ -25,7 +25,7 @@ jest.mock("@/lib/hooks", () => ({
 jest.mock("@/hooks/use-response-actions", () => ({
   useAllResponseActions: jest.fn(),
   useRunResponseAction: () => ({ mutateAsync: jest.fn(), isPending: false }),
-  usePreviewResponseActionRun: () => ({ mutate: jest.fn(), isPending: false }),
+  useCheckResponseActionRun: () => ({ mutate: jest.fn(), isPending: false }),
 }))
 
 jest.mock("@/hooks/use-workflow-runs", () => ({
@@ -266,7 +266,7 @@ describe("CaseTasksPanel", () => {
     )
   })
 
-  it("orders one dense line: status, title, then the workflow/priority/assignee cluster", () => {
+  it("orders one dense line: priority, status, title, then the run chip and assignee", () => {
     setTasks([
       makeTask({
         id: "t1",
@@ -286,13 +286,13 @@ describe("CaseTasksPanel", () => {
 
     renderPanel()
 
-    // Status glyph leads the line, the title follows it, and the metadata
-    // cluster trails right-aligned — Linear's sub-issue row.
+    // Priority and status lead the line, the title follows them, and the run
+    // chip and assignee trail right-aligned — Linear's issue row.
     const sequence = [
+      screen.getByRole("button", { name: /set priority/i }),
       screen.getByRole("button", { name: /change status/i }),
       screen.getByText("Ordered task"),
       screen.getByRole("button", { name: /run workflow/i }),
-      screen.getByRole("button", { name: /set priority/i }),
       screen.getByRole("button", { name: /assign to/i }),
     ]
     for (let i = 0; i < sequence.length - 1; i++) {

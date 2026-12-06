@@ -37327,7 +37327,7 @@ export const $ResponseActionCreate = {
       description:
         "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs.",
     },
-    preview: {
+    check: {
       anyOf: [
         {
           $ref: "#/components/schemas/ResponseActionCall",
@@ -37513,7 +37513,7 @@ export const $ResponseActionRead = {
       description:
         "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Null when it has none.",
     },
-    preview: {
+    check: {
       anyOf: [
         {
           $ref: "#/components/schemas/ResponseActionCallRead",
@@ -37714,7 +37714,7 @@ export const $ResponseActionUpdate = {
       description:
         "The workflow or registry action that undoes a run of this response action, and the arguments it is called with. The arguments may be expressions over the run being reverted: `RUN.inputs` is what it was started with and `RUN.result` is what it returned, for example `${{ RUN.result.snapshot_id }}`. A workflow with no arguments starts with the reverted run's inputs. Replaces the current one as a whole. Null removes it.",
     },
-    preview: {
+    check: {
       anyOf: [
         {
           $ref: "#/components/schemas/ResponseActionCall",
@@ -55501,7 +55501,7 @@ export const $WorkflowRunReadMinimal = {
       type: "boolean",
       title: "Revertible",
       description:
-        "Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a preview.",
+        "Whether the run can be reverted: it completed, its response action has a revert, it has no running or successful revert, and it is not itself a revert or a check.",
       default: false,
     },
     reverted_by_wf_exec_id: {
@@ -55528,10 +55528,10 @@ export const $WorkflowRunReadMinimal = {
       title: "Reverts Wf Exec Id",
       description: "The run this run reverts.",
     },
-    preview: {
+    check: {
       type: "boolean",
-      title: "Preview",
-      description: "Whether the run previews a run of a response action.",
+      title: "Check",
+      description: "Whether the run checks a run of a response action.",
       default: false,
     },
   },

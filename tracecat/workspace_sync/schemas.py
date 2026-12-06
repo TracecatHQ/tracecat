@@ -765,7 +765,7 @@ class ResponseActionResourceSpec(BaseModel):
             "are kept as written."
         ),
     )
-    preview: ResponseActionCallSpec | None = Field(
+    check: ResponseActionCallSpec | None = Field(
         default=None,
         description=(
             "Workflow or action that checks a run before it starts, such as "

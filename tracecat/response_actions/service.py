@@ -15,7 +15,7 @@ from tracecat.case_types.references import CaseTypeErrorCode, response_action_ca
 from tracecat.db.models import (
     CaseTask,
     ResponseAction,
-    ResponseActionPreview,
+    ResponseActionCheck,
     ResponseActionRevert,
     Workflow,
 )
@@ -77,21 +77,21 @@ def _name_expr() -> sa.ColumnElement[str]:
 
 
 def _has_call(kind: ResponseActionCallKind) -> sa.ColumnElement[bool]:
-    """Whether a response action has a revert or a preview."""
+    """Whether a response action has a revert or a check."""
     match kind:
         case ResponseActionCallKind.REVERT:
             workflow_id = ResponseAction.revert_workflow_id
             action_name = ResponseAction.revert_action_name
-        case ResponseActionCallKind.PREVIEW:
-            workflow_id = ResponseAction.preview_workflow_id
-            action_name = ResponseAction.preview_action_name
+        case ResponseActionCallKind.CHECK:
+            workflow_id = ResponseAction.check_workflow_id
+            action_name = ResponseAction.check_action_name
     return sa.or_(workflow_id.is_not(None), action_name.is_not(None))
 
 
 def _call_of(
     response_action: ResponseAction, kind: ResponseActionCallKind
 ) -> tuple[uuid.UUID | None, str | None, dict[str, Any] | None]:
-    """Workflow ID, action name and arguments of a revert or a preview."""
+    """Workflow ID, action name and arguments of a revert or a check."""
     match kind:
         case ResponseActionCallKind.REVERT:
             return (
@@ -99,11 +99,11 @@ def _call_of(
                 response_action.revert_action_name,
                 response_action.revert_args,
             )
-        case ResponseActionCallKind.PREVIEW:
+        case ResponseActionCallKind.CHECK:
             return (
-                response_action.preview_workflow_id,
-                response_action.preview_action_name,
-                response_action.preview_args,
+                response_action.check_workflow_id,
+                response_action.check_action_name,
+                response_action.check_args,
             )
 
 
@@ -237,7 +237,7 @@ class ResponseActionsService(BaseWorkspaceService):
             for response_action in response_actions
             for workflow_id in (
                 response_action.revert_workflow_id,
-                response_action.preview_workflow_id,
+                response_action.check_workflow_id,
             )
             if workflow_id is not None
         }
@@ -295,10 +295,10 @@ class ResponseActionsService(BaseWorkspaceService):
                         response_action.revert_args,
                     )
                 ),
-                "preview": call_read(
-                    response_action.preview_workflow_id,
-                    response_action.preview_action_name,
-                    response_action.preview_args,
+                "check": call_read(
+                    response_action.check_workflow_id,
+                    response_action.check_action_name,
+                    response_action.check_args,
                 ),
                 "revertible": revert is not None,
                 "task_count": counts.get(response_action.id, 0),
@@ -340,7 +340,7 @@ class ResponseActionsService(BaseWorkspaceService):
     async def _resolve_call(
         self, kind: ResponseActionCallKind, call: ResponseActionCall | None
     ) -> tuple[uuid.UUID | None, str | None, dict[str, Any] | None]:
-        """Workflow ID, action name and arguments to save for a revert or preview.
+        """Workflow ID, action name and arguments to save for a revert or check.
 
         Raises:
             TracecatValidationError: If the workflow or action does not exist in
@@ -576,10 +576,10 @@ class ResponseActionsService(BaseWorkspaceService):
             values["revert_args"],
         ) = await self._resolve_call(ResponseActionCallKind.REVERT, params.revert)
         (
-            values["preview_workflow_id"],
-            values["preview_action_name"],
-            values["preview_args"],
-        ) = await self._resolve_call(ResponseActionCallKind.PREVIEW, params.preview)
+            values["check_workflow_id"],
+            values["check_action_name"],
+            values["check_args"],
+        ) = await self._resolve_call(ResponseActionCallKind.CHECK, params.check)
         if params.ref is None:
             values["ref"] = await self.new_ref(ref_source or "")
         else:
@@ -640,12 +640,12 @@ class ResponseActionsService(BaseWorkspaceService):
                 response_action.revert_action_name,
                 response_action.revert_args,
             ) = await self._resolve_call(ResponseActionCallKind.REVERT, params.revert)
-        if "preview" in fields:
+        if "check" in fields:
             (
-                response_action.preview_workflow_id,
-                response_action.preview_action_name,
-                response_action.preview_args,
-            ) = await self._resolve_call(ResponseActionCallKind.PREVIEW, params.preview)
+                response_action.check_workflow_id,
+                response_action.check_action_name,
+                response_action.check_args,
+            ) = await self._resolve_call(ResponseActionCallKind.CHECK, params.check)
         if "icon" in fields:
             if is_action and params.icon is not None:
                 raise TracecatValidationError("A custom icon applies to workflows only")
@@ -743,10 +743,10 @@ class ResponseActionsService(BaseWorkspaceService):
             ) from e
         return revert
 
-    async def record_preview(self, wf_exec_id: str) -> None:
-        """Mark a run as a preview, so it lists as one and cannot be reverted."""
+    async def record_check(self, wf_exec_id: str) -> None:
+        """Mark a run as a check, so it lists as one and cannot be reverted."""
         self.session.add(
-            ResponseActionPreview(workspace_id=self.workspace_id, wf_exec_id=wf_exec_id)
+            ResponseActionCheck(workspace_id=self.workspace_id, wf_exec_id=wf_exec_id)
         )
         await self.session.commit()
 
@@ -771,7 +771,7 @@ class ResponseActionsService(BaseWorkspaceService):
         """What the given runs revert, are reverted by, and whether they can be.
 
         A run can be reverted when its response action has a revert, it has no
-        revert yet, and it is not itself a revert or a preview. The caller
+        revert yet, and it is not itself a revert or a check. The caller
         still checks that it completed.
 
         Args:
@@ -803,15 +803,15 @@ class ResponseActionsService(BaseWorkspaceService):
             for run, state in states.items():
                 if run[0] == revert:
                     state.reverts = reverted
-        previews = await self.session.scalars(
-            select(ResponseActionPreview.wf_exec_id).where(
-                ResponseActionPreview.workspace_id == self.workspace_id,
-                ResponseActionPreview.wf_exec_id.in_(wf_exec_ids),
+        checks = await self.session.scalars(
+            select(ResponseActionCheck.wf_exec_id).where(
+                ResponseActionCheck.workspace_id == self.workspace_id,
+                ResponseActionCheck.wf_exec_id.in_(wf_exec_ids),
             )
         )
-        preview_ids = set(previews.all())
+        check_ids = set(checks.all())
         for run, state in states.items():
-            state.is_preview = run[0] in preview_ids
+            state.is_check = run[0] in check_ids
         workflow_ids: dict[tuple[str, str], uuid.UUID] = {}
         for run in states:
             try:
@@ -834,9 +834,7 @@ class ResponseActionsService(BaseWorkspaceService):
         for run, wf_id in workflow_ids.items():
             state = states[run]
             state.has_revert = (
-                wf_id in revertible_ids
-                and state.reverts is None
-                and not state.is_preview
+                wf_id in revertible_ids and state.reverts is None and not state.is_check
             )
         return states
 
@@ -885,7 +883,7 @@ class ResponseActionsService(BaseWorkspaceService):
         *,
         action_args: dict[str, Any] | None = None,
     ) -> ResponseActionRunTarget:
-        """Resolve what to start for a revert or a preview of this response action.
+        """Resolve what to start for a revert or a check of this response action.
 
         Args:
             action_args: Arguments of an action target, in place of the saved
