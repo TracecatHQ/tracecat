@@ -13,6 +13,7 @@ const mockAgentUpdateProviderCredentials = jest.fn()
 const mockGetWorkspaceModels = jest.fn()
 const mockUpdateDefaultModel = jest.fn()
 const mockRefetchBundle = jest.fn()
+const mockInstallContentPack = jest.fn()
 const mockInvalidateQueries = jest.fn()
 const mockSetQueryData = jest.fn()
 
@@ -115,6 +116,11 @@ jest.mock("@/hooks/use-content-pack", () => ({
   useContentPack: () => ({
     contentPack: mockBundle,
     refetchContentPack: mockRefetchBundle,
+  }),
+  useInstallContentPack: () => ({
+    installContentPack: mockInstallContentPack,
+    installPending: false,
+    installError: null,
   }),
   useSaveConnection: () => ({ saveConnection: jest.fn(), savePending: false }),
 }))
@@ -239,6 +245,7 @@ describe("SetupTracecatDialog", () => {
     mockSearchParams = new URLSearchParams("setup=model")
     mockBundle = baseBundle(false)
     mockRefetchBundle.mockReset().mockResolvedValue({ data: baseBundle(true) })
+    mockInstallContentPack.mockReset().mockResolvedValue(undefined)
   })
 
   it("saves provider credentials inline, sets the default model, and continues without putting credentials in the URL", async () => {
@@ -549,5 +556,39 @@ describe("SetupTracecatDialog", () => {
       screen.getAllByTestId("vendor-logo-tools.okta").length
     ).toBeGreaterThan(0)
     expect(screen.getByText("CS")).toBeInTheDocument()
+  })
+
+  it("renders collision banner inside onboarding and retries install on click", () => {
+    mockOrgScopes = ["agent:create", "agent:update", "table:create"]
+    mockSearchParams = new URLSearchParams("setup=done")
+    mockBundle = {
+      ...baseBundle(true),
+      install: {
+        installed: false,
+        installed_version: null,
+        available_version: "0.1.0",
+        has_managed_target: false,
+        collisions: [
+          {
+            resource_type: "table",
+            identity: "tc_devices",
+            display_name: "tc_devices",
+            local_id: "tbl-42",
+          },
+        ],
+        agent_ids: {},
+        skill_ids: {},
+        table_ids: {},
+      },
+    }
+
+    render(<SetupTracecatDialog workspaceId="ws-1" />)
+
+    expect(
+      screen.getByText("Built-in resources are blocked by a name conflict")
+    ).toBeInTheDocument()
+    expect(screen.getByText("tc_devices")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Retry install" }))
+    expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
   })
 })

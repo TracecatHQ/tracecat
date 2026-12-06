@@ -95,18 +95,23 @@ async def _managed_content_pack_identities(
     if not filters:
         return None, {}
     rows = (
-        await session.execute(
-            select(
-                ManagedResource.resource_type,
-                ManagedResource.local_id,
-                ManagedResource.source_id,
-            ).where(
-                ManagedResource.workspace_id == workspace_id,
-                ManagedResource.package == ManagedResourcePackage.CONTENT_PACK.value,
-                sa.or_(*filters),
+        (
+            await session.execute(
+                select(
+                    ManagedResource.resource_type,
+                    ManagedResource.local_id,
+                    ManagedResource.source_id,
+                ).where(
+                    ManagedResource.workspace_id == workspace_id,
+                    ManagedResource.package
+                    == ManagedResourcePackage.CONTENT_PACK.value,
+                    sa.or_(*filters),
+                )
             )
         )
-    ).tuples()
+        .tuples()
+        .all()
+    )
     preset_identity: str | None = None
     skill_identities: dict[uuid.UUID, str] = {}
     for resource_type, local_id, source_id in rows:
