@@ -1,0 +1,273 @@
+import { fireEvent, render, screen, within } from "@testing-library/react"
+import type { ContentPackRead, DetachedCopyRead } from "@/client"
+import { BuiltinResourcesPage } from "@/components/onboarding/builtin-resources-page"
+
+const mockInstallContentPack = jest.fn()
+const mockUseContentPack = jest.fn()
+const mockUseManagedResources = jest.fn()
+const mockUseAppInfo = jest.fn()
+const mockUseScopeCheck = jest.fn()
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: jest.fn(), push: jest.fn() }),
+  usePathname: () => "/workspaces/ws-1/resources",
+  useSearchParams: () => new URLSearchParams(),
+}))
+
+jest.mock("@/hooks/use-content-pack", () => ({
+  useContentPack: (...args: unknown[]) => mockUseContentPack(...args),
+  useInstallContentPack: () => ({
+    installContentPack: mockInstallContentPack,
+    installPending: false,
+    installError: null,
+  }),
+  SETUP_PARAM: "setup",
+  CONNECT_PARAM: "connect",
+  isSetupStep: () => false,
+}))
+
+jest.mock("@/hooks/use-managed-resources", () => ({
+  useManagedResources: (...args: unknown[]) => mockUseManagedResources(...args),
+  useDetachManagedResource: () => ({
+    detachResource: jest.fn(),
+    detachPending: false,
+    detachError: null,
+    resetDetach: jest.fn(),
+  }),
+}))
+
+jest.mock("@/lib/hooks", () => ({
+  useAppInfo: () => mockUseAppInfo(),
+}))
+
+jest.mock("@/components/auth/scope-guard", () => ({
+  useScopeCheck: (...args: unknown[]) => mockUseScopeCheck(...args),
+}))
+
+jest.mock("@/providers/workspace-id", () => ({
+  useWorkspaceId: () => "ws-1",
+}))
+
+function baseBundle(
+  overrides: Partial<ContentPackRead["install"]> = {}
+): ContentPackRead {
+  return {
+    version: "0.1.0",
+    categories: [{ id: "edr", name: "EDR" }],
+    connections: [
+      {
+        id: "crowdstrike",
+        name: "CrowdStrike Falcon",
+        category: "edr",
+        namespace: "tools.crowdstrike",
+        status: "not_connected",
+        auth: [],
+      },
+    ],
+    skills: [
+      {
+        slug: "tc-edr-crowdstrike",
+        description: "Query CrowdStrike devices and detections.",
+        category: "edr",
+        connection: "crowdstrike",
+        tools: ["tools.crowdstrike.list_devices"],
+        active: false,
+      },
+    ],
+    agents: [
+      {
+        slug: "tc-endpoint-triage-agent",
+        name: "Endpoint triage agent",
+        description: "Investigate endpoint alerts.",
+        installed: overrides.installed ?? true,
+        ready: false,
+        slots: [
+          {
+            category: "edr",
+            category_name: "EDR",
+            required: true,
+            active_skills: [],
+            connections: ["CrowdStrike Falcon"],
+          },
+        ],
+        missing_slots: ["edr"],
+        needs_model: false,
+      },
+    ],
+    workflows: [],
+    tables: [],
+    model: { ready: true },
+    install: {
+      installed: true,
+      installed_version: "0.1.0",
+      available_version: "0.1.0",
+      can_auto_install: false,
+      has_managed_target: false,
+      collisions: [],
+      agent_ids: { "tc-endpoint-triage-agent": "agent-1" },
+      skill_ids: { "tc-edr-crowdstrike": "skill-1" },
+      table_ids: { tc_devices: "table-1" },
+      ...overrides,
+    },
+  }
+}
+
+describe("BuiltinResourcesPage", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockUseAppInfo.mockReturnValue({
+      appInfo: { ee_multi_tenant: false },
+      appInfoIsLoading: false,
+    })
+    mockUseScopeCheck.mockReturnValue(true)
+    mockUseManagedResources.mockReturnValue({
+      managedResources: [],
+      detachedCopies: [],
+      isLoading: false,
+      isManaged: () => false,
+      getManaged: () => undefined,
+      getDetachedCopy: () => undefined,
+    })
+  })
+
+  it("shows Install built-in resources CTA for existing uninstalled workspaces", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle({
+        installed: false,
+        installed_version: null,
+        agent_ids: {},
+        skill_ids: {},
+        table_ids: {},
+      }),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    const button = screen.getByRole("button", {
+      name: "Install built-in resources",
+    })
+    fireEvent.click(button)
+    expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/come later/i)).not.toBeInTheDocument()
+  })
+
+  it("renders collision banner with resource link and Retry install button", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle({
+        installed: false,
+        installed_version: null,
+        collisions: [
+          {
+            resource_type: "table",
+            identity: "tc_devices",
+            display_name: "tc_devices",
+            local_id: "tbl-99",
+          },
+        ],
+      }),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(
+      screen.getByText("Built-in resources are blocked by a name conflict")
+    ).toBeInTheDocument()
+    expect(screen.getByText("tc_devices")).toBeInTheDocument()
+    expect(
+      screen.getByRole("link", { name: "Open Table: tc_devices" })
+    ).toHaveAttribute("href", "/workspaces/ws-1/tables/tbl-99")
+    expect(
+      screen.queryByRole("button", { name: "Install built-in resources" })
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry install" }))
+    expect(mockInstallContentPack).toHaveBeenCalledTimes(1)
+  })
+
+  it("hides install CTA and collision banner on managed rollout workspaces", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle({
+        installed: false,
+        has_managed_target: true,
+        collisions: [
+          {
+            resource_type: "table",
+            identity: "tc_devices",
+            display_name: "tc_devices",
+            local_id: "tbl-99",
+          },
+        ],
+      }),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    expect(
+      screen.queryByRole("button", { name: "Install built-in resources" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Built-in resources are blocked by a name conflict")
+    ).not.toBeInTheDocument()
+  })
+
+  it("opens Detached copies dialog listing workspace detached copies", () => {
+    const detached: DetachedCopyRead[] = [
+      {
+        resource_type: "skill",
+        local_id: "skill-copy-1",
+        original_local_id: "skill-1",
+        original_name: "tc-edr-crowdstrike",
+        detached_at: "2026-12-06T12:00:00Z",
+      },
+    ]
+    mockUseManagedResources.mockReturnValue({
+      managedResources: [],
+      detachedCopies: detached,
+      isLoading: false,
+      isManaged: () => false,
+      getManaged: () => undefined,
+      getDetachedCopy: () => undefined,
+    })
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle(),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    const button = screen.getByRole("button", { name: /Detached copies/i })
+    expect(button).toBeEnabled()
+    expect(button).toHaveTextContent("1")
+    fireEvent.click(button)
+
+    const dialog = screen.getByRole("dialog")
+    expect(within(dialog).getByText("tc-edr-crowdstrike")).toBeInTheDocument()
+    expect(within(dialog).getByRole("link", { name: /Open/i })).toHaveAttribute(
+      "href",
+      "/workspaces/ws-1/skills/skill-copy-1"
+    )
+  })
+
+  it("shows empty state in Detached copies dialog when none exist", () => {
+    mockUseContentPack.mockReturnValue({
+      contentPack: baseBundle(),
+      contentPackLoading: false,
+      contentPackError: null,
+    })
+
+    render(<BuiltinResourcesPage workspaceId="ws-1" />)
+
+    fireEvent.click(screen.getByRole("button", { name: /Detached copies/i }))
+    const dialog = screen.getByRole("dialog")
+    expect(
+      within(dialog).getByText(/No detached copies yet/i)
+    ).toBeInTheDocument()
+  })
+})

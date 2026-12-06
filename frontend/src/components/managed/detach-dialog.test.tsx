@@ -12,6 +12,16 @@ describe("suggestCopyName", () => {
     expect(suggestCopyName("table", "assets")).toBe("assets_copy")
   })
 
+  it("strips reserved built-in tc- and tc_ prefixes from suggested copy names", () => {
+    expect(suggestCopyName("skill", "tc-edr-crowdstrike")).toBe(
+      "edr-crowdstrike-copy"
+    )
+    expect(suggestCopyName("agent_preset", "tc-identity-agent")).toBe(
+      "identity-agent-copy"
+    )
+    expect(suggestCopyName("table", "tc_devices")).toBe("devices_copy")
+  })
+
   it("truncates long names to fit the 100 character limit", () => {
     const name = suggestCopyName("workflow", "a".repeat(100))
     expect(name).toHaveLength(100)

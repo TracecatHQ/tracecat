@@ -24,6 +24,7 @@ import { ProviderIcon } from "@/components/icons"
 import { Spinner } from "@/components/loading/spinner"
 import {
   AgentRow,
+  ContentPackCollisionBanner,
   SectionHeader,
   SkillRow,
   VendorAvatar,
@@ -65,6 +66,7 @@ import {
   SETUP_PARAM,
   type SetupStep,
   useContentPack,
+  useInstallContentPack,
   useSaveConnection,
 } from "@/hooks/use-content-pack"
 import { useConnectProvider } from "@/hooks/use-integration-actions"
@@ -130,12 +132,19 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
   const ossSetupEnabled =
     !appInfoIsLoading && appInfo?.ee_multi_tenant === false
   const { contentPack: bundle } = useContentPack(workspaceId)
+  const { installContentPack, installPending, installError } =
+    useInstallContentPack(workspaceId)
   const { userScopes: workspaceUserScopes, isLoading: workspaceScopesLoading } =
     useUserScopes(workspaceId)
   const grantedWorkspaceScopes = useMemo(
     () => new Set(workspaceUserScopes?.scopes ?? []),
     [workspaceUserScopes?.scopes]
   )
+  const canInstallResources =
+    !workspaceScopesLoading &&
+    hasGrantedScope("agent:create", grantedWorkspaceScopes) &&
+    hasGrantedScope("agent:update", grantedWorkspaceScopes) &&
+    hasGrantedScope("table:create", grantedWorkspaceScopes)
   const canAutoOpenSetup =
     !workspaceScopesLoading &&
     (hasGrantedScope("agent:update", grantedWorkspaceScopes) ||
@@ -159,6 +168,7 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
       !ossSetupEnabled ||
       !canAutoOpenSetup ||
       !bundle ||
+      bundle.install.has_managed_target ||
       step ||
       isWorkspaceIndexRoute
     ) {
@@ -192,6 +202,9 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
     crumb = "Activated resources"
   }
 
+  const collisions = bundle.install.collisions ?? []
+  const hasManagedTarget = bundle.install.has_managed_target === true
+
   return (
     <Dialog
       open={step !== null}
@@ -213,6 +226,16 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
               bundle={bundle}
               onStep={(next) => open(next)}
             />
+            {ossSetupEnabled && !hasManagedTarget && collisions.length > 0 && (
+              <ContentPackCollisionBanner
+                workspaceId={workspaceId}
+                collisions={collisions}
+                canRetry={canInstallResources}
+                retryPending={installPending}
+                retryError={installError}
+                onRetry={() => void installContentPack()}
+              />
+            )}
             {step === "model" && (
               <ModelStep
                 workspaceId={workspaceId}
@@ -241,6 +264,15 @@ export function SetupTracecatDialog({ workspaceId }: { workspaceId: string }) {
               <DoneStep
                 workspaceId={workspaceId}
                 bundle={bundle}
+                canInstall={
+                  ossSetupEnabled &&
+                  !hasManagedTarget &&
+                  collisions.length === 0 &&
+                  canInstallResources
+                }
+                installPending={installPending}
+                installError={installError}
+                onInstall={() => void installContentPack()}
                 onConnect={connectTo}
                 onMoreTools={() => open("tools")}
               />
@@ -1383,15 +1415,26 @@ function tryAgentHref(
 function DoneStep({
   workspaceId,
   bundle,
+  canInstall,
+  installPending,
+  installError,
+  onInstall,
   onConnect,
   onMoreTools,
 }: {
   workspaceId: string
   bundle: ContentPackRead
+  canInstall: boolean
+  installPending: boolean
+  installError: unknown
+  onInstall: () => void
   onConnect: (connectionId: string) => void
   onMoreTools: () => void
 }) {
   const counts = contentPackCounts(bundle)
+  const installErrorDetail = installError
+    ? getApiErrorDetail(installError)
+    : null
   const connected = bundle.connections.filter((c) => c.status === "connected")
   const skillsActive = bundle.skills.filter((s) => s.active)
   const skillsInactive = bundle.skills.filter((s) => !s.active)
@@ -1434,6 +1477,26 @@ function DoneStep({
                 </Link>
               </Button>
             ))}
+          </div>
+        )}
+        {!bundle.install.installed && canInstall && (
+          <div className="mt-2.5 flex items-center gap-3 rounded-md border bg-indigo-950/30 px-3 py-2 text-xs">
+            <p className="flex-1 text-muted-foreground">
+              Built-in resources aren&apos;t installed in this workspace yet.
+              {installErrorDetail && (
+                <span className="block text-destructive">
+                  {installErrorDetail}
+                </span>
+              )}
+            </p>
+            <Button
+              size="sm"
+              className={BTN}
+              disabled={installPending}
+              onClick={onInstall}
+            >
+              {installPending ? "Installing..." : "Install built-in resources"}
+            </Button>
           </div>
         )}
       </div>

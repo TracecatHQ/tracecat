@@ -1,13 +1,30 @@
 "use client"
 
-import { ChevronDownIcon, SearchIcon } from "lucide-react"
+import {
+  ChevronDownIcon,
+  DiamondIcon,
+  ExternalLinkIcon,
+  MousePointerClickIcon,
+  SearchIcon,
+  TableIcon,
+  UnlinkIcon,
+  WorkflowIcon,
+} from "lucide-react"
+import Link from "next/link"
 import { useState } from "react"
-import type { ContentPackRead } from "@/client"
+import type {
+  ContentPackRead,
+  DetachedCopyRead,
+  SyncResourceType,
+} from "@/client"
 import { useScopeCheck } from "@/components/auth/scope-guard"
 import { CenteredSpinner } from "@/components/loading/spinner"
+import { DetachDialog } from "@/components/managed/detach-dialog"
 import { AlertNotification } from "@/components/notifications"
 import {
   AgentRow,
+  ContentPackCollisionBanner,
+  type DetachTarget,
   SkillRow,
 } from "@/components/onboarding/builtin-resource-rows"
 import { useSetupTracecat } from "@/components/onboarding/setup-tracecat-dialog"
@@ -17,18 +34,23 @@ import {
 } from "@/components/onboarding/setup-tracecat-model"
 import { Button } from "@/components/ui/button"
 import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { useContentPack, useInstallContentPack } from "@/hooks/use-content-pack"
+import { useManagedResources } from "@/hooks/use-managed-resources"
+import { getApiErrorDetail } from "@/lib/errors"
 import { useAppInfo } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -71,6 +93,7 @@ function ResourcesView({
   const canUpdateSecrets = useScopeCheck("secret:update")
   const canCreateVariables = useScopeCheck("variable:create")
   const canUpdateVariables = useScopeCheck("variable:update")
+  const canDetach = useScopeCheck("workspace:update") === true
   const canInstallResources =
     canCreateAgents === true &&
     canUpdateAgents === true &&
@@ -83,12 +106,20 @@ function ResourcesView({
     canUpdateVariables === true
   const { installContentPack, installPending, installError } =
     useInstallContentPack(workspaceId)
+  const { detachedCopies } = useManagedResources(workspaceId)
   const [query, setQuery] = useState("")
   const [kind, setKind] = useState<Kind | null>(null)
   const [status, setStatus] = useState<StatusFilter>("all")
   const [vendor, setVendor] = useState("all")
   const [collapsed, setCollapsed] = useState<Set<Kind>>(new Set())
+  const [detachedOpen, setDetachedOpen] = useState(false)
+  const [detachTarget, setDetachTarget] = useState<DetachTarget | null>(null)
   const counts = contentPackCounts(bundle)
+  const collisions = bundle.install.collisions ?? []
+  const hasManagedTarget = bundle.install.has_managed_target === true
+  const installErrorDetail = installError
+    ? (getApiErrorDetail(installError) ?? installError.message)
+    : null
 
   const needle = query.trim().toLowerCase()
   const skills = bundle.skills.filter(
@@ -126,6 +157,9 @@ function ResourcesView({
   const onConnect = canConnectTools
     ? (connectionId: string) => setup.open("tools", connectionId)
     : undefined
+  const onDetach = canDetach
+    ? (target: DetachTarget) => setDetachTarget(target)
+    : undefined
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
@@ -140,18 +174,19 @@ function ResourcesView({
             Connect tools
           </Button>
         )}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span>
-              <Button size="sm" variant="outline" disabled>
-                Detached copies
-              </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setDetachedOpen(true)}
+        >
+          <UnlinkIcon className="mr-1.5 size-3.5" />
+          Detached copies
+          {detachedCopies.length > 0 && (
+            <span className="ml-1.5 rounded bg-muted px-1 text-[11px] text-muted-foreground">
+              {detachedCopies.length}
             </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            Coming with locked built-in resources.
-          </TooltipContent>
-        </Tooltip>
+          )}
+        </Button>
       </div>
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <SearchIcon className="size-3.5 text-muted-foreground" />
@@ -208,25 +243,39 @@ function ResourcesView({
           </SelectContent>
         </Select>
       </div>
-      {!bundle.install.installed && ossSetupEnabled && canInstallResources && (
-        <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
-          <p className="flex-1 text-xs">
-            These built-in resources aren&apos;t in this workspace yet.
-            {installError && (
-              <span className="block text-destructive">
-                {installError.message}
-              </span>
-            )}
-          </p>
-          <Button
-            size="sm"
-            disabled={installPending}
-            onClick={() => installContentPack()}
-          >
-            {installPending ? "Adding..." : "Add built-in resources"}
-          </Button>
-        </div>
+      {ossSetupEnabled && !hasManagedTarget && collisions.length > 0 && (
+        <ContentPackCollisionBanner
+          workspaceId={workspaceId}
+          collisions={collisions}
+          canRetry={canInstallResources}
+          retryPending={installPending}
+          retryError={installError}
+          onRetry={() => void installContentPack()}
+        />
       )}
+      {ossSetupEnabled &&
+        !hasManagedTarget &&
+        collisions.length === 0 &&
+        !bundle.install.installed &&
+        canInstallResources && (
+          <div className="flex items-center gap-3 border-b bg-indigo-950/30 px-4 py-2.5">
+            <p className="flex-1 text-xs">
+              Built-in resources aren&apos;t installed in this workspace yet.
+              {installErrorDetail && (
+                <span className="block text-destructive">
+                  {installErrorDetail}
+                </span>
+              )}
+            </p>
+            <Button
+              size="sm"
+              disabled={installPending}
+              onClick={() => void installContentPack()}
+            >
+              {installPending ? "Installing..." : "Install built-in resources"}
+            </Button>
+          </div>
+        )}
       <div className="flex-1 overflow-y-auto">
         {showAgents && (
           <Section
@@ -242,6 +291,7 @@ function ResourcesView({
                 bundle={bundle}
                 agent={agent}
                 onConnect={onConnect}
+                onDetach={onDetach}
               />
             ))}
           </Section>
@@ -260,16 +310,158 @@ function ResourcesView({
                 bundle={bundle}
                 skill={skill}
                 onConnect={onConnect}
+                onDetach={onDetach}
               />
             ))}
           </Section>
         )}
         <p className="px-4 py-3 text-xs text-muted-foreground">
           Built-in resources come from the Tracecat content pack (v
-          {bundle.version}). Locking, upgrades and detached copies come later.
+          {bundle.install.installed_version ?? bundle.version}). Managed
+          resources stay locked and receive upgrades automatically — detach a
+          copy anytime to customize.
         </p>
       </div>
+      <DetachedCopiesDialog
+        open={detachedOpen}
+        onOpenChange={setDetachedOpen}
+        workspaceId={workspaceId}
+        detachedCopies={detachedCopies}
+      />
+      {detachTarget && (
+        <DetachDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDetachTarget(null)
+          }}
+          resourceType={detachTarget.resourceType}
+          localId={detachTarget.localId}
+          currentName={detachTarget.currentName}
+        />
+      )}
     </div>
+  )
+}
+
+function detachedCopyHref(
+  workspaceId: string,
+  copy: DetachedCopyRead
+): string | null {
+  const base = `/workspaces/${workspaceId}`
+  switch (copy.resource_type) {
+    case "workflow":
+      return `${base}/workflows/${copy.workflow_id ?? copy.local_id}`
+    case "agent_preset":
+      return `${base}/agents/${copy.local_id}`
+    case "skill":
+      return `${base}/skills/${copy.local_id}`
+    case "table":
+      return `${base}/tables/${copy.local_id}`
+    default:
+      return null
+  }
+}
+
+function detachedCopyKindLabel(resourceType: SyncResourceType): string {
+  switch (resourceType) {
+    case "agent_preset":
+      return "Agent"
+    case "skill":
+      return "Skill"
+    case "table":
+      return "Table"
+    case "workflow":
+      return "Workflow"
+    default:
+      return resourceType
+  }
+}
+
+function DetachedCopyIcon({
+  resourceType,
+}: {
+  resourceType: SyncResourceType
+}) {
+  switch (resourceType) {
+    case "agent_preset":
+      return (
+        <MousePointerClickIcon className="size-3.5 text-muted-foreground" />
+      )
+    case "skill":
+      return <DiamondIcon className="size-3.5 text-muted-foreground" />
+    case "table":
+      return <TableIcon className="size-3.5 text-muted-foreground" />
+    case "workflow":
+      return <WorkflowIcon className="size-3.5 text-muted-foreground" />
+    default:
+      return <UnlinkIcon className="size-3.5 text-muted-foreground" />
+  }
+}
+
+function DetachedCopiesDialog({
+  open,
+  onOpenChange,
+  workspaceId,
+  detachedCopies,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  workspaceId: string
+  detachedCopies: DetachedCopyRead[]
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>Detached copies</DialogTitle>
+          <DialogDescription>
+            Editable copies created from managed built-in resources. They are
+            owned by this workspace and won&apos;t be overwritten on upgrade.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody>
+          {detachedCopies.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              No detached copies yet. Use &ldquo;Detach a copy&rdquo; on any
+              built-in resource to customize your own editable version.
+            </p>
+          ) : (
+            <ul className="divide-y rounded-md border">
+              {detachedCopies.map((copy) => {
+                const href = detachedCopyHref(workspaceId, copy)
+                const kindLabel = detachedCopyKindLabel(copy.resource_type)
+                return (
+                  <li
+                    key={`${copy.resource_type}:${copy.local_id}`}
+                    className="flex items-center gap-3 px-3 py-2.5 text-xs"
+                  >
+                    <DetachedCopyIcon resourceType={copy.resource_type} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-foreground">
+                        Detached from{" "}
+                        <span className="font-mono">{copy.original_name}</span>
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {kindLabel} · Detached{" "}
+                        {new Date(copy.detached_at).toLocaleDateString()}
+                      </p>
+                    </div>
+                    {href && (
+                      <Button size="sm" variant="outline" asChild>
+                        <Link href={href} onClick={() => onOpenChange(false)}>
+                          Open
+                          <ExternalLinkIcon className="ml-1.5 size-3" />
+                        </Link>
+                      </Button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
   )
 }
 

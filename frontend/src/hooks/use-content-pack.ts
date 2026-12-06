@@ -14,6 +14,7 @@ import {
   variablesGetVariableByName,
   variablesUpdateVariableById,
 } from "@/client"
+import { managedResourceKeys } from "@/hooks/use-managed-resources"
 import { useMutation, useQuery, useQueryClient } from "@/lib/query"
 
 /** The wizard writes connections to the default environment. */
@@ -55,6 +56,12 @@ export function useInstallContentPack(workspaceId: string) {
       await contentPackInstallContentPack({ workspaceId }),
     onSuccess: (pack) => {
       queryClient.setQueryData(contentPackQueryKey(workspaceId), pack)
+      queryClient.invalidateQueries({
+        queryKey: managedResourceKeys.list(workspaceId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: managedResourceKeys.detached(workspaceId),
+      })
       queryClient.invalidateQueries({ queryKey: ["agent-presets"] })
       queryClient.invalidateQueries({ queryKey: ["agent-directory-items"] })
       queryClient.invalidateQueries({ queryKey: ["skills"] })

@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  AlertTriangleIcon,
   DiamondIcon,
   LockIcon,
   MoreHorizontalIcon,
@@ -11,7 +12,9 @@ import type {
   AgentStatusRead,
   ConnectionRead,
   ContentPackRead,
+  ResourceCollisionRead,
   SkillStatusRead,
+  SyncResourceType,
 } from "@/client"
 import { getIcon, getIconSource } from "@/components/icons"
 import {
@@ -27,7 +30,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { getApiErrorDetail } from "@/lib/errors"
 import { cn } from "@/lib/utils"
+
+/** Target descriptor passed to {@link DetachDialog} from a built-in resource row. */
+export interface DetachTarget {
+  resourceType: SyncResourceType
+  localId: string
+  currentName: string
+}
 
 function hasVendorIcon(namespace: string | undefined): boolean {
   if (!namespace) return false
@@ -176,7 +187,15 @@ function RowShell({
   )
 }
 
-function RowMenu({ href, label }: { href: string | undefined; label: string }) {
+function RowMenu({
+  href,
+  label,
+  onDetach,
+}: {
+  href: string | undefined
+  label: string
+  onDetach?: () => void
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -189,7 +208,9 @@ function RowMenu({ href, label }: { href: string | undefined; label: string }) {
         <DropdownMenuItem asChild disabled={!href}>
           {href ? <Link href={href}>{label}</Link> : <span>{label}</span>}
         </DropdownMenuItem>
-        <DropdownMenuItem disabled>Detach a copy</DropdownMenuItem>
+        <DropdownMenuItem disabled={!onDetach} onSelect={() => onDetach?.()}>
+          Detach a copy
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -201,14 +222,25 @@ export function SkillRow({
   bundle,
   skill,
   onConnect,
+  onDetach,
 }: {
   workspaceId: string
   bundle: ContentPackRead
   skill: SkillStatusRead
   onConnect?: (connectionId: string) => void
+  onDetach?: (target: DetachTarget) => void
 }) {
   const connection = connectionById(bundle, skill.connection)
   const skillId = bundle.install.skill_ids?.[skill.slug]
+  const handleDetach =
+    skillId && onDetach
+      ? () =>
+          onDetach({
+            resourceType: "skill",
+            localId: skillId,
+            currentName: skill.slug,
+          })
+      : undefined
   return (
     <RowShell
       icon={<DiamondIcon className="size-3" />}
@@ -249,6 +281,7 @@ export function SkillRow({
             skillId ? `/workspaces/${workspaceId}/skills/${skillId}` : undefined
           }
           label="Open skill"
+          onDetach={handleDetach}
         />
       }
     />
@@ -284,13 +317,24 @@ export function AgentRow({
   bundle,
   agent,
   onConnect,
+  onDetach,
 }: {
   workspaceId: string
   bundle: ContentPackRead
   agent: AgentStatusRead
   onConnect?: (connectionId: string) => void
+  onDetach?: (target: DetachTarget) => void
 }) {
   const agentId = bundle.install.agent_ids?.[agent.slug]
+  const handleDetach =
+    agentId && onDetach
+      ? () =>
+          onDetach({
+            resourceType: "agent_preset",
+            localId: agentId,
+            currentName: agent.slug,
+          })
+      : undefined
   const activeConnections = agent.slots
     .flatMap((slot) => slot.active_skills)
     .map((slug) => bundle.skills.find((s) => s.slug === slug)?.connection)
@@ -343,9 +387,127 @@ export function AgentRow({
             agentId ? `/workspaces/${workspaceId}/agents/${agentId}` : undefined
           }
           label="Open agent"
+          onDetach={handleDetach}
         />
       }
     />
+  )
+}
+
+function collisionKindLabel(resourceType: SyncResourceType): string {
+  switch (resourceType) {
+    case "skill":
+      return "Skill"
+    case "agent_preset":
+      return "Agent"
+    case "table":
+      return "Table"
+    case "workflow":
+      return "Workflow"
+    default:
+      return resourceType
+  }
+}
+
+function collisionResourceHref(
+  workspaceId: string,
+  collision: ResourceCollisionRead
+): string | null {
+  const base = `/workspaces/${workspaceId}`
+  switch (collision.resource_type) {
+    case "skill":
+      return `${base}/skills/${collision.local_id}`
+    case "agent_preset":
+      return `${base}/agents/${collision.local_id}`
+    case "table":
+      return `${base}/tables/${collision.local_id}`
+    case "workflow":
+      return `${base}/workflows/${collision.local_id}`
+    default:
+      return null
+  }
+}
+
+/**
+ * Warning banner naming existing workspace resources that collide with reserved
+ * content-pack identities, with a Retry install action once renamed.
+ */
+export function ContentPackCollisionBanner({
+  workspaceId,
+  collisions,
+  canRetry,
+  retryPending,
+  retryError,
+  onRetry,
+}: {
+  workspaceId: string
+  collisions: ResourceCollisionRead[]
+  canRetry: boolean
+  retryPending: boolean
+  retryError: unknown
+  onRetry: () => void
+}) {
+  if (collisions.length === 0) return null
+  const errorMessage = retryError ? getApiErrorDetail(retryError) : null
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-2 border-b bg-amber-950/30 px-4 py-3 text-xs"
+    >
+      <div className="flex items-start gap-2.5">
+        <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-amber-400" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="font-medium text-foreground">
+            Built-in resources are blocked by a name conflict
+          </p>
+          <p className="text-muted-foreground">
+            Rename or remove the conflicting workspace{" "}
+            {collisions.length === 1 ? "resource" : "resources"} below, then
+            retry install.
+          </p>
+          <ul className="flex flex-wrap gap-1.5 pt-1">
+            {collisions.map((collision) => {
+              const href = collisionResourceHref(workspaceId, collision)
+              const label = `${collisionKindLabel(collision.resource_type)}: ${collision.identity}`
+              return (
+                <li
+                  key={`${collision.resource_type}:${collision.local_id}`}
+                  className="inline-flex items-center gap-1.5 rounded border border-amber-700/50 bg-background/60 px-2 py-0.5 text-[11px]"
+                >
+                  <span className="text-muted-foreground">
+                    {collisionKindLabel(collision.resource_type)}
+                  </span>
+                  <span className="font-mono font-medium text-foreground">
+                    {collision.identity}
+                  </span>
+                  {href && (
+                    <Link
+                      href={href}
+                      aria-label={`Open ${label}`}
+                      className="text-amber-300 underline-offset-2 hover:underline"
+                    >
+                      Open
+                    </Link>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {errorMessage && <p className="text-destructive">{errorMessage}</p>}
+        </div>
+        {canRetry && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 shrink-0 px-2.5 text-xs"
+            disabled={retryPending}
+            onClick={onRetry}
+          >
+            {retryPending ? "Retrying..." : "Retry install"}
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }
 
